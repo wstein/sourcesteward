@@ -93,30 +93,24 @@ fn a_reason_sets_the_state_and_every_view_names_it() {
     );
     assert_eq!(
         set(&fx.path, &id, &["--postponed", "waits for WI-9"], 0)["outcome"],
-        "unchanged"
+        "ok"
     );
     // a new reason keeps the start of the state
     let changed = set(&fx.path, &id, &["--postponed", "other"], 0);
     assert_eq!(
         doc["postponed"]["since"],
-        serde_json::to_value(
-            stw_model::Time::from_seconds(
-                changed["change"]["postponed"]["since"].as_i64().unwrap()
-            )
-            .unwrap()
-        )
-        .unwrap()
+        changed["data"]["items"][0]["changes"][0]["postponed"]["since"]
     );
 
     let done = set(&fx.path, &id, &["--no-postponed"], 0);
     assert_eq!(
-        (&done["outcome"], &done["change"]["postponed"]),
+        (
+            &done["outcome"],
+            &done["data"]["items"][0]["changes"][0]["postponed"]
+        ),
         (&json!("done"), &Value::Null)
     );
-    assert_eq!(
-        set(&fx.path, &id, &["--no-postponed"], 0)["outcome"],
-        "unchanged"
-    );
+    assert_eq!(set(&fx.path, &id, &["--no-postponed"], 0)["outcome"], "ok");
 }
 
 #[test]
@@ -128,7 +122,7 @@ fn a_blank_or_long_reason_and_both_options_are_refused() {
         let refused = set(&fx.path, &id, &[&format!("--postponed={reason}")], 2);
         assert_eq!(refused["error"]["code"], "bad-reason", "{refused}");
         assert!(
-            refused["next"].to_string().contains("--postponed"),
+            refused["error"]["next"].to_string().contains("--postponed"),
             "{refused}"
         );
     }
@@ -187,7 +181,7 @@ fn work_is_refused_until_the_state_is_ended() {
     change(&ws, &["save"], 0);
     set(&fx.path, &id, &["--postponed", "later"], 0);
     // nothing new: nothing to refuse
-    assert_eq!(change(&ws, &["save"], 0)["outcome"], "unchanged");
+    assert_eq!(change(&ws, &["save"], 0)["outcome"], "ok");
     commit(&ws, "g", "g\n", &format!("Add g\n\nStw-Id: {id}"));
     let head = git(&ws, &["rev-parse", "HEAD"]);
     let saved = shown(&fx.path, &id)["head"].clone();
@@ -200,7 +194,9 @@ fn work_is_refused_until_the_state_is_ended() {
             "{message}"
         );
         assert!(
-            refused["next"].to_string().contains("--no-postponed"),
+            refused["error"]["next"]
+                .to_string()
+                .contains("--no-postponed"),
             "{refused}"
         );
     }
@@ -234,23 +230,28 @@ fn watch_tells_the_start_and_the_end_once() {
     let (id, _) = start(&fx.path);
     let dir = fx.path.parent().unwrap().join("watch-state-postponed");
     watched(&fx.path, &dir);
-    let since =
-        set(&fx.path, &id, &["--postponed", "later"], 0)["change"]["postponed"]["since"].clone();
-    assert_eq!(
-        shown(&fx.path, &id)["postponed"]["since"],
-        serde_json::to_value(stw_model::Time::from_seconds(since.as_i64().unwrap()).unwrap())
-            .unwrap()
-    );
+    let since = set(&fx.path, &id, &["--postponed", "later"], 0)["data"]["items"][0]["changes"][0]
+        ["postponed"]["since"]
+        .clone();
+    assert_eq!(shown(&fx.path, &id)["postponed"]["since"], since);
     let (events, _) = watched(&fx.path, &dir);
+    let started = events[0]["details"]["detail"]["since"].as_i64().unwrap();
+    assert_eq!(
+        serde_json::to_value(stw_model::Time::from_seconds(started).unwrap()).unwrap(),
+        since
+    );
     assert_eq!(
         events[0]["details"]["detail"],
-        json!({"postponed": true, "reason": "later", "since": since})
+        json!({"postponed": true, "reason": "later", "since": started})
     );
     assert_eq!(watched(&fx.path, &dir).1, 0);
     set(&fx.path, &id, &["--no-postponed"], 0);
     // whoever says so is named
     let named = plain_json(&fx.path, &["change", "set", &id, "--postponed", "again"], 0);
-    assert_eq!(named["change"]["postponed"]["by"], "author-1", "{named}");
+    assert_eq!(
+        named["data"]["items"][0]["changes"][0]["postponed"]["by"], "author-1",
+        "{named}"
+    );
     plain_json(&fx.path, &["change", "set", &id, "--no-postponed"], 0);
     watched(&fx.path, &dir);
     set(&fx.path, &id, &["--postponed", "later"], 0);

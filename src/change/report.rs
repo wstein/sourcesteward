@@ -147,15 +147,16 @@ pub(super) fn render_report(command: &str, json: bool, result: Result<Report>) -
         }
     }
     if json
-        && matches!(
-            command,
-            "change show"
-                | "change list"
-                | "change path"
-                | "change land"
-                | "review status"
-                | "review inbox"
-        )
+        && (super::update::handles(command)
+            || matches!(
+                command,
+                "change show"
+                    | "change list"
+                    | "change path"
+                    | "change land"
+                    | "review status"
+                    | "review inbox"
+            ))
     {
         return render_change(command, result, notes);
     }
@@ -256,6 +257,30 @@ fn render_change(command: &str, result: Result<Report>, notes: Vec<String>) -> u
                 } else {
                     Outcome::Done
                 };
+            }
+            if super::update::handles(command) {
+                report.outcome = match success.outcome {
+                    "planned" => Outcome::Planned,
+                    "shown" => Outcome::Shown,
+                    "listed" => Outcome::Listed,
+                    "unchanged" => Outcome::Ok,
+                    "opened" => Outcome::Opened,
+                    "aborted" => Outcome::Aborted,
+                    _ => Outcome::Done,
+                };
+                report.operation = success
+                    .fields
+                    .get("operation")
+                    .and_then(Value::as_str)
+                    .map(|id| stw_model::OperationId(id.into()));
+                if let Some(undo) = success.fields.get("undo").and_then(Value::as_str) {
+                    success
+                        .next
+                        .insert(0, (undo.into(), "undo this operation".into()));
+                }
+                report
+                    .notices
+                    .extend(super::update::notices(command, &success.fields));
             }
             report.writes = success.writes.into_iter().map(String::from).collect();
             for id in success.fields.get("lookup").unwrap_or(&Value::Null)["unreadable"]

@@ -461,9 +461,9 @@ fn a_branch_with_an_equivalent_landing_is_integration_until_main_has_it() {
         assert_ne!(landed, head);
         if kind == "reconcile" {
             let doc = change(&fx.path, &["reconcile", &id, "--into", "integ"], 0);
-            assert_eq!(doc["reconciled"], 1, "{doc}");
+            assert_eq!(doc["data"]["items"][0]["reconciled"], 1, "{doc}");
             assert_eq!(
-                doc["changes"][0]["evidence"],
+                doc["data"]["items"][0]["changes"][0]["evidence"],
                 serde_json::json!(["stw-id+patch-id"])
             );
         } else {
@@ -513,9 +513,9 @@ fn the_old_head_is_not_integration_after_an_equivalent_landing_on_main() {
         assert_ne!(git(&fx.path, &["rev-parse", "HEAD"]), head);
         if kind == "reconcile" {
             let doc = change(&fx.path, &["reconcile", &id, "--into", "main"], 0);
-            assert_eq!(doc["reconciled"], 1, "{doc}");
+            assert_eq!(doc["data"]["items"][0]["reconciled"], 1, "{doc}");
             assert_eq!(
-                doc["changes"][0]["evidence"],
+                doc["data"]["items"][0]["changes"][0]["evidence"],
                 serde_json::json!(["stw-id+patch-id"])
             );
         } else {

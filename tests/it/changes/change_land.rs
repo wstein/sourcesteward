@@ -1006,7 +1006,7 @@ fn land_works_from_inside_the_worktree_and_its_subfolder() {
         let commit = json(&ws, &["commit", "-m", "late"], 1);
         assert!(commit.to_string().contains("stw change start"), "{commit}");
         let back = json(&ws, &["reopen", &id], 0);
-        assert_eq!(back["from"], "in-place");
+        assert_eq!(back["data"]["items"][0]["changes"][0]["from"], "in-place");
         assert!(live(&fx, &id));
     }
 }
@@ -2080,8 +2080,15 @@ fn rewritten_change(
         new = commit(&ws, file, "resolved\n", subject);
     }
     let doc = json(&ws, &["save"], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
-    assert_eq!(doc["new_head"], new.as_str(), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["after"],
+        new.as_str(),
+        "{doc}"
+    );
     (id, ws, first, new)
 }
 

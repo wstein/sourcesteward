@@ -56,6 +56,7 @@ mod store;
 mod trailer;
 mod trash;
 pub(crate) use trash::{landed_folders, move_landed, LandedFolder};
+mod update;
 mod view;
 pub(crate) use view::display_text;
 
@@ -224,6 +225,17 @@ fn execute(
         _ => {}
     }
     let json = args.place.json;
+    let preview = matches!(
+        &args.command,
+        Some(
+            ChangeCommand::Set { dry_run: true, .. }
+                | ChangeCommand::Save { dry_run: true, .. }
+                | ChangeCommand::Label { dry_run: true, .. }
+                | ChangeCommand::Repair { dry_run: true, .. }
+                | ChangeCommand::Abandon { dry_run: true, .. }
+                | ChangeCommand::Reopen { dry_run: true, .. }
+        )
+    );
     let ctx = open_place(args.place, "stw change", repository)?;
     let mut report = (|| match args.command {
         None => overview(&ctx, args.all, &[], None, None),
@@ -523,6 +535,9 @@ fn execute(
             })
         }
     })()?;
+    if json && update::handles(command) {
+        update::project(&ctx, command, preview, &mut report)?;
+    }
     if json && command == "change land" {
         let data = land::write_result(&ctx, &report)?;
         report.fields.clear();

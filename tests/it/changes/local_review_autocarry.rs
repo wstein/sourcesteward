@@ -183,8 +183,15 @@ fn a_rebase_that_changed_the_content_records_the_base_and_carries_nothing() {
     git(&ws, &["add", "-A"]);
     git(&ws, &["commit", "-q", "--amend", "--no-edit"]);
     let saved = run(&ws, "terra-1", &["change", "save", &id], 0);
-    assert_eq!(saved["change"]["base"], tip.as_str(), "{saved}");
-    assert_eq!(saved["carry"]["reason"], "patch-id-differs", "{saved}");
+    assert_eq!(
+        saved["data"]["items"][0]["changes"][0]["base"],
+        tip.as_str(),
+        "{saved}"
+    );
+    assert_eq!(
+        saved["data"]["items"][0]["changes"][0]["carry"]["reason"], "patch-id-differs",
+        "{saved}"
+    );
     let ps = version(&fx, &id, 1);
     assert_ne!(ps["head"], old.as_str());
     assert_eq!(ps["verdict"], "no-review", "{ps}");
@@ -443,9 +450,18 @@ fn save_carries_after_a_git_rebase_that_it_recognizes() {
     let tip = advance(&fx, "upstream", "one\n");
     git(&ws, &["rebase", "-q", "--onto", &tip, &base]);
     let saved = run(&ws, "terra-1", &["change", "save", &id], 0);
-    assert_eq!(saved["kind"], "rebase", "{saved}");
-    assert_eq!(saved["carry"]["carried"], true, "{saved}");
-    assert_eq!(saved["carry"]["from"], old);
+    assert_eq!(
+        saved["data"]["items"][0]["changes"][0]["kind"], "rebase",
+        "{saved}"
+    );
+    assert_eq!(
+        saved["data"]["items"][0]["changes"][0]["carry"]["carried"], true,
+        "{saved}"
+    );
+    assert_eq!(
+        saved["data"]["items"][0]["changes"][0]["carry"]["from"],
+        old
+    );
     assert_eq!(version(&fx, &id, 1)["verdict"], "clear-carried");
     assert_eq!(version(&fx, &id, 1)["votes"][0]["by"], "sol-1");
     review(&fx.path, "terra-1", &["check", &id], 0);
@@ -612,7 +628,10 @@ fn unnamed_save_of_a_rewrite_preserves_the_clear() {
     }
     assert_eq!(version(&fx, &id, 0)["verdict"], "clear");
     let saved = run(&ws, "terra-1", &["change", "save", &id], 0);
-    assert_eq!(saved["carry"]["carried"], true);
+    assert_eq!(
+        saved["data"]["items"][0]["changes"][0]["carry"]["carried"],
+        true
+    );
     assert_eq!(version(&fx, &id, 1)["verdict"], "clear-carried");
 }
 
@@ -621,7 +640,10 @@ fn save_with_a_named_base_carries_equal_commits_in_the_same_order() {
     let (fx, id, saved) = rewritten(&|ws, one, two, _id| {
         git(ws, &["cherry-pick", one, two]);
     });
-    assert_eq!(saved["carry"]["carried"], true, "{saved}");
+    assert_eq!(
+        saved["data"]["items"][0]["changes"][0]["carry"]["carried"], true,
+        "{saved}"
+    );
     assert_eq!(version(&fx, &id, 1)["verdict"], "clear-carried");
     review(&fx.path, "terra-1", &["check", &id], 0);
 }
@@ -631,8 +653,14 @@ fn reordered_or_squashed_commits_with_the_same_total_diff_are_not_carried() {
     let (fx, id, saved) = rewritten(&|ws, one, two, _id| {
         git(ws, &["cherry-pick", two, one]);
     });
-    assert_eq!(saved["carry"]["carried"], false, "{saved}");
-    assert_eq!(saved["carry"]["reason"], "range-diff-not-equal");
+    assert_eq!(
+        saved["data"]["items"][0]["changes"][0]["carry"]["carried"], false,
+        "{saved}"
+    );
+    assert_eq!(
+        saved["data"]["items"][0]["changes"][0]["carry"]["reason"],
+        "range-diff-not-equal"
+    );
     assert_eq!(version(&fx, &id, 1)["verdict"], "no-review");
     review(&fx.path, "terra-1", &["check", &id], 1);
 
@@ -647,8 +675,14 @@ fn reordered_or_squashed_commits_with_the_same_total_diff_are_not_carried() {
             ],
         );
     });
-    assert_eq!(saved["carry"]["carried"], false, "{saved}");
-    assert_eq!(saved["carry"]["reason"], "range-diff-not-equal");
+    assert_eq!(
+        saved["data"]["items"][0]["changes"][0]["carry"]["carried"], false,
+        "{saved}"
+    );
+    assert_eq!(
+        saved["data"]["items"][0]["changes"][0]["carry"]["reason"],
+        "range-diff-not-equal"
+    );
     review(&fx.path, "terra-1", &["check", &id], 1);
 }
 
@@ -660,7 +694,10 @@ fn a_rewrite_with_a_changed_diff_is_not_carried() {
         git(ws, &["add", "-A"]);
         git(ws, &["commit", "-q", "--amend", "--no-edit"]);
     });
-    assert_eq!(saved["carry"]["carried"], false, "{saved}");
+    assert_eq!(
+        saved["data"]["items"][0]["changes"][0]["carry"]["carried"], false,
+        "{saved}"
+    );
     assert_eq!(version(&fx, &id, 1)["verdict"], "no-review");
     review(&fx.path, "terra-1", &["check", &id], 1);
 }
@@ -844,10 +881,19 @@ fn save_carries_a_clear_over_the_added_stw_id_line() {
     let fx = lines_fixture();
     let (id, ws, old) = cleared_without_trailer(&fx);
     let doc = run(&ws, "terra-1", &["change", "save", &id], 0);
-    let new = doc["new_head"].as_str().unwrap();
+    let new = doc["data"]["items"][0]["changes"][0]["after"]
+        .as_str()
+        .unwrap();
     assert_ne!(new, old, "{doc}");
-    assert_eq!(doc["carry"]["carried"], true, "{doc}");
-    assert_eq!(doc["carry"]["from"], old.as_str(), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["carry"]["carried"], true,
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["carry"]["from"],
+        old.as_str(),
+        "{doc}"
+    );
     let ps = version(&fx, &id, 1);
     assert_eq!(ps["head"], new);
     assert_eq!(ps["verdict"], "clear-carried");
@@ -870,9 +916,19 @@ fn save_does_not_carry_a_clear_over_another_change_of_the_message() {
         &["commit", "-q", "--amend", "-m", "Work one, reworded"],
     );
     let doc = run(&ws, "terra-1", &["change", "save", &id], 0);
-    assert_ne!(doc["new_head"], old.as_str(), "{doc}");
-    assert_eq!(doc["carry"]["carried"], false, "{doc}");
-    assert_eq!(doc["carry"]["reason"], "msg-only-unproved", "{doc}");
+    assert_ne!(
+        doc["data"]["items"][0]["changes"][0]["after"],
+        old.as_str(),
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["carry"]["carried"], false,
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["carry"]["reason"], "msg-only-unproved",
+        "{doc}"
+    );
     let ps = version(&fx, &id, 1);
     assert_ne!(ps["verdict"], "clear-carried");
     review(&fx.path, "terra-1", &["check", &id], 1);
@@ -886,8 +942,15 @@ fn save_does_not_carry_a_clear_over_a_changed_tree() {
     git(&ws, &["add", "-A"]);
     git(&ws, &["commit", "-q", "--amend", "-m", "Work one"]);
     let doc = run(&ws, "terra-1", &["change", "save", &id], 0);
-    assert_ne!(doc["new_head"], old.as_str(), "{doc}");
-    assert_eq!(doc["carry"]["carried"], false, "{doc}");
+    assert_ne!(
+        doc["data"]["items"][0]["changes"][0]["after"],
+        old.as_str(),
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["carry"]["carried"], false,
+        "{doc}"
+    );
     let ps = version(&fx, &id, 1);
     assert_ne!(ps["verdict"], "clear-carried");
     review(&fx.path, "terra-1", &["check", &id], 1);
@@ -1005,8 +1068,14 @@ fn under_a_new_heading(
 }
 
 fn assert_no_carry(fx: &Fx, id: &str, saved: &Value) {
-    assert_eq!(saved["carry"]["carried"], false, "{saved}");
-    assert_eq!(saved["carry"]["reason"], "range-diff-not-equal", "{saved}");
+    assert_eq!(
+        saved["data"]["items"][0]["changes"][0]["carry"]["carried"], false,
+        "{saved}"
+    );
+    assert_eq!(
+        saved["data"]["items"][0]["changes"][0]["carry"]["reason"], "range-diff-not-equal",
+        "{saved}"
+    );
     assert_eq!(version(fx, id, 1)["verdict"], "no-review");
     review(&fx.path, "terra-1", &["check", id], 1);
 }
@@ -1043,7 +1112,10 @@ fn prepare_carries_a_clear_when_only_the_heading_of_a_hunk_differs() {
 fn a_new_heading_does_not_hide_a_changed_message_author_or_white_space() {
     let same = |ws: &Path, commits: &[String], _: &str| pick(ws, &commits[0]);
     let (fx, id, saved) = under_a_new_heading(&one_code_commit, &same);
-    assert_eq!(saved["carry"]["carried"], true, "{saved}");
+    assert_eq!(
+        saved["data"]["items"][0]["changes"][0]["carry"]["carried"], true,
+        "{saved}"
+    );
     assert_eq!(version(&fx, &id, 1)["verdict"], "clear-carried");
 
     let (fx, id, saved) = under_a_new_heading(&one_code_commit, &|ws, commits, id| {

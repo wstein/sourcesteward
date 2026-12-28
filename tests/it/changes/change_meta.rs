@@ -107,7 +107,10 @@ fn both_forms_of_a_work_item_are_accepted() {
         ("A-1x/r_e-po.git#987654", "A-1x/r_e-po.git#987654"),
     ] {
         let doc = set(&fx.path, &id, &[&format!("--wi={value}")], 0);
-        assert_eq!(doc["change"]["work_item"], stored, "{value}: {doc}");
+        assert_eq!(
+            doc["data"]["items"][0]["changes"][0]["work_item"], stored,
+            "{value}: {doc}"
+        );
     }
 }
 
@@ -173,7 +176,10 @@ fn a_topic_is_a_short_lowercase_slug() {
     let (id, _) = start(&fx.path);
     for value in ["a", "stack-1", "0", &"a".repeat(40)] {
         let doc = set(&fx.path, &id, &[&format!("--topic={value}")], 0);
-        assert_eq!(doc["change"]["topic"], value, "{value}");
+        assert_eq!(
+            doc["data"]["items"][0]["changes"][0]["topic"], value,
+            "{value}"
+        );
     }
     let too_long = "a".repeat(41);
     for value in [
@@ -200,15 +206,23 @@ fn set_replaces_and_an_empty_value_removes() {
     set(&fx.path, &id, &["--wi", "WI-1", "--topic", "one"], 0);
     let doc = set(&fx.path, &id, &["--topic", "two"], 0);
     assert_eq!(
-        doc["change"]["work_item"], "WI-1",
+        doc["data"]["items"][0]["changes"][0]["work_item"], "WI-1",
         "a field that is not named stays: {doc}"
     );
-    assert_eq!(doc["change"]["topic"], "two");
+    assert_eq!(doc["data"]["items"][0]["changes"][0]["topic"], "two");
     let doc = set(&fx.path, &id, &["--topic", ""], 0);
-    assert_eq!(doc["change"]["topic"], Value::Null, "{doc}");
-    assert_eq!(doc["change"]["work_item"], "WI-1");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["topic"],
+        Value::Null,
+        "{doc}"
+    );
+    assert_eq!(doc["data"]["items"][0]["changes"][0]["work_item"], "WI-1");
     let doc = set(&fx.path, &id, &["--wi", ""], 0);
-    assert_eq!(doc["change"]["work_item"], Value::Null, "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["work_item"],
+        Value::Null,
+        "{doc}"
+    );
     assert_eq!(shown(&fx.path, &id)["work_item"], Value::Null);
     assert_eq!(shown(&fx.path, &id)["topic"], Value::Null);
 }
@@ -247,13 +261,16 @@ fn set_needs_a_field_dry_run_writes_nothing_and_a_closed_change_is_refused() {
     assert_eq!(set(&fx.path, &id, &[], 2)["error"]["code"], "usage");
     let planned = set(&fx.path, &id, &["--wi", "WI-9", "--dry-run"], 0);
     assert_eq!(planned["outcome"], "planned", "{planned}");
-    assert_eq!(planned["change"]["work_item"], "WI-9");
+    assert_eq!(
+        planned["data"]["items"][0]["changes"][0]["work_item"],
+        "WI-9"
+    );
     assert_eq!(shown(&fx.path, &id)["work_item"], Value::Null);
     let done = set(&fx.path, &id, &["--wi", "WI-9"], 0);
     assert_eq!(done["outcome"], "done");
     assert_eq!(done["writes"], json!(["local-ref"]));
     let same = set(&fx.path, &id, &["--wi", "WI-9"], 0);
-    assert_eq!(same["outcome"], "unchanged", "{same}");
+    assert_eq!(same["outcome"], "ok", "{same}");
     change(&fx.path, &["abandon", &id], 0);
     let refused = set(&fx.path, &id, &["--topic", "x"], 1);
     assert!(refused["error"]["code"].is_string(), "{refused}");
@@ -377,7 +394,7 @@ fn leading_zeros_of_a_work_item_are_removed_when_it_is_recorded() {
     for same in ["WI-7", "WI-007"] {
         assert_eq!(
             set(&fx.path, id, &["--wi", same], 0)["outcome"],
-            "unchanged",
+            "ok",
             "{same}"
         );
         let listed = change(&fx.path, &["list", "--wi", same], 0);
@@ -407,10 +424,7 @@ fn a_work_item_recorded_with_leading_zeros_reads_and_filters_like_the_short_form
     let blob = git(&fx.path, &["hash-object", "-w", "old-record"]);
     git(&fx.path, &["update-ref", &name, blob.trim()]);
     assert_eq!(shown(&fx.path, id)["work_item"], "WI-7");
-    assert_eq!(
-        set(&fx.path, id, &["--wi", "WI-7"], 0)["outcome"],
-        "unchanged"
-    );
+    assert_eq!(set(&fx.path, id, &["--wi", "WI-7"], 0)["outcome"], "ok");
     let listed = change(&fx.path, &["list", "--wi", "WI-7"], 0);
     assert_eq!(
         listed["data"]["items"].as_array().unwrap().len(),
@@ -522,7 +536,10 @@ fn set_renames_a_change_and_every_view_shows_the_new_name() {
         (&done["outcome"], &done["writes"]),
         (&json!("done"), &json!(["local-ref"]))
     );
-    assert_eq!(done["change"]["name"], "Rename me", "{done}");
+    assert_eq!(
+        done["data"]["items"][0]["changes"][0]["title"], "Rename me",
+        "{done}"
+    );
 
     let after = shown(&fx.path, &id);
     assert_eq!(after["title"], "Rename me");
@@ -571,20 +588,20 @@ fn set_takes_a_name_with_the_other_fields_in_one_call() {
     let args = ["--name", "two", "--wi", "WI-3", "--topic", "t"];
     let planned = set(&fx.path, &id, &[&args[..], &["--dry-run"]].concat(), 0);
     assert_eq!(
-        (&planned["outcome"], &planned["change"]["name"]),
+        (
+            &planned["outcome"],
+            &planned["data"]["items"][0]["changes"][0]["title"]
+        ),
         (&json!("planned"), &json!("two"))
     );
     assert_eq!(shown(&fx.path, &id), before);
     let done = set(&fx.path, &id, &args, 0);
-    let doc = &done["change"];
+    let doc = &done["data"]["items"][0]["changes"][0];
     assert_eq!(
-        (&doc["name"], &doc["work_item"], &doc["topic"]),
+        (&doc["title"], &doc["work_item"], &doc["topic"]),
         (&json!("two"), &json!("WI-3"), &json!("t"))
     );
-    assert_eq!(
-        set(&fx.path, &id, &["--name", " two "], 0)["outcome"],
-        "unchanged"
-    );
+    assert_eq!(set(&fx.path, &id, &["--name", " two "], 0)["outcome"], "ok");
     let doc = shown(&fx.path, &id);
     assert_eq!(names(&doc), ["work", "two"], "no fact when nothing changes");
     let text = change_cmd(&fx.path, &["set", &id, "--name", "three"]);
@@ -617,7 +634,9 @@ fn set_checks_a_name_as_start_does_and_an_empty_one_removes_nothing() {
         let started = change(&fx.path, &["start", &value, "--dry-run"], 2);
         assert_eq!(started["error"]["message"], refused["error"]["message"]);
         assert!(
-            refused["next"].to_string().contains("stw change set"),
+            refused["error"]["next"]
+                .to_string()
+                .contains("stw change set"),
             "{refused}"
         );
     }

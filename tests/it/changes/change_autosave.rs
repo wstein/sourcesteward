@@ -646,9 +646,14 @@ fn a_checkout_of_a_stamped_commit_below_the_head_is_refused_like_work() {
     assert_eq!(code(&doc), "commits-would-drop", "{doc}");
     assert_eq!(saved_head(&fx, &id), saved);
     let doc = change(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "move", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "move",
+        "{doc}"
+    );
     assert!(
-        doc["warnings"].to_string().contains("commits-dropped"),
+        doc["data"]["items"][0]["changes"][0]["warnings"]
+            .to_string()
+            .contains("commits-dropped"),
         "{doc}"
     );
 }

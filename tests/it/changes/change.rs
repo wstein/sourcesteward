@@ -532,33 +532,51 @@ fn save_records_commits_amends_and_rebases() {
     let one = commit(&ws, "one", "1\n", "one");
     let doc = json(&fx.path, &["save", &id], 0);
     assert_eq!(doc["outcome"], "done");
-    assert_eq!(doc["kind"], "commit");
-    assert_eq!(doc["previous_head"], base.as_str());
-    assert_eq!(doc["change"]["head"], one.as_str());
-    assert_eq!(doc["change"]["first_commit"], one.as_str());
+    assert_eq!(doc["data"]["items"][0]["changes"][0]["kind"], "commit");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["before"],
+        base.as_str()
+    );
+    assert_eq!(doc["data"]["items"][0]["changes"][0]["after"], one.as_str());
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["first_commit"],
+        one.as_str()
+    );
     assert_eq!(doc["writes"], serde_json::json!(["local-ref", "file"]));
     assert_eq!(reference(&fx, &id, "head"), one);
-    assert_eq!(doc["change"]["predecessors"], serde_json::json!([]));
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["predecessors"],
+        serde_json::json!([])
+    );
 
     let again = json(&fx.path, &["save", &id], 0);
-    assert_eq!(again["outcome"], "unchanged");
+    assert_eq!(again["outcome"], "ok");
     assert_eq!(again["writes"], serde_json::json!([]));
 
     wamend(&ws, "one, reworded");
     let amended = git(&ws, &["rev-parse", "HEAD"]);
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "amend", "{doc}");
-    assert_eq!(doc["change"]["predecessors"], serde_json::json!([one]));
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "amend",
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["predecessors"],
+        serde_json::json!([one])
+    );
     assert_eq!(reference(&fx, &id, "pred/1"), one);
     assert_eq!(reference(&fx, &id, "head"), amended);
 
     let onto = commit(&fx.path, "moved", "m\n", "main moves");
     git(&ws, &["rebase", "-q", &onto]);
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "rebase", "{doc}");
-    assert_eq!(doc["change"]["base"], onto.as_str());
     assert_eq!(
-        doc["change"]["predecessors"],
+        doc["data"]["items"][0]["changes"][0]["kind"], "rebase",
+        "{doc}"
+    );
+    assert_eq!(doc["data"]["items"][0]["changes"][0]["base"], onto.as_str());
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["predecessors"],
         serde_json::json!([one, amended])
     );
     let edges = record(&fx, &id);
@@ -578,13 +596,19 @@ fn save_keeps_a_commit_that_head_left_and_marks_a_foreign_head() {
     git(&ws, &["checkout", "-q", "--detach", &base]);
     let doc = json(&fx.path, &["save", &id], 0);
     assert_eq!(doc["outcome"], "done", "{doc}");
-    assert_eq!(doc["change"]["predecessors"], serde_json::json!([lost]));
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["predecessors"],
+        serde_json::json!([lost])
+    );
     assert_eq!(reference(&fx, &id, "pred/0"), lost);
 
     let other = commit(&fx.path, "other", "o\n", "not made here");
     git(&ws, &["checkout", "-q", "--detach", &other]);
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "move", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "move",
+        "{doc}"
+    );
     let rec = record(&fx, &id);
     assert_eq!(facts(&rec, "edge").last().unwrap()["origin"], "foreign");
 }
@@ -597,11 +621,11 @@ fn save_without_an_id_works_inside_the_worktree_only() {
     let doc = json(&fx.path, &["save"], 2);
     assert_eq!(doc["error"]["code"], "usage");
     let doc = json(&ws, &["save"], 0);
-    assert_eq!(doc["change"]["id"], id.as_str());
+    assert_eq!(doc["data"]["items"][0]["changes"][0]["change"], id.as_str());
     assert_eq!(reference(&fx, &id, "head"), one);
     // -C is `as if stw had been started there`
     let doc = json(&fx.path, &["save", "-C", ws.to_str().unwrap()], 0);
-    assert_eq!(doc["outcome"], "unchanged");
+    assert_eq!(doc["outcome"], "ok");
 }
 
 #[test]
@@ -716,8 +740,8 @@ fn a_save_dry_run_writes_nothing() {
     let before = state(&fx);
     let doc = json(&fx.path, &["save", &id, "--dry-run"], 0);
     assert_eq!(doc["outcome"], "planned");
-    assert_eq!(doc["kind"], "commit");
-    assert_eq!(doc["new_head"], one.as_str());
+    assert_eq!(doc["data"]["items"][0]["changes"][0]["kind"], "commit");
+    assert_eq!(doc["data"]["items"][0]["changes"][0]["after"], one.as_str());
     assert_eq!(state(&fx), before);
 }
 
@@ -1079,7 +1103,7 @@ fn a_record_from_before_the_rename_still_finds_its_worktree_in_a_submodule() {
             let state = if command == "show" {
                 &doc["data"]["change"]["worktree"]["state"]
             } else {
-                &doc["change"]["worktree_state"]
+                &doc["data"]["items"][0]["changes"][0]["worktree_state"]
             };
             assert_eq!(state, "ok", "{command}: {doc}");
         }
@@ -1315,7 +1339,7 @@ fn label_add_rm_list_roundtrip() {
     );
     label(&fx.path, &id, &["add", "performance"], "human", 0);
     assert_eq!(
-        label(&fx.path, &id, &[], "sol-1", 0)["labels"],
+        label(&fx.path, &id, &[], "sol-1", 0)["data"]["items"][0]["changes"][0]["labels"],
         serde_json::json!(["performance", "spike"])
     );
     label(&fx.path, &id, &["rm", "spike"], "human", 0);
@@ -1391,12 +1415,12 @@ fn label_add_is_idempotent_and_ninth_is_refused() {
     let one = reference(&fx, &id, "meta");
     assert_eq!(
         label(&fx.path, &id, &["add", "a"], "human", 0)["outcome"],
-        "unchanged"
+        "ok"
     );
     assert_eq!(reference(&fx, &id, "meta"), one);
     assert_eq!(
         label(&fx.path, &id, &["rm", "absent"], "human", 0)["outcome"],
-        "unchanged"
+        "ok"
     );
     assert_eq!(reference(&fx, &id, "meta"), one);
     for value in ["b", "c", "d", "e", "f", "g", "h"] {
@@ -1437,7 +1461,7 @@ fn label_churn_is_bounded() {
     assert!(label_facts.len() <= 64);
     assert!(label_facts.contains(&&original));
     assert_eq!(
-        label(&fx.path, &id, &["list"], "human", 0)["labels"],
+        label(&fx.path, &id, &["list"], "human", 0)["data"]["items"][0]["changes"][0]["labels"],
         serde_json::json!(["keep"])
     );
 }
@@ -1469,10 +1493,18 @@ fn label_state_is_derived_in_array_order() {
     ]);
     label_write_fixture_record(&fx, &id, &meta);
     let listed = label(&fx.path, &id, &["list"], "sol-1", 0);
-    assert_eq!(listed["labels"], serde_json::json!(["b"]));
     assert_eq!(
-        listed["warnings"],
-        serde_json::json!([{"code":"bad-label-fact","count":4}])
+        listed["data"]["items"][0]["changes"][0]["labels"],
+        serde_json::json!(["b"])
+    );
+    assert_eq!(
+        listed["notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| (&n["code"], &n["count"]))
+            .collect::<Vec<_>>(),
+        vec![(&serde_json::json!("bad-label-fact"), &serde_json::json!(4))]
     );
     let shown = json(&fx.path, &["show", &id], 0);
     assert_eq!(shown["data"]["change"]["labels"], serde_json::json!(["b"]));
@@ -1502,12 +1534,12 @@ fn label_only_needs_owner_can_be_changed_by_a_non_owner() {
     }
     label(&fx.path, &id, &["add", "needs-owner"], "sol-1", 0);
     assert_eq!(
-        label(&fx.path, &id, &["list"], "human", 0)["labels"],
+        label(&fx.path, &id, &["list"], "human", 0)["data"]["items"][0]["changes"][0]["labels"],
         serde_json::json!(["needs-owner", "needs-owner-now"])
     );
     label(&fx.path, &id, &["rm", "needs-owner"], "other", 0);
     assert_eq!(
-        label(&fx.path, &id, &["list"], "human", 0)["labels"],
+        label(&fx.path, &id, &["list"], "human", 0)["data"]["items"][0]["changes"][0]["labels"],
         serde_json::json!(["needs-owner-now"])
     );
 }
@@ -1533,7 +1565,7 @@ fn label_write_needs_owner_or_human() {
     label(&fx.path, &id, &["add", "spike"], "terra-1", 0);
     label(&fx.path, &id, &["rm", "spike"], "human", 0);
     assert_eq!(
-        label(&fx.path, &id, &["list"], "sol-1", 0)["labels"],
+        label(&fx.path, &id, &["list"], "sol-1", 0)["data"]["items"][0]["changes"][0]["labels"],
         serde_json::json!([])
     );
 }
@@ -1574,7 +1606,7 @@ fn list_label_filter_and_closed_changes() {
         "change-closed"
     );
     assert_eq!(
-        label(&fx.path, &a, &["list"], "sol-1", 0)["labels"],
+        label(&fx.path, &a, &["list"], "sol-1", 0)["data"]["items"][0]["changes"][0]["labels"],
         serde_json::json!(["performance", "spike"])
     );
     assert_eq!(
@@ -1583,7 +1615,7 @@ fn list_label_filter_and_closed_changes() {
     );
     json(&fx.path, &["reopen", &a], 0);
     assert_eq!(
-        label(&fx.path, &a, &["list"], "human", 0)["labels"],
+        label(&fx.path, &a, &["list"], "human", 0)["data"]["items"][0]["changes"][0]["labels"],
         serde_json::json!(["performance", "spike"])
     );
 }
@@ -1626,7 +1658,10 @@ fn label_write_is_compare_and_swap() {
     });
     assert!(!successes.is_empty());
     let actual = label(&fx.path, &id, &["list"], "human", 0);
-    assert_eq!(actual["labels"], serde_json::json!(successes));
+    assert_eq!(
+        actual["data"]["items"][0]["changes"][0]["labels"],
+        serde_json::json!(successes)
+    );
 }
 
 #[test]
@@ -1701,7 +1736,7 @@ fn label_request_owner_and_review_are_unchanged() {
     assert_eq!(other_refs(&fx.path), before_refs);
     json(&fx.path, &["land", &id], 0);
     assert_eq!(
-        label(&fx.path, &id, &["list"], "sol-1", 0)["labels"],
+        label(&fx.path, &id, &["list"], "sol-1", 0)["data"]["items"][0]["changes"][0]["labels"],
         serde_json::json!(["spike"])
     );
 }
@@ -1750,7 +1785,7 @@ fn label_meta_lease_refuses_an_external_write() {
     assert_eq!(doc["error"]["code"], "moved-since");
     assert_eq!(reference(&fx, &id, "meta"), old);
     assert_eq!(
-        label(&fx.path, &id, &[], "human", 0)["labels"],
+        label(&fx.path, &id, &[], "human", 0)["data"]["items"][0]["changes"][0]["labels"],
         serde_json::json!(["outside"])
     );
 }
@@ -1939,7 +1974,7 @@ fn an_assumed_target_stays_assumed_until_it_is_chosen() {
     assert_eq!(assumed(), false);
 }
 
-fn validate_document(doc: &Value) {
+pub(super) fn validate_document(doc: &Value) {
     let name = doc["command"].as_str().unwrap().replace(' ', "-");
     let file = format!("schema/cli/5/{name}.json");
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(&file);

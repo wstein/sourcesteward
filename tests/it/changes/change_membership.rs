@@ -138,7 +138,7 @@ fn reconcile_lists_the_commits_of_a_rebase_merge() {
         &["reconcile", &id, "--into", "refs/heads/main"],
         0,
     );
-    assert_eq!(doc["reconciled"], 1, "{doc}");
+    assert_eq!(doc["data"]["items"][0]["reconciled"], 1, "{doc}");
     assert_eq!(landed(&fx, &id), main_commits(&fx, 2));
     let shown = json(&fx.path, &["show", &main_commits(&fx, 1)[0]], 0);
     assert_eq!(shown["data"]["change"]["id"], id.as_str(), "{shown}");
@@ -186,7 +186,7 @@ fn reconcile_needs_no_line_on_a_commit_that_the_record_holds() {
         &["reconcile", &id, "--into", "refs/heads/main"],
         0,
     );
-    assert_eq!(doc["reconciled"], 1, "{doc}");
+    assert_eq!(doc["data"]["items"][0]["reconciled"], 1, "{doc}");
     assert_eq!(landed(&fx, &id), main_commits(&fx, 1));
 }
 
@@ -249,7 +249,14 @@ fn a_commit_without_a_line_that_a_lower_change_lists_is_its_work() {
     git(&ws, &["rebase", "-q", "--onto", &new, &old]);
     amend(&ws, "c", "c, changed\n");
     let doc = json(&fx.path, &["save", &upper], 0);
-    assert_eq!(doc["stamped"].as_array().unwrap().len(), 0, "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["stamped"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0,
+        "{doc}"
+    );
     assert_eq!(base_of(&fx, &upper), new, "{doc}");
     assert!(!message_of(&fx, &new).contains("Stw-Id"));
 }
@@ -271,7 +278,11 @@ fn a_saved_commit_stays_own_when_a_branch_holds_it_and_the_reflog_has_expired() 
     json(&fx.path, &["save", &id], 0);
     let doc = json(&fx.path, &["repair", &id, "--discard-head", &old], 0);
     // no older base is named: the commit that the branch holds is work of the change
-    assert_eq!(doc["warnings"], serde_json::json!([]), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["warnings"],
+        serde_json::json!([]),
+        "{doc}"
+    );
     assert_eq!(base_of(&fx, &id), main, "{doc}");
 }
 
@@ -285,7 +296,7 @@ fn a_commit_without_a_line_that_a_branch_holds_is_named_and_not_stamped() {
     git(&ws, &["reset", "-q", "--hard", &fetched]);
     commit(&ws, "c", "c\n", "own");
     let doc = json(&fx.path, &["save", &id], 0);
-    let warning = doc["warnings"]
+    let warning = doc["data"]["items"][0]["changes"][0]["warnings"]
         .as_array()
         .unwrap()
         .iter()
@@ -537,7 +548,7 @@ fn reconcile_counts_no_commit_of_the_record_that_names_another_change() {
         &["reconcile", &id, "--into", "refs/heads/main"],
         0,
     );
-    assert_eq!(doc["reconciled"], 0, "{doc}");
+    assert_eq!(doc["data"]["items"][0]["reconciled"], 0, "{doc}");
 }
 
 #[test]
@@ -562,7 +573,7 @@ fn reconcile_takes_a_commit_of_the_target_that_the_record_lists_as_landed() {
         &["reconcile", &id, "--into", "refs/heads/main"],
         0,
     );
-    assert_eq!(doc["reconciled"], 1, "{doc}");
+    assert_eq!(doc["data"]["items"][0]["reconciled"], 1, "{doc}");
 }
 
 #[test]

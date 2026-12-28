@@ -420,6 +420,7 @@ pub fn discard(ctx: &Ctx, typed: Option<&str>, typed_head: &str, dry_run: bool) 
             .map(|(c, s)| json!({"commit": c.to_string(), "subject": s}))
             .collect::<Vec<_>>()),
     );
+    report.field("previous_head", json!(change.head.to_string()));
     report.field("kept_head", json!(keep.to_string()));
     report.field("backup_ref", json!(backup));
     report.next(look, "the change and its history");

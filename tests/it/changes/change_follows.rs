@@ -719,7 +719,10 @@ fn repair_finds_the_parent_after_a_manual_rebase_and_refuses_two_matching_target
     git(&fx.path, &["branch", "-m", "alias", "other-name"]);
     git(&fx.path, &["branch", "-f", "other-name", "main"]);
     let plan = change(&fx.path, &["repair", &b, "--dry-run"], 0);
-    assert_eq!(plan["follows"], on(&d, "recorded"));
+    assert_eq!(
+        plan["data"]["items"][0]["changes"][0]["follows"],
+        on(&d, "recorded")
+    );
     assert_eq!(follows(&fx, &b), on(&a, "recorded"));
     change(&fx.path, &["repair", &b], 0);
     assert_eq!(follows(&fx, &b), on(&d, "recorded"));

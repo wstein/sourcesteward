@@ -56,6 +56,7 @@ pub(super) fn abandon(
             .here()
             .map(|_| trash::fresh_path(ctx, &cid))
             .transpose()?;
+        report.field("id", json!(cid));
         report.field("reason", json!(reason));
         report.field("trash", json!(to.as_deref().map(p2s)));
         report.field("uncommitted", json!(uncommitted));

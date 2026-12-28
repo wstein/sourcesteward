@@ -370,6 +370,10 @@ pub(super) fn save_reporting(
         }
         report.next(look, "the change and its history");
         report.field("change", describe(ctx, &after)?);
+        if let Some(id) = &operation {
+            report.field("operation", json!(id));
+            report.field("undo", json!(format!("stw undo {id}")));
+        }
         Ok((report, operation))
     };
     finish().map_err(|mut refusal: Refusal| {

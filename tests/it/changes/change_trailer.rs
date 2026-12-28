@@ -405,10 +405,10 @@ fn the_commit_msg_hook_stamps_only_an_open_change_and_save_keeps_the_commit() {
     let (id, ws) = start(&fx.path);
     let status = |dir: &Path| json(dir, &["hook", "status"], 0);
     let file = fx.path.join(".git/hooks/commit-msg");
-    assert_eq!(status(&fx.path)["state"], "absent");
+    assert_eq!(status(&fx.path)["data"]["items"][0]["state"], "absent");
     assert!(!file.exists());
     json(&ws, &["hook", "install"], 0);
-    assert_eq!(status(&fx.path)["state"], "installed");
+    assert_eq!(status(&fx.path)["data"]["items"][0]["state"], "installed");
     let script = fs::read(&file).unwrap();
     assert_eq!(
         json(&fx.path, &["hook", "install"], 0)["writes"],
@@ -452,7 +452,7 @@ fn the_commit_msg_hook_stamps_only_an_open_change_and_save_keeps_the_commit() {
     assert_eq!(git(&fx.path, &["log", "-1", "--format=%B"]), "Outside");
     json(&fx.path, &["hook", "remove"], 0);
     assert!(!file.exists());
-    assert_eq!(status(&ws)["state"], "absent");
+    assert_eq!(status(&ws)["data"]["items"][0]["state"], "absent");
     json(&ws, &["hook", "remove"], 0);
 }
 
@@ -484,14 +484,20 @@ fn the_commit_msg_hook_chains_only_by_consent_and_restores_the_original() {
         "#!/bin/sh\ngrep -q '^reject' \"$1\" && exit 42\nprintf '\\nChecked: yes\\n' >> \"$1\"\n";
     fs::write(&file, original).unwrap();
     fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(json(&fx.path, &["hook", "status"], 0)["state"], "foreign");
+    assert_eq!(
+        json(&fx.path, &["hook", "status"], 0)["data"]["items"][0]["state"],
+        "foreign"
+    );
     assert_eq!(
         json(&fx.path, &["hook", "install"], 1)["error"]["code"],
         "foreign-hook"
     );
     assert_eq!(fs::read_to_string(&file).unwrap(), original);
     json(&fx.path, &["hook", "install", "--chain"], 0);
-    assert_eq!(json(&fx.path, &["hook", "status"], 0)["state"], "chained");
+    assert_eq!(
+        json(&fx.path, &["hook", "status"], 0)["data"]["items"][0]["state"],
+        "chained"
+    );
     git(&ws, &["commit", "-q", "--allow-empty", "-m", "Subject"]);
     let shown = git(&ws, &["log", "-1", "--format=%B"]);
     assert!(
@@ -563,7 +569,10 @@ fn the_commit_msg_hook_refuses_a_reserved_backup_and_a_linked_directory() {
     fs::rename(&dir, &elsewhere).unwrap();
     std::os::unix::fs::symlink(&elsewhere, &dir).unwrap();
     fs::remove_file(backup).unwrap();
-    assert_eq!(json(&fx.path, &["hook", "status"], 0)["state"], "blocked");
+    assert_eq!(
+        json(&fx.path, &["hook", "status"], 0)["data"]["items"][0]["state"],
+        "blocked"
+    );
     json(&fx.path, &["hook", "install"], 1);
     assert!(!elsewhere.join("commit-msg").exists());
 }
@@ -739,9 +748,13 @@ fn the_commit_msg_hook_refuses_a_real_custom_path_without_touching_either_direct
         let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(doc["writes"], serde_json::json!([]));
         let note = if action == "status" {
-            assert_eq!(doc["state"], "blocked", "{doc}");
-            assert_eq!(doc["hooks_path"], own.to_str().unwrap(), "{doc}");
-            &doc["reason"]
+            assert_eq!(doc["data"]["items"][0]["state"], "blocked", "{doc}");
+            assert_eq!(
+                doc["data"]["items"][0]["hooks_path"],
+                own.to_str().unwrap(),
+                "{doc}"
+            );
+            &doc["data"]["items"][0]["reason"]
         } else {
             assert_eq!(doc["error"]["code"], "hook-blocked", "{doc}");
             &doc["error"]["message"]
@@ -781,7 +794,7 @@ fn blocked_original(missing: bool) {
         fs::set_permissions(&backup, fs::Permissions::from_mode(0o644)).unwrap();
     }
     let status = json(&fx.path, &["hook", "status"], 0);
-    assert_eq!(status["state"], "blocked", "{status}");
+    assert_eq!(status["data"]["items"][0]["state"], "blocked", "{status}");
     let out = std::process::Command::new(&file)
         .current_dir(&fx.path)
         .arg("message")
@@ -800,7 +813,10 @@ fn the_commit_msg_hook_does_not_enable_a_disabled_existing_hook() {
     let file = fx.path.join(".git/hooks/commit-msg");
     fs::write(&file, "#!/bin/sh\nexit 42\n").unwrap();
     fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
-    assert_eq!(json(&fx.path, &["hook", "status"], 0)["state"], "blocked");
+    assert_eq!(
+        json(&fx.path, &["hook", "status"], 0)["data"]["items"][0]["state"],
+        "blocked"
+    );
     for args in [
         &["hook", "install"][..],
         &["hook", "install", "--chain"],
@@ -888,10 +904,16 @@ fi
             if chain {
                 write(&previous, original);
             }
-            assert_eq!(json(&fx.path, &["hook", "status"], 0)["state"], "outdated");
+            assert_eq!(
+                json(&fx.path, &["hook", "status"], 0)["data"]["items"][0]["state"],
+                "outdated"
+            );
             if upgrade {
                 let report = json(&fx.path, &["hook", "install", "--chain"], 0);
-                assert_eq!(report["state"], if chain { "chained" } else { "installed" });
+                assert_eq!(
+                    report["data"]["items"][0]["state"],
+                    if chain { "chained" } else { "installed" }
+                );
                 assert_ne!(fs::read_to_string(&file).unwrap(), prior);
                 assert_eq!(previous.exists(), chain);
                 if chain {
@@ -917,7 +939,10 @@ fn the_commit_msg_hook_rejects_an_edited_v1_even_with_the_original_header() {
     let edited = "#!/bin/sh\n# stw change hook v1\nexit 42\n";
     fs::write(&file, edited).unwrap();
     fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(json(&fx.path, &["hook", "status"], 0)["state"], "blocked");
+    assert_eq!(
+        json(&fx.path, &["hook", "status"], 0)["data"]["items"][0]["state"],
+        "blocked"
+    );
     json(&fx.path, &["hook", "install", "--chain"], 1);
     json(&fx.path, &["hook", "remove"], 1);
     assert_eq!(fs::read_to_string(&file).unwrap(), edited);
