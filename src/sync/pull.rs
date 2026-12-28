@@ -187,8 +187,8 @@ pub fn apply(
     } else {
         None
     };
-    // Ctrl-C or a closed terminal while the signer waits must not leave the rebase or merge open without a word
-    let caught = sign.then(crate::signals::catch);
+    // A stopped Git process must either return parked edits or name their pin, even without signing.
+    let caught = (sign || pin.is_some()).then(crate::signals::catch);
     let ran = git_runner::shared().run(&r.path, op);
     let after = repo::open(&r.path);
     // Check this exact head again before putting tracked edits back.

@@ -291,6 +291,10 @@ impl D {
     /// A `git` in front of the real one that runs `python` (with `git` naming the real one) before an `--abort`, and
     /// the `PATH` that finds it.
     fn wrapped(&self, python: &str) -> std::ffi::OsString {
+        self.wrapped_when("'--abort' in sys.argv", python)
+    }
+
+    fn wrapped_when(&self, condition: &str, python: &str) -> std::ffi::OsString {
         let path = std::env::var_os("PATH").unwrap();
         let real = std::env::split_paths(&path)
             .map(|dir| dir.join("git"))
@@ -303,7 +307,7 @@ impl D {
             &program,
             format!(
                 "#!/usr/bin/env python3\nimport os, signal, subprocess, sys, time\ngit = {real:?}\n\
-                 if '--abort' in sys.argv:\n{python}\nos.execv(git, [git] + sys.argv[1:])\n"
+                 if {condition}:\n{python}\nos.execv(git, [git] + sys.argv[1:])\n"
             ),
         )
         .unwrap();
@@ -430,6 +434,70 @@ fn an_edit_during_abort_keeps_the_pin() {
         );
         let staged = d.w.git(&d.ws, &["diff", "--cached", "--name-only"]);
         assert!(staged.trim().is_empty(), "{flag}: {staged}");
+    }
+}
+
+/// A stopped unsigned Git process leaves the original edits in the checkout or a named pin.
+#[test]
+fn an_unsigned_interrupt_reports_or_restores_the_parked_edits() {
+    for flag in ["--rebase", "--merge"] {
+        for signal in [2, 15] {
+            let d = diverged();
+            fs::write(d.ws.join("base.txt"), "pending\n").unwrap();
+            let before = d.state();
+            let path = d.wrapped_when(
+                "'--no-autostash' in sys.argv",
+                &format!(
+                    "    signal.signal({signal}, signal.SIG_DFL)\n    \
+                     os.kill(os.getppid(), {signal})\n    os.kill(os.getpid(), {signal})"
+                ),
+            );
+            let out = d.run(&[flag, "--autostash"], &[("PATH", &path)]);
+            let said = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.signal(), Some(signal), "{out:?}");
+            assert!(said.contains("interrupted"), "{flag}: {said}");
+            assert_eq!(d.state(), before, "{flag}: {said}");
+            assert!(d
+                .w
+                .git(&d.ws, &["for-each-ref", "refs/stw/autostash"])
+                .is_empty());
+        }
+    }
+}
+
+/// A signal to stw alone lets Git finish. Return edits on the updated branch before exiting.
+#[test]
+fn an_unsigned_interrupt_to_stw_alone_finishes_git_then_restores_the_layers() {
+    for flag in ["--rebase", "--merge"] {
+        let d = diverged();
+        fs::write(d.ws.join("base.txt"), "staged\n").unwrap();
+        d.w.git(&d.ws, &["add", "base.txt"]);
+        fs::write(d.ws.join("base.txt"), "pending\n").unwrap();
+        let path = d.wrapped_when(
+            "'--no-autostash' in sys.argv",
+            "    os.kill(os.getppid(), signal.SIGTERM)",
+        );
+        let out = d.run(&[flag, "--autostash"], &[("PATH", &path)]);
+        assert_eq!(out.status.signal(), Some(15), "{out:?}");
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            said.contains("interrupted") && said.contains("was done"),
+            "{said}"
+        );
+        assert_eq!(
+            fs::read_to_string(d.ws.join("remote.txt")).unwrap(),
+            "remote\n"
+        );
+        assert_eq!(
+            fs::read_to_string(d.ws.join("base.txt")).unwrap(),
+            "pending\n"
+        );
+        assert_eq!(d.w.git(&d.ws, &["show", ":base.txt"]).trim(), "staged");
+        assert!(d
+            .w
+            .git(&d.ws, &["for-each-ref", "refs/stw/autostash"])
+            .is_empty());
+        assert!(d.w.git(&d.ws, &["stash", "list"]).is_empty());
     }
 }
 
