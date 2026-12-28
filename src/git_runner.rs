@@ -2513,6 +2513,37 @@ impl Runner {
         })
     }
 
+    /// The wake adapter has no repository-supplied arguments, input, working directory or Git environment.
+    pub(crate) fn run_wake(
+        &self,
+        dir: &Path,
+        program: &Path,
+        args: &[String],
+    ) -> std::result::Result<bool, GitError> {
+        let mut cmd = Command::new(program);
+        cmd.args(args).current_dir(dir).env_clear();
+        for (name, value) in &self.env {
+            if [
+                "HOME",
+                "XDG_CONFIG_HOME",
+                "XDG_STATE_HOME",
+                "XDG_DATA_HOME",
+                "PATH",
+                "USER",
+                "LANG",
+                "TMPDIR",
+            ]
+            .iter()
+            .any(|key| name == key)
+            {
+                cmd.env(name, value);
+            }
+        }
+        let (status, _, _) =
+            self.exec_in(cmd, &self.limits, None, GroupMode::Own, "wake", false)?;
+        Ok(status.success())
+    }
+
     /// Start a signing program of Git's configuration (`commit_write`): the usual environment plus what gpg needs to
     /// find its home and the terminal, the usual limits, and no shell. A prompt for a passphrase goes to the terminal.
     pub(crate) fn run_signer(
