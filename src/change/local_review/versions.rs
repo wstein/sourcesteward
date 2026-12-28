@@ -232,7 +232,7 @@ pub(super) fn load_all(ctx: &Ctx, include_closed: bool) -> Result<(Vec<Subject>,
 type Scanned = (Vec<Subject>, Vec<(String, String)>);
 
 /// `load_all` with the ID of each unreadable entry next to its warning line.
-fn scan(ctx: &Ctx, include_closed: bool) -> Result<Scanned> {
+pub(super) fn scan(ctx: &Ctx, include_closed: bool) -> Result<Scanned> {
     let mut ids = ctx.ids(LIVE)?;
     if ids.len() > 2000 {
         return Err(Issue::incomplete("too many Changes to read"));

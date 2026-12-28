@@ -47,7 +47,7 @@ fn votes(review: &Review<'_>, ps: versions::PatchSet) -> Result<Vec<wire::Vote>>
             .subject
             .versions
             .iter()
-            .find(|p| p.head.to_string() == head)
+            .find(|p| p.head == head)
             .map(|p| patch_id(&review.subject.change.id, p.number))
     };
     let view = review.overview(ps);
@@ -61,7 +61,7 @@ fn votes(review: &Review<'_>, ps: versions::PatchSet) -> Result<Vec<wire::Vote>>
                     .subject
                     .versions
                     .iter()
-                    .find(|earlier| earlier.head.to_string() == text(row, "from"))?;
+                    .find(|earlier| earlier.head == text(row, "from"))?;
                 let prior_view = review.overview(*prior);
                 let (author, vote) = prior_view.assessment.selected_vote()?;
                 (
@@ -178,7 +178,7 @@ fn patch_sets(ctx: &Ctx, review: &Review<'_>, doc: &Value) -> Result<Vec<wire::P
             .subject
             .versions
             .iter()
-            .find(|ps| ps.head.to_string() == head)
+            .find(|ps| ps.head == head)
             .map(|ps| patch_id(&change.id, ps.number))
     };
     let mut result = Vec::new();
@@ -416,7 +416,43 @@ fn tree(
     }))
 }
 
-fn project(ctx: &Ctx, subject: &Subject, peers: &[Subject]) -> Result<wire::Change> {
+/// Repository identity and abbreviation rules belong to the snapshot, not each row.
+struct Snapshot {
+    index: shortid::Index,
+    repo: Repo,
+}
+
+impl Snapshot {
+    fn new(ctx: &Ctx) -> Result<Self> {
+        Ok(Self {
+            index: shortid::Index::load(ctx)?,
+            repo: crate::output::model_repo(&ctx.repo)
+                .map_err(|why| Issue::incomplete(why.to_string()))?,
+        })
+    }
+}
+
+fn batch(ctx: &Ctx, subjects: &[&Subject], peers: &[Subject]) -> Result<Vec<Result<wire::Change>>> {
+    let snapshot = Snapshot::new(ctx)?;
+    if subjects.len() <= 1 {
+        return Ok(subjects
+            .iter()
+            .map(|s| project(ctx, s, peers, &snapshot))
+            .collect());
+    }
+    let repo = &ctx.top;
+    Ok(crate::repo::par_map(subjects, 4, |subject| {
+        let worker = Ctx::open(repo)?;
+        project(&worker, subject, peers, &snapshot)
+    }))
+}
+
+fn project(
+    ctx: &Ctx,
+    subject: &Subject,
+    peers: &[Subject],
+    snapshot: &Snapshot,
+) -> Result<wire::Change> {
     let change = &subject.change;
     let history = store::read(&ctx.repo, &change.id, store::tip(ctx, &change.id)?)?;
     let review = Review::from_subject(ctx, subject, &history)?;
@@ -466,22 +502,25 @@ fn project(ctx: &Ctx, subject: &Subject, peers: &[Subject]) -> Result<wire::Chan
             })
         })
         .transpose()?;
-    let conflicts =
-        if row["conflicts_unknown"].is_string() || row["conflicts"].is_null() && change.closed {
-            Known::Unknown {
-                reason: Reason::Unreadable,
-            }
-        } else {
-            Known::Ok {
-                value: row["conflicts"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .map(|p| FilePath::new(&ctx.main, &ctx.main.join(p)))
-                    .collect(),
-            }
-        };
+    let conflicts = if change.closed {
+        Known::Unknown {
+            reason: Reason::NotRead,
+        }
+    } else if row["conflicts_unknown"].is_string() {
+        Known::Unknown {
+            reason: Reason::Unreadable,
+        }
+    } else {
+        Known::Ok {
+            value: row["conflicts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(|p| FilePath::new(&ctx.main, &ctx.main.join(p)))
+                .collect(),
+        }
+    };
     let blocker = row["land_blocker"]
         .as_str()
         .map(|code| -> Result<_> {
@@ -492,10 +531,7 @@ fn project(ctx: &Ctx, subject: &Subject, peers: &[Subject]) -> Result<wire::Chan
             })
         })
         .transpose()?;
-    let mut workflow = workflow.clone();
-    if workflow["owner"].is_null() {
-        workflow["owner"] = Value::from("")
-    }
+    let workflow = workflow.clone();
     let follows = info["follows"].clone();
     let labels = serde_json::from_value(info["labels"].clone())?;
     let published = change
@@ -539,9 +575,8 @@ fn project(ctx: &Ctx, subject: &Subject, peers: &[Subject]) -> Result<wire::Chan
         .max(created);
     let item = wire::ChangeItem {
         id: ChangeId(change.id.clone()),
-        short_id: shortid::Index::load(ctx)?.short(&change.id).to_owned(),
-        repo: crate::output::model_repo(&ctx.repo)
-            .map_err(|why| Issue::incomplete(why.to_string()))?,
+        short_id: snapshot.index.short(&change.id).to_owned(),
+        repo: snapshot.repo.clone(),
         title: change.name().into(),
         status: if !change.closed {
             wire::Status::Open
@@ -558,16 +593,24 @@ fn project(ctx: &Ctx, subject: &Subject, peers: &[Subject]) -> Result<wire::Chan
             carried: selected.is_some_and(|vote| vote.carried),
             open: open_findings(&versions),
         },
-        author: known(info["author"].as_object().map(|_| Actor {
-            actor: string(&info["author"], "actor"),
-            model: string(&info["author"], "model"),
+        author: known(info["author"].as_object().map(|_| {
+            Actor {
+                actor: string(&info["author"], "actor"),
+                model: info["author"]["model"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(String::from),
+            }
         })),
         claim: claim
             .as_object()
             .map(|_| -> Result<_> {
                 Ok(wire::Claim {
                     actor: string(claim, "actor"),
-                    model: string(claim, "model"),
+                    model: claim["model"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(String::from),
                     role: string(claim, "role"),
                     since: at(&claim["since"])?,
                 })
@@ -606,15 +649,35 @@ fn project(ctx: &Ctx, subject: &Subject, peers: &[Subject]) -> Result<wire::Chan
         .iter()
         .enumerate()
         .filter(|(index, fact)| {
-            !matches!(text(fact, "k"), "edge" | "discarded" | "base")
-                && (fact["k"] != "label" || accepted.contains(index))
+            matches!(
+                text(fact, "k"),
+                "name"
+                    | "wi"
+                    | "topic"
+                    | "label"
+                    | "closed"
+                    | "reopened"
+                    | "target"
+                    | "postponed"
+                    | "changelog"
+                    | "link"
+                    | "follows"
+            ) && (fact["k"] != "label" || accepted.contains(index))
         })
         .map(|(_, fact)| -> Result<_> {
             Ok(wire::History {
-                kind: string(fact, "k"),
+                kind: match text(fact, "k") {
+                    "wi" => "work_item",
+                    "closed" | "reopened" => "status",
+                    "label" => "labels",
+                    "name" => "title",
+                    other => other,
+                }
+                .into(),
                 value: match text(fact, "k") {
                     "closed" => fact["reason"].clone(),
-                    "label" => fact["op"].clone(),
+                    "label" => serde_json::json!({"action":fact["op"],"label":fact["v"]}),
+                    "reopened" => Value::from("open"),
                     _ => fact["v"].clone(),
                 },
                 at: stored_time(&fact["at"])?,
@@ -630,35 +693,33 @@ fn project(ctx: &Ctx, subject: &Subject, peers: &[Subject]) -> Result<wire::Chan
     Ok(item.with_details(versions, history, orphaned))
 }
 
-pub(in crate::change) fn read_change(ctx: &Ctx, id: &str) -> crate::change::Result<wire::Change> {
-    let load = || -> Result<_> {
-        let change = ctx.load(id)?;
-        // A historical lookup can match a partial edge that records only its
-        // old commit, or an externally moved ref. Neither establishes a review sequence.
-        let subject =
-            if change.moved_outside() || change.facts("edge").any(|edge| edge["new"].is_null()) {
-                Subject {
-                    change,
-                    versions: Vec::new(),
-                }
-            } else {
-                Subject::load(ctx, change)?
-            };
-        let peers = versions::load_all(ctx, false)?.0;
-        project(ctx, &subject, &peers)
-    };
-    load().map_err(|error| crate::change::Refusal::failed(error.message))
+fn read_change(ctx: &Ctx, id: &str) -> Result<wire::Change> {
+    let change = ctx.load(id)?;
+    // A historical lookup can match a partial edge that records only its
+    // old commit, or an externally moved ref. Neither establishes a review sequence.
+    let subject =
+        if change.moved_outside() || change.facts("edge").any(|edge| edge["new"].is_null()) {
+            Subject {
+                change,
+                versions: Vec::new(),
+            }
+        } else {
+            Subject::load(ctx, change)?
+        };
+    let peers = versions::load_all(ctx, false)?.0;
+    project(ctx, &subject, &peers, &Snapshot::new(ctx)?)
 }
 
 pub(in crate::change) fn inspect(
     ctx: &Ctx,
     command: &str,
     fields: &mut serde_json::Map<String, Value>,
-) -> crate::change::Result<Value> {
-    let model_error = |e: serde_json::Error| crate::change::Refusal::failed(e.to_string());
+) -> crate::error::Result<Value> {
+    let model_error = |e: serde_json::Error| crate::error::Error::repository(e.to_string());
     match command {
         "change show" => {
-            let change = read_change(ctx, text(&fields["change"], "id"))?;
+            let change = read_change(ctx, text(&fields["change"], "id"))
+                .map_err(|why| crate::error::Error::repository(why.message))?;
             let lookup = fields.get("lookup").map(|entry| wire::Lookup {
                 query: string(entry, "query"),
                 commit: CommitId(string(entry, "commit")),
@@ -682,43 +743,64 @@ pub(in crate::change) fn inspect(
             serde_json::to_value(wire::ShowChange { change, lookup }).map_err(model_error)
         }
         "change path" => {
-            let change = read_change(ctx, fields["id"].as_str().unwrap_or_default())?;
+            let change = read_change(ctx, fields["id"].as_str().unwrap_or_default())
+                .map_err(|why| crate::error::Error::repository(why.message))?;
             serde_json::to_value(wire::ChangePath { change }).map_err(model_error)
         }
         "change list" => {
-            let mut items = Vec::new();
+            let (subjects, broken) = versions::scan(ctx, true)
+                .map_err(|why| crate::error::Error::repository(why.message))?;
+            let ordered = fields["changes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|entry| text(entry, "id"))
+                .filter(|id| !id.is_empty())
+                .collect::<Vec<_>>();
+            let by_id = subjects
+                .iter()
+                .map(|s| (s.change.id.as_str(), s))
+                .collect::<std::collections::BTreeMap<_, _>>();
             let mut findings = Vec::new();
-            let peers = versions::load_all(ctx, false)
-                .map_err(|why| crate::change::Refusal::failed(why.message))?
-                .0;
-            for entry in fields["changes"].as_array().into_iter().flatten() {
-                let id = text(entry, "id");
-                if !id.is_empty() {
-                    let item = if let Some(subject) = peers.iter().find(|peer| peer.change.id == id)
-                    {
-                        project(ctx, subject, &peers)
-                            .map_err(|error| crate::change::Refusal::failed(error.message))?
-                            .into_item()
-                    } else {
-                        match read_change(ctx, id) {
-                            Ok(change) => change.into_item(),
-                            Err(error) => {
-                                findings.push(serde_json::json!({"code":"unreadable-record","id":id,"message":error.message}));
-                                continue;
-                            }
-                        }
-                    };
-                    items.push(item)
+            let selected = ordered
+                .iter()
+                .filter_map(|&id| {
+                    if let Some(subject) = by_id.get(id) {
+                        return Some(*subject);
+                    }
+                    let message = broken
+                        .iter()
+                        .find(|(cid, _)| cid == id)
+                        .map_or("missing change", |(_, message)| message.as_str());
+                    findings.push(
+                        serde_json::json!({"code":"unreadable-record","id":id,"message":message}),
+                    );
+                    None
+                })
+                .collect::<Vec<_>>();
+            let results = batch(ctx, &selected, &subjects)
+                .map_err(|why| crate::error::Error::repository(why.message))?;
+            let mut items = Vec::new();
+            for (subject, result) in selected.into_iter().zip(results) {
+                match result {
+                    Ok(change) => items.push(change.into_item()),
+                    Err(error) => findings.push(serde_json::json!({"code":"unreadable-record","id":subject.change.id,"message":error.message})),
                 }
             }
-            fields
+            let recorded = fields
                 .entry("findings")
                 .or_insert_with(|| Value::Array(Vec::new()))
                 .as_array_mut()
-                .expect("list findings")
-                .extend(findings);
+                .expect("list findings");
+            recorded.extend(findings);
+            let broken = recorded
+                .iter()
+                .filter(|n| n["code"] == "unreadable-record")
+                .filter_map(|n| n["id"].as_str())
+                .collect::<std::collections::BTreeSet<_>>();
+            let total = items.len() + broken.len();
             serde_json::to_value(Page {
-                total: Some(items.len() as u64),
+                total: Some(total as u64),
                 items,
                 next_cursor: None,
             })
@@ -808,7 +890,11 @@ pub(super) fn inbox_page(doc: &Value) -> Result<Value> {
 
 /// Keep the subject order chosen by the resolver. Every worker reads its own
 /// repository handle and shares the same immutable snapshot of the stack.
-pub(super) fn status_page(ctx: &Ctx, subjects: &[Subject], all: bool) -> Result<Value> {
+pub(super) fn status_page(
+    ctx: &Ctx,
+    subjects: &[Subject],
+    all: bool,
+) -> Result<(Value, Vec<Value>)> {
     let others;
     let peers = if all {
         subjects
@@ -816,23 +902,23 @@ pub(super) fn status_page(ctx: &Ctx, subjects: &[Subject], all: bool) -> Result<
         others = versions::load_all(ctx, false)?.0;
         &others
     };
-    let repo = &ctx.top;
-    let items = if subjects.len() <= 1 {
-        subjects
-            .iter()
-            .map(|subject| project(ctx, subject, peers))
-            .collect::<Result<Vec<_>>>()?
-    } else {
-        crate::repo::par_map(subjects, 4, |subject| {
-            let worker = Ctx::open(repo)?;
-            project(&worker, subject, peers)
-        })
-        .into_iter()
-        .collect::<Result<Vec<_>>>()?
-    };
-    Ok(serde_json::to_value(Page {
-        total: Some(items.len() as u64),
+    let mut items = Vec::new();
+    let selected = subjects.iter().collect::<Vec<_>>();
+    let mut warnings = Vec::new();
+    for (subject, result) in subjects.iter().zip(batch(ctx, &selected, peers)?) {
+        match result {
+            Ok(change) => items.push(change),
+            Err(error) if all => {
+                let id = &subject.change.id;
+                warnings.push(serde_json::json!({"code":"unreadable-record","id":id,"message":format!("Change {id}: {}",error.message)}));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    let data = serde_json::to_value(Page {
+        total: Some(subjects.len() as u64),
         items,
         next_cursor: None,
-    })?)
+    })?;
+    Ok((data, warnings))
 }

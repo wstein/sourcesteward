@@ -121,6 +121,7 @@ fn a_live_entry_with_a_doubled_head_is_a_warning_line_in_review_status() {
     // --all lists the readable Changes and the warning
     let all = review(&ws, "terra-1", &["status", "--all"], 0);
     assert_eq!(all["data"]["items"].as_array().unwrap().len(), 1, "{all}");
+    assert_eq!(all["data"]["total"], 2, "{all}");
     assert_eq!(warnings(&all), rows);
     // the text form carries the line
     let text = Command::new(env!("CARGO_BIN_EXE_stw"))
@@ -520,12 +521,8 @@ fn reviewed_land_agrees_with_the_check_next_to_and_above_a_broken_entry() {
         ],
         0,
     );
-    assert_eq!(
-        (landed["data"]["items"][0]["changes"][0]["before"]
-            != landed["data"]["items"][0]["changes"][0]["after"]),
-        true,
-        "{landed}"
-    );
+    let step = &landed["data"]["items"][0]["changes"][0];
+    assert_ne!(step["before"], step["after"], "{landed}");
 
     // a child of an unreadable parent: the check cannot say; the reviewed land needs a fast-forward of the target, which a stacked child is not
     // the parent stays on the old main: a detached HEAD would start at the new tip
@@ -561,4 +558,35 @@ fn reviewed_land_agrees_with_the_check_next_to_and_above_a_broken_entry() {
         refused["error"]["code"], "reviewed-land-needs-fast-forward",
         "{refused}"
     );
+}
+
+#[test]
+fn a_damaged_review_keeps_readable_changes_in_both_lists() {
+    let fx = fixture();
+    let (broken, _, _) = two_saved(&fx);
+    let (other, _, _) = two_saved(&fx);
+    git(
+        &fx.path,
+        &[
+            "update-ref",
+            &format!("refs/stw/review/{broken}/meta"),
+            "HEAD",
+        ],
+    );
+    let list = change(&fx.path, &["list", "--all"], 0);
+    let status = review(&fx.path, "terra-1", &["status", "--all"], 0);
+    for report in [&list, &status] {
+        assert_eq!(report["data"]["total"], 2, "{report}");
+        assert_eq!(report["data"]["items"].as_array().unwrap().len(), 1);
+        assert_eq!(report["data"]["items"][0]["id"], other);
+        assert!(
+            report["notices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|n| n["changes"] == serde_json::json!([broken])
+                    && n["message"].as_str().unwrap().contains("review")),
+            "{report}"
+        );
+    }
 }

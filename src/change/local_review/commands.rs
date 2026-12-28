@@ -244,6 +244,7 @@ impl Command {
                     let mut report = crate::change::Report::new("listed");
                     report.field("data", doc["data"].clone());
                     report.field("warnings", doc["warnings"].clone());
+                    report.field("findings", doc["findings"].clone());
                     report.field("ignored", doc["ignored"].clone());
                     report
                 })
@@ -745,20 +746,23 @@ impl Command {
                     (vec![found?], warnings)
                 };
                 if options.json {
-                    let data = super::projection::status_page(ctx, &subjects, all)?;
+                    let (mut data, findings) = super::projection::status_page(ctx, &subjects, all)?;
+                    if all {
+                        data["total"] = json!(subjects.len() + warnings.len());
+                    }
                     let ignored = subjects
                         .iter()
-                        .map(|s| &s.change.id)
-                        .zip(data["items"].as_array().into_iter().flatten())
-                        .filter_map(|(id, _)| {
-                            let subject = subjects.iter().find(|peer| &peer.change.id == id)?;
+                        .filter_map(|subject| {
+                            let id = &subject.change.id;
                             let rows = load(subject).ok()?;
                             rows.iter()
                                 .any(|entry| entry["votes"].get("Verified").is_some())
                                 .then_some(id.clone())
                         })
                         .collect::<Vec<_>>();
-                    return Ok(json!({"data":data,"warnings":warnings,"ignored":ignored}));
+                    return Ok(
+                        json!({"data":data,"warnings":warnings,"findings":findings,"ignored":ignored}),
+                    );
                 }
                 let mut output = Vec::new();
                 for subject in subjects {
