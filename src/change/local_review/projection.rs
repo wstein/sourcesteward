@@ -816,11 +816,11 @@ fn details(ctx: &Ctx, review: &Review<'_>, item: wire::ChangeItem) -> Result<wir
     Ok(item.with_details(versions, history, orphaned))
 }
 
-fn read_change(ctx: &Ctx, id: &str) -> Result<wire::Change> {
+fn read_change(ctx: &Ctx, id: &str, address: Option<&Value>) -> Result<wire::Change> {
     let change = ctx.load(id)?;
     // A historical lookup can match a partial edge that records only its
     // old commit, or an externally moved ref. Neither establishes a review sequence.
-    let subject =
+    let mut subject =
         if change.moved_outside() || change.facts("edge").any(|edge| edge["new"].is_null()) {
             Subject {
                 change,
@@ -829,6 +829,19 @@ fn read_change(ctx: &Ctx, id: &str) -> Result<wire::Change> {
         } else {
             Subject::load(ctx, change)?
         };
+    if let Some(view) = address {
+        // Load the saved sequence first: an ancestor need not have been
+        // saved as a patch set. All projected fields use the same head.
+        subject.change.head = store::oid(text(view, "head"))
+            .ok_or_else(|| Issue::incomplete("invalid addressed head"))?;
+        subject.change.meta["current"] = serde_json::json!(subject.selected().map(|ps| ps.number));
+        if subject.selected().is_none() {
+            subject.change.add_fact(
+                "base",
+                serde_json::json!({"v":view["base"], "why":"address"}),
+            );
+        }
+    }
     let (peers, warnings) = versions::load_all(ctx, false)?;
     project(
         ctx,
@@ -913,18 +926,9 @@ pub(in crate::change) fn inspect(
     let model_error = |e: serde_json::Error| crate::error::Error::repository(e.to_string());
     match command {
         "change show" => {
-            let mut change = read_change(ctx, text(&fields["change"], "id"))
+            let doc = &fields["change"];
+            let change = read_change(ctx, text(doc, "id"), doc.get("address").map(|_| doc))
                 .map_err(|why| crate::error::Error::repository(why.message))?;
-            if fields["change"].get("address").is_some() {
-                let head = text(&fields["change"], "head");
-                change.head = CommitId(head.into());
-                change.base = CommitId(string(&fields["change"], "base"));
-                change.current = change
-                    .patch_sets
-                    .iter()
-                    .find(|ps| ps.head.0 == head)
-                    .map(|ps| ps.id.clone());
-            }
             let lookup = fields.get("lookup").map(|entry| wire::Lookup {
                 query: string(entry, "query"),
                 commit: CommitId(string(entry, "commit")),
@@ -948,7 +952,7 @@ pub(in crate::change) fn inspect(
             serde_json::to_value(wire::ShowChange { change, lookup }).map_err(model_error)
         }
         "change path" => {
-            let change = read_change(ctx, fields["id"].as_str().unwrap_or_default())
+            let change = read_change(ctx, fields["id"].as_str().unwrap_or_default(), None)
                 .map_err(|why| crate::error::Error::repository(why.message))?;
             serde_json::to_value(wire::ChangePath { change }).map_err(model_error)
         }

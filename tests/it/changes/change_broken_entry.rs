@@ -1111,6 +1111,18 @@ fn patch_address_review_head_belongs_to_the_named_change() {
     );
     let viewed = change(&fx.path, &["show", &format!("{id}/reviewed")], 0);
     assert_eq!(viewed["data"]["change"]["head"], first);
+    let addressed = &viewed["data"]["change"];
+    assert_eq!(addressed["review"]["code_review"], 2, "{viewed}");
+    assert_eq!(addressed["size"]["value"]["commits"], 1, "{viewed}");
+    let saved = change(&fx.path, &["show", &id], 0);
+    assert_eq!(
+        saved["data"]["change"]["size"]["value"]["commits"], 2,
+        "{saved}"
+    );
+    assert!(
+        saved["data"]["change"]["review"]["code_review"].is_null(),
+        "{saved}"
+    );
     assert_ne!(git(&ws, &["rev-parse", "HEAD"]), first);
 }
 
