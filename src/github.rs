@@ -443,10 +443,15 @@ impl Client {
         Ok(left.min(REQUEST_TIMEOUT))
     }
 
-    /// The deadline has passed (it was armed and its end is behind us).
-    fn deadline_passed(&self) -> Option<Duration> {
+    /// The transport can report a global timeout just before our clock reaches
+    /// the deadline. Identify which limit supplied the request budget.
+    fn request_deadline(&self, error: &ureq::Error, timeout: Duration) -> Option<Duration> {
         let (end, total) = (*self.deadline.lock().unwrap())?;
-        (Instant::now() >= end).then_some(total)
+        let now = Instant::now();
+        let capped_by_run = timeout < REQUEST_TIMEOUT && now + timeout >= end;
+        (now >= end
+            || (capped_by_run && matches!(error, ureq::Error::Timeout(ureq::Timeout::Global))))
+        .then_some(total)
     }
 
     /// The API base this client sends its requests to (no trailing slash).
@@ -476,7 +481,7 @@ impl Client {
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
             .call()
-            .map_err(|e| match self.deadline_passed() {
+            .map_err(|e| match self.request_deadline(&e, timeout) {
                 Some(total) => Error::github_class(Class::Timeout, deadline_message(total)),
                 None => Error::github_class(
                     Class::Unreachable,
@@ -541,7 +546,7 @@ impl Client {
             .header("Accept", "application/json")
             .header("Content-Type", "application/json")
             .send_json(body)
-            .map_err(|e| match self.deadline_passed() {
+            .map_err(|e| match self.request_deadline(&e, timeout) {
                 Some(total) => Error::github(deadline_message(total)),
                 None => Error::github(format!("GitHub GraphQL unreachable: {e}")),
             });
@@ -813,4 +818,25 @@ pub fn encode_ref_path(name: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+
+    #[test]
+    fn client_timeout_reports_the_limit_that_set_the_request_budget() {
+        let client = Client::new(String::new(), TokenSource::Env);
+        let total = Duration::from_secs(8);
+        client.arm_deadline(total);
+        let expired = ureq::Error::Timeout(ureq::Timeout::Global);
+        assert_eq!(
+            client.request_deadline(&expired, Duration::from_secs(1)),
+            None
+        );
+        assert_eq!(
+            client.request_deadline(&expired, client.time_left().unwrap()),
+            Some(total)
+        );
+    }
 }

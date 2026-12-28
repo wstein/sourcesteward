@@ -487,7 +487,7 @@ impl Client {
         let mut resp = match sent {
             Ok(r) => r,
             Err(e) => {
-                return match self.deadline_passed() {
+                return match self.request_deadline(&e, timeout) {
                     Some(total) => Page::Timeout(super::deadline_message(total)),
                     None => Page::Failed(format!("GitHub API unreachable for {path}: {e}")),
                 }
