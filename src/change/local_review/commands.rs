@@ -375,7 +375,7 @@ impl Command {
                         }
                         base
                     } else {
-                        explicit_base(ctx, base.as_deref(), ps.base)?
+                        explicit_base(ctx, &subject, ps, base.as_deref(), ps.base)?
                     };
                     // the target of the request, else every branch the work could go to
                     let targets = match &into {
@@ -854,7 +854,7 @@ impl Command {
                     return Err(Issue::new(1, "no-review", "no active review request"));
                 }
                 bounded_note(&note, false)?;
-                let base = explicit_base(ctx, None, review.effective_base(ps))?;
+                let base = requested_base(&review, ps)?;
                 append(
                     ctx,
                     &actor,
@@ -984,8 +984,8 @@ fn carry_proven(
         ));
     }
     require_no_conflict_between(ctx, old, new)?;
-    let old_base = explicit_base(ctx, None, review.effective_base(old))?;
-    let new_base = explicit_base(ctx, base, review.effective_base(new))?;
+    let old_base = necessary_base(subject, old, review.effective_base(old))?;
+    let new_base = explicit_base(ctx, subject, new, base, review.effective_base(new))?;
     let patch_id = if msg_only {
         if review.effective_base(old) != Some(old_base)
             || review.effective_base(new) != Some(new_base)
@@ -1154,19 +1154,29 @@ fn auto_carry(ctx: &Ctx, cid: &str, mode: Msg) -> Result<Option<Value>> {
     })))
 }
 
-fn necessary_base(value: Option<ObjectId>) -> Result<ObjectId> {
-    value.ok_or_else(|| Issue::new(1, "unknown-base", "an exact review base is required"))
+fn unknown_base(subject: &Subject, ps: PatchSet, cause: &str) -> Issue {
+    Issue::new(1, "unknown-base",format!(
+        "{cause}; check the range of {} and run `stw review start {} --ps {} --base REV` with its exact base",
+        ps.head,subject.change.id,ps.number
+    ))
+}
+
+fn necessary_base(subject: &Subject, ps: PatchSet, value: Option<ObjectId>) -> Result<ObjectId> {
+    value.ok_or_else(|| unknown_base(subject, ps, "an exact review base is required"))
 }
 
 fn explicit_base(
     ctx: &Ctx,
+    subject: &Subject,
+    ps: PatchSet,
     explicit: Option<&str>,
     fallback: Option<ObjectId>,
 ) -> Result<ObjectId> {
     match explicit {
-        Some(rev) => versions::commit(ctx, rev)
-            .map_err(|_| Issue::new(1, "unknown-base", "invalid review base")),
-        None => necessary_base(fallback),
+        Some(rev) => {
+            versions::commit(ctx, rev).map_err(|_| unknown_base(subject, ps, "invalid review base"))
+        }
+        None => necessary_base(subject, ps, fallback),
     }
 }
 
@@ -1182,7 +1192,7 @@ fn actionable_base(review: &Review<'_>, ps: PatchSet) -> Result<ObjectId> {
             "no active review request for this head",
         ));
     }
-    necessary_base(review.effective_base(ps))
+    necessary_base(review.subject, ps, review.effective_base(ps))
 }
 
 fn inherit_request(ctx: &Ctx, review: &Review<'_>, ps: PatchSet, base: ObjectId) -> Result<Value> {
@@ -1213,7 +1223,7 @@ fn requested_base(review: &Review<'_>, ps: PatchSet) -> Result<ObjectId> {
             "no review requested for this head",
         ));
     }
-    necessary_base(review.effective_base(ps))
+    necessary_base(review.subject, ps, review.effective_base(ps))
 }
 
 fn exact(raw: &str) -> Result<ObjectId> {

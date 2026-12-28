@@ -195,7 +195,13 @@ fn a_merge_leaves_the_base_unconfirmed_and_save_base_records_it() {
     assert_eq!(last(&fx, &id), "edge rewrite");
     let tip = git(&ws, &["rev-parse", "HEAD"]);
     let vote = ["post", "--head", &tip, "--vote", "Code-Review=+1"];
-    assert_eq!(review(&fx.path, "sol-1", &vote, 1)["code"], "unknown-base");
+    let refused = review(&fx.path, "sol-1", &vote, 1);
+    assert_eq!(refused["code"], "unknown-base");
+    let hint = format!("stw review start {id} --ps 2 --base REV");
+    assert!(
+        refused["message"].as_str().unwrap().contains(&hint),
+        "{refused}"
+    );
     let doc = json(&fx.path, &["save", &id, "--base", &base], 0);
     assert_eq!(doc["outcome"], "done", "{doc}");
     review(&fx.path, "sol-1", &vote, 0);
