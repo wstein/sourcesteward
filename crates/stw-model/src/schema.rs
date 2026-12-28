@@ -69,10 +69,7 @@ fn output<T: JsonSchema>(command: &str, closed: bool) -> Value {
 }
 
 pub fn hooks_output(command: &str, closed: bool) -> Value {
-    let mut root = generate::<hooks::HooksEnvelope>(closed);
-    root["properties"]["command"] = json!({"const":command});
-    root.sort_all_objects();
-    root
+    output::<hooks::HooksData>(command, closed)
 }
 
 pub fn ci(closed: bool) -> Value {

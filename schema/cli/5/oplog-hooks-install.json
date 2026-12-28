@@ -3,6 +3,39 @@
     "ChangeId": {
       "type": "string"
     },
+    "Error": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "next": {
+          "items": {
+            "$ref": "#/$defs/Next"
+          },
+          "type": "array"
+        },
+        "repo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Repo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "next",
+        "repo"
+      ],
+      "type": "object"
+    },
     "Hook": {
       "properties": {
         "action": {
@@ -39,9 +72,6 @@
     },
     "HooksData": {
       "properties": {
-        "engine": {
-          "type": "string"
-        },
         "executed": {
           "type": "boolean"
         },
@@ -125,7 +155,6 @@
         }
       },
       "required": [
-        "engine",
         "executed",
         "hooks",
         "hooks_dir",
@@ -138,43 +167,6 @@
         "result",
         "submodules",
         "worktrees"
-      ],
-      "type": "object"
-    },
-    "HooksError": {
-      "properties": {
-        "code": {
-          "type": "string"
-        },
-        "details": {
-          "$ref": "#/$defs/HooksData"
-        },
-        "message": {
-          "type": "string"
-        },
-        "next": {
-          "items": {
-            "$ref": "#/$defs/Next"
-          },
-          "type": "array"
-        },
-        "repo": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Repo"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "code",
-        "details",
-        "message",
-        "next",
-        "repo"
       ],
       "type": "object"
     },
@@ -328,7 +320,7 @@
     "error": {
       "anyOf": [
         {
-          "$ref": "#/$defs/HooksError"
+          "$ref": "#/$defs/Error"
         },
         {
           "type": "null"
@@ -384,6 +376,6 @@
     "schema_version",
     "writes"
   ],
-  "title": "HooksEnvelope",
+  "title": "Envelope",
   "type": "object"
 }

@@ -22,7 +22,6 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use super::parse::iso_of;
-use super::timeline::SCHEMA_VERSION;
 use super::Ctx;
 use crate::error::{exit, Error, Result};
 use crate::github::reads::escape_untrusted;
@@ -64,57 +63,50 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    // The existing command payload is kept as typed HookData in the v5 envelope.
     fn schema5(mut self) -> Self {
-        let command = self.json["command"].as_str().unwrap_or("").to_string();
-        let repo = self.json["repo"].clone();
-        let executed = self.json["executed"] == true;
-        let result = self.json["result"].as_str().unwrap_or("").to_string();
-        let refused = self.json["refused"] == true;
-        let failed = result.starts_with("failed");
-        let outcome = if command == "oplog hooks status" {
-            "shown"
-        } else if refused {
-            "refused"
-        } else if failed {
-            "failed"
-        } else if result == "not executed: --yes is missing" {
-            "planned"
-        } else {
-            "done"
+        use stw_model::{hooks::HooksData, Envelope, Error, Outcome, Repo};
+        let command = self.json["command"]
+            .take()
+            .as_str()
+            .expect("hook command")
+            .to_owned();
+        let data: HooksData = serde_json::from_value(self.json).expect("typed hook result");
+        let outcome = match (command.as_str(), data.refused, data.result.as_deref()) {
+            ("oplog hooks status", _, _) => Outcome::Shown,
+            (_, Some(true), _) => Outcome::Refused,
+            (_, _, Some(result)) if result.starts_with("failed") => Outcome::Failed,
+            (_, _, Some("not executed: --yes is missing")) => Outcome::Planned,
+            _ => Outcome::Done,
         };
-        let details = self
-            .json
-            .as_object_mut()
-            .expect("hook payload is an object");
-        details.remove("schema_version");
-        details.remove("command");
-        for key in [
-            "hooks_dir",
-            "hooks_dir_is_symlink",
-            "worktrees",
-            "submodules",
-            "logs",
-            "refused",
-            "result",
-            "notes",
-        ] {
-            details.entry(key.to_string()).or_insert(Value::Null);
+        let error = match outcome {
+            Outcome::Refused => Some("hooks-refused"),
+            Outcome::Failed => Some("hooks-failed"),
+            _ => None,
         }
-        let writes = if executed { json!(["file"]) } else { json!([]) };
-        let error = if refused || failed {
-            json!({
-                "code": if refused { "hooks-refused" } else { "hooks-failed" },
-                "message": self.text, "repo": repo, "next": [], "details": self.json
-            })
-        } else {
-            Value::Null
-        };
-        self.json = json!({
-            "schema_version": 5, "command": command, "outcome": outcome,
-            "data": if refused || failed { Value::Null } else { self.json.clone() },
-            "writes": writes, "operation": null, "next": [], "notices": [], "error": error
+        .map(|code| Error {
+            code: code.into(),
+            message: self.text.clone(),
+            repo: Some(Repo(data.repo.0.clone())),
+            next: vec![],
         });
+        let writes = if data.executed {
+            vec!["file".into()]
+        } else {
+            Vec::new()
+        };
+        let payload = (!matches!(outcome, Outcome::Refused)).then_some(data);
+        let report = Envelope {
+            schema_version: 5,
+            command,
+            outcome,
+            data: payload,
+            writes,
+            operation: None,
+            next: vec![],
+            notices: vec![],
+            error,
+        };
+        self.json = serde_json::to_value(report).expect("hook envelope");
         self
     }
 }
@@ -319,7 +311,7 @@ fn oplog_dir(common: &Path) -> PathBuf {
 
 fn base_json(command: &str, common: &Path) -> Value {
     json!({
-        "schema_version": SCHEMA_VERSION, "command": command, "engine": crate::output::engine(),
+        "command": command,
         "repo": crate::oplog::repo_key(common),
     })
 }
@@ -331,6 +323,12 @@ fn hooks_path_json(h: &Option<HooksPath>) -> Value {
     }
 }
 
+fn relative(common: &Path, path: &Path) -> String {
+    super::primary(common)
+        .map(|root| stw_model::FilePath::new(&root, path).path)
+        .unwrap_or_else(|| path.to_string_lossy().into_owned())
+}
+
 fn hook_json(i: &Inspect, n: usize, action: &str) -> Value {
     let def = &HOOKS[n];
     let executable = match i.states[n] {
@@ -338,7 +336,7 @@ fn hook_json(i: &Inspect, n: usize, action: &str) -> Value {
         _ => Value::Null,
     };
     json!({
-        "name": def.name, "file": i.hooks_dir.join(def.name).to_string_lossy(), "header": def.header,
+        "name": def.name, "file": relative(&i.common,&i.hooks_dir.join(def.name)), "header": def.header,
         "state": i.states[n].word(), "executable": executable, "action": action,
     })
 }
@@ -559,7 +557,7 @@ fn status_inner(ctx: &Ctx) -> Result<Outcome> {
     }
     let mut j = base_json("oplog hooks status", &i.common);
     j["hooks_path"] = hooks_path_json(&i.hooks_path);
-    j["hooks_dir"] = json!(i.hooks_dir.to_string_lossy());
+    j["hooks_dir"] = json!(relative(&i.common, &i.hooks_dir));
     j["hooks_dir_is_symlink"] = json!(i.dir_is_link);
     j["hooks"] = json!([hook_json(&i, 0, "none"), hook_json(&i, 1, "none")]);
     j["worktrees"] = json!(linked + 1);
@@ -1187,6 +1185,12 @@ mod tests {
         assert_eq!(status.json["command"], "oplog hooks status");
         assert_eq!(status.json["outcome"], "shown");
         assert_eq!(status.json["data"]["repo"], ".");
+        assert!(status.json["data"].get("engine").is_none());
+        assert_eq!(status.json["data"]["hooks_dir"], ".git/hooks");
+        assert_eq!(
+            status.json["data"]["hooks"][0]["file"],
+            format!(".git/hooks/{}", HOOKS[0].name)
+        );
         assert_eq!(status.json["data"]["hooks"].as_array().unwrap().len(), 2);
         assert_eq!(status.json["writes"], json!([]));
         assert!(status.json["error"].is_null());
@@ -1236,15 +1240,7 @@ mod tests {
             .unwrap()
             .contains("not from this tool"));
         assert_eq!(outcome.json["error"]["repo"], ".");
-        assert_eq!(
-            outcome.json["error"]["details"]["hooks"][0]["state"],
-            "foreign"
-        );
-        assert_eq!(
-            outcome.json["error"]["details"]["hooks"][0]["action"],
-            "refused"
-        );
-        assert_eq!(outcome.json["error"]["details"]["executed"], false);
+        assert!(outcome.json["error"].get("details").is_none());
         assert_eq!(outcome.json["writes"], json!([]));
     }
 
@@ -1262,14 +1258,11 @@ mod tests {
         .schema5();
         assert_hooks_schema(&o);
         assert_eq!(o.json["outcome"], "failed");
-        assert!(o.json["data"].is_null());
+        assert!(o.json["data"].is_object());
         assert_eq!(o.json["writes"], json!(["file"]));
         assert_eq!(o.json["error"]["code"], "hooks-failed");
-        assert_eq!(
-            o.json["error"]["details"]["hooks_path"]["value"],
-            "/configured"
-        );
-        assert_eq!(o.json["error"]["details"]["executed"], true);
+        assert_eq!(o.json["data"]["hooks_path"]["value"], "/configured");
+        assert_eq!(o.json["data"]["executed"], true);
     }
 
     #[test]
