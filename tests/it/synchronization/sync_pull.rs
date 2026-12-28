@@ -228,6 +228,45 @@ fn an_untracked_file_is_no_local_change() {
 }
 
 #[test]
+fn sync_autostash_uses_the_same_crlf_conversion_as_the_branch_update() {
+    for flag in ["--rebase", "--merge"] {
+        for global in [false, true] {
+            let d = diverged();
+            if global {
+                d.w.git(&d.ws, &["config", "--global", "core.autocrlf", "true"]);
+            } else {
+                d.w.git(&d.ws, &["config", "core.autocrlf", "true"]);
+            }
+            d.w.git(&d.ws, &["checkout-index", "-f", "-a"]);
+            let file = d.ws.join("base.txt");
+            std::fs::write(&file, "staged\r\n").unwrap();
+            d.w.git(&d.ws, &["add", "base.txt"]);
+            std::fs::write(&file, "pending\r\n").unwrap();
+            let (code, v, err) = d.w.stw(&d.ws, &[flag, "--autostash"]);
+            assert_eq!(code, 0, "{flag} global={global}: {v} {err}");
+            assert!(
+                matches!(
+                    repo(&v, "ws")["result"].as_str(),
+                    Some("rebased" | "merged")
+                ),
+                "{v}"
+            );
+            assert_eq!(d.w.git(&d.ws, &["show", ":base.txt"]).trim(), "staged");
+            assert_eq!(std::fs::read(&file).unwrap(), b"pending\r\n");
+            assert_eq!(
+                std::fs::read(d.ws.join("remote.txt")).unwrap(),
+                b"remote\r\n"
+            );
+            assert!(d
+                .w
+                .git(&d.ws, &["for-each-ref", "refs/stw/autostash"])
+                .is_empty());
+            assert!(d.w.git(&d.ws, &["stash", "list"]).is_empty());
+        }
+    }
+}
+
+#[test]
 fn autostash_stashes_the_change_and_puts_it_back() {
     for flag in ["--rebase", "--merge"] {
         let d = diverged();

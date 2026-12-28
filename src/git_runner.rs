@@ -1421,7 +1421,7 @@ impl Op {
 
     /// Extra `-c` pairs after the shared leading ones. The `stw add` operations never sign, never use
     /// a configured or global attributes file (it would attach filter drivers) and never use a pager.
-    fn extra_leading(&self) -> &'static [&'static str] {
+    fn extra_leading(&self, eol: WorktreeEol) -> &'static [&'static str] {
         match self {
             Op::FetchOrigin
             | Op::FetchOriginPrune { .. }
@@ -1435,6 +1435,7 @@ impl Op {
             | Op::DataPush { .. } => &[],
             Op::Worktree(WorktreeOp::DiffWorktreeU0) => HUNK_DIFF_LEADING,
             Op::Worktree(WorktreeOp::CommitChange { .. }) => &[],
+            Op::Worktree(_) if eol == WorktreeEol::Checkout => SYNC_PIN_LEADING,
             Op::Worktree(_) => WORKTREE_LEADING,
             Op::BlameLines { .. } => {
                 &["--literal-pathspecs", "-c", "core.attributesFile=/dev/null"]
@@ -1537,6 +1538,12 @@ impl Op {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WorktreeEol {
+    Fixed,
+    Checkout,
+}
+
 /// Leading arguments of every worktree call. `core.symlinks=true` so a link is not read as a file.
 const WORKTREE_LEADING: &[&str] = &[
     "--literal-pathspecs",
@@ -1546,6 +1553,19 @@ const WORKTREE_LEADING: &[&str] = &[
     "commit.gpgsign=false",
     "-c",
     "core.autocrlf=false",
+    "-c",
+    "core.splitIndex=false",
+    "-c",
+    "core.symlinks=true",
+];
+
+// Capture, park and apply with the checkout conversion used by merge and rebase.
+const SYNC_PIN_LEADING: &[&str] = &[
+    "--literal-pathspecs",
+    "-c",
+    "core.attributesFile=/dev/null",
+    "-c",
+    "commit.gpgsign=false",
     "-c",
     "core.splitIndex=false",
     "-c",
@@ -2124,6 +2144,15 @@ impl Runner {
 
     /// The full argument vector (without the program) for `op` in `repo`.
     pub fn argv(&self, repo: &Path, op: Op) -> std::result::Result<Vec<OsString>, GitError> {
+        self.argv_for(repo, op, WorktreeEol::Fixed)
+    }
+
+    fn argv_for(
+        &self,
+        repo: &Path,
+        op: Op,
+        eol: WorktreeEol,
+    ) -> std::result::Result<Vec<OsString>, GitError> {
         Self::check_repo(repo)?;
         op.validate()?;
         let mut v: Vec<OsString> = vec!["-C".into(), repo.as_os_str().to_owned()];
@@ -2141,7 +2170,7 @@ impl Runner {
         if !matches!(op, Op::Worktree(WorktreeOp::CommitChange { .. })) {
             v.extend(["-c", "core.hooksPath=/dev/null"].map(OsString::from));
         }
-        v.extend(op.extra_leading().iter().map(OsString::from));
+        v.extend(op.extra_leading(eol).iter().map(OsString::from));
         v.extend(op.args().iter().map(OsString::from));
         Ok(v)
     }
@@ -2306,7 +2335,7 @@ impl Runner {
         op: Op,
         input: Option<&[u8]>,
     ) -> std::result::Result<Output, GitError> {
-        self.run_limited(repo, op, input, None)
+        self.run_limited(repo, op, input, None, WorktreeEol::Fixed)
     }
 
     /// `run` that stops git after `timeout` when that is shorter than the limit of the operation. The group
@@ -2317,7 +2346,15 @@ impl Runner {
         op: Op,
         timeout: Duration,
     ) -> std::result::Result<Output, GitError> {
-        self.run_limited(repo, op, None, Some(timeout))
+        self.run_limited(repo, op, None, Some(timeout), WorktreeEol::Fixed)
+    }
+
+    pub(crate) fn run_sync_pin(
+        &self,
+        repo: &Path,
+        op: WorktreeOp,
+    ) -> std::result::Result<Output, GitError> {
+        self.run_limited(repo, Op::Worktree(op), None, None, WorktreeEol::Checkout)
     }
 
     fn run_limited(
@@ -2326,8 +2363,9 @@ impl Runner {
         op: Op,
         input: Option<&[u8]>,
         within: Option<Duration>,
+        eol: WorktreeEol,
     ) -> std::result::Result<Output, GitError> {
-        let argv = self.argv(repo, op.clone())?;
+        let argv = self.argv_for(repo, op.clone(), eol)?;
         let exe = self.find_git().ok_or(GitError::NotFound)?;
         // `within` covers the version read too
         let end = within.and_then(|within| Instant::now().checked_add(within));
@@ -2377,6 +2415,7 @@ impl Runner {
                     }),
                     None,
                     budget,
+                    WorktreeEol::Fixed,
                 )?;
                 Ok(())
             })?;

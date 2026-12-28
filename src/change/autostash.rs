@@ -63,8 +63,14 @@ pub(super) fn check(
 }
 
 fn git(ws: &Path, op: WorktreeOp) -> Result<Vec<u8>> {
-    git_runner::shared()
-        .run(ws, Op::Worktree(op))
+    output(ws, git_runner::shared().run(ws, Op::Worktree(op)))
+}
+
+fn output(
+    ws: &Path,
+    result: std::result::Result<git_runner::Output, git_runner::GitError>,
+) -> Result<Vec<u8>> {
+    result
         .map(|out| out.stdout)
         .map_err(|error| Refusal::failed(format!("autostash in {}: {error}", ws.display())))
 }
@@ -160,8 +166,16 @@ fn validate_paths(ctx: &Ctx, item: &Move<'_>, paths: &[String]) -> Result<()> {
 }
 
 impl Move<'_> {
+    fn git(&self, op: WorktreeOp) -> Result<Vec<u8>> {
+        if self.id == "sync" {
+            output(self.ws, git_runner::shared().run_sync_pin(self.ws, op))
+        } else {
+            git(self.ws, op)
+        }
+    }
+
     fn tracked(&self, ctx: &Ctx) -> Result<Vec<String>> {
-        tracked(self.ws, |row| {
+        tracked_paths(self.git(WorktreeOp::StatusAll)?, |row| {
             // Sync ignores edits inside a submodule and a moved checkout.
             // A staged change to the gitlink itself still needs validation.
             Ok(self.id == "sync"
@@ -172,8 +186,11 @@ impl Move<'_> {
     }
 }
 
-fn tracked(ws: &Path, ignore: impl Fn(&[u8]) -> Result<bool>) -> Result<Vec<String>> {
-    let status = git(ws, WorktreeOp::StatusAll)?;
+fn tracked(ws: &Path) -> Result<Vec<String>> {
+    tracked_paths(git(ws, WorktreeOp::StatusAll)?, |_| Ok(false))
+}
+
+fn tracked_paths(status: Vec<u8>, ignore: impl Fn(&[u8]) -> Result<bool>) -> Result<Vec<String>> {
     let mut names = Vec::new();
     let mut parts = status.split(|b| *b == 0);
     while let Some(row) = parts.next().filter(|row| !row.is_empty()) {
@@ -202,15 +219,15 @@ fn tracked(ws: &Path, ignore: impl Fn(&[u8]) -> Result<bool>) -> Result<Vec<Stri
     Ok(names)
 }
 
-fn capture(ws: &Path) -> Result<ObjectId> {
-    let output = git(ws, WorktreeOp::CreateStash)?;
+fn capture(item: &Move<'_>) -> Result<ObjectId> {
+    let output = item.git(WorktreeOp::CreateStash)?;
     String::from_utf8_lossy(&output)
         .trim()
         .parse()
         .map_err(|_| {
             Refusal::failed(format!(
                 "could not capture tracked edits in {}",
-                ws.display()
+                item.ws.display()
             ))
         })
 }
@@ -223,7 +240,7 @@ impl Backup<'_> {
     fn restore(&self) -> Result<()> {
         let oid =
             Hex40::parse(&self.oid.to_string()).ok_or_else(|| Refusal::failed("expected SHA-1"))?;
-        git(self.item.ws, WorktreeOp::ApplyStash { oid })?;
+        self.item.git(WorktreeOp::ApplyStash { oid })?;
         Ok(())
     }
 
@@ -245,23 +262,19 @@ impl Backup<'_> {
             }
             self.restore()?;
         }
-        if actual == self.item.old && layers(ctx, capture(self.item.ws)?)? != layers(ctx, self.oid)?
-        {
+        if actual == self.item.old && layers(ctx, capture(&self.item)?)? != layers(ctx, self.oid)? {
             return Err(Refusal::failed("worktree changed"));
         }
         ctx.update_refs(&[(self.name.clone(), Some(self.oid), None)])
     }
 
     fn park(&self, ctx: &Ctx) -> Result<()> {
-        if layers(ctx, capture(self.item.ws)?)? != layers(ctx, self.oid)? {
+        if layers(ctx, capture(&self.item)?)? != layers(ctx, self.oid)? {
             return Err(Refusal::failed("local work changed during autostash"));
         }
-        git(
-            self.item.ws,
-            WorktreeOp::RestorePaths {
-                paths: self.paths.clone(),
-            },
-        )?;
+        self.item.git(WorktreeOp::RestorePaths {
+            paths: self.paths.clone(),
+        })?;
         if !self.item.tracked(ctx)?.is_empty() {
             return Err(Refusal::failed("tracked work remains after autostash"));
         }
@@ -371,7 +384,7 @@ impl UndoMove {
         repo: &gix::Repository,
     ) -> std::result::Result<(), super::stand::Failure> {
         self.item().preview(repo).map_err(super::stand::failure)?;
-        let paths = tracked(&self.ws, |_| Ok(false)).map_err(super::stand::failure)?;
+        let paths = tracked(&self.ws).map_err(super::stand::failure)?;
         if !paths.is_empty() {
             let ctx = Ctx::open(&self.ws).map_err(super::stand::failure)?;
             validate_paths(&ctx, &self.item(), &paths).map_err(super::stand::failure)?;
@@ -423,7 +436,7 @@ fn snapshot<'a>(ctx: &Ctx, item: Move<'a>, undo_of: Option<&str>) -> Result<Opti
         return Ok(None);
     }
     validate_paths(ctx, &item, &paths)?;
-    let oid = capture(item.ws)?;
+    let oid = capture(&item)?;
     if layers(ctx, oid)?.0 != item.old {
         return Err(Refusal::failed("worktree moved during autostash"));
     }
@@ -601,7 +614,7 @@ fn park_and_publish<'a, T>(
         let ws = backup.item.ws;
         let name = &backup.name;
         if applicable(ctx, backup).unwrap_or(false)
-            && tracked(ws, |_| Ok(false)).is_ok_and(|edits| edits.is_empty())
+            && tracked(ws).is_ok_and(|edits| edits.is_empty())
             && backup.restore().is_ok()
             && ctx
                 .update_refs(&[(name.clone(), Some(backup.oid), None)])
