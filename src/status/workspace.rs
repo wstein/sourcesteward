@@ -262,13 +262,12 @@ fn repo_row(
     for change in &mut items {
         change.repo = Repo(name.clone());
     }
-    let landed = if open["landed_unpushed_complete"] == true && open["landed_unpushed"].is_number()
-    {
-        known(&open["landed_unpushed"])
-    } else if open["state"] == "unknown" {
-        unavailable("records-incomplete")
+    let landed = if let Some(cause) = open["landed_unpushed_reason"].as_str() {
+        unavailable(cause)
+    } else if let Some(n) = open["landed_unpushed"].as_u64() {
+        known(n)
     } else {
-        unavailable("time-budget")
+        unavailable("records-incomplete")
     };
     let (issues, prs, ci) = hosting(s, reason);
     let mut row = json!({

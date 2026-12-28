@@ -298,15 +298,20 @@ fn landed_unpushed(
     head: Option<ObjectId>,
     upstream: Option<ObjectId>,
     deadline: Instant,
-) -> (Option<usize>, bool) {
+) -> (Option<usize>, Option<&'static str>) {
     let (Some(head), Some(upstream)) = (head, upstream) else {
-        return (None, false);
+        return (None, Some("not-read"));
     };
     let mut count = 0;
-    let mut complete = records_complete;
+    let mut reason = (!records_complete).then_some("records-incomplete");
+    // Reading the closed records can itself run out of time, before the
+    // first proof is available to check.
+    if !records_complete && Instant::now() >= deadline {
+        return (Some(count), Some("time-budget"));
+    }
     for change in records {
         if Instant::now() >= deadline {
-            return (Some(count), false);
+            return (Some(count), Some("time-budget"));
         }
         if change.status() != "landed" {
             continue;
@@ -315,19 +320,19 @@ fn landed_unpushed(
             .ok()
             .is_none_or(|tips| tips != [change.head])
         {
-            complete = false;
+            reason = Some("work-heads-unknown");
             continue;
         }
         let proof = change.facts("closed").last().map(|fact| &fact["proof"]);
         let Some(proof) = proof.filter(|proof| proof["kind"] == "ancestor") else {
-            complete = false;
+            reason = Some("records-incomplete");
             continue;
         };
         let Some(against) = proof["against"]
             .as_str()
             .and_then(|sha| ObjectId::from_hex(sha.as_bytes()).ok())
         else {
-            complete = false;
+            reason = Some("records-incomplete");
             continue;
         };
         match (
@@ -337,14 +342,15 @@ fn landed_unpushed(
         ) {
             (Ok(true), Ok(true), Ok(false)) => count += 1,
             (Ok(true), Ok(_), Ok(_)) => (),
-            _ => complete = false,
+            (Err(_), _, _) | (_, Err(_), _) | (_, _, Err(_)) => reason = Some("git-failed"),
+            _ => reason = Some("records-incomplete"),
         }
     }
-    (Some(count), complete)
+    (Some(count), reason)
 }
 
 fn unknown_projection() -> Value {
-    json!({"state":"unknown","count":null,"phases":{},"items":[],"truncated":false,"landed_unpushed":null,"landed_unpushed_complete":false})
+    json!({"state":"unknown","count":null,"phases":{},"items":[],"truncated":false,"landed_unpushed":null,"landed_unpushed_complete":false,"landed_unpushed_reason":"records-incomplete"})
 }
 
 pub(crate) fn open_changes(
@@ -504,7 +510,7 @@ pub(crate) fn open_changes(
         row["dirty_action"] = worktrees::dirty_action(&row["dirty_files"]);
     }
     // Last: the landed work is only a number, the changed files are a reason for attention.
-    let (landed, complete) =
+    let (landed, reason) =
         landed_unpushed(&ctx, &closed, closed_complete, head, upstream, deadline);
     for (_, row) in rows {
         *phases
@@ -529,7 +535,7 @@ pub(crate) fn open_changes(
                 .is_some_and(|state| state != "ok")
         });
     (
-        json!({"state":if partial {"partial"} else {"ok"}, "count":count,"phases":phases,"truncated":truncated,"items":items,"landed_unpushed":landed,"landed_unpushed_complete":complete}),
+        json!({"state":if partial {"partial"} else {"ok"}, "count":count,"phases":phases,"truncated":truncated,"items":items,"landed_unpushed":landed,"landed_unpushed_complete":reason.is_none(),"landed_unpushed_reason":reason}),
         predictions(touched, diffs_partial),
     )
 }

@@ -3960,6 +3960,7 @@ fn repository_status_keeps_every_open_change_and_its_claim_when_the_time_runs_ou
     assert_eq!(late["truncated"], false);
     assert_eq!(late["state"], "partial");
     assert_eq!(late["landed_unpushed_complete"], false);
+    assert_eq!(late["landed_unpushed_reason"], "not-read");
     let slow = row(&late, &worked);
     assert_eq!(slow["claim"]["agent"], "terra-1", "{slow}");
     for field in ["title", "head", "base", "phase", "worktree"] {

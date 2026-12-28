@@ -130,6 +130,28 @@ fn status_keys_a_checkout_once_and_keeps_each_file_scan_local() {
 }
 
 #[test]
+fn status_without_a_tracking_branch_cannot_count_landed_work() {
+    let fx = Fx::new();
+    let head = fx.commit(None, &[("file", Some("text"))], "initial");
+    fx.branch("main", head);
+    fx.set_head("main");
+    fx.checkout_head();
+    let doc = json(&stw(&[
+        "status",
+        "--root",
+        &path_str(&fx.path),
+        "--offline",
+        "--json",
+    ]));
+    let row = &doc["data"]["repos"][0];
+    assert!(row["upstream"].is_null(), "{row}");
+    assert_eq!(
+        row["changes"]["landed_unpushed"],
+        serde_json::json!({"state":"unknown","reason":"not-read"})
+    );
+}
+
+#[test]
 fn status_rejects_an_invalid_root_in_the_shared_envelope() {
     let fx = Fx::new();
     let result = stw(&[
