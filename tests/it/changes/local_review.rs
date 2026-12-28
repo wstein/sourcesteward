@@ -6440,6 +6440,24 @@ fn a_vote_wakes_the_recorded_owner_and_a_comment_keeps_its_text_in_the_review() 
 }
 
 #[test]
+fn a_review_addressed_to_an_owner_named_all_never_broadcasts() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    review(&fx.path, "all", &["start", &id], 0);
+    let vote = review(
+        &fx.path,
+        "reader",
+        &["post", "--head", &head, "--vote", "Code-Review=-1"],
+        0,
+    );
+    let warning = vote["warnings"][0].as_str().unwrap();
+    assert!(warning.contains("message") && warning.contains("all"), "{vote}");
+    assert!(review_messages(&fx.path).is_empty());
+    let status = review(&fx.path, "all", &["status", &id], 0);
+    assert_eq!(status["data"]["items"][0]["review"]["code_review"], -1);
+}
+
+#[test]
 fn a_failed_notification_keeps_the_vote_and_reports_a_warning() {
     let fx = fixture();
     let (id, _, head) = saved(&fx.path);
