@@ -100,6 +100,9 @@ Options:
       --dry-run
           Fetch and verify without writing the workspace index or HEAD
 
+      --json
+          Print one JSON object instead of text
+
   -h, --help
           Print help (see a summary with '-h')
 
