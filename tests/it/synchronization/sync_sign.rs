@@ -219,7 +219,7 @@ fn a_signing_program_of_the_repository_or_a_setting_of_the_environment_refuses_t
     }
 }
 
-/// The autostash of git gives back the files, not what was staged: stw puts the index back.
+/// The private pin preserves both layers across a failed signature.
 #[test]
 fn a_signature_that_fails_keeps_what_was_staged() {
     for flag in ["--rebase", "--merge"] {
@@ -361,9 +361,9 @@ fn a_first_interrupt_during_the_take_back_ends_neither_stw_nor_its_git() {
     }
 }
 
-/// Git may give a file back with other line endings: stw says that it differs, not that a change is lost.
+/// The saved index survives a checkout conversion.
 #[test]
-fn a_take_back_that_converts_line_endings_says_so() {
+fn a_take_back_that_converts_line_endings_keeps_the_index() {
     for flag in ["--rebase", "--merge"] {
         let d = diverged();
         fs::write(
@@ -379,27 +379,55 @@ fn a_take_back_that_converts_line_endings_says_so() {
             b"staged\r\n",
             "{r}"
         );
-        let error = r["error"].as_str().unwrap();
-        assert!(error.contains("line endings"), "{flag}: {r}");
-        assert!(error.contains("git stash list"), "{flag}: {r}");
+        assert_eq!(d.w.git(&d.ws, &["show", ":base.txt"]).trim(), "staged");
+        assert!(d.w.git(&d.ws, &["stash", "list"]).is_empty(), "{flag}: {r}");
     }
 }
 
-/// An abort that leaves the autostash in the stash is said, and the index is left alone.
 #[test]
-fn a_take_back_without_the_autostash_says_where_the_changes_are() {
+fn sync_leaves_the_checkout_alone_while_edits_are_locked() {
+    let d = diverged();
+    let locks = d.ws.join(".git/stw/changes");
+    fs::create_dir_all(&locks).unwrap();
+    let lock = fs::File::create(locks.join("sync.flock")).unwrap();
+    lock.lock().unwrap();
+    fs::write(d.ws.join("base.txt"), "pending\n").unwrap();
+    let before = d.state();
+    let (code, r) = d.sync(&["--merge", "--autostash"], &[]);
+    assert_eq!((code, r["result"].as_str()), (1, Some("error")), "{r}");
+    assert!(
+        r["error"].as_str().unwrap().contains("another stw command"),
+        "{r}"
+    );
+    assert_eq!(d.state(), before);
+    assert!(d
+        .w
+        .git(&d.ws, &["for-each-ref", "refs/stw/autostash"])
+        .is_empty());
+}
+
+/// An edit during abort must survive. Keep the original edits pinned.
+#[test]
+fn an_edit_during_abort_keeps_the_pin() {
     for flag in ["--rebase", "--merge"] {
         let d = diverged();
         d.interrupting("");
         let path = d.wrapped(
             "    done = subprocess.call([git] + sys.argv[1:])\n    \
-             subprocess.call([git, 'stash', 'push', '-q'])\n    sys.exit(done)",
+             open('base.txt', 'w').write('late edit\\n')\n    sys.exit(done)",
         );
         let (code, r) = d.sync(&[flag, "--autostash"], &[("PATH", &path)]);
         assert_eq!((code, r["result"].as_str()), (1, Some("error")), "{r}");
         let error = r["error"].as_str().unwrap();
         assert!(!error.contains("nothing was changed"), "{flag}: {r}");
-        assert!(error.contains("git stash list"), "{flag}: {r}");
+        assert!(
+            error.contains("stw edits restore refs/stw/autostash/"),
+            "{flag}: {r}"
+        );
+        assert_eq!(
+            fs::read_to_string(d.ws.join("base.txt")).unwrap(),
+            "late edit\n"
+        );
         let staged = d.w.git(&d.ws, &["diff", "--cached", "--name-only"]);
         assert!(staged.trim().is_empty(), "{flag}: {staged}");
     }

@@ -11,7 +11,6 @@ use crate::git_runner::{self, GitError, Hex40, Op, RemoteRef, RunId};
 use crate::output::p2s;
 use crate::repo::{self, RepoRef};
 use crate::status::{self, HeadFacts};
-use std::io::Write as _;
 
 /// What `--rebase` / `--merge` / neither do for a diverged branch.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -39,7 +38,7 @@ pub struct Outcome {
     pub result: &'static str,
     pub reason: String,
     pub err: Option<String>,
-    /// Git's own message of a stopped rebase or merge or a kept autostash (at most 1500 bytes).
+    /// Git's own message of a stopped rebase or merge (at most 1500 bytes).
     pub detail: Option<String>,
     pub journal: Option<journal::Note>,
 }
@@ -148,14 +147,9 @@ pub fn apply(
         Err(e) => return fail("cannot read repository", e.to_string()),
     };
     let op = match mode {
-        Diverged::Merge => Op::SyncMerge {
-            target,
-            autostash,
-            sign,
-        },
+        Diverged::Merge => Op::SyncMerge { target, sign },
         _ => Op::SyncRebase {
             upstream: upstream.clone(),
-            autostash,
             sign,
         },
     };
@@ -180,11 +174,32 @@ pub fn apply(
         o.journal = Some(j.note(i));
         return o;
     }
-    let kept = (sign && autostash).then(|| Kept::of(&repo));
+    let pin = if autostash {
+        match crate::change::autostash::park_sync(&r.path, head, tip) {
+            Ok(pin) => pin,
+            Err(reason) => {
+                finish(&mut j, journal::STATE_FAILED, "", "autostash-failed");
+                let mut o = fail("autostash-failed", reason);
+                o.journal = Some(j.note(i));
+                return o;
+            }
+        }
+    } else {
+        None
+    };
     // Ctrl-C or a closed terminal while the signer waits must not leave the rebase or merge open without a word
     let caught = sign.then(crate::signals::catch);
     let ran = git_runner::shared().run(&r.path, op);
     let after = repo::open(&r.path);
+    // Check this exact head again before putting tracked edits back.
+    let destination = if pin.is_some() && ran.is_ok() {
+        after
+            .as_ref()
+            .ok()
+            .and_then(|a| a.head_id().ok().map(gix::Id::detach))
+    } else {
+        Some(head)
+    };
     let killed = matches!(ran, Err(GitError::Exit { code: None, .. }));
     let signal = caught.as_ref().and_then(|c| {
         // the signal that ended Git may reach this process a moment later, and must not after the catch is gone
@@ -198,21 +213,14 @@ pub fn apply(
             .or_else(|| c.arrived())
     });
     if let Some(signal) = signal {
-        let said = if ran.is_ok() {
+        let mut said = if ran.is_ok() {
             format!(
                 "interrupted; the {} of {} was done",
                 mode.verb(),
                 p2s(&r.path)
             )
         } else {
-            let taken = take_back(
-                &r.path,
-                mode,
-                head,
-                kept.as_ref(),
-                "interrupted",
-                "git was stopped",
-            );
+            let taken = take_back(&r.path, mode, head, "interrupted", "git was stopped");
             format!(
                 "interrupted while git {}d {}: {}",
                 mode.verb(),
@@ -232,21 +240,23 @@ pub fn apply(
             .ok()
             .and_then(|a| a.head_id().ok().map(|h| h.to_string()));
         finish(&mut j, state, &new.unwrap_or_default(), "interrupted");
+        if let Some(pin) = pin {
+            let hint = pin.hint();
+            if !destination.is_some_and(|id| pin.resume(&branch, id)) {
+                said = format!("{}; {hint}", said.trim_end_matches("; nothing was changed"));
+            }
+        }
         eprintln!("stw: {said}");
         drop(caught);
         crate::signals::end_by(signal);
         return fail("interrupted", said);
     }
-    drop(caught);
     let mut o = match ran {
-        Ok(text) => {
-            let text = format!("{}\n{}", String::from_utf8_lossy(&text.stdout), text.stderr);
-            finished(&mut j, i, after, &branch, head, tip, mode, &text)
-        }
+        Ok(_) => finished(&mut j, i, after, &branch, head, tip, mode),
         // no conflict: Git was to sign and wrote no commit
         Err(ref e) if unfinished(e, sign, unmerged(&r.path)).is_some() => {
             let (code, said) = unfinished(e, sign, false).unwrap_or(("git-failed", e.to_string()));
-            let mut f = take_back(&r.path, mode, head, kept.as_ref(), code, &said);
+            let mut f = take_back(&r.path, mode, head, code, &said);
             if let GitError::Exit { stderr, .. } = e {
                 f.detail = Some(detail_of(stderr));
             }
@@ -290,6 +300,20 @@ pub fn apply(
             f
         }
     };
+    if let Some(pin) = pin {
+        let hint = pin.hint();
+        if !destination.is_some_and(|id| pin.resume(&branch, id)) {
+            if matches!(o.result, "rebased" | "merged") {
+                o.result = "autostash-conflict";
+                o.reason = hint;
+            } else if let Some(err) = &mut o.err {
+                *err = format!("{}; {hint}", err.trim_end_matches("; nothing was changed"));
+            } else {
+                o.reason.push_str(&format!("; {hint}"));
+            }
+        }
+    }
+    drop(caught);
     o.journal = Some(j.note(i));
     if o.result == "rebased" || o.result == "merged" || o.result == "autostash-conflict" {
         j.retain(&repo);
@@ -329,72 +353,6 @@ fn unfinished(error: &GitError, sign: bool, conflicted: bool) -> Option<(&'stati
     }
 }
 
-/// What an autostash has to give back: the index, and each changed tracked file as it is before the run.
-struct Kept {
-    index: Option<Vec<u8>>,
-    /// `None` when the changed files could not be listed.
-    files: Option<Vec<(std::path::PathBuf, Option<(bool, Vec<u8>)>)>>,
-}
-
-impl Kept {
-    fn of(repo: &gix::Repository) -> Self {
-        let files = repo.workdir().and_then(|root| {
-            let changes = status::changes_opts(repo, false, true).ok()?;
-            changes
-                .paths
-                .iter()
-                .map(|path| {
-                    use gix::bstr::ByteSlice as _;
-                    let path = root.join(gix::path::from_bstr(path.as_bstr()).ok()?);
-                    let content = content(&path);
-                    Some((path, content))
-                })
-                .collect()
-        });
-        Self {
-            index: std::fs::read(repo.index_path()).ok(),
-            files,
-        }
-    }
-
-    /// Whether every changed file is byte for byte as it was. An abort that was stopped, or one that could not apply
-    /// the autostash, leaves them as the commit has them; a line ending that Git converts on the way back differs too.
-    fn is_back(&self) -> bool {
-        self.files
-            .as_ref()
-            .is_some_and(|files| files.iter().all(|(path, was)| content(path) == *was))
-    }
-}
-
-/// The executable bit and the bytes of a file, the target of a link; `None` for what is neither.
-fn content(path: &std::path::Path) -> Option<(bool, Vec<u8>)> {
-    use std::os::unix::fs::PermissionsExt as _;
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    if meta.is_symlink() {
-        let target = std::fs::read_link(path).ok()?;
-        return Some((false, target.into_os_string().into_encoded_bytes()));
-    }
-    let executable = meta.permissions().mode() & 0o100 != 0;
-    meta.is_file()
-        .then(|| std::fs::read(path).ok())
-        .flatten()
-        .map(|bytes| (executable, bytes))
-}
-
-/// Write the index of before the run over the one of now: the files are the same, what is staged is not.
-fn put_back(path: &std::path::Path, index: &[u8]) -> std::result::Result<(), String> {
-    let repo = repo::open(path).map_err(|e| e.to_string())?;
-    let mut lock = gix::lock::File::acquire_to_update_resource(
-        repo.index_path(),
-        gix::lock::acquire::Fail::Immediately,
-        None,
-        Default::default(),
-    )
-    .map_err(|e| e.to_string())?;
-    lock.write_all(index).map_err(|e| e.to_string())?;
-    lock.commit().map(drop).map_err(|e| e.to_string())
-}
-
 /// Whether the index holds a conflict.
 fn unmerged(path: &std::path::Path) -> bool {
     repo::open(path)
@@ -415,7 +373,6 @@ fn take_back(
     path: &std::path::Path,
     mode: Diverged,
     head: gix::ObjectId,
-    kept: Option<&Kept>,
     code: &str,
     said: &str,
 ) -> Outcome {
@@ -438,22 +395,8 @@ fn take_back(
             .ok()
             .and_then(|a| status::head_facts(&a).ok())
             .is_some_and(|f| f.head == Some(head));
-    let left = if back && kept.is_some_and(|kept| !kept.is_back()) {
-        format!(
-            "the {verb} was taken back, but not all your files are byte for byte as before (Git may have changed \
-             line endings, else a change is still in the stash); see git status and git stash list"
-        )
-    } else if back {
-        match kept
-            .and_then(|kept| kept.index.as_deref())
-            .filter(|_| !unmerged(path))
-            .map(|index| put_back(path, index))
-        {
-            Some(Err(e)) => format!(
-                "the files are as they were, but what was staged could not be staged again: {e}"
-            ),
-            _ => "nothing was changed".to_string(),
-        }
+    let left = if back {
+        "nothing was changed".to_string()
     } else {
         let why = match aborted {
             Some(Err(e)) => format!(" ({e})"),
@@ -484,7 +427,6 @@ fn finished(
     old: gix::ObjectId,
     tip: gix::ObjectId,
     mode: Diverged,
-    text: &str,
 ) -> Outcome {
     let raced = |j: &mut Journal| {
         let _ = j.finish(i, journal::STATE_FAILED, "", "raced");
@@ -513,7 +455,6 @@ fn finished(
     if new == old || !repo::is_ancestor(&repo, tip, new).unwrap_or(false) {
         return raced(j);
     }
-    let conflicted = text.contains("resulted in conflicts");
     let note_err = j
         .finish(i, journal::STATE_COMPLETED, &new.to_string(), "")
         .err();
@@ -529,13 +470,6 @@ fn finished(
     );
     if let Some(e) = note_err {
         o.reason += &format!("; the journal record stays incomplete: {e}");
-    }
-    if conflicted {
-        o.result = "autostash-conflict";
-        o.reason =
-            "your changes are kept in the stash; resolve with git stash pop or git stash drop"
-                .into();
-        o.detail = Some(detail_of(text));
     }
     o
 }

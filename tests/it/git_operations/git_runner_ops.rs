@@ -383,7 +383,6 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         (
             Op::SyncMerge {
                 target: h('d'),
-                autostash: false,
                 sign: false,
             },
             Version(2, 36, 0),
@@ -439,7 +438,6 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         (
             Op::SyncRebase {
                 upstream: stw::git_runner::RemoteRef::parse("refs/remotes/origin/main").unwrap(),
-                autostash: false,
                 sign: false,
             },
             Version(2, 38, 0),

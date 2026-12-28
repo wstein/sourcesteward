@@ -2146,17 +2146,9 @@ m DC13 'ceiling entries are not resolved through symlinks' src/repo/discover.rs 
 m SY1 'a rebase or merge with tracked local changes is not refused without --autostash' src/sync/mod.rs \
   'if dirty > 0 && o.autostash != Some(true) {' 'if false && dirty > 0 && o.autostash != Some(true) {' \
   sync_pull local_changes_of_tracked_files_refuse_a_rebase_or_merge_without_autostash
-m SY2 'the stash flag of git is always --no-autostash' src/git_runner.rs \
-  '    if autostash {
-        "--autostash"
-    } else {
-        "--no-autostash"
-    }' '    if autostash {
-        "--no-autostash"
-    } else {
-        "--no-autostash"
-    }' \
-  sync_journal the_argument_vectors_of_the_journal_operations_are_fixed
+m SY2 'sync ignores the request to protect local edits' src/sync/pull.rs \
+  'let pin = if autostash {' 'let pin = if autostash && false {' \
+  sync_pull autostash_stashes_the_change_and_puts_it_back
 m SY3 'the rebase moves other branches of a stack (--no-update-refs dropped)' src/git_runner.rs \
   'v(&["rebase", "--no-update-refs", "--no-rebase-merges"])' 'v(&["rebase", "--no-rebase-merges"])' \
   sync_pull a_stack_branch_that_a_rebase_does_not_own_stays_where_it_is
@@ -2170,8 +2162,11 @@ m SY6 'a stopped rebase is not recognised as a conflict' src/sync/pull.rs \
   'let stopped = after.as_ref().is_ok_and(|a| status::operation(a).is_some());' 'let stopped = false;' \
   sync_pull a_rebase_conflict_is_left_in_progress_and_exits_one
 m SY7 'a conflict of the put-back stash is not recognised' src/sync/pull.rs \
-  'text.contains("resulted in conflicts")' 'text.contains("never printed by git")' \
+  'o.result = "autostash-conflict";' 'o.result = "rebased";' \
   sync_pull a_conflict_while_the_stash_is_put_back_is_an_autostash_conflict
+m SY7P 'a stopped Git operation omits the private pin hint' src/sync/pull.rs \
+  'o.reason.push_str(&format!("; {hint}"));' 'o.reason.push_str("; retry later");' \
+  sync_pull a_stopped_sync_names_the_pin_and_keeps_edits_out_of_the_git_conflict
 m SY8 'a merge driver in the repository config does not refuse a merge or rebase' src/git_runner.rs \
   '|| (merges && section == "merge" && sub.is_some() && key == "driver")' '|| (false && merges && section == "merge" && sub.is_some() && key == "driver")' \
   sync_pull a_merge_driver_in_the_repository_config_refuses_the_run
@@ -2192,7 +2187,7 @@ m SY12 'a conflict does not make the exit status 1' src/cli.rs \
                     )' \
   sync_pull a_rebase_conflict_is_left_in_progress_and_exits_one
 m SY13 '--merge runs a rebase' src/sync/pull.rs \
-  'Diverged::Merge => Op::SyncMerge {' 'Diverged::Merge if autostash && !autostash => Op::SyncMerge {' \
+  'Diverged::Merge => Op::SyncMerge { target, sign },' 'Diverged::Merge if autostash && !autostash => Op::SyncMerge { target, sign },' \
   sync_pull merge_makes_a_merge_commit_of_the_local_branch_and_the_upstream
 m SY14 'the journal entry of a rebase does not record the new tip' src/sync/pull.rs \
   '.finish(i, journal::STATE_COMPLETED, &new.to_string(), "")' '.finish(i, journal::STATE_COMPLETED, "", "")' \

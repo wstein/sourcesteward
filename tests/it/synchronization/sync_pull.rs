@@ -231,8 +231,15 @@ fn an_untracked_file_is_no_local_change() {
 fn autostash_stashes_the_change_and_puts_it_back() {
     for flag in ["--rebase", "--merge"] {
         let d = diverged();
+        std::fs::write(d.ws.join("base.txt"), "staged\n").unwrap();
+        d.w.git(&d.ws, &["add", "base.txt"]);
         std::fs::write(d.ws.join("base.txt"), "edited\n").unwrap();
         let (code, v, err) = d.w.stw(&d.ws, &[flag, "--autostash"]);
+        assert_eq!(d.w.git(&d.ws, &["show", ":base.txt"]).trim(), "staged");
+        assert!(d
+            .w
+            .git(&d.ws, &["for-each-ref", "refs/stw/autostash"])
+            .is_empty());
         assert_eq!(code, 0, "{v} {err}");
         let r = repo(&v, "ws");
         assert!(
@@ -325,24 +332,70 @@ fn a_merge_conflict_is_left_in_progress_and_exits_one() {
 }
 
 #[test]
+fn a_stopped_sync_names_the_pin_and_keeps_edits_out_of_the_git_conflict() {
+    for flag in ["--rebase", "--merge"] {
+        let d = conflicting();
+        std::fs::write(d.ws.join("base.txt"), "pending\n").unwrap();
+        let (code, v, err) = d.w.stw(&d.ws, &[flag, "--autostash"]);
+        assert_eq!(code, 1, "{v} {err}");
+        let r = repo(&v, "ws");
+        assert_eq!(r["result"], "conflict", "{r}");
+        let pin = d.w.git(
+            &d.ws,
+            &[
+                "for-each-ref",
+                "--format=%(refname)",
+                "refs/stw/autostash/sync",
+            ],
+        );
+        assert!(pin.starts_with("refs/stw/autostash/sync/"), "{r}");
+        assert!(
+            r["reason"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("stw edits restore {}", pin.trim())),
+            "{r}"
+        );
+        assert_eq!(
+            d.w.git(&d.ws, &["show", &format!("{}:base.txt", pin.trim())])
+                .trim(),
+            "pending"
+        );
+        d.w.git(&d.ws, &[flag.trim_start_matches('-'), "--abort"]);
+        assert!(d.w.git(&d.ws, &["stash", "list"]).is_empty());
+        assert!(d.w.git(&d.ws, &["status", "--porcelain"]).is_empty());
+    }
+}
+
+#[test]
 fn a_conflict_while_the_stash_is_put_back_is_an_autostash_conflict() {
-    let d = diverged();
-    let other = d.w.p("other");
-    d.w.git(&other, &["pull", "-q", "--ff-only", "origin", "main"]);
-    std::fs::write(other.join("shared.txt"), "one\nREMOTE\nthree\n").unwrap();
-    d.w.git(&other, &["commit", "-q", "-a", "-m", "remote edit"]);
-    d.w.git(&other, &["push", "-q", "origin", "HEAD:main"]);
-    std::fs::write(d.ws.join("shared.txt"), "one\nLOCAL\nthree\n").unwrap();
-    let (code, v, err) = d.w.stw(&d.ws, &["--rebase", "--autostash"]);
-    assert_eq!(code, 1, "{v} {err}");
-    let r = repo(&v, "ws");
-    assert_eq!(r["result"], "autostash-conflict", "{r}");
-    assert!(r["reason"].as_str().unwrap().contains("git stash pop"));
-    assert!(
-        !d.w.git(&d.ws, &["stash", "list"]).is_empty(),
-        "the stash is kept"
-    );
-    assert!(is_ancestor(&d, &d.upstream_after(), "HEAD"));
+    for flag in ["--rebase", "--merge"] {
+        let d = diverged();
+        let other = d.w.p("other");
+        d.w.git(&other, &["pull", "-q", "--ff-only", "origin", "main"]);
+        std::fs::write(other.join("shared.txt"), "one\nREMOTE\nthree\n").unwrap();
+        d.w.git(&other, &["commit", "-q", "-a", "-m", "remote edit"]);
+        d.w.git(&other, &["push", "-q", "origin", "HEAD:main"]);
+        std::fs::write(d.ws.join("shared.txt"), "one\nLOCAL\nthree\n").unwrap();
+        let (code, v, err) = d.w.stw(&d.ws, &[flag, "--autostash"]);
+        assert_eq!(code, 1, "{v} {err}");
+        let r = repo(&v, "ws");
+        assert_eq!(r["result"], "autostash-conflict", "{r}");
+        let pin = d.w.git(
+            &d.ws,
+            &["for-each-ref", "--format=%(refname)", "refs/stw/autostash"],
+        );
+        assert!(pin.starts_with("refs/stw/autostash/"), "{r}");
+        assert!(r["reason"].as_str().unwrap().contains(pin.trim()), "{r}");
+        assert!(d.w.git(&d.ws, &["stash", "list"]).is_empty());
+        assert!(d.w.git(&d.ws, &["status", "--porcelain"]).is_empty());
+        assert_eq!(
+            d.w.git(&d.ws, &["show", &format!("{}:shared.txt", pin.trim())])
+                .trim(),
+            "one\nLOCAL\nthree"
+        );
+        assert!(is_ancestor(&d, &d.upstream_after(), "HEAD"));
+    }
 }
 
 impl D {

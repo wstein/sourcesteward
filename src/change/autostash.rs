@@ -94,7 +94,7 @@ impl Move<'_> {
                             self.id,
                             String::from_utf8_lossy(file)
                         ),
-                        if self.id == "undo" {
+                        if matches!(self.id, "undo" | "sync") {
                             "git status --short".into()
                         } else {
                             format!("stw change show {}", self.id)
@@ -426,6 +426,88 @@ fn snapshot<'a>(ctx: &Ctx, item: Move<'a>, undo_of: Option<&str>) -> Result<Opti
         oid,
         paths,
     }))
+}
+
+/// Git computes the destination commit during sync. Keep the pin across
+/// the subprocess and check the actual destination before replaying edits.
+pub(crate) struct SyncPin<'a> {
+    // An edits operation must not drop this ref while Git computes the new tip.
+    _guard: super::store::Lock,
+    ctx: Ctx,
+    backup: Backup<'a>,
+}
+
+impl SyncPin<'_> {
+    pub(crate) fn hint(&self) -> String {
+        format!(
+            "local edits kept at {}. Run stw edits restore {}",
+            self.backup.name, self.backup.name
+        )
+    }
+
+    pub(crate) fn resume(mut self, branch: &str, head: ObjectId) -> bool {
+        let _hold = crate::signals::hold();
+        if !crate::status::head_facts(&self.ctx.repo)
+            .is_ok_and(|f| f.branch.as_deref() == Some(branch) && f.head == Some(head))
+            || crate::status::operation(&self.ctx.repo).is_some()
+        {
+            return false;
+        }
+        self.backup.item.new = head;
+        if self.backup.item.preview(&self.ctx.repo).is_err() {
+            return false;
+        }
+        self.backup.rollback(&self.ctx).is_ok()
+    }
+}
+
+pub(crate) fn park_sync(
+    ws: &Path,
+    old: ObjectId,
+    tip: ObjectId,
+) -> std::result::Result<Option<SyncPin<'_>>, String> {
+    let save = || -> Result<Option<SyncPin<'_>>> {
+        let ctx = Ctx::open(ws)?;
+        let guard = ctx.lock("sync")?;
+        let item = Move {
+            id: "sync",
+            ws,
+            old,
+            new: tip,
+        };
+        let Some(mut backup) = snapshot(&ctx, item, None)? else {
+            return Ok(None);
+        };
+        item.preview(&ctx.repo)?;
+        if ctx.repo.git_dir() != ctx.repo.common_dir() {
+            let admin = ctx
+                .repo
+                .git_dir()
+                .file_name()
+                .ok_or_else(|| Refusal::failed("missing worktree name"))?;
+            let key = admin
+                .as_encoded_bytes()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>();
+            backup.name = backup.name.replacen("/sync/", &format!("/sync-{key}/"), 1);
+        }
+        let _hold = crate::signals::hold();
+        ctx.update_refs(&[(backup.name.clone(), None, Some(backup.oid))])?;
+        let pin = SyncPin {
+            ctx,
+            backup,
+            _guard: guard,
+        };
+        if let Err(mut err) = pin.backup.park(&pin.ctx) {
+            if pin.backup.rollback(&pin.ctx).is_err() {
+                err.message.push_str(&format!("; {}", pin.hint()));
+            }
+            return Err(err);
+        }
+        Ok(Some(pin))
+    };
+    save().map_err(|e| e.message)
 }
 
 fn park_and_publish<'a, T>(

@@ -633,7 +633,6 @@ fn the_argument_vectors_of_the_journal_operations_are_fixed() {
         tail(
             &argv(Op::SyncRebase {
                 upstream: up.clone(),
-                autostash: false,
                 sign: false
             }),
             "rebase"
@@ -649,20 +648,8 @@ fn the_argument_vectors_of_the_journal_operations_are_fixed() {
     );
     assert_eq!(
         tail(
-            &argv(Op::SyncRebase {
-                upstream: up,
-                autostash: true,
-                sign: false
-            }),
-            "rebase"
-        )[3],
-        "--autostash"
-    );
-    assert_eq!(
-        tail(
             &argv(Op::SyncMerge {
                 target: a,
-                autostash: false,
                 sign: false
             }),
             "merge"
@@ -676,27 +663,14 @@ fn the_argument_vectors_of_the_journal_operations_are_fixed() {
             "a".repeat(40)
         ]
     );
-    assert_eq!(
-        tail(
-            &argv(Op::SyncMerge {
-                target: a,
-                autostash: true,
-                sign: false
-            }),
-            "merge"
-        )[4],
-        "--autostash"
-    );
     // signing is said on the command line, and only when it is on: the pin of `commit.gpgsign` says off
     for op in [
         Op::SyncMerge {
             target: a,
-            autostash: false,
             sign: true,
         },
         Op::SyncRebase {
             upstream: RemoteRef::parse("refs/remotes/origin/main").unwrap(),
-            autostash: false,
             sign: true,
         },
     ] {

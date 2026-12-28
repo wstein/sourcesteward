@@ -75,7 +75,7 @@ pub struct SyncRec {
     /// The journal entry of the branch change of a run (recovery ref and record); None when this repository was not
     /// changed, and always in a dry run.
     pub journal: Option<journal::Note>,
-    /// Git's own message of a stopped rebase or merge or a kept autostash (`conflict`, `autostash-conflict`).
+    /// Git's own message of a stopped rebase or merge (`conflict`).
     pub detail: Option<String>,
 }
 
