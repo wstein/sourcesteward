@@ -112,7 +112,12 @@ pub(super) fn overview(
     let mut report = Report::new("shown");
     let mut changes = Vec::new();
     let mut findings: Vec<Value> = Vec::new();
+    let mut read_errors = std::collections::BTreeSet::new();
     let mut find = |code: &str, id: &str, message: String| {
+        // a record that cannot be read stops every Change that looks at it: one finding says so
+        if code == "unreadable-record" && !read_errors.insert(message.clone()) {
+            return;
+        }
         findings.push(json!({"code": code, "id": id, "message": message}));
     };
     let mut invalid_conflict = false;
