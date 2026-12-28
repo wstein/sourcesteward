@@ -116,6 +116,21 @@ pub fn watch_output(command: &str, closed: bool) -> Value {
     }
 }
 
+pub fn setup_output(command: &str, closed: bool) -> Value {
+    match command {
+        "clone" => output::<setup::Clones>(command, closed),
+        "repo bump" => output::<setup::Bumps>(command, closed),
+        _ => unreachable!(),
+    }
+}
+
+pub fn checkpoint_output(command: &str, closed: bool) -> Value {
+    match command {
+        "worktree inspect" => output::<checkpoint::Inspection>(command, closed),
+        _ => output::<checkpoint::CheckpointOutput>(command, closed),
+    }
+}
+
 pub fn ci(closed: bool) -> Value {
     output::<Ci>("ci", closed)
 }
@@ -139,6 +154,20 @@ pub fn files() -> Vec<(&'static str, Value)> {
         ("cli/5/data-push.json", data_output("data push", false)),
         ("model/1/decision.json", generate::<data::Decision>(false)),
         ("model/1/nit.json", generate::<data::Nit>(false)),
+        ("cli/5/clone.json", setup_output("clone", false)),
+        ("cli/5/repo-bump.json", setup_output("repo bump", false)),
+        (
+            "cli/5/worktree-inspect.json",
+            checkpoint_output("worktree inspect", false),
+        ),
+        (
+            "cli/5/worktree-resume.json",
+            checkpoint_output("worktree resume", false),
+        ),
+        (
+            "cli/5/worktree-checkpoint.json",
+            checkpoint_output("worktree checkpoint", false),
+        ),
         ("model/1/message.json", generate::<message::Message>(false)),
         (
             "cli/5/message-send.json",
