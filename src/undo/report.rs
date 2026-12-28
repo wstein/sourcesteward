@@ -59,6 +59,50 @@ pub(super) fn changes(plan: &Plan, refs: &[ReturnedRef]) -> Vec<WrittenChange> {
         .collect()
 }
 
+/// A held journal ref is a local write, but not a branch movement.
+/// An interrupted invocation reports only steps completed by this invocation.
+pub(super) struct Progress {
+    operation: String,
+    holds: bool,
+    pub journal: bool,
+    pub moved: Vec<bool>,
+    pub files: Vec<bool>,
+}
+
+impl Progress {
+    pub(super) fn new(plan: &Plan, record: &super::Record) -> Self {
+        Self {
+            operation: record.id.clone(),
+            holds: plan.resume.is_none() && record.refs.iter().any(|e| e.before.is_some()),
+            journal: plan.resume.is_none(),
+            moved: vec![false; plan.steps.len()],
+            files: vec![false; plan.steps.len()],
+        }
+    }
+
+    pub(super) fn failure(self, plan: &Plan) -> Option<Box<Report>> {
+        let mut rep = super::report("failed", Some(self.operation), plan, String::new());
+        rep.published_differs = None;
+        for (i, row) in rep.refs.iter_mut().enumerate() {
+            if !self.moved[i] || row.already || row.left.is_some() || row.from == row.to {
+                row.left = Some("not moved".into());
+            }
+            if matches!(plan.steps[i].kind, Kind::Stand(_)) && !self.files[i] {
+                row.files = "unchanged".into();
+            }
+        }
+        rep.changes = changes(plan, &rep.refs);
+        rep.refs.retain(|row| row.left.is_none());
+        if self.holds || !rep.refs.is_empty() {
+            rep.writes.push("local-ref");
+        }
+        if self.journal || rep.refs.iter().any(|r| r.files == "moved") {
+            rep.writes.push("file");
+        }
+        (!rep.writes.is_empty()).then(|| Box::new(rep))
+    }
+}
+
 fn item(repo: Repo, dry_run: bool, mut rep: Report) -> ReturnResult {
     ReturnResult {
         repo,
@@ -115,7 +159,18 @@ pub(super) fn emit(
             crate::error::exit::OK
         }
         Err(r) => {
-            if r.code == "failed" {
+            if let Some(mut partial) = r.partial {
+                doc.outcome = Outcome::Failed;
+                doc.writes = partial.writes.drain(..).map(String::from).collect();
+                doc.operation = partial.operation.take().map(OperationId);
+                doc.data = Some(Returns {
+                    items: vec![item(
+                        repo.clone().expect("prepared repository"),
+                        false,
+                        *partial,
+                    )],
+                });
+            } else if r.code == "failed" {
                 doc.outcome = Outcome::Failed;
             }
             doc.error = Some(Error {

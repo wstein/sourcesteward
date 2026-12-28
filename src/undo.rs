@@ -227,6 +227,7 @@ impl From<RedoArgs> for UndoArgs {
 }
 
 struct Refusal {
+    partial: Option<Box<Report>>,
     code: &'static str,
     message: String,
     next: String,
@@ -235,6 +236,7 @@ struct Refusal {
 
 fn refuse(code: &'static str, message: impl Into<String>, next: impl Into<String>) -> Refusal {
     Refusal {
+        partial: None,
         code,
         message: message.into(),
         next: next.into(),
@@ -1363,10 +1365,17 @@ fn carry_and_execute(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Resul
         return execute_plan(repo, &mut plan, my, false);
     }
     let target = plan.target.id.clone();
+    let mut partial = None;
     let (mut done, edits) = crate::change::autostash::around_undo(my, &moves, &target, || {
-        execute_plan(repo, &mut plan, my, true).map_err(|r| (r.code, r.message, r.next))
+        execute_plan(repo, &mut plan, my, true).map_err(|r| {
+            partial = r.partial;
+            (r.code, r.message, r.next)
+        })
     })
-    .map_err(|(code, message, next)| refuse(code, message, next))?;
+    .map_err(|(code, message, next)| Refusal {
+        partial,
+        ..refuse(code, message, next)
+    })?;
     done.fields.extend(edits.fields);
     done.text.push_str(&edits.text);
     done.next.splice(..0, edits.next);
@@ -1395,7 +1404,7 @@ fn execute_plan(
         }
     }
     // the undo record: one entry per ref, in the direction of the undo
-    let mut undo = match plan.resume.clone() {
+    let undo = match plan.resume.clone() {
         Some(rec) => Journal::from_record(repo, rec),
         None => {
             let mut j = Journal::begin(
@@ -1450,6 +1459,24 @@ fn execute_plan(
             j
         }
     };
+    let mut progress = report::Progress::new(plan, &undo.rec);
+    apply_prepared(repo, plan, my, retry, undo, &mut progress).map_err(|mut err| {
+        err.partial = progress.failure(plan);
+        err
+    })
+}
+
+/// Keep the journal identity and committed steps even when a later write fails.
+fn apply_prepared(
+    repo: &gix::Repository,
+    plan: &mut Plan,
+    my: &Path,
+    retry: &str,
+    mut undo: Journal,
+    progress: &mut report::Progress,
+) -> Result<Report, Refusal> {
+    let cmd = plan.cmd;
+    let target = &plan.target;
     let undo_id = undo.id().to_string();
     for (s, e) in plan.steps.iter_mut().zip(&undo.rec.refs) {
         if matches!(s.kind, Kind::Stand(_)) {
@@ -1474,14 +1501,24 @@ fn execute_plan(
             refuse(
                 code,
                 format!("{message}; run {retry} again to finish {undo_id}"),
-                if next == line { retry.to_owned() } else { next },
+                if next == cmd.line() {
+                    retry.to_owned()
+                } else {
+                    next
+                },
             )
         })?;
+        for (i, entry) in undo.rec.refs.iter().enumerate() {
+            if entry.in_transaction() {
+                progress.moved[i] = true;
+            }
+        }
         undo.mark_written(repo).map_err(write_failed)?;
+        progress.journal = true;
         kill_point("run-after-refs");
     }
     // 1. the branches and HEADs that move with their files
-    for s in plan.steps.iter().filter(|s| !s.done) {
+    for (i, s) in plan.steps.iter().enumerate().filter(|(_, s)| !s.done) {
         if let Kind::Reset(dir) = &s.kind {
             let wanted = if plan.resume.is_some() {
                 &s.entry.after
@@ -1509,6 +1546,7 @@ fn execute_plan(
                         retry,
                     )
                 })?;
+            progress.moved[i] = true;
             kill_point("after-reset");
         }
     }
@@ -1518,12 +1556,17 @@ fn execute_plan(
         if let Kind::Stand(back) = &s.kind {
             let to = stand_target(&undo.rec, i)?;
             back.apply(to).map_err(|(code, message, _)| {
+                // A stand transaction can succeed before its worktree fails.
+                progress.moved[i] =
+                    value_of(repo, &undo.rec.refs[i]).is_ok_and(|v| v == undo.rec.refs[i].after);
                 refuse(
                     code,
                     format!("{message}; run {retry} again to finish {undo_id}"),
                     retry,
                 )
             })?;
+            progress.moved[i] = true;
+            progress.files[i] = true;
         }
     }
     if run {
@@ -1537,6 +1580,7 @@ fn execute_plan(
                         retry,
                     )
                 })?;
+                progress.files[i] = true;
                 kill_point("run-between-worktrees");
             }
         }
@@ -1587,6 +1631,11 @@ fn execute_plan(
                     retry,
                 )
             })?;
+        for (i, s) in plan.steps.iter().enumerate() {
+            if matches!(s.kind, Kind::RefOnly) {
+                progress.moved[i] = true;
+            }
+        }
     }
     kill_point("after-refs");
     for s in plan.steps.iter().filter(|s| !s.done) {
@@ -1623,6 +1672,7 @@ fn execute_plan(
         };
         undo.finish_ref(repo, i, STATE_COMPLETED, want)
             .map_err(write_failed)?;
+        progress.journal = true;
     }
     kill_point("before-finish");
     if run {
@@ -1630,6 +1680,7 @@ fn execute_plan(
     } else {
         undo.finish().map_err(write_failed)?;
     }
+    progress.journal = true;
     kill_point("after-finish");
     mark_undone(repo, target, &undo_id).map_err(write_failed)?;
     kill_point("after-undone-by");
