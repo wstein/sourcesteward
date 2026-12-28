@@ -85,6 +85,12 @@ Earlier dev builds can miss newer operations when choosing what to undo.
 `stw undo` takes back the newest operation of the current worktree, `stw undo ID` a named one; `stw oplog operations`
 lists them. Records older than 30 days go, but the newest 50 stay.
 
+With `--json`, these commands and `stw redo` use schema 5. Operations are in `data.items` by ID after
+selecting the newest records. Unreadable records count toward `data.total` and appear in `notices`.
+A recorded undo reason describes journal evidence. Undo checks the live refs again before writing.
+Undo and redo report their target and ref changes in `data.items`. Check `writes` and `operation`
+even on failure, since journal preparation can precede a failed ref update.
+
 `stw undo --autostash [ID]` carries tracked edits across worktree moves, including all members
 of a restacked line. Set `rebase.autoStash=true` to enable it by default. `--no-autostash`
 overrides the setting. The last flag wins. A dry run checks the paths and writes no stash.
@@ -591,13 +597,17 @@ after), no hook is installed and no `git` program runs. `--root PATH` and `--rep
   `refs/worktree/*`, `refs/rewritten/*`). A `HEAD` row is covered by a line of any `refs/heads/*` ref with the same new
   value. Groups are `suspected` only (same text stem, within one second). The gaps list is always printed: `backend`,
   `config`, `truncated`, `empty-reflog`, `unreadable`, `bad`, `capture-gap`, `rotated`, `uncovered`, `pre-install`,
-  `hook-absent`, `no-install-record`, `still-open`, `suspected`. JSON: `schema_version` 1, `command` `oplog timeline`,
+  `hook-absent`, `no-install-record`, `still-open`, `suspected`. JSON: schema 5, with the following fields under `data`:
   `entries[]`, `other_lines[]` (a well-formed line with an unknown context: kept, not in the timeline), `gaps[]`.
 - `stw oplog evolog REV [--limit N]`: the chain of recorded rewrites (`rewrites.log`, both generations) from a commit
   back, with the semantics of the spike: first of equal pairs wins, self pairs ignored, `merge=N`, `split=N`, `cycle`,
   `seen-above`, `limit`; an unknown kind is shown. The reflog of the branch is compared with the pairs (`commit (amend)`,
   `rebase ... (finish)` and `rewritten during rebase` entries): `uncovered-rewrite`, `pre-install`,
   `hook-absent`, `unknown-window`.
+  Timeline and evolog expose clone-local steps in `data.items`, newest first, with `total` and
+  `next_cursor`. A timeline step can combine journal, hook and reflog evidence. A step ID belongs
+  to the observed history in this clone. Expiration can remove evidence. Check `gap` on each
+  step and `data.gaps` on the timeline before relying on coverage.
 - `stw oplog undo-plan REF [--to OLD | --steps N] [--keep]`: the checks of the spike: the ref exists and is no symbolic ref, a local
   branch (other refs are previewed and marked not undoable), not checked out in any worktree (hint `--keep` or `git reset --keep`; with `--keep` see the section on `stw oplog undo`),
   no registration without a readable git dir, no running operation (`rebase-merge`, `rebase-apply`, `MERGE_HEAD`,
@@ -615,7 +625,7 @@ spec, one by one: (1) reflogs are read from the files directly, not through the 
 reftable backend is reported as `backend` and no reflog row is shown); (2) a `refs.log` line that a reflog row covers is
 not listed twice (the spec says the two sources are merged; the spike had no hook rows); (3) the timeline has no
 `--since`, no `expiring`, `tags` and `deleted-branch` gaps and no `no-reflog` gap of the reflog spike (later); (4) JSON of
-the spikes is not reproduced field for field: `command`, `engine` and `schema_version` 1 as in the other stw documents;
+the spikes is not reproduced field for field: the ref-level undo and undo-plan commands retain schema 1;
 (5) `undo-plan` counts the commits that only the reflog would keep with a gix walk (at most 10 000) against every other ref
 and `HEAD`, not with `git rev-list`; (6) the evolog counts as capture gaps only the post-rewrite kinds (`amend`,
 `rebase`, `other`) in `errors.log`; the spike counted every line of the file. UNKNOWN: SHA-256 repositories (spec Q9; the
@@ -689,7 +699,7 @@ Without `--yes` the plan is printed, nothing is written, exit 1.
   `--repo NAME`. `uninstall` removes only a regular file whose line 2 is our header; the logs stay.
 - `install` appends `install` to `events.log` and `events-refhook.log` (the window the timeline and `evolog` read), `uninstall` appends `uninstall`.
 - No git program runs (`PATH=/nonexistent` in the tests); the installed hooks are tested end to end with a real `git` (amend, tag, branch delete).
-`--json`: `schema_version` 1, `command` `oplog hooks <sub>`. Mutations `OH1` to `OH48`.
+`--json`: `schema_version` 5, `command` `oplog hooks <sub>`. Mutations `OH1` to `OH48`.
 
 The hint in `stw status` (new behavior without a Go counterpart; the owner accepts it live, recipe [tracked acceptance recipe](../acceptance/oplog-recipes.md#install-hooks-and-inspect-the-status-hint)): under each repository that was read, one line when at least one of the two hooks is not ours, nothing when both are ours and nothing blocks them. `op log hooks: not installed (post-rewrite, reference-transaction); install with: stw oplog hooks install` names the hooks that are missing; under a repository below the workspace root (a submodule) the command of this line, also of the blocked ones below, ends on `--repo <name>`. Where `install` would refuse (`core.hooksPath` set, a hook that is not ours, a hooks directory that is a symbolic link) the line is `op log hooks: not active, install is refused here (<reason>); see: stw oplog hooks status`, without the install command. A set `core.hooksPath` or a linked hooks directory counts as blocked even when both files are ours, because git does not run them there. Only a hint: status installs nothing and writes nothing, starts no program, the exit code does not change, and a repository that could not be read has no line. It is the one place where stw prints a command (owner decision 2026-11-13); the JSON has the state only.
 
