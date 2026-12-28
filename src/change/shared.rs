@@ -24,7 +24,7 @@ pub(super) fn write_update(ctx: &Ctx, before: &Change, update: &edges::Update) -
     let mut after = update.change.clone();
     let command = crate::cli::CHANGE_COMMAND
         .get()
-        .map_or("save", String::as_str);
+        .map_or("save", |(name, _)| name.as_str());
     let operation = super::stand::save_operation();
     after.number_edges(before, command, operation.as_deref())?;
     let meta = ctx.write_record(&after.meta)?;

@@ -688,7 +688,11 @@ pub struct Change {
 /// A history entry names only a caller who supplied an identity. A claim, a terminal
 /// default and the author of the Git commit say nothing about who made this write.
 fn note_caller(fact: &mut Value) {
-    let Some(name) = super::claim::actor_env().and_then(|v| v.into_string().ok()) else {
+    let named = crate::cli::CHANGE_COMMAND
+        .get()
+        .and_then(|(_, as_actor)| as_actor.clone())
+        .or_else(|| super::claim::actor_env().and_then(|v| v.into_string().ok()));
+    let Some(name) = named else {
         return;
     };
     if name != "unknown" && super::claim::valid_agent(&name) {

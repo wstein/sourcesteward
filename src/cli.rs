@@ -263,7 +263,13 @@ pub fn main() -> ExitCode {
         } else {
             name
         };
-        let _ = CHANGE_COMMAND.set(command.to_owned());
+        let as_actor = if name == "review" {
+            args.subcommand()
+                .and_then(|(_, sub)| sub.try_get_one::<String>("agent").ok().flatten().cloned())
+        } else {
+            None
+        };
+        let _ = CHANGE_COMMAND.set((command.to_owned(), as_actor));
     }
     let cli = Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|e| e.exit());
     match run(cli.command) {
@@ -663,4 +669,6 @@ fn run(command: Command) -> Result<u8> {
 }
 
 /// One invocation can save several Changes, including implicit saves before review.
-pub(crate) static CHANGE_COMMAND: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+/// The explicit review identity also applies to the save that precedes the request.
+pub(crate) static CHANGE_COMMAND: std::sync::OnceLock<(String, Option<String>)> =
+    std::sync::OnceLock::new();

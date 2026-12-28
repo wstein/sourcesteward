@@ -417,3 +417,29 @@ fn the_landing_keeps_the_transition_and_the_checks_that_ran() {
     assert_eq!(closing["checks"], json!([]), "{closing}");
     assert_eq!(facts_of(&again, "closed").next(), Some(landing));
 }
+
+#[test]
+fn an_explicit_review_identity_also_names_the_implicit_save() {
+    let fx = fixture();
+    let (id, ws) = started(&fx.path, Some("starter"));
+    run(&fx.path, Some("starter"), &["claim", &id, "--release"]);
+    super::change::gcommit(&ws, "a", "patch\n", &format!("patch\n\nStw-Id: {id}"));
+    run(
+        &fx.path,
+        Some("outer"),
+        &[
+            "review",
+            "start",
+            &id,
+            "--as",
+            "submitter",
+            "--reviewer",
+            "reviewer-1",
+        ],
+    );
+    let doc = meta(&fx.path, &id);
+    let edge = facts_of(&doc, "edge").next().unwrap();
+    assert_eq!(edge["command"], "review");
+    assert_eq!(edge["by"], "submitter", "{edge}");
+    assert!(edge.get("operation").is_none(), "{edge}");
+}
