@@ -14,7 +14,7 @@ questions, and feature requests. Report vulnerabilities through the
 - When CLI help changes, review the generated command-reference test snapshot.
 
 ```sh
-cargo fmt --check
+cargo fmt --all -- --check
 cargo test --locked
 cargo run --locked --quiet --bin stw -- dev command-reference
 cargo run --locked --quiet --bin stw -- dev command-reference --write /tmp/stw-command-reference.md

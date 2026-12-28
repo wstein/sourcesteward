@@ -69,6 +69,7 @@ harness = false
 
 [workspace]
 members = ["crates/stw-model"]
+default-members = [".", "crates/stw-model"]
 resolver = "2"
 
 [dependencies.stw-model]

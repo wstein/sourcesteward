@@ -33,6 +33,6 @@ jobs:
           rustc --version
       - name: Check formatting
         if: runner.os == 'Linux'
-        run: cargo fmt --check
+        run: cargo fmt --all -- --check
       - name: Run locked tests
         run: cargo test --locked
