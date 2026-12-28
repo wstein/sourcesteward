@@ -6527,3 +6527,38 @@ fn finding_model_comes_only_from_the_comment_itself() {
     assert_eq!(comments[0]["model"], "Source model", "{comments}");
     assert_eq!(comments[1].get("model"), Some(&Value::Null), "{comments}");
 }
+
+#[test]
+fn an_older_carry_offer_uses_its_own_predecessor() {
+    let fx = fixture();
+    let (id, ws, first) = saved(&fx.path);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let base = git(&fx.path, &["rev-parse", "main"]);
+    let target = commit(&fx.path, "unrelated", "new\n", "feat: unrelated");
+    git(&ws, &["rebase", "-q", "--onto", &target, &base]);
+    change(&ws, &["save", &id, "--base", &target], 0);
+    commit(&ws, "third", "third\n", "feat: third");
+    change(&ws, &["save", &id], 0);
+    let why = fx.path.join("why.txt");
+    fs::write(&why, "Inspected the complete range.").unwrap();
+    review(
+        &fx.path,
+        "sol-1",
+        &[
+            "post",
+            "--historical",
+            "--head",
+            &first,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            why.to_str().unwrap(),
+        ],
+        0,
+    );
+    let status = review(&fx.path, "terra-1", &["status", &id], 0);
+    let sets = &status["data"]["items"][0]["patch_sets"];
+    assert_eq!(sets[1]["carry"]["from"], format!("{id}/1"), "{status}");
+    assert_eq!(sets[1]["carry"]["possible"], true, "{status}");
+    assert!(sets[2]["carry"].is_null(), "{status}");
+}
