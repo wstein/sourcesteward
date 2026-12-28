@@ -202,3 +202,4 @@ pub use change::{ChangeItem, ShowChange};
 pub mod data;
 pub mod repository;
 pub mod schema;
+pub mod watch;

@@ -109,6 +109,13 @@ pub fn message_output(command: &str, closed: bool) -> Value {
     }
 }
 
+pub fn watch_output(command: &str, closed: bool) -> Value {
+    match command {
+        "watch status" => output::<watch::Status>(command, closed),
+        _ => output::<watch::Event>(command, closed),
+    }
+}
+
 pub fn ci(closed: bool) -> Value {
     output::<Ci>("ci", closed)
 }
@@ -148,6 +155,11 @@ pub fn files() -> Vec<(&'static str, Value)> {
         (
             "cli/5/message-wait.json",
             message_output("message wait", false),
+        ),
+        ("cli/5/watch.json", watch_output("watch", false)),
+        (
+            "cli/5/watch-status.json",
+            watch_output("watch status", false),
         ),
         ("model/1/commit.json", generate::<inspection::Commit>(false)),
         (

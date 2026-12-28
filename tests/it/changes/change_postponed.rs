@@ -39,7 +39,13 @@ fn watched(repo: &Path, dir: &Path) -> (Vec<Value>, usize) {
     let events: Vec<Value> = String::from_utf8(output.stdout)
         .unwrap()
         .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
+        .map(|line| {
+            let mut report: Value = serde_json::from_str(line).unwrap();
+            assert_eq!(report["schema_version"], 5, "{line}");
+            assert_eq!(report["command"], "watch", "{line}");
+            assert_eq!(report["outcome"], "listed", "{line}");
+            report["data"].take()
+        })
         .collect();
     let found = events
         .iter()

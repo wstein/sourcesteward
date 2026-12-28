@@ -91,7 +91,21 @@ fn parse(output: Output) -> (i32, Vec<Value>, String) {
     let lines = String::from_utf8(output.stdout)
         .unwrap()
         .lines()
-        .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}")))
+        .map(|line| {
+            let mut report: Value =
+                serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}"));
+            assert_eq!(report["schema_version"], 5, "{line}");
+            assert_eq!(report["command"], "watch", "{line}");
+            assert_eq!(report["outcome"], "listed", "{line}");
+            let event = report["data"].take();
+            if event.is_null() {
+                panic!("unexpected watch refusal: {report}");
+            }
+            assert!(event["seq"].is_u64(), "{line}");
+            assert!(event["details"].get("agent").is_none(), "{line}");
+            assert!(event["details"]["detail"].get("agent").is_none(), "{line}");
+            event
+        })
         .collect();
     (
         output.status.code().unwrap(),
@@ -755,7 +769,11 @@ fn the_filters_select_changes_and_validate_like_the_list() {
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(2), "{output:?}");
-        let message = String::from_utf8_lossy(&output.stderr);
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["schema_version"], 5);
+        assert_eq!(report["outcome"], "refused");
+        assert_eq!(report["error"]["code"], "usage");
+        let message = report["error"]["message"].as_str().unwrap();
         assert!(
             message.contains(if code == "bad-topic" {
                 "topic"
@@ -783,13 +801,11 @@ fn changes_patch_sets_claims_and_closing_are_events() {
     claim(&fx.path, "agent-1", &id, &[]);
     let (_, events, _) = once(&fx.path, &dir, &[]);
     assert_eq!(kinds(&events), ["claim-taken"], "{events:?}");
-    assert_eq!(events[0]["details"]["detail"]["agent"], "agent-1");
     assert_eq!(events[0]["details"]["detail"]["actor"], "agent-1");
     assert_eq!(events[0]["details"]["actor"], "agent-1");
     claim(&fx.path, "agent-1", &id, &["--release"]);
     let (_, events, _) = once(&fx.path, &dir, &[]);
     assert_eq!(kinds(&events), ["claim-released"], "{events:?}");
-    assert_eq!(events[0]["details"]["detail"]["agent"], "agent-1");
     assert_eq!(events[0]["details"]["detail"]["actor"], "agent-1");
     change(&fx.path, &["abandon", &id], 0);
     let (_, events, _) = once(&fx.path, &dir, &[]);
@@ -822,7 +838,6 @@ fn a_stale_claim_is_told_once() {
     let (_, events, _) = once(&fx.path, &all, &[]);
     assert!(of_kind(&events, "claim-stale").len() == 1, "{events:?}");
     let stale = of_kind(&events, "claim-stale");
-    assert_eq!(stale[0]["details"]["detail"]["agent"], "author-1");
     assert_eq!(stale[0]["details"]["detail"]["actor"], "author-1");
     assert_eq!(
         events.iter().filter(|e| e["kind"] == "claim-taken").count(),

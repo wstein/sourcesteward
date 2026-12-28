@@ -530,7 +530,7 @@ impl Details {
     }
 }
 
-/// One event: a line of the journal and of stdout. `seq` is 0 until the journal assigns it.
+/// One journal event. The CLI projects it onto its output schema. `seq` is 0 until the journal assigns it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
     pub seq: u64,
@@ -564,7 +564,7 @@ impl Event {
         self.details.kind()
     }
 
-    /// The JSON line without the newline: keys `schema_version, seq, id, time, repo, pr, kind, details`, never omitted.
+    /// The journal line without the newline: keys `schema_version, seq, id, time, repo, pr, kind, details`, never omitted.
     pub fn to_line(&self) -> String {
         serde_json::to_string(self).expect("an event serializes: strings, numbers and lists only")
     }

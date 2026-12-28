@@ -235,12 +235,18 @@ pub(super) fn say_why_stopped<W: std::io::Write>(
 }
 
 pub(super) fn run_watch(a: WatchArgs) -> Result<u8> {
-    use crate::watch::command::{self, report_watch_error, StreamLimits};
+    let command = if a.status { "watch status" } else { "watch" };
+    let json = !a.human && a.template.is_none() && a.template_string.is_empty();
+    history_result(command, json, run_watch_inner(a, json))
+}
+
+fn run_watch_inner(a: WatchArgs, json: bool) -> Result<u8> {
+    use crate::watch::command::{self, StreamLimits};
     use crate::watch::event::Kind;
     use crate::watch_reader::host::HostObserver;
     use crate::watch_reader::http::WatchHttp;
     if a.changes {
-        return super::watch_changes::run(a);
+        return super::watch_changes::run(a, json);
     }
     let until = !a.until_event.is_empty();
     let modes = [a.once, a.stream, until, a.status]
@@ -302,7 +308,7 @@ pub(super) fn run_watch(a: WatchArgs) -> Result<u8> {
             let now = crate::tidy::now_secs();
             return match command::run_status(dir, now, &mut std::io::stdout()) {
                 Ok(code) => Ok(code),
-                Err(err) => Ok(report_watch_error(err)),
+                Err(err) => Ok(crate::watch::output::refused("watch status", err, json)),
             };
         }
     }
@@ -514,6 +520,6 @@ pub(super) fn run_watch(a: WatchArgs) -> Result<u8> {
     };
     match code {
         Ok(code) => Ok(code),
-        Err(err) => Ok(report_watch_error(err)),
+        Err(err) => Ok(crate::watch::output::refused("watch", err, json)),
     }
 }

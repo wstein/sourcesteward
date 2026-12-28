@@ -96,7 +96,7 @@ impl<W: Write> Output for Lines<'_, W> {
         let line = if self.human {
             super::human::render(ev)
         } else {
-            ev.to_line()
+            super::output::line(ev)?
         };
         writeln!(self.out, "{line}").map_err(unsent)?;
         self.printed += 1;
@@ -799,7 +799,8 @@ fn prepare_cycle(core: &mut Core, repos: &[String], force: bool, interval_secs: 
 pub fn run_status(dir: &Path, now_secs: i64, out: &mut dyn Write) -> Result<u8, WatchError> {
     let status = statedir::read_status(dir, now_secs)?;
     let fresh = status.fresh;
-    let mut line = serde_json::to_vec(&status).map_err(|e| WatchError::Io(e.to_string()))?;
+    let mut line = serde_json::to_vec(&super::output::status(status))
+        .map_err(|e| WatchError::Io(e.to_string()))?;
     line.push(b'\n');
     // nothing is pending here: with the reader gone the exit code still says whether the watcher is alive
     match out.write_all(&line).map_err(unsent) {

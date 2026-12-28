@@ -345,6 +345,12 @@ STW_ACTOR=claude-1 stw message wait --reply-to MESSAGE --from codex-ws-w10 --tim
 - **Inbox.** Unread messages follow the review lines as
   `message ID from X: first line`; JSON adds `agent_messages` and leaves `items` as
   they are.
+- **JSON.** Schema 5 puts messages in `data.items` for `list` and `wait`.
+  Each message has `id`, `from`, `to`, `at`, `text`, `change`, `reply_to` and
+  `read_by` (the agents with read marks). For `send` and `read` the repository
+  report in `data.items[0]` contains `messages`. The output for `read` precedes
+  the read marks, so its messages show the reader list before marking.
+  The trust warning appears in `notices`.
 - **Storage.** One record per message in `refs/stw/data/messages/ID` (see the data
   store): event 1 is the message, each later event the read mark of one agent.
   Writers use a compare and swap on the ref and try again, so none is lost. The
@@ -605,12 +611,15 @@ quoted for bash and zsh, without `--baseline` (a restart with it would skip what
 from the environment. The first Ctrl-C ends the run after the poll in progress, a second one at once and without these
 lines. A reader of the output that has gone ends the run without them, and nothing can be said after SIGKILL.
 
-Stdout defaults to schema-version-1 JSON Lines for event modes. `--human`
+Stdout emits one schema 5 envelope per event in JSON Lines mode. The command is
+`watch`, the outcome is `listed` and `data` holds the event. The sequence and event
+ID are the journal's, including on replay. A rejected setup has `data: null`
+and an `error` instead. A run without events emits no event line. `--human`
 prints one escaped, bounded line per event with short SHAs and keeps the
 Go `git rebase --onto` hint for actionable `restack-needed` events
 (D-20261119-03). Rust uses its shared terminal escaping routine. The
 journal always retains full SHAs in JSON Lines, including in human mode.
-`--status` returns a JSON report and refuses `--human`. Exit codes are
+`--status` returns a schema 5 `watch status` report under `data` and refuses `--human`. Exit codes are
 0 for a successful poll or normal stop, 1 for failure, 2 for usage,
 3 for a held watcher lock, 4 for an event timeout, and 5 for a stale heartbeat.
 A reader of the output that has gone ends `watch` with 1 and no message, at the next event it cannot write; the event
@@ -885,7 +894,7 @@ state directory (outside the work tree, as for the GitHub modes). `--all` does
 not include it; the GitHub category flags, `--repo`, `--workspace` and
 `--config` conflict with it.
 
-It uses the event layer of `stw watch`: the JSON line (`schema_version`,
+It uses the event layer of `stw watch`: the event under `data` (
 `seq`, `id`, `time`, `repo`, `pr`, `kind`, `details`), `journal.jsonl`,
 `state.json`, the lock, the heartbeat, `--once`, `--stream`, `--until-event`,
 `--timeout`, `--max-idle`, `--human`, `--baseline` and the templates. `repo`

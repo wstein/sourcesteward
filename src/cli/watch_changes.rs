@@ -1,9 +1,9 @@
 //! `stw watch --changes`: the arguments of the local mode of `stw watch` turned into a run of `watch::changes`.
 use super::*;
 
-pub(super) fn run(a: WatchArgs) -> Result<u8> {
+pub(super) fn run(a: WatchArgs, json: bool) -> Result<u8> {
     use crate::watch::changes;
-    use crate::watch::command::{self, report_watch_error};
+    use crate::watch::command;
     let until = !a.until_event.is_empty();
     if [a.once, a.stream, until]
         .into_iter()
@@ -142,7 +142,7 @@ pub(super) fn run(a: WatchArgs) -> Result<u8> {
             say_why_stopped(&output, started, crate::watch::stop::MISSED_CHANGES);
             Ok(code)
         }
-        Err(err) => Ok(report_watch_error(err)),
+        Err(err) => Ok(crate::watch::output::refused("watch", err, json)),
     }
 }
 

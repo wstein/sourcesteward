@@ -6,6 +6,28 @@ use stw::watch::reader::{self, HttpGet, HttpResponse, OpenPr, ReadFailure};
 use stw::watch::state::State;
 use stw::watch::{Core, Output, Step, WatchError};
 
+/// The CLI wraps each event separately. The journal keeps the replay format.
+fn public_event(line: &str) -> serde_json::Value {
+    let mut report: serde_json::Value = serde_json::from_str(line).unwrap();
+    static SCHEMA: std::sync::OnceLock<jsonschema::Validator> = std::sync::OnceLock::new();
+    SCHEMA
+        .get_or_init(|| {
+            jsonschema::validator_for(&stw_model::schema::watch_output("watch", true)).unwrap()
+        })
+        .validate(&report)
+        .unwrap();
+    assert_eq!(report["schema_version"], 5, "{line}");
+    assert_eq!(report["command"], "watch", "{line}");
+    assert_eq!(report["outcome"], "listed", "{line}");
+    assert_eq!(report["writes"], serde_json::json!([]), "{line}");
+    assert!(report["error"].is_null(), "{line}");
+    assert!(!report["data"]
+        .as_object()
+        .unwrap()
+        .contains_key("schema_version"));
+    report["data"].take()
+}
+
 struct Listed {
     head: String,
     next_head: Option<String>,
@@ -305,7 +327,7 @@ fn watch_reports_draft_and_ready_transitions_even_without_a_push() {
         String::from_utf8(out)
             .unwrap()
             .lines()
-            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .map(public_event)
             .collect::<Vec<_>>()
     };
 
@@ -671,9 +693,27 @@ fn baseline_replaces_the_open_list_without_events() {
 
     let mut status = Vec::new();
     stw::watch::command::run_status(&path, 1_700_000_180, &mut status).unwrap();
-    assert!(String::from_utf8(status)
+    let report: serde_json::Value = serde_json::from_slice(&status).unwrap();
+    assert_eq!(report["schema_version"], 5);
+    assert_eq!(report["command"], "watch status");
+    jsonschema::validator_for(&stw_model::schema::watch_output("watch status", true))
         .unwrap()
-        .contains("\"repo\":\"o/r\""));
+        .validate(&report)
+        .unwrap();
+    assert_eq!(report["outcome"], "shown");
+    let mut stored =
+        serde_json::to_value(stw::watch::statedir::read_status(&path, 1_700_000_180).unwrap())
+            .unwrap();
+    assert_eq!(
+        stored.as_object_mut().unwrap().remove("schema_version"),
+        Some(1.into())
+    );
+    assert_eq!(report["data"], stored);
+    assert!(report["data"]["repos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["repo"] == "o/r"));
 }
 
 #[test]
@@ -734,13 +774,27 @@ fn a_stream_stops_on_interrupt_and_on_max_idle() {
     let mut out = Vec::new();
     stw::watch::command::run_stream(&path, &repo, &mut changed, &mut out, limits(100), &mut pace)
         .unwrap();
-    let journal = std::fs::read(path.join("journal.jsonl")).unwrap();
-    assert_eq!(out, journal, "stream output must match the durable journal");
-    let events: Vec<serde_json::Value> = String::from_utf8(out)
+    let journal = std::fs::read_to_string(path.join("journal.jsonl")).unwrap();
+    let replay: Vec<_> = journal
+        .lines()
+        .map(|line| {
+            let mut stored: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert_eq!(
+                stored.as_object_mut().unwrap().remove("schema_version"),
+                Some(1.into())
+            );
+            stored
+        })
+        .collect();
+    let events: Vec<_> = String::from_utf8(out)
         .unwrap()
         .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
+        .map(public_event)
         .collect();
+    assert_eq!(
+        events, replay,
+        "stream output must carry every journal event in order"
+    );
     let changes: Vec<_> = events
         .iter()
         .filter(|ev| ev["kind"] == "head-changed")
@@ -1539,6 +1593,17 @@ fn a_pending_class_times_out_once_per_period() {
     assert!(see(&mut quiet, start + 10_000, 0).is_empty());
 }
 
+fn refusal(out: &std::process::Output, command: &str) -> String {
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["schema_version"], 5);
+    assert_eq!(report["command"], command);
+    assert_eq!(report["outcome"], "refused");
+    assert_eq!(report["writes"], serde_json::json!([]));
+    assert!(report["data"].is_null());
+    assert_eq!(report["error"]["code"], "usage");
+    report["error"]["message"].as_str().unwrap().to_string()
+}
+
 #[test]
 fn github_repo_url_and_slug_select_the_same_watch_state() {
     let dir = crate::common::tempdir();
@@ -1567,7 +1632,7 @@ fn github_repo_url_and_slug_select_the_same_watch_state() {
     ] {
         let output = status(invalid);
         assert_eq!(output.status.code(), Some(2), "{invalid}");
-        assert!(String::from_utf8_lossy(&output.stderr).contains("watch --repo must be"));
+        assert!(refusal(&output, "watch status").contains("watch --repo must be"));
     }
 }
 
@@ -1611,8 +1676,8 @@ fn polling_requires_an_explicit_source_selection_before_github_access() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
-    assert!(output.stdout.is_empty());
-    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(output.stderr.is_empty());
+    let error = refusal(&output, "watch");
     assert!(
         error.contains("select --all or at least one category"),
         "{error}"

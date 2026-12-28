@@ -164,7 +164,10 @@ fn a_watcher_without_a_reader_ends_quietly_and_keeps_the_events() {
     let again = stw(&fx.path, &once).output().unwrap();
     assert_eq!(again.status.code(), Some(0), "{again:?}");
     let event: Value = serde_json::from_slice(&again.stdout).unwrap();
-    assert_eq!(event["kind"], "snapshot");
+    assert_eq!(event["schema_version"], 5);
+    assert_eq!(event["command"], "watch");
+    assert_eq!(event["outcome"], "listed");
+    assert_eq!(event["data"]["kind"], "snapshot");
     // the status has nothing to deliver later: its exit code is its answer
     let status = ["watch", "--status", "--state-dir", dir];
     let read = stw(&fx.path, &status).output().unwrap();

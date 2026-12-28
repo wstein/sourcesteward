@@ -530,7 +530,13 @@ fn watch(dir: &Path, state: &str, extra: &[&str], exit: i32) -> Vec<Value> {
     String::from_utf8(out.stdout)
         .unwrap()
         .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
+        .map(|line| {
+            let mut doc: Value = serde_json::from_str(line).unwrap();
+            assert_eq!(doc["schema_version"], 5);
+            assert_eq!(doc["command"], "watch");
+            assert_eq!(doc["outcome"], "listed");
+            doc["data"].take()
+        })
         .collect()
 }
 

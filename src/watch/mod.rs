@@ -30,6 +30,7 @@ pub mod event;
 mod human;
 pub mod journal;
 pub mod lock;
+pub(crate) mod output;
 pub mod reader;
 pub mod state;
 pub mod statedir;
