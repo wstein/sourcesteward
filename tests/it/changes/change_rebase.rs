@@ -1,4 +1,5 @@
 //! `stw change rebase`: the saved commits on a new base, with a conflict kept as data.
+use super::change::retarget;
 use std::path::PathBuf;
 
 use serde_json::Value;
@@ -632,6 +633,7 @@ fn a_rewritten_predecessor_supplies_its_new_head_and_later_its_landing_branch() 
     assert_eq!(read(&upper_ws, "lower"), "corrected\n");
 
     git(&fx.path, &["branch", "release"]);
+    retarget(&fx.path, &lower, "release");
     change(&fx.path, &["land", &lower, "--into", "release"], 0);
     git(&fx.path, &["checkout", "-q", "release"]);
     let release = upstream(&fx, "later", "later\n");

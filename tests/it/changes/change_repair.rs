@@ -609,9 +609,9 @@ fn after_discarding_the_saved_head_the_change_is_reviewed_saved_published_and_la
     assert_eq!(newest["ps"], 1, "{status}");
     assert_eq!(newest["head"], first.as_str(), "{status}");
     assert_ne!(newest["verdict"], "clear", "{status}");
-    // `main` is checked out, so the reviewed landing goes into a branch beside it
+    // the reviewed landing goes into the target of the Change
     let base = git(&fx.path, &["rev-parse", "main"]);
-    git(&fx.path, &["branch", "target", "main"]);
+    git(&fx.path, &["switch", "-q", "--detach"]);
     let land = |head: &str, exit| {
         json(
             &fx.path,
@@ -620,7 +620,7 @@ fn after_discarding_the_saved_head_the_change_is_reviewed_saved_published_and_la
                 &id,
                 "--reviewed",
                 "--into",
-                "refs/heads/target",
+                "refs/heads/main",
                 "--expect-head",
                 head,
                 "--expect-target",
@@ -645,7 +645,7 @@ fn after_discarding_the_saved_head_the_change_is_reviewed_saved_published_and_la
     assert_eq!(git(&bare, &["rev-parse", "work"]), head);
     let landed = land(&head, 0);
     assert_eq!(landed["outcome"], "done", "{landed}");
-    assert_eq!(git(&fx.path, &["rev-parse", "target"]), head);
+    assert_eq!(git(&fx.path, &["rev-parse", "main"]), head);
 }
 
 #[test]
@@ -883,7 +883,6 @@ fn a_discard_that_keeps_an_older_base_names_the_base() {
 #[test]
 fn review_outdated_for_two_work_heads_names_the_discard() {
     let (fx, id, _ws, first, second) = two_beside();
-    git(&fx.path, &["branch", "target", "main"]);
     let base = git(&fx.path, &["rev-parse", "main"]);
     let refused = json(
         &fx.path,
@@ -892,7 +891,7 @@ fn review_outdated_for_two_work_heads_names_the_discard() {
             &id,
             "--reviewed",
             "--into",
-            "refs/heads/target",
+            "refs/heads/main",
             "--expect-head",
             &second,
             "--expect-target",
@@ -1207,7 +1206,6 @@ fn discard_review_a_kept_clear_cannot_land_over_an_open_blocker() {
     );
     json(&fx.path, &["repair", &id, "--discard-head", &first], 0);
     let base = git(&fx.path, &["rev-parse", "main"]);
-    git(&fx.path, &["branch", "target", "main"]);
     let refused = json(
         &fx.path,
         &[
@@ -1215,7 +1213,7 @@ fn discard_review_a_kept_clear_cannot_land_over_an_open_blocker() {
             &id,
             "--reviewed",
             "--into",
-            "refs/heads/target",
+            "refs/heads/main",
             "--expect-head",
             &second,
             "--expect-target",
@@ -1224,5 +1222,5 @@ fn discard_review_a_kept_clear_cannot_land_over_an_open_blocker() {
         1,
     );
     assert_eq!(refused["error"]["code"], "review-required", "{refused}");
-    assert_eq!(git(&fx.path, &["rev-parse", "target"]), base);
+    assert_eq!(git(&fx.path, &["rev-parse", "main"]), base);
 }

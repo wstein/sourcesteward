@@ -345,6 +345,7 @@ fn rerere_keeps_base_path_mode_and_side_order_part_of_the_key() {
         solve(&ws, "f", "both\n");
         change(&fx.path, &["resolve", &one, "--done"], 0);
         git(&fx.path, &["switch", "-q", "-c", "later", &old]);
+        git(&fx.path, &["config", "stw.durableBranches", "later"]);
         if different == "base" {
             upstream(&fx, other, &FILE.replace("two", "new base"));
         }

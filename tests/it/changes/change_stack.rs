@@ -1,5 +1,6 @@
 //! A change on top of another one: `prepare`, `land` and `rebase` take only its own commits, and never land it
 //! before the open change below.
+use super::change::{retarget, start_on};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -15,6 +16,12 @@ fn above(fx: &Fx, base: &str, file: &str) -> (String, PathBuf, String) {
     let ws = PathBuf::from(done["change"]["worktree"].as_str().unwrap());
     let head = commit(&ws, file, &format!("{file}\n"), file);
     change(&ws, &["save", &id], 0);
+    (id, ws, head)
+}
+
+fn below_on(fx: &Fx, file: &str) -> (String, PathBuf, String) {
+    let (id, ws, head) = below(fx, file);
+    retarget(&fx.path, &id, TARGET);
     (id, ws, head)
 }
 
@@ -81,7 +88,7 @@ fn prepare_takes_only_its_own_commits_after_a_corrected_change_below_landed_and_
 {
     let fx = lines_fixture();
     advance(&fx, "start", "start\n");
-    let (lower, lower_ws, lower_head) = below(&fx, "lower");
+    let (lower, lower_ws, lower_head) = below_on(&fx, "lower");
     let (upper, upper_ws, _) = above(&fx, &lower_head, "upper");
     let edited = LINES.replace("l6\n", "l6\nmine\n");
     let head = commit(&upper_ws, "lines.txt", &edited, "More work");
@@ -118,7 +125,7 @@ fn prepare_takes_only_its_own_commits_after_a_corrected_change_below_landed_and_
 fn two_levels_land_from_the_bottom() {
     let fx = lines_fixture();
     advance(&fx, "start", "start\n");
-    let (a, a_ws, a_head) = below(&fx, "x1");
+    let (a, a_ws, a_head) = below_on(&fx, "x1");
     let (b, _, b_head) = above(&fx, &a_head, "x2");
     let (c, c_ws, c_head) = above(&fx, &b_head, "x3");
     advance(&fx, "upstream", "one\n");
@@ -175,7 +182,7 @@ fn a_fast_forward_never_brings_an_open_change_along() {
 fn a_change_below_that_landed_elsewhere_is_not_left_out() {
     let fx = lines_fixture();
     advance(&fx, "start", "start\n");
-    let (lower, lower_ws, lower_head) = below(&fx, "lower");
+    let (lower, lower_ws, lower_head) = below_on(&fx, "lower");
     let (upper, upper_ws, upper_head) = above(&fx, &lower_head, "upper");
     advance(&fx, "upstream", "one\n");
     correct_and_land(&fx, &lower, &lower_ws, "lower", TARGET);
@@ -328,8 +335,14 @@ fn case(state: State, place: Place) -> Case {
                 change(&fx.path, &["abandon", id], 0);
             }
             State::Elsewhere | State::Partial | State::Reopened => {
-                git(&fx.path, &["branch", "release", &under]);
-                change(&fx.path, &["land", id, "--into", "release"], 0);
+                // lands on a line that main does not get: main stands in for it, then goes back
+                let main = git(&fx.path, &["rev-parse", "main"]);
+                git(&fx.path, &["checkout", "-q", "--detach"]);
+                git(&fx.path, &["branch", "-f", "main", &under]);
+                change(&fx.path, &["land", id], 0);
+                git(&fx.path, &["branch", "release", "main"]);
+                git(&fx.path, &["branch", "-f", "main", &main]);
+                git(&fx.path, &["checkout", "-q", "main"]);
                 if state == State::Reopened {
                     change(&fx.path, &["reopen", id], 0);
                 }
@@ -407,17 +420,16 @@ fn nothing_below_or_between_reaches_a_target_that_did_not_get_it() {
                 }
             };
             let exit = |passes: bool| i32::from(!passes);
-            let ff = change(
-                &fx.path,
-                &["land", upper, "--into", "near", "--dry-run"],
-                exit(ff_passes),
-            );
+            // the Change targets main: the check moves main to each line in turn
+            let main = git(&fx.path, &["rev-parse", "main"]);
+            git(&fx.path, &["checkout", "-q", "--detach"]);
+            git(&fx.path, &["config", "stw.durableBranches", "far"]);
+            git(&fx.path, &["branch", "-f", "main", "near"]);
+            let ff = change(&fx.path, &["land", upper, "--dry-run"], exit(ff_passes));
             check("ff", ff_passes, &ff);
-            let land = change(
-                &fx.path,
-                &["land", upper, "--into", "far", "--dry-run"],
-                exit(replay_passes),
-            );
+            git(&fx.path, &["branch", "-f", "main", "far"]);
+            let land = change(&fx.path, &["land", upper, "--dry-run"], exit(replay_passes));
+            git(&fx.path, &["branch", "-f", "main", &main]);
             check("land", replay_passes, &land);
             let rebase = change(
                 &fx.path,
@@ -463,7 +475,7 @@ fn a_line_that_names_a_landed_change_proves_no_landing() {
 #[test]
 fn only_the_last_landing_of_the_change_below_counts() {
     let fx = lines_fixture();
-    let (lower, lower_ws) = start(&fx.path);
+    let (lower, lower_ws) = start_on(&fx.path, "release");
     let k1 = has(&fx, &lower_ws, "k1");
     change(&lower_ws, &["save", &lower], 0);
     change(&fx.path, &["land", &lower], 0);
@@ -474,7 +486,7 @@ fn only_the_last_landing_of_the_change_below_counts() {
         .unwrap_or(lower_ws);
     let k3 = has(&fx, &ws, "k3");
     change(&ws, &["save", &lower], 0);
-    git(&fx.path, &["branch", "release", &k1]);
+    git(&fx.path, &["branch", "-f", "release", &k1]);
     change(&fx.path, &["land", &lower, "--into", "release"], 0);
     let (upper, _, _) = above(&fx, &k3, "upper");
     commit(&fx.path, "other", "other\n", "On main");
@@ -509,7 +521,7 @@ fn an_abandoned_change_below_is_named_and_reopening_it_leads_on() {
 fn a_correction_that_removes_a_commit_below_is_told_above() {
     let fx = lines_fixture();
     advance(&fx, "start", "start\n");
-    let (lower, lower_ws) = start(&fx.path);
+    let (lower, lower_ws) = start_on(&fx.path, TARGET);
     has(&fx, &lower_ws, "kept");
     let top = has(&fx, &lower_ws, "gone");
     change(&lower_ws, &["save", &lower], 0);
@@ -2945,7 +2957,7 @@ fn land_stack_preflights_every_review_then_stops_at_the_named_change() {
     let fx = lines_fixture();
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     git(&fx.path, &["branch", "-f", "staging", &base]);
-    let (a, lower, first) = below(&fx, "lower");
+    let (a, lower, first) = below_on(&fx, "lower");
     let (b, upper, second) = above(&fx, &first, "middle");
     let (c, _, _) = above(&fx, &second, "higher");
     let args = ["land", &b, "--stack", "--into", TARGET];
@@ -2996,7 +3008,7 @@ fn land_stack_preflights_every_review_then_stops_at_the_named_change() {
 fn land_stack_reports_a_late_ref_lock_and_can_resume_after_it_is_released() {
     let fx = lines_fixture();
     git(&fx.path, &["branch", "-f", "staging", "HEAD"]);
-    let (a, _, first) = below(&fx, "lower");
+    let (a, _, first) = below_on(&fx, "lower");
     let (b, _, second) = above(&fx, &first, "upper");
     for (id, head) in [(&a, &first), (&b, &second)] {
         review(&fx.path, "terra-1", &["start", id], 0);
@@ -3020,7 +3032,7 @@ fn land_stack_reports_a_late_ref_lock_and_can_resume_after_it_is_released() {
 fn land_stack_distinguishes_a_moved_target_from_a_closed_change() {
     let fx = lines_fixture();
     git(&fx.path, &["branch", "-f", "staging", "HEAD"]);
-    let (a, _, first) = below(&fx, "lower");
+    let (a, _, first) = below_on(&fx, "lower");
     let (b, _, second) = above(&fx, &first, "upper");
     for (id, head) in [(&a, &first), (&b, &second)] {
         review(&fx.path, "terra-1", &["start", id], 0);
@@ -3142,7 +3154,7 @@ fn land_stack_leases_the_linked_checkout_and_only_updates_its_own_head_log() {
     );
     let main_log = git(&fx.path, &["reflog", "show", "HEAD"]);
     let base = git(&dir, &["rev-parse", "HEAD"]);
-    let (a, _, first) = below(&fx, "lower");
+    let (a, _, first) = below_on(&fx, "lower");
     let (b, _, second) = above(&fx, &first, "upper");
     for (id, head) in [(&a, &first), (&b, &second)] {
         review(&fx.path, "terra-1", &["start", id], 0);

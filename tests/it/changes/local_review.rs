@@ -1,4 +1,5 @@
 //! Local review workflow and metadata proofs in disposable repositories.
+use super::change::retarget;
 use std::{fs, path::Path, process::Command, thread};
 
 use serde_json::{json, Value};
@@ -29,6 +30,7 @@ fn saved(repo: &Path) -> (String, std::path::PathBuf, String) {
 fn local_review_roundtrip_with_exact_model_and_finding() {
     let fx = fixture();
     let (id, worktree, head) = saved(&fx.path);
+    retarget(&fx.path, &id, "self-review-target");
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     let meta = format!("refs/stw/review/{id}/meta");
     let config = fs::read(fx.path.join(".git/config")).unwrap();
@@ -96,7 +98,7 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
         review(&fx.path, "terra-2", &["check", &id], 1)["code"],
         "unverified-author"
     );
-    git(&fx.path, &["branch", "self-review-target", &base]);
+    git(&fx.path, &["branch", "-f", "self-review-target", &base]);
     let refused = change(
         &fx.path,
         &[
@@ -503,6 +505,7 @@ fn finding_numbers_continue_across_patch_sets() {
 fn inherited_request_without_claim_does_not_transfer_owner_or_enable_self_clear() {
     let fx = fixture();
     let (id, worktree, prior) = saved(&fx.path);
+    retarget(&fx.path, &id, "inherited-review-target");
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     assert_eq!(git(&fx.path, &["for-each-ref", "refs/stw/claim"]), "");
     review(&fx.path, "terra-1", &["start", &id], 0);
@@ -552,7 +555,10 @@ fn inherited_request_without_claim_does_not_transfer_owner_or_enable_self_clear(
         review(&fx.path, "terra-1", &["check", &id], 1)["code"],
         "unverified-author"
     );
-    git(&fx.path, &["branch", "inherited-review-target", &base]);
+    git(
+        &fx.path,
+        &["branch", "-f", "inherited-review-target", &base],
+    );
     let refused = change(
         &fx.path,
         &[
@@ -1646,6 +1652,7 @@ fn review_carry_uses_both_bases_and_preserves_reviewer_model() {
     let fx = fixture();
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     let (id, worktree, old) = saved(&fx.path);
+    retarget(&fx.path, &id, "carry-review-target");
     review(&fx.path, "terra-1", &["start", &id], 0);
     let reason = fx.path.join("rationale.txt");
     fs::write(&reason, "Checked the changed lines and test results.").unwrap();
@@ -1723,7 +1730,7 @@ fn review_carry_uses_both_bases_and_preserves_reviewer_model() {
         0,
     );
     assert_eq!(carry["model"], "Carry model");
-    git(&fx.path, &["branch", "carry-review-target", &newer]);
+    git(&fx.path, &["branch", "-f", "carry-review-target", &newer]);
     let planned = change(
         &fx.path,
         &[
@@ -1937,7 +1944,7 @@ fn prepared_review_handoff_rechecks_exact_head_and_target() {
     let (id, ws, head) = saved(&fx.path);
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     let target = "refs/heads/staging";
-    git(&fx.path, &["branch", "staging", &base]);
+    git(&fx.path, &["branch", "-f", "staging", &base]);
     let plan = change(
         &fx.path,
         &[
@@ -2013,8 +2020,9 @@ fn prepared_review_handoff_rechecks_exact_head_and_target() {
 fn independent_negative_votes_veto_until_each_reviewer_changes_their_vote() {
     let fx = fixture();
     let (id, _, head) = saved(&fx.path);
+    retarget(&fx.path, &id, "veto-target");
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
-    git(&fx.path, &["branch", "veto-target", &base]);
+    git(&fx.path, &["branch", "-f", "veto-target", &base]);
     review(&fx.path, "terra-1", &["start", &id, "--base", &base], 0);
     let reason = fx.path.join("rationale.txt");
     fs::write(&reason, "Reviewed exact changes and test results.").unwrap();
@@ -2315,9 +2323,10 @@ fn reviewed_land_leases_saved_head_and_metadata_in_target_transaction() {
     for race in ["head", "meta"] {
         let fx = fixture();
         let (id, worktree, head) = saved(&fx.path);
+        retarget(&fx.path, &id, "staging");
         let base = git(&fx.path, &["rev-parse", "HEAD"]);
         let target = "refs/heads/staging";
-        git(&fx.path, &["branch", "staging", &base]);
+        git(&fx.path, &["branch", "-f", "staging", &base]);
         review(&fx.path, "terra", &["start", &id, "--base", &base], 0);
         let reason = fx.path.join("rationale.txt");
         fs::write(&reason, "Reviewed exact changes.").unwrap();
@@ -2397,9 +2406,10 @@ fn reviewed_land_leases_saved_head_and_metadata_in_target_transaction() {
 fn reviewed_land_requires_current_clear_and_refuses_a_late_blocker() {
     let fx = fixture();
     let (id, _, head) = saved(&fx.path);
+    retarget(&fx.path, &id, "staging");
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     let target = "refs/heads/staging";
-    git(&fx.path, &["branch", "staging", &base]);
+    git(&fx.path, &["branch", "-f", "staging", &base]);
     let args = [
         "land",
         &id,
@@ -2491,6 +2501,7 @@ fn reviewed_land_refuses_clear_for_a_different_base() {
     let older = git(&fx.path, &["rev-parse", "HEAD"]);
     commit(&fx.path, "base.txt", "target base\n", "Advance main");
     let (id, _, head) = saved(&fx.path);
+    retarget(&fx.path, &id, "older");
     review(&fx.path, "terra-1", &["start", &id], 0);
     let reason = fx.path.join("rationale.txt");
     fs::write(&reason, "Checked the prepared range.").unwrap();
@@ -2509,7 +2520,7 @@ fn reviewed_land_refuses_clear_for_a_different_base() {
         0,
     );
     let branch = "refs/heads/older";
-    git(&fx.path, &["branch", "older", &older]);
+    git(&fx.path, &["branch", "-f", "older", &older]);
     let refusal = change(
         &fx.path,
         &[
@@ -3042,6 +3053,7 @@ fn direct_clear_wins_a_carried_clear_tie_even_when_carry_is_newer() {
     let fx = fixture();
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     let (id, worktree, old) = saved(&fx.path);
+    retarget(&fx.path, &id, "direct-tie-target");
     review(&fx.path, "terra", &["start", &id], 0);
     let reason = fx.path.join("rationale.txt");
     fs::write(&reason, "Reviewed exact changes.").unwrap();
@@ -3096,7 +3108,7 @@ fn direct_clear_wins_a_carried_clear_tie_even_when_carry_is_newer() {
     );
     assert_eq!(status["subjects"][0]["votes_summary"]["carried"], false);
     assert_eq!(status["subjects"][0]["phase"], "ready-to-land");
-    git(&fx.path, &["branch", "direct-tie-target", &newer]);
+    git(&fx.path, &["branch", "-f", "direct-tie-target", &newer]);
     change(
         &fx.path,
         &[
@@ -3173,6 +3185,7 @@ fn carried_clear_cannot_replace_a_reviewers_direct_advisory_vote() {
 fn legacy_lineless_owner_clear_cannot_become_independent_after_claim_transfer() {
     let fx = fixture();
     let (id, _, head) = saved(&fx.path);
+    retarget(&fx.path, &id, "legacy-review-target");
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     let claim = |agent: &str| {
         let output = Command::new(env!("CARGO_BIN_EXE_stw"))
@@ -3231,7 +3244,7 @@ fn legacy_lineless_owner_clear_cannot_become_independent_after_claim_transfer() 
         review(&fx.path, "terra-2", &["check", &id], 1)["code"],
         "unverified-author"
     );
-    git(&fx.path, &["branch", "legacy-review-target", &base]);
+    git(&fx.path, &["branch", "-f", "legacy-review-target", &base]);
     let refused = change(
         &fx.path,
         &[
@@ -4623,7 +4636,8 @@ fn resolve_by_change_accepts_landed_and_historical_target_heads() {
     assert_eq!(ancestry.code(), Some(1));
     change(&worktree, &["save", &b], 0);
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
-    git(&fx.path, &["branch", "landing", &base]);
+    git(&fx.path, &["branch", "-f", "landing", &base]);
+    retarget(&fx.path, &b, "landing");
     change(
         &fx.path,
         &[
@@ -5087,6 +5101,7 @@ fn a_partial_hotspot_projection_marks_predictions() {
 }
 
 mod follow_up_author {
+    use super::super::change::retarget;
     use super::*;
 
     fn finding(repo: &Path, severity: &str) -> (String, String) {
@@ -5219,7 +5234,8 @@ mod follow_up_author {
         let (b, head) = follow_up(&fx.path, "terra-2", None);
         clear(&fx.path, &b, &head, "sol-2");
         let base = git(&fx.path, &["rev-parse", "HEAD"]);
-        git(&fx.path, &["branch", "landing", &base]);
+        git(&fx.path, &["branch", "-f", "landing", &base]);
+        retarget(&fx.path, &a, "landing");
         change(
             &fx.path,
             &[
@@ -5245,7 +5261,8 @@ mod follow_up_author {
             let (b, head) = follow_up(&fx.path, "terra-2", Some(&from));
             if landed {
                 let base = git(&fx.path, &["rev-parse", "HEAD"]);
-                git(&fx.path, &["branch", "landing", &base]);
+                git(&fx.path, &["branch", "-f", "landing", &base]);
+                retarget(&fx.path, &a, "landing");
                 change(
                     &fx.path,
                     &[

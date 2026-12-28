@@ -175,6 +175,26 @@ pub(crate) fn start(dir: &Path) -> (String, PathBuf) {
     )
 }
 
+/// Make `branch` the target of the Change `id`, as a user does: set it as durable, then `rebase --onto`.
+/// A missing branch is created at the base of the Change.
+pub(crate) fn retarget(dir: &Path, id: &str, branch: &str) {
+    let branch = branch.trim_start_matches("refs/heads/");
+    git(dir, &["config", "--add", "stw.durableBranches", branch]);
+    let exists = git(dir, &["for-each-ref", &format!("refs/heads/{branch}")]);
+    if exists.is_empty() {
+        let shown = json(dir, &["show", id], 0);
+        git(dir, &["branch", branch, &text(&shown["change"]["base"])]);
+    }
+    json(dir, &["rebase", id, "--onto", branch], 0);
+}
+
+/// `start` with `branch` as the target.
+pub(crate) fn start_on(dir: &Path, branch: &str) -> (String, PathBuf) {
+    let (id, ws) = start(dir);
+    retarget(dir, &id, branch);
+    (id, ws)
+}
+
 /// A commit in `ws`. In the worktree of a change it is made with `stw change commit` (with its `Stw-Id` trailer): `save`,
 /// `prepare` and `land` take a commit without one only after `save` has added it.
 pub(crate) fn commit(ws: &Path, file: &str, content: &str, message: &str) -> String {
@@ -1726,7 +1746,11 @@ fn one_broken_conflict_record_has_one_finding_for_all_open_changes() {
 fn a_change_keeps_its_named_target_even_at_the_same_commit() {
     let fx = fixture();
     git(&fx.path, &["branch", "release/1"]);
-    let doc = json(&fx.path, &["start", "--name", "one", "--base", "release/1"], 0);
+    let doc = json(
+        &fx.path,
+        &["start", "--name", "one", "--base", "release/1"],
+        0,
+    );
     let id = doc["change"]["id"].as_str().unwrap();
     assert_eq!(doc["change"]["target"], "refs/heads/release/1", "{doc}");
     git(&fx.path, &["branch", "-m", "release/1", "release/2"]);
@@ -1754,31 +1778,6 @@ fn a_temporary_checkout_starts_at_the_default_tip() {
     assert_eq!(reference(&fx, &id, "head"), base);
     let refused = json(&fx.path, &["rebase", &id, "--onto", "temporary"], 1);
     assert_eq!(refused["error"]["code"], "target-not-durable");
-}
-
-#[test]
-fn an_assumed_target_stays_assumed_until_it_is_chosen() {
-    let fx = fixture();
-    let (id, ws) = start(&fx.path);
-    // a record of an earlier version has no target fact
-    let meta = format!("refs/stw/changes/{id}/meta");
-    let mut doc: Value =
-        serde_json::from_str(&git(&fx.path, &["cat-file", "blob", &meta])).unwrap();
-    doc["facts"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|fact| fact["k"] != "target");
-    let file = fx.path.join(".git/old-record");
-    fs::write(&file, doc.to_string()).unwrap();
-    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
-    git(&fx.path, &["update-ref", &meta, &blob]);
-    let assumed = || json(&fx.path, &["show", &id], 0)["change"]["target_assumed"].clone();
-    assert_eq!(assumed(), true);
-    commit(&ws, "work", "1\n", "work");
-    json(&fx.path, &["save", &id], 0);
-    assert_eq!(assumed(), true);
-    json(&fx.path, &["rebase", &id, "--onto", "main"], 0);
-    assert_eq!(assumed(), false);
 }
 
 #[test]
@@ -1832,4 +1831,29 @@ fn a_new_target_needs_a_new_clear_without_a_new_commit() {
     assert_ne!(verdict(), "clear");
     clear();
     assert_eq!(verdict(), "clear");
+}
+
+#[test]
+fn an_assumed_target_stays_assumed_until_it_is_chosen() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    // a record of an earlier version has no target fact
+    let meta = format!("refs/stw/changes/{id}/meta");
+    let mut doc: Value =
+        serde_json::from_str(&git(&fx.path, &["cat-file", "blob", &meta])).unwrap();
+    doc["facts"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|fact| fact["k"] != "target");
+    let file = fx.path.join(".git/old-record");
+    fs::write(&file, doc.to_string()).unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(&fx.path, &["update-ref", &meta, &blob]);
+    let assumed = || json(&fx.path, &["show", &id], 0)["change"]["target_assumed"].clone();
+    assert_eq!(assumed(), true);
+    commit(&ws, "work", "1\n", "work");
+    json(&fx.path, &["save", &id], 0);
+    assert_eq!(assumed(), true);
+    json(&fx.path, &["rebase", &id, "--onto", "main"], 0);
+    assert_eq!(assumed(), false);
 }

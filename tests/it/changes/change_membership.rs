@@ -1,5 +1,6 @@
 //! Which change a commit belongs to: the records first, the `Stw-Id` trailer only without them; and the commits a
 //! record lists when its change lands.
+use super::change::retarget;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -418,6 +419,7 @@ fn the_landed_list_holds_no_foreign_commit_and_every_own_one() {
             }
             "into" => {
                 git(&fx.path, &["branch", "release", "main"]);
+                retarget(&fx.path, &id, "release");
                 extra(&fx, &ws, &id, kind, true);
                 json(&fx.path, &["land", &id, "--into", "refs/heads/release"], 0);
             }

@@ -1,5 +1,6 @@
 //! A CLEAR is carried over a pure rebase by `stw change prepare`, `stw change save` (also the save that other
 //! commands such as `review start` run on their own) and `stw review carry`, and by nothing else.
+use super::change::start_on;
 use std::{fs, path::Path, process::Command};
 
 use serde_json::Value;
@@ -57,7 +58,7 @@ pub(super) fn lines_fixture() -> Fx {
 
 /// A saved change with one commit that has an open request and a CLEAR of `sol-1`.
 pub(super) fn cleared(fx: &Fx) -> (String, std::path::PathBuf, String) {
-    let (id, ws) = start(&fx.path);
+    let (id, ws) = start_on(&fx.path, TARGET);
     let head = commit(
         &ws,
         "lines.txt",
@@ -213,7 +214,7 @@ fn land_reviewed_refuses_what_carried_nothing() {
 
     // no review at all
     let fx = lines_fixture();
-    let (id, ws) = start(&fx.path);
+    let (id, ws) = start_on(&fx.path, TARGET);
     let head = commit(&ws, "other.txt", "x\n", "Work one");
     change(&ws, &["save", &id], 0);
     let tip = git(&fx.path, &["rev-parse", "HEAD"]);
@@ -285,7 +286,7 @@ fn a_chain_with_findings_in_between_does_not_reach_land_reviewed() {
 fn a_carry_by_the_author_or_of_the_authors_own_clear_does_not_land() {
     // the CLEAR is the author's own: nothing is carried
     let fx = lines_fixture();
-    let (id, ws) = start(&fx.path);
+    let (id, ws) = start_on(&fx.path, TARGET);
     let old = commit(&ws, "other.txt", "x\n", "Work one");
     change(&ws, &["save", &id], 0);
     review(&fx.path, "terra-1", &["start", &id], 0);

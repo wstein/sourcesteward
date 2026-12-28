@@ -1,5 +1,6 @@
 //! `stw change land`, in throwaway repositories: the move of the target, the proofs that only close,
 //! the refusals that leave everything as it was, parallel landings and interruption.
+use super::change::retarget;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -82,6 +83,7 @@ fn land_moves_a_branch_that_is_checked_out_nowhere_and_takes_master_without_main
     let fx = repo();
     git(&fx.path, &["branch", "release"]);
     let (id, _, head) = change_with(&fx, "one");
+    retarget(&fx.path, &id, "release");
     let doc = json(&fx.path, &["land", &id, "--into", "release"], 0);
     assert_eq!(doc["via"], "ref update", "{doc}");
     assert_eq!(git(&fx.path, &["rev-parse", "release"]), head);
@@ -93,8 +95,11 @@ fn land_moves_a_branch_that_is_checked_out_nowhere_and_takes_master_without_main
     refused(&fx, &ws, &[&id, "--into", "Main"], "missing-branch");
     git(&fx.path, &["switch", "-q", "-c", "other"]);
     git(&fx.path, &["branch", "-m", "main", "trunk"]);
-    refused(&fx, &ws, &[&id], "no-main-line");
+    // a renamed target is never replaced, also not by another default branch
+    refused(&fx, &ws, &[&id], "target-missing");
     git(&fx.path, &["branch", "master", "trunk"]);
+    refused(&fx, &ws, &[&id], "target-missing");
+    json(&fx.path, &["rebase", &id, "--onto", "master"], 0);
     let doc = json(&fx.path, &["land", &id], 0);
     assert_eq!(doc["target"], "master", "{doc}");
 }
@@ -116,6 +121,7 @@ fn land_updates_the_files_of_a_linked_work_tree_that_has_the_target() {
         ],
     );
     let (id, ws, head) = change_with(&fx, "one");
+    retarget(&fx.path, &id, "release");
     let second = other.path().join("w2");
     git(
         &fx.path,
@@ -325,6 +331,9 @@ fn a_remote_tracking_branch_proves_and_never_moves() {
 /// The work is in `origin/<branch>`; the local branch is behind it. Returns the id, the worktree and the work head.
 fn landed_upstream(fx: &Fx, branch: &str) -> (String, PathBuf, String) {
     let (id, ws, head) = change_with(fx, "one");
+    if branch != "main" {
+        retarget(&fx.path, &id, branch);
+    }
     git(
         &fx.path,
         &[
@@ -1642,6 +1651,7 @@ fn leased_apply_moves_an_unchecked_out_target() {
     let (id, _, head) = change_with(&fx, "one");
     let base = main_head(&fx);
     git(&fx.path, &["branch", "landing", &base]);
+    retarget(&fx.path, &id, "landing");
     let doc = json(
         &fx.path,
         &[
@@ -1693,6 +1703,7 @@ fn leased_apply_rechecks_the_target_after_checks() {
     let (id, ws, head) = change_with(&fx, "one");
     let base = main_head(&fx);
     git(&fx.path, &["branch", "landing", &base]);
+    retarget(&fx.path, &id, "landing");
     json(&fx.path, &["save", &id], 0);
     let action = format!(
         "'{}' -C '{}' update-ref refs/heads/landing {head} {base}",

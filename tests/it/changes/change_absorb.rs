@@ -1,4 +1,5 @@
 //! `stw change absorb`: the staged changes are folded into the commits of the current change only.
+use super::change::start_on;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -414,7 +415,7 @@ fn landed_into(target: &str) -> (Fx, String) {
     let fx = fixture();
     commit(&fx.path, "f", TEN, "main: f");
     git(&fx.path, &["branch", target]);
-    let (id, ws) = start(&fx.path);
+    let (id, ws) = start_on(&fx.path, target);
     let text = with_line(TEN, 3, "l03 landed");
     commit(&ws, "f", &text, "landed work");
     json(&fx.path, &["save", &id], 0);

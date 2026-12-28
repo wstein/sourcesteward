@@ -1,5 +1,6 @@
 //! A Change with an open conflict or a left-over marker does not land, is not published and gets no review; no CLEAR
 //! moves over a conflict. No command makes a conflict yet, so the records are written with the product's writer.
+use super::change::start_on;
 use std::path::Path;
 
 use gix::ObjectId;
@@ -140,7 +141,7 @@ fn assert_refused(fx: &Fx, ws: &Path, id: &str, head: &str, want: &str) -> Strin
 
 fn with_staging() -> Fx {
     let fx = lines_fixture();
-    git(&fx.path, &["branch", "staging"]);
+    git(&fx.path, &["branch", "-f", "staging"]);
     fx
 }
 
@@ -223,7 +224,7 @@ fn an_example_and_a_marker_the_base_already_had_pass() {
     let old = "<<<<<<< STW conflict 1 of 1\nkept as data\n";
     let base = commit(&fx.path, "data.txt", old, "A marker line in the base");
     git(&fx.path, &["branch", "-f", "staging", &base]);
-    let (id, ws) = super::change::start(&fx.path);
+    let (id, ws) = super::change::start_on(&fx.path, TARGET);
     // moved, indented, inside a longer line, or shorter than a marker
     let examples = "    <<<<<<< STW conflict 1 of 1\n\">>>>>>> STW end 1 of 1\\n\"\n<<<<<< STW conflict 1 of 1\n";
     // another line end is the same line
@@ -331,6 +332,7 @@ fn a_record_that_cannot_be_read_stops_the_way_and_is_named() {
 fn stacked_on_trunk() -> (Fx, String, std::path::PathBuf, String) {
     let fx = lines_fixture();
     git(&fx.path, &["branch", "-M", "trunk"]);
+    git(&fx.path, &["config", "stw.durableBranches", "trunk"]);
     let trunk = git(&fx.path, &["rev-parse", "trunk"]);
     let (below, ws) = start(&fx.path);
     let head_below = commit(&ws, "below.txt", "below\n", "Below");
@@ -384,6 +386,7 @@ fn without_a_known_target_every_commit_of_the_work_is_looked_at() {
 fn without_a_default_branch_a_landed_change_says_what_has_arrived() {
     let fx = lines_fixture();
     git(&fx.path, &["branch", "-M", "trunk"]);
+    git(&fx.path, &["config", "stw.durableBranches", "trunk"]);
     commit(
         &fx.path,
         "left.txt",
@@ -567,6 +570,7 @@ fn a_carry_already_made_over_a_conflict_does_not_count() {
 fn a_marker_line_without_a_default_branch_names_the_way_to_set_it() {
     let fx = lines_fixture();
     git(&fx.path, &["branch", "-M", "trunk"]);
+    git(&fx.path, &["config", "stw.durableBranches", "trunk"]);
     commit(
         &fx.path,
         "left.txt",

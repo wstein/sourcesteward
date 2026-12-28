@@ -520,7 +520,12 @@ fn reviewed_land_agrees_with_the_check_next_to_and_above_a_broken_entry() {
     assert_eq!(landed["moved"], true, "{landed}");
 
     // a child of an unreadable parent: the check cannot say; the reviewed land needs a fast-forward of the target, which a stacked child is not
-    let (parent, pws, _) = two_saved(&fx);
+    // the parent stays on the old main: a detached HEAD would start at the new tip
+    let started = change(&fx.path, &["start", "--name", "work", "--base", &main], 0);
+    let parent = started["change"]["id"].as_str().unwrap().to_string();
+    let pws = std::path::PathBuf::from(started["change"]["worktree"].as_str().unwrap());
+    commit(&pws, "one.txt", "one\n", "Work one");
+    change(&pws, &["save", &parent], 0);
     let parent_head = git(&pws, &["rev-parse", "HEAD"]);
     let (child, child_head) = stacked(&fx, &parent_head, "child", "terra-4");
     corrupt(&fx, &format!("refs/stw/changes/{parent}/meta"));
