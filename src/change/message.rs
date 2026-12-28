@@ -236,6 +236,10 @@ fn parse_events(id: &str, events: &[Value]) -> Option<Message> {
     let (from, to, body) = (text("from")?, text("to")?, text("text")?);
     let change = text("change");
     let reply_to = text("reply_to");
+    let at = first["at"].as_i64()?;
+    // Omit bad records through the usual unreadable-record notice. A missing
+    // date is different from the valid Unix epoch.
+    Time::from_seconds(at).ok()?;
     let well_formed = valid_agent(&from)
         && valid_recipient(&to)
         && body.len() <= TEXT_LIMIT
@@ -244,7 +248,7 @@ fn parse_events(id: &str, events: &[Value]) -> Option<Message> {
         id: id.to_owned(),
         from,
         to,
-        at: first["at"].as_i64().unwrap_or_default(),
+        at,
         text: body,
         change,
         reply_to,
@@ -547,13 +551,16 @@ fn shown(
     }
     report.text = text;
     let repo = crate::output::model_repo(&ctx.repo)?;
+    // The human inbox keeps its date order. Model pages use the stable id.
+    let mut items = messages
+        .iter()
+        .map(|message| message.model(&repo))
+        .collect::<Result<Vec<_>>>()?;
+    items.sort_by(|left, right| left.id.0.cmp(&right.id.0));
     report.field(
         "data",
         json!(Page {
-            items: messages
-                .iter()
-                .map(|n| n.model(&repo))
-                .collect::<Result<Vec<_>>>()?,
+            items,
             total: warnings.is_empty().then_some(messages.len() as u64),
             next_cursor: None,
         }),

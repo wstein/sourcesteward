@@ -87,6 +87,94 @@ fn piped(dir: &Path, args: &[&str], input: &[u8]) -> Output {
     child.wait_with_output().unwrap()
 }
 
+/// Insert an older agent's record directly. The generic data writer refuses messages.
+fn seed_message(root: &Path, id: &str, timestamp: Option<Value>) {
+    let repo = gix::open(root).unwrap();
+    let mut event = serde_json::json!({"from": "author", "to": "reader", "text": "record"});
+    if let Some(at) = timestamp {
+        event["at"] = at;
+    }
+    let bytes = serde_json::to_vec(&event).unwrap();
+    let event = repo.write_blob(&bytes).unwrap();
+    let tree = repo
+        .write_object(&gix::objs::Tree {
+            entries: vec![gix::objs::tree::Entry {
+                mode: gix::objs::tree::EntryKind::Blob.into(),
+                filename: "000001.json".into(),
+                oid: event.detach(),
+            }],
+        })
+        .unwrap();
+    let actor = gix::actor::Signature::default();
+    let record = repo
+        .write_object(&gix::objs::Commit {
+            tree: tree.detach(),
+            author: actor.clone(),
+            committer: actor,
+            parents: Default::default(),
+            encoding: None,
+            message: "record".into(),
+            extra_headers: vec![],
+        })
+        .unwrap();
+    git(
+        root,
+        &[
+            "update-ref",
+            &format!("refs/stw/data/messages/{id}"),
+            &record.to_string(),
+        ],
+    );
+}
+
+#[test]
+fn message_pages_do_not_forge_the_time_of_an_unreadable_event() {
+    let fx = fixture();
+    let invalid = [
+        ("K7M39QW2X4TB0", None),
+        ("K7M39QW2X4TB1", Some(serde_json::json!("recently"))),
+        ("K7M39QW2X4TB2", Some(serde_json::json!(i64::MAX))),
+    ];
+    for (id, timestamp) in &invalid {
+        seed_message(&fx.path, id, timestamp.clone());
+    }
+    let doc = message(&fx.path, &["list", "--all"], 0);
+    assert_eq!(doc["data"]["items"], serde_json::json!([]), "{doc}");
+    assert!(doc["data"]["total"].is_null());
+    for (id, _) in invalid {
+        assert!(
+            doc["notices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["message"].as_str().unwrap().contains(id)),
+            "{doc}"
+        );
+    }
+}
+
+#[test]
+fn message_pages_use_id_order_even_when_dates_disagree() {
+    let fx = fixture();
+    let ids = ["K7M39QW2X4TB0", "K7M39QW2X4TB1"];
+    seed_message(&fx.path, ids[1], Some(serde_json::json!(0)));
+    seed_message(&fx.path, ids[0], Some(serde_json::json!(101)));
+    for args in [
+        &["list", "--as", "reader"][..],
+        &["wait", "--as", "reader", "--timeout", "0"],
+    ] {
+        let doc = message(&fx.path, args, 0);
+        let rows = doc["data"]["items"].as_array().unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|r| r["id"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ids
+        );
+        assert_eq!(rows[1]["at"], "1970-01-01T00:00:00Z");
+    }
+}
+
 #[test]
 fn message_pages_report_unreadable_records_and_actual_readers() {
     let fx = fixture();
