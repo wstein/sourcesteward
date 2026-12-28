@@ -417,7 +417,7 @@ fn answers(repo: &gix::Repository, target: &Record, resume: &Record) -> bool {
                         && same(&u.after, &t.before)
                         || (target.command == "restack"
                             && u.kind == Some(RefKind::Meta)
-                            && restores_link(repo, t, u)))
+                            && restored_link(repo, t, u).is_some()))
             })
         })
 }
@@ -605,18 +605,16 @@ fn base_command_of(records: &[Record], cmd: Cmd, target: &Record) -> Result<Stri
     }
 }
 
-/// A resumed undo must restore the exact link edit with the same later facts.
-fn restores_link(repo: &gix::Repository, target: &RefChange, undo: &RefChange) -> bool {
-    let (Some(before), Some(after), Some(current), Some(wanted)) =
-        (&target.before, &target.after, &undo.before, &undo.after)
-    else {
-        return false;
-    };
-    let Some(bytes) = restore_link(repo, before, after, current) else {
-        return false;
-    };
-    gix::objs::compute_hash(repo.object_hash(), gix::objs::Kind::Blob, &bytes)
-        .is_ok_and(|oid| oid.to_string() == *wanted)
+/// Keep the reconstructed record only when it hashes to the exact destination of the interrupted undo.
+fn restored_link(repo: &gix::Repository, target: &RefChange, undo: &RefChange) -> Option<Vec<u8>> {
+    let bytes = restore_link(
+        repo,
+        target.before.as_deref()?,
+        target.after.as_deref()?,
+        undo.before.as_deref()?,
+    )?;
+    let oid = gix::objs::compute_hash(repo.object_hash(), gix::objs::Kind::Blob, &bytes).ok()?;
+    (oid.to_string() == *undo.after.as_ref()?).then_some(bytes)
 }
 
 /// A record-only restack appended one follows fact. Keep later facts when
@@ -976,7 +974,21 @@ fn plan_for(
             }
             if let Some(w) = &now_wanted {
                 let id = journal::parse_oid(w).map_err(failed)?;
-                if !repo.has_object(id) {
+                // The prepared journal pins only the old value. Git may have pruned the
+                // merged destination before the interrupted undo could move its first ref.
+                let missing = !repo.has_object(id);
+                if missing
+                    && resume.is_some()
+                    && target.command == "restack"
+                    && e.kind == Some(RefKind::Meta)
+                {
+                    merged_record = target
+                        .refs
+                        .iter()
+                        .find(|t| t.name == e.name && t.kind == e.kind)
+                        .and_then(|t| restored_link(repo, t, &e));
+                }
+                if missing && merged_record.is_none() {
                     return Err(refuse(
                         if cmd == Cmd::Undo {
                             "missing-object"
@@ -1367,6 +1379,12 @@ fn execute_plan(
     } else {
         line.as_str()
     };
+    // A resumed operation may need the same unreferenced blob as a fresh one.
+    for step in &plan.steps {
+        if let Some(bytes) = &step.merged_record {
+            repo.write_blob(bytes).map_err(failed)?;
+        }
+    }
     // the undo record: one entry per ref, in the direction of the undo
     let mut undo = match plan.resume.clone() {
         Some(rec) => Journal::from_record(repo, rec),
@@ -1382,9 +1400,6 @@ fn execute_plan(
             // Stack runs journal their members from the bottom up.
             let mut restored = std::collections::BTreeMap::new();
             for s in &plan.steps {
-                if let Some(bytes) = &s.merged_record {
-                    repo.write_blob(bytes).map_err(failed)?;
-                }
                 let oid = |v: &Option<String>| v.as_deref().map(journal::parse_oid).transpose();
                 entries.push(journal::Planned {
                     kind: s.entry.kind,

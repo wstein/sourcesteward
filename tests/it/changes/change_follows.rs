@@ -598,27 +598,58 @@ fn onto_can_change_just_the_record_and_undo_it() {
     );
 }
 
+fn interrupted_link_undo(point: &str) -> (Fx, String, String) {
+    let fx = fixture();
+    let (a, first) = saved(&fx, "lower", None);
+    git(&fx.path, &["branch", "side", &first]);
+    let (b, _) = saved(&fx, "upper", Some(&first));
+    let moved = change(&fx.path, &["restack", &b, "--onto", "side"], 0);
+    change(
+        &fx.path,
+        &["label", &b, "add", "later", "--agent", "human"],
+        0,
+    );
+    let stopped = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env("STW_UNDO_KILL_AT", point)
+        .env("STW_ACTOR", "terra-1")
+        .args(["undo", moved["operation"].as_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(stopped.status.code(), None, "{stopped:?}");
+    (fx, a, b)
+}
+
+fn link_undo_record(fx: &Fx) -> (std::path::PathBuf, Value) {
+    std::fs::read_dir(fx.path.join(".git/stw/journal"))
+        .unwrap()
+        .filter_map(|item| {
+            let path = item.unwrap().path();
+            if !path.file_name()?.to_str()?.ends_with(".refs.json") {
+                return None;
+            }
+            let doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            (doc["command"] == "undo").then_some((path, doc))
+        })
+        .next()
+        .expect("prepared undo")
+}
+
 #[test]
 fn a_link_undo_resumes_with_the_later_label() {
     for point in ["after-prepare", "after-refs"] {
-        let fx = fixture();
-        let (a, first) = saved(&fx, "lower", None);
-        git(&fx.path, &["branch", "side", &first]);
-        let (b, _) = saved(&fx, "upper", Some(&first));
-        let moved = change(&fx.path, &["restack", &b, "--onto", "side"], 0);
-        change(
-            &fx.path,
-            &["label", &b, "add", "later", "--agent", "human"],
-            0,
-        );
-        let stopped = Command::new(env!("CARGO_BIN_EXE_stw"))
-            .current_dir(&fx.path)
-            .env("STW_UNDO_KILL_AT", point)
-            .env("STW_ACTOR", "terra-1")
-            .args(["undo", moved["operation"].as_str().unwrap()])
-            .output()
-            .unwrap();
-        assert_eq!(stopped.status.code(), None, "{stopped:?}");
+        let (fx, a, b) = interrupted_link_undo(point);
+        if point == "after-prepare" {
+            // The prepared journal holds the source, but nothing references its merged destination yet.
+            let (_, undo) = link_undo_record(&fx);
+            let oid = undo["refs"][0]["after"].as_str().unwrap();
+            let blob = fx.path.join(".git/objects").join(&oid[..2]).join(&oid[2..]);
+            assert!(blob.is_file());
+            git(&fx.path, &["prune", "--expire=now"]);
+            assert!(!blob.exists(), "the merged blob must be pruned");
+            super::local_review_autocarry::run(&fx.path, "terra-1", &["undo", "--dry-run"], 0);
+            assert!(!blob.exists(), "preview wrote the merged record");
+        }
         super::local_review_autocarry::run(&fx.path, "terra-1", &["undo"], 0);
         assert_eq!(follows(&fx, &b), on(&a, "recorded"));
         assert_eq!(
