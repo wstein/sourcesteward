@@ -18,6 +18,7 @@ pub(crate) use push::{run as run_push, PushArgs};
 mod data_cmd;
 mod defaults;
 mod doctor;
+pub(crate) mod edits;
 mod edges;
 mod ends;
 mod follows;

@@ -41,6 +41,7 @@ pub(crate) mod clone;
 pub(crate) mod closed_output;
 pub(crate) mod conflict_gate;
 mod conflict_replay;
+mod edits;
 pub(crate) mod data_store;
 pub(crate) mod data_sync;
 pub(crate) mod local_review;

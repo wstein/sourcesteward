@@ -233,7 +233,11 @@ fn capture(item: &Move<'_>) -> Result<ObjectId> {
 }
 
 fn recovery(owner: &str, name: &str) -> String {
-    format!("stw change recover {owner} {name}")
+    let actual = name
+        .strip_prefix(super::recover::PREFIX)
+        .and_then(|tail| tail.split_once('/'))
+        .map_or(owner, |(id, _)| id);
+    format!("stw change recover {actual} {name}")
 }
 
 impl Backup<'_> {
@@ -301,20 +305,90 @@ fn layers(ctx: &Ctx, oid: ObjectId) -> Result<(ObjectId, ObjectId, ObjectId)> {
 // Check both merges before asking Git to touch the real index. A conflict
 // in the second layer must not leave the first one half restored.
 fn applicable(ctx: &Ctx, backup: &Backup<'_>) -> Result<bool> {
+    Ok(conflicts(ctx, backup.oid, backup.item.new)?.is_empty())
+}
+
+pub(super) fn conflicts(ctx: &Ctx, oid: ObjectId, head: ObjectId) -> Result<Vec<String>> {
     use gix::merge::plumbing::tree::TreatAsUnresolved;
-    let (parent, index, work) = layers(ctx, backup.oid)?;
+    let (parent, index, work) = layers(ctx, oid)?;
     let repo = crate::replay::sandbox(&ctx.repo).map_err(|e| Refusal::failed(e.to_string()))?;
     let tree = |id: ObjectId| -> Result<ObjectId> { Ok(repo.find_commit(id)?.tree_id()?.detach()) };
-    let mut current = tree(backup.item.new)?;
+    let mut current = tree(head)?;
     for (from, to) in [(tree(parent)?, index), (index, work)] {
         let options = repo.tree_merge_options()?;
         let mut outcome = repo.merge_trees(from, current, to, Default::default(), options)?;
         if outcome.has_unresolved_conflicts(TreatAsUnresolved::git()) {
-            return Ok(false);
+            let mut paths = std::collections::BTreeSet::new();
+            for conflict in outcome
+                .conflicts
+                .iter()
+                .filter(|c| c.is_unresolved(TreatAsUnresolved::git()))
+            {
+                let (ours, theirs) = conflict.changes_in_resolution();
+                for path in [ours.location(), theirs.location()] {
+                    paths.insert(path.to_string());
+                }
+            }
+            if paths.is_empty() {
+                return Err(Refusal::failed("unresolved merge without file names"));
+            }
+            return Ok(paths.into_iter().collect());
         }
         current = outcome.tree.write()?.detach();
     }
-    Ok(true)
+    Ok(Vec::new())
+}
+
+pub(super) fn restore_pin(
+    ctx: &Ctx,
+    ws: &Path,
+    head: ObjectId,
+    oid: ObjectId,
+    id: &str,
+    name: &str,
+) -> Result<()> {
+    let saved = ctx.repo.find_commit(oid)?;
+    let index = saved
+        .parent_ids()
+        .nth(1)
+        .ok_or_else(|| Refusal::failed("missing stash index"))?
+        .detach();
+    // An ignored file may block the index even if absent in the worktree layer.
+    for new in [index, oid] {
+        Move {
+            id,
+            ws,
+            old: head,
+            new,
+        }
+        .preview(&ctx.repo)?;
+    }
+    let checkout = crate::repo::open(ws)?;
+    if checkout.common_dir().canonicalize()? != ctx.common
+        || checkout.workdir().and_then(|dir| dir.canonicalize().ok()) != Some(ws.canonicalize()?)
+        || checkout.head_id()?.detach() != head
+        || ctx.reference(name)? != Some(oid)
+        || !tracked(ws)?.is_empty()
+    {
+        return Err(Refusal::new(
+            "worktree-changed",
+            "the worktree or edit ref moved",
+            "stw edits list",
+        ));
+    }
+    let oid = Hex40::parse(&oid.to_string()).ok_or_else(|| Refusal::failed("expected SHA-1"))?;
+    git(ws, WorktreeOp::ApplyStash { oid }).map_err(|mut refusal| {
+        refusal.writes = vec!["index", "worktree"];
+        refusal.next = format!(
+            "git -C {} status --short",
+            crate::oplog::undo_plan::shell_word(&ws.to_string_lossy())
+        );
+        refusal.message.push_str(&format!(
+            "; inspect the worktree before retrying; kept {name}"
+        ));
+        refusal
+    })?;
+    Ok(())
 }
 
 pub(crate) struct UndoPin {
@@ -346,7 +420,9 @@ pub(crate) fn undo_pins(
             continue;
         };
         // Recovery commands include the ref name in shell input.
-        if (id == "undo" || super::id::is_canonical(id))
+        if (id == "undo"
+            || id.starts_with("undo-") && super::edits::standalone(id)
+            || super::id::is_canonical(id))
             && crate::journal::valid_id(target)
             && stash.starts_with("stash-")
             && crate::journal::valid_id(stash)
@@ -445,7 +521,8 @@ fn snapshot<'a>(ctx: &Ctx, item: Move<'a>, undo_of: Option<&str>) -> Result<Opti
         Some(target) => format!("{target}-{stash}"),
         None => stash,
     };
-    let name = format!("refs/stw/autostash/{}/{suffix}", item.id);
+    let owner = super::edits::pin_owner(ctx, item.id, item.ws)?;
+    let name = format!("refs/stw/autostash/{owner}/{suffix}");
     Ok(Some(Backup {
         item,
         name,
@@ -501,23 +578,10 @@ pub(crate) fn park_sync(
             old,
             new: tip,
         };
-        let Some(mut backup) = snapshot(&ctx, item, None)? else {
+        let Some(backup) = snapshot(&ctx, item, None)? else {
             return Ok(None);
         };
         item.preview(&ctx.repo)?;
-        if ctx.repo.git_dir() != ctx.repo.common_dir() {
-            let admin = ctx
-                .repo
-                .git_dir()
-                .file_name()
-                .ok_or_else(|| Refusal::failed("missing worktree name"))?;
-            let key = admin
-                .as_encoded_bytes()
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>();
-            backup.name = backup.name.replacen("/sync/", &format!("/sync-{key}/"), 1);
-        }
         let _hold = crate::signals::hold();
         ctx.update_refs(&[(backup.name.clone(), None, Some(backup.oid))])?;
         let pin = SyncPin {

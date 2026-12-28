@@ -1,0 +1,249 @@
+//! List local autostash pins and return their two layers to the owning checkout.
+use super::*;
+use std::fmt::Write as _;
+use std::path::Path;
+
+#[derive(Args)]
+pub(crate) struct EditsArgs {
+    #[command(subcommand)]
+    command: Action,
+    #[command(flatten)]
+    place: Place,
+}
+
+#[derive(Subcommand)]
+enum Action {
+    /// List the full refs of edits kept aside in this repository
+    List,
+    /// Apply both layers on the current head of the original checkout. The ref stays until drop.
+    Restore {
+        /// Full ref from stw edits list
+        #[arg(value_name = "REF")]
+        name: String,
+        /// Check for conflicts without changing the checkout
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Remove only the named private ref. Check the restored files first.
+    Drop {
+        /// Full ref from stw edits list
+        #[arg(value_name = "REF")]
+        name: String,
+    },
+}
+
+pub(crate) fn run(
+    args: EditsArgs,
+    repository: impl FnOnce(Option<&Path>, &str) -> crate::error::Result<PathBuf>,
+) -> u8 {
+    let command = match args.command {
+        Action::List => "edits list",
+        Action::Restore { .. } => "edits restore",
+        Action::Drop { .. } => "edits drop",
+    };
+    let json = args.place.json;
+    let result =
+        open_place(args.place, "stw edits", repository).and_then(|ctx| match args.command {
+            Action::List => {
+                let mut report = Report::new("listed");
+                let rows = rows(&ctx)?;
+                for row in &rows {
+                    let _ = writeln!(
+                        report.text,
+                        "{}  {}",
+                        row["ref"].as_str().unwrap(),
+                        row["oid"].as_str().unwrap()
+                    );
+                }
+                if rows.is_empty() {
+                    report.text = "no edits kept aside\n".into();
+                }
+                report.field("edits", json!(rows));
+                Ok(report)
+            }
+            Action::Restore { name, dry_run } => apply(&ctx, &name, dry_run),
+            Action::Drop { name } => {
+                let owner = owner(&name).ok_or_else(missing)?;
+                recover::run(&ctx, owner, None, false, Some(&name))
+            }
+        });
+    render_report(command, json, result)
+}
+
+fn missing() -> Refusal {
+    Refusal::new(
+        "autostash-not-found",
+        "name the full ref of the edits to use",
+        "stw edits list",
+    )
+}
+
+fn owner(name: &str) -> Option<&str> {
+    let (owner, suffix) = name.strip_prefix(recover::PREFIX)?.split_once('/')?;
+    recover::timestamp(suffix)?;
+    (id::is_canonical(owner) || standalone(owner)).then_some(owner)
+}
+
+pub(super) fn standalone(id: &str) -> bool {
+    if matches!(id, "undo" | "sync") {
+        return true;
+    }
+    let Some((kind, key)) = id.split_once('-') else {
+        return false;
+    };
+    matches!(kind, "sync" | "undo")
+        && !key.is_empty()
+        && key.len().is_multiple_of(2)
+        && key.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn rows(ctx: &Ctx) -> Result<Vec<Value>> {
+    let mut rows = Vec::new();
+    for (name, oid) in ctx.refs_below(recover::PREFIX)? {
+        if let Some(id) = owner(&name) {
+            rows.push(json!({"id":id, "ref":name,"oid":oid.to_string()}));
+        }
+    }
+    Ok(rows)
+}
+
+fn destination(ctx: &Ctx, owner: &str) -> Result<(PathBuf, PathBuf, ObjectId)> {
+    let missing = || {
+        Refusal::new(
+            "worktree-missing",
+            format!("cannot identify the original worktree of {owner}"),
+            "git worktree list",
+        )
+    };
+    if !standalone(owner) {
+        let change = ctx.load(owner)?;
+        resolve::require_closed(ctx, &change)?;
+        if change.closed || change.moved_outside() {
+            return Err(missing());
+        }
+        let Worktree::Ok { path, admin } = ctx.worktree_state(&change) else {
+            return Err(missing());
+        };
+        return Ok((path, admin, change.head));
+    }
+    let (path, admin) = if let Some((_, key)) = owner.split_once('-') {
+        let linked = crate::repo::worktrees::scan(&ctx.repo)?
+            .linked
+            .into_iter()
+            .find(|w| linked_key(&w.id) == key)
+            .ok_or_else(missing)?;
+        if ctx.admin_dir(&linked.dir).as_ref() != Some(&linked.git_dir) {
+            return Err(missing());
+        }
+        (linked.dir, linked.git_dir)
+    } else {
+        (ctx.main.clone(), ctx.common.clone())
+    };
+    let head = ctx.head_of(&admin)?.0.ok_or_else(missing)?;
+    Ok((path, admin, head))
+}
+
+// A ref appears before the operation parks the edits. Wait for the
+// publisher before touching either the checkout or the ref.
+type PinGuard = (Option<crate::undo::Lock>, Option<store::Lock>);
+
+pub(super) fn guard(ctx: &Ctx, id: &str) -> Result<PinGuard> {
+    if id == "undo" || id.starts_with("undo-") {
+        let journal = crate::undo::lock_for_pin_drop(&ctx.repo)
+            .map_err(|(code, message)| Refusal::new(code, message, "stw edits list"))?;
+        return Ok((Some(journal), None));
+    }
+    let key = if standalone(id) { "sync" } else { id };
+    Ok((None, Some(ctx.lock(key)?)))
+}
+
+pub(super) fn linked_key(name: &str) -> String {
+    let mut out = String::with_capacity(name.len() * 2);
+    for b in name.as_bytes() {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+fn apply(ctx: &Ctx, name: &str, dry: bool) -> Result<Report> {
+    let id = owner(name).ok_or_else(missing)?;
+    let _guard = guard(ctx, id)?;
+    if !standalone(id) {
+        repair::require_owner(ctx, id, "may restore edits")?;
+    }
+    let _repo = ctx.repo_lock()?;
+    let oid = ctx.reference(name)?.ok_or_else(missing)?;
+    let (ws, admin, head) = destination(ctx, id)?;
+    let mut report = Report::new(if dry { "preview" } else { "done" });
+    report.field("ref", json!(name));
+    report.field("oid", json!(oid.to_string()));
+    report.field("worktree", json!(ws));
+    report.field("head", json!(head.to_string()));
+    recover::validate(ctx, name, oid, "stw edits list")?;
+    let conflicts = autostash::conflicts(ctx, oid, head)?;
+    let _ = writeln!(report.text, "{} at {head}", ws.display());
+    for path in &conflicts {
+        let _ = writeln!(report.text, "conflicting file: {path}");
+    }
+    report.field("conflicts", json!(conflicts));
+    if dry {
+        return Ok(report);
+    }
+    if !conflicts.is_empty() {
+        return Err(Refusal::new(
+            "edits-conflict",
+            report.text.trim_end(),
+            "stw edits list",
+        ));
+    }
+    let look = "stw edits list";
+    if standalone(id) {
+        if admin.join("locked").exists()
+            || close::OPERATION_MARKERS
+                .iter()
+                .any(|marker| admin.join(marker).exists())
+        {
+            return Err(Refusal::new(
+                "worktree-busy",
+                "a Git operation is in progress or the checkout is locked",
+                look,
+            ));
+        }
+        let status = git_runner::shared()
+            .run(&ws, Op::Worktree(WorktreeOp::StatusAll))
+            .map_err(|error| Refusal::failed(format!("git status: {error}")))?;
+        if !status.stdout.is_empty() {
+            return Err(Refusal::new(
+                "uncommitted-work",
+                "save the local changes first",
+                look,
+            ));
+        }
+    } else {
+        land::require_prepare_worktree(ctx, &ws, &admin, head, look)?;
+    }
+    autostash::restore_pin(ctx, &ws, head, oid, id, name)?;
+    report.writes = vec!["index", "worktree"];
+    report.text.push_str(&format!(
+        "restored staged and unstaged edits; kept {name}\n"
+    ));
+    report.next(
+        format!("stw edits drop {name}"),
+        "remove the saved copy after checking the files",
+    );
+    Ok(report)
+}
+
+pub(super) fn pin_owner(ctx: &Ctx, id: &str, ws: &Path) -> Result<String> {
+    if !standalone(id) || ws.canonicalize()? == ctx.main.canonicalize()? {
+        return Ok(id.to_owned());
+    }
+    let admin = ctx
+        .admin_dir(ws)
+        .ok_or_else(|| Refusal::failed("unknown checkout"))?;
+    let key = admin
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| Refusal::failed("unknown checkout id"))?;
+    Ok(format!("{id}-{}", linked_key(key)))
+}

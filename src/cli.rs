@@ -178,6 +178,8 @@ enum Command {
     /// Reads the open changes: a change is the unit of work instead of a branch
     #[command(long_about = "Reads the open changes (no subcommand): a change is the unit of work instead of a branch.\n`start`, `save`, `repair`, `publish`, `land`, `abandon` and `reopen` write.", after_help = crate::change::HELP)]
     Change(crate::change::ChangeArgs),
+    /// Inspect, restore or drop edits kept aside by autostash
+    Edits(crate::change::edits::EditsArgs),
     /// Check local record integrity (read-only)
     Doctor {
         #[command(subcommand)]
@@ -287,6 +289,7 @@ fn git_command_label(command: &Command) -> &'static str {
         Command::Add(_) => "add",
         Command::Worktree { .. } => "worktree",
         Command::Change(_) => "change",
+        Command::Edits(_) => "edits",
         Command::Claim(_) => "claim",
         Command::Data(_) => "data",
         Command::Push(_) => "push",
@@ -431,6 +434,9 @@ fn run(command: Command) -> Result<u8> {
             Ok(selected_repo(root, Some(name))?.path)
         })),
         Command::Change(args) => run_change(args),
+        Command::Edits(args) => Ok(crate::change::edits::run(args, |root, name| {
+            Ok(selected_repo(root, Some(name))?.path)
+        })),
         Command::Doctor { command } => Ok(crate::change::run_doctor(command)),
         Command::Claim(args) => run_claim(args),
         Command::Data(args) => run_data(args),

@@ -1,8 +1,8 @@
-//! Read only private autostash refs. Never apply a pin in an existing checkout.
+//! Recover a private autostash pin in a new checkout at its original head.
 use super::*;
 use std::fmt::Write as _;
 
-const PREFIX: &str = "refs/stw/autostash/";
+pub(super) const PREFIX: &str = "refs/stw/autostash/";
 
 struct Pin {
     name: String,
@@ -10,7 +10,7 @@ struct Pin {
     stamp: String,
 }
 
-fn timestamp(suffix: &str) -> Option<&str> {
+pub(super) fn timestamp(suffix: &str) -> Option<&str> {
     let stamp = if let Some((target, tail)) = suffix.rsplit_once("-stash-") {
         if !crate::journal::valid_id(target) {
             return None;
@@ -31,26 +31,17 @@ pub(super) fn run(
 ) -> Result<Report> {
     // A pin can outlive the Change and its worktree. Only an abbreviated
     // name needs the Change index. A branch undo has no Change of its own.
-    let id = if typed == "undo" {
+    let id = if edits::standalone(typed) {
         typed.to_owned()
     } else if let Some(full) = id::normalize(typed).filter(|s| id::is_canonical(s)) {
         full
     } else {
         ctx.resolve_for_write(typed)?
     };
-    let _undo_guard = if id == "undo" && drop.is_some() {
-        Some(
-            crate::undo::lock_for_pin_drop(&ctx.repo).map_err(|(code, message)| {
-                Refusal::new(code, message, "stw change recover undo --list")
-            })?,
-        )
-    } else {
-        None
-    };
-    let _lock = if list || id == "undo" {
+    let _guard = if list || (edits::standalone(&id) && drop.is_none()) {
         None
     } else {
-        Some(ctx.lock(&id)?)
+        Some(edits::guard(ctx, &id)?)
     };
     let prefix = format!("{PREFIX}{id}/");
     let mut pins = Vec::new();
@@ -110,7 +101,7 @@ pub(super) fn run(
     report.field("ref", json!(pin.name));
     report.field("oid", json!(pin.oid.to_string()));
     if drop.is_some() {
-        if id != "undo" {
+        if !edits::standalone(&id) {
             super::repair::require_owner(ctx, &id, "drops a recovery pin")?;
         }
         ctx.update_refs_for(&[(pin.name.clone(), Some(pin.oid), None)], "change recover")?;
@@ -118,28 +109,7 @@ pub(super) fn run(
         report.text = format!("dropped {}  {}\n", pin.name, pin.oid);
         return Ok(report);
     }
-    // A pin made by "git stash create" has exactly two parents. Its
-    // index is a commit on the pre-move HEAD. Validate before allocating a path.
-    let bad = || {
-        Refusal::new(
-            "invalid-autostash",
-            format!("{} is not a two-layer stash on the original head", pin.name),
-            &inspect,
-        )
-    };
-    let saved = ctx.repo.find_commit(pin.oid).map_err(|_| bad())?;
-    let mut parents = saved.parent_ids();
-    let parent = parents.next().ok_or_else(bad)?.detach();
-    let index = ctx
-        .repo
-        .find_commit(parents.next().ok_or_else(bad)?)
-        .map_err(|_| bad())?;
-    if parents.next().is_some() || !index.parent_ids().map(|p| p.detach()).eq([parent]) {
-        return Err(bad());
-    }
-    ctx.repo.find_commit(parent)?.tree()?;
-    index.tree()?;
-    saved.tree()?;
+    let parent = validate(ctx, &pin.name, pin.oid, &inspect)?;
     let hex = |oid: ObjectId| {
         Hex40::parse(&oid.to_string())
             .ok_or_else(|| Refusal::failed("only SHA-1 repositories are supported"))
@@ -222,4 +192,30 @@ pub(super) fn run(
         "remove the pin only after checking both layers",
     );
     Ok(report)
+}
+
+pub(super) fn validate(ctx: &Ctx, name: &str, oid: ObjectId, inspect: &str) -> Result<ObjectId> {
+    // A pin made by "git stash create" has exactly two parents. Its
+    // index is a commit on the pre-move HEAD. Validate before allocating a path.
+    let bad = || {
+        Refusal::new(
+            "invalid-autostash",
+            format!("{} is not a two-layer stash on the original head", name),
+            inspect,
+        )
+    };
+    let saved = ctx.repo.find_commit(oid).map_err(|_| bad())?;
+    let mut parents = saved.parent_ids();
+    let parent = parents.next().ok_or_else(bad)?.detach();
+    let index = ctx
+        .repo
+        .find_commit(parents.next().ok_or_else(bad)?)
+        .map_err(|_| bad())?;
+    if parents.next().is_some() || !index.parent_ids().map(|p| p.detach()).eq([parent]) {
+        return Err(bad());
+    }
+    ctx.repo.find_commit(parent)?.tree()?;
+    index.tree()?;
+    saved.tree()?;
+    Ok(parent)
 }

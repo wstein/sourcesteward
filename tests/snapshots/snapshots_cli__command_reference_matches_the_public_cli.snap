@@ -28,6 +28,7 @@ Commands:
   undo         Changes the repository: takes back an operation of sync, tidy, restack or change absorb (journal; `redo` puts it back)
   redo         Changes the repository: puts back an operation that `stw undo` took back (journal)
   change       Reads the open changes: a change is the unit of work instead of a branch
+  edits        Inspect, restore or drop edits kept aside by autostash
   doctor       Check local record integrity (read-only)
   claim        Claim a local branch or Change, or check who holds its claim
   data         Records of the data store under refs/stw/data: events of changes, decisions, backlog and more
@@ -3555,6 +3556,127 @@ Usage: stw change show [OPTIONS] <ID_OR_HASH>
 Arguments:
   <ID_OR_HASH>
           Change id (or a unique prefix of at least 4 characters) or commit hash (full or abbreviated, at least 4 hex digits)
+
+Options:
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw edits`
+
+```text
+Inspect, restore or drop edits kept aside by autostash
+
+Usage: stw edits [OPTIONS] <COMMAND>
+
+Commands:
+  list     List the full refs of edits kept aside in this repository
+  restore  Apply both layers on the current head of the original checkout. The ref stays until drop
+  drop     Remove only the named private ref. Check the restored files first
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw edits list`
+
+```text
+List the full refs of edits kept aside in this repository
+
+Usage: stw edits list [OPTIONS]
+
+Options:
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw edits restore`
+
+```text
+Apply both layers on the current head of the original checkout. The ref stays until drop
+
+Usage: stw edits restore [OPTIONS] <REF>
+
+Arguments:
+  <REF>
+          Full ref from stw edits list
+
+Options:
+      --dry-run
+          Check for conflicts without changing the checkout
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw edits drop`
+
+```text
+Remove only the named private ref. Check the restored files first
+
+Usage: stw edits drop [OPTIONS] <REF>
+
+Arguments:
+  <REF>
+          Full ref from stw edits list
 
 Options:
       --json
