@@ -300,10 +300,21 @@ pub fn fast_forward_with(
         .filter(|p| touched.contains(p.as_bstr()))
         .map(|p| p.to_str_lossy().into_owned())
         .collect();
+    // Status can miss edits under either flag. Only protect entries we would replace or remove.
+    use gix::index::entry::Flags;
+    let index = repo.index_or_empty()?;
+    for path in &touched {
+        if index.entry_by_path(path).is_some_and(|entry| {
+            entry
+                .flags
+                .intersects(Flags::ASSUME_VALID | Flags::SKIP_WORKTREE)
+        }) {
+            overlap.push(path.to_str_lossy().into_owned());
+        }
+    }
     if !overlap.is_empty() {
         return Err(FfError::Overlap(overlap));
     }
-    let index = repo.index_or_empty()?;
     let gitlinks: Vec<_> = changes
         .iter()
         .filter(|change| change.old.is_some_and(|(mode, _)| mode.is_commit()))
