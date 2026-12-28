@@ -144,7 +144,11 @@ fn prepare_carries_a_clear_over_a_pure_rebase_and_again_over_the_next_one() {
     assert_eq!(report["carry"]["patch_id"].as_str().unwrap().len(), 40);
     let carried = report["head"].as_str().unwrap().to_owned();
     // the carrier is the author; the reviewer of the original stays the reviewer
-    assert_eq!(version(&fx, &id, 1)["entries"][0]["author"], "terra-1");
+    let meta = format!("refs/stw/review/{id}/meta");
+    let action = git(&fx.path, &["show", "-s", "--format=%B", &meta]);
+    assert!(action.lines().any(|line| line == "Stw-Action: carry"));
+    assert!(action.lines().any(|line| line == "Stw-Agent: terra-1"));
+    assert_eq!(version(&fx, &id, 1)["by"]["value"], "terra-1");
 
     let second = advance(&fx, "upstream2", "two\n");
     let report = prepare(&fx, "terra-1", &id, &carried, &second);
@@ -443,7 +447,7 @@ fn save_carries_after_a_git_rebase_that_it_recognizes() {
     assert_eq!(saved["carry"]["carried"], true, "{saved}");
     assert_eq!(saved["carry"]["from"], old);
     assert_eq!(version(&fx, &id, 1)["verdict"], "clear-carried");
-    assert_eq!(version(&fx, &id, 1)["author"], "sol-1");
+    assert_eq!(version(&fx, &id, 1)["votes"][0]["by"], "sol-1");
     review(&fx.path, "terra-1", &["check", &id], 0);
 }
 
@@ -847,7 +851,11 @@ fn save_carries_a_clear_over_the_added_stw_id_line() {
     let ps = version(&fx, &id, 1);
     assert_eq!(ps["head"], new);
     assert_eq!(ps["verdict"], "clear-carried");
-    assert_eq!(ps["votes"][0]["proof"], "msg-only");
+    assert_eq!(ps["votes"][0]["carried_from"], version(&fx, &id, 0)["id"]);
+    let meta = format!("refs/stw/review/{id}/meta");
+    assert!(git(&fx.path, &["show", "-s", "--format=%B", &meta])
+        .lines()
+        .any(|line| line == r#"Stw-Carry-Proof: "msg-only""#));
     let check = review(&fx.path, "terra-1", &["check", &id], 0);
     assert_eq!(check["judgment"], "clear-carried");
     assert_eq!(check["head"], new);
@@ -1260,9 +1268,12 @@ fn a_clear_carries_from_the_previous_live_patch_set_across_a_number_gap() {
     change(&fx.path, &["repair", &id, "--discard-head", &second], 0);
     let target = advance(&fx, "upstream", "one\n");
     let report = prepare(&fx, "terra-1", &id, &first, &target);
-    assert_eq!(version(&fx, &id, 0)["discarded"], true);
+    let discarded = version(&fx, &id, 1);
+    assert_eq!(discarded["head"], second);
+    assert_eq!(discarded["discarded"], true);
+    assert_eq!(version(&fx, &id, 0)["head"], first);
     assert_carried(&fx, &id, &report, &first, 2);
-    assert_eq!(version(&fx, &id, 2)["ps"], 3);
+    assert_eq!(version(&fx, &id, 2)["number"], 3);
 }
 
 #[test]
@@ -1277,7 +1288,9 @@ fn older_carry_compares_its_own_predecessor() {
     change(&ws, &["save", &id], 0);
     let carry = &version(&fx, &id, 1)["carry"];
     assert_eq!(carry["possible"], true, "{carry}");
-    assert_eq!(carry["from"], first);
+    let source = version(&fx, &id, 0);
+    assert_eq!(source["head"], first);
+    assert_eq!(carry["from"], source["id"]);
 }
 #[test]
 fn withdrawn_request_leaves_an_open_change_not_requested() {
