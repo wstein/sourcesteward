@@ -311,8 +311,14 @@ fn messages_stay_local_and_the_data_commands_go_on_reading_the_store() {
     );
     assert_eq!(refs, "refs/stw/data/decisions/D-1");
     let (_, listed) = data(&fx.path, &["list"], "");
-    assert!(listed["records"].to_string().contains("D-1"), "{listed}");
-    assert!(listed["records"].to_string().contains(&id), "{listed}");
+    assert!(
+        listed["data"]["items"].to_string().contains("D-1"),
+        "{listed}"
+    );
+    assert!(
+        listed["data"]["items"].to_string().contains(&id),
+        "{listed}"
+    );
     let (code, refused) = data(&fx.path, &["append", "messages", "N1"], r#"{"t":1}"#);
     assert_eq!(code, 1, "{refused}");
     assert_eq!(refused["error"]["code"], "messages-are-written-by-message");
@@ -322,7 +328,7 @@ fn messages_stay_local_and_the_data_commands_go_on_reading_the_store() {
 fn events_of(dir: &Path, id: &str) -> usize {
     let (code, doc) = data(dir, &["read", "messages", id], "");
     assert_eq!(code, 0, "{doc}");
-    doc["events"].as_array().unwrap().len()
+    doc["data"]["events"].as_array().unwrap().len()
 }
 
 /// The ids of the unread messages of `agent` in the order of the output.

@@ -6048,8 +6048,8 @@ fn changelog_proposed_then_published_once_without_review_notes() {
     change(&fx.path, &["land", &id], 0);
     let (exit, doc) = super::data_store::data(&fx.path, &read, "");
     assert_eq!(exit, 0, "{doc}");
-    assert_eq!(doc["events"].as_array().unwrap().len(), 1);
-    let event = &doc["events"][0];
+    assert_eq!(doc["data"]["events"].as_array().unwrap().len(), 1);
+    let event = &doc["data"]["events"][0];
     assert_eq!(event["changelog"], json!({"text":text}));
     assert_eq!(event["head"], head);
     assert_eq!(
@@ -6073,8 +6073,8 @@ fn changelog_proposed_then_published_once_without_review_notes() {
     second.set_origin_url(remote.path().to_str().unwrap());
     assert_eq!(super::data_store::data(&second.path, &["fetch"], "").0, 0);
     assert_eq!(
-        super::data_store::data(&second.path, &read, "").1["events"],
-        doc["events"]
+        super::data_store::data(&second.path, &read, "").1["data"]["events"],
+        doc["data"]["events"]
     );
     assert_eq!(
         git(
@@ -6114,7 +6114,7 @@ fn changelog_land_overrides_proposal_in_either_direction() {
         );
         let (exit, doc) = super::data_store::data(&fx.path, &["read", "changes", &id], "");
         assert_eq!(exit, 0, "{doc}");
-        assert_eq!(doc["events"][0]["changelog"], expected);
+        assert_eq!(doc["data"]["events"][0]["changelog"], expected);
         assert!(!doc.to_string().contains("private draft"));
     }
 }
@@ -6235,7 +6235,7 @@ fn changelog_explicit_skip_works_with_broken_history() {
     git(&fx.path, &["update-ref", &reference, "HEAD"]);
     change(&fx.path, &["land", &id, "--changelog-skip"], 0);
     let (_, doc) = super::data_store::data(&fx.path, &["read", "changes", &id], "");
-    assert_eq!(doc["events"][0]["changelog"], json!({"skip":true}));
+    assert_eq!(doc["data"]["events"][0]["changelog"], json!({"skip":true}));
 }
 
 #[test]
@@ -6265,7 +6265,7 @@ fn changelog_real_result_alone_is_public() {
         let (code, doc) = super::data_store::data(&fx.path, &["read", "changes", &id], "");
         assert_eq!(code == 0, published, "{doc}");
         if published {
-            assert_eq!(doc["events"][0]["review"]["verdict"], "clear");
+            assert_eq!(doc["data"]["events"][0]["review"]["verdict"], "clear");
         }
     }
 }
@@ -6286,7 +6286,7 @@ fn changelog_reconcile_takes_the_latest_proposal() {
     change(&fx.path, &["reconcile", &id, "--into", "main"], 0);
     let (_, doc) = super::data_store::data(&fx.path, &["read", "changes", &id], "");
     assert_eq!(
-        doc["events"][0]["changelog"],
+        doc["data"]["events"][0]["changelog"],
         json!({"text":"last"}),
         "{doc}"
     );
