@@ -420,3 +420,24 @@ fn help_names_the_options() {
         assert!(text.contains(word), "{word}: {text}");
     }
 }
+
+#[test]
+fn reconcile_skips_a_damaged_record_and_reports_the_landing() {
+    let (fx, _bare) = with_origin();
+    let (id, ws) = start(&fx.path);
+    let head = work(&fx, &id, &ws, "one", "one\n");
+    ff_main(&fx, &head);
+    let (bad, _) = start(&fx.path);
+    git(
+        &fx.path,
+        &["update-ref", &format!("refs/stw/changes/{bad}/meta"), &head],
+    );
+    let doc = json(&fx.path, &["reconcile"], 0);
+    assert_eq!(row(&doc, &bad)["state"], "skipped", "{doc}");
+    assert_eq!(row(&doc, &id)["state"], "reconciled", "{doc}");
+    assert_eq!(status_of(&fx, &id), "landed");
+    assert_eq!(
+        doc["writes"],
+        serde_json::json!(["local-ref", "worktree", "file"])
+    );
+}
