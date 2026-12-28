@@ -99,6 +99,12 @@ record!(Pin {
     r#ref: RefName,
     oid: CommitId
 });
+record!(Recovery {
+    repo:Repo,dry_run:bool,changes:Vec<Recover>,owner:Option<String>,
+    pins:Option<Vec<Pin>>, r#ref:Option<RefName>,oid:Option<CommitId>,
+    worktree:Option<String>,head:Option<CommitId>
+});
+record!(RecoveryOutput {items:Vec<Recovery>});
 update!(Recover { pins:Option<Vec<Pin>>, r#ref:Option<RefName>,oid:Option<CommitId>,worktree:Option<String> });
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ConflictFile {

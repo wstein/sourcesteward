@@ -388,25 +388,16 @@ fn recover_lists_undo_pins_and_ignores_names_outside_the_private_format() {
         git(&ws, &["update-ref", pin, &oid]);
     }
     let list = change(&fx.path, &["recover", "undo", "--list"], 0);
+    assert_eq!(list["data"]["items"][0]["changes"], serde_json::json!([]));
     assert_eq!(
-        list["data"]["items"][0]["changes"][0]["pins"]
-            .as_array()
-            .unwrap()
-            .len(),
+        list["data"]["items"][0]["pins"].as_array().unwrap().len(),
         1,
         "{list}"
     );
-    assert_eq!(
-        list["data"]["items"][0]["changes"][0]["pins"][0]["ref"],
-        name
-    );
+    assert_eq!(list["data"]["items"][0]["pins"][0]["ref"], name);
     change(&ws, &["recover", "undo", "--drop", other], 1);
     let restored = change(&ws, &["recover", "undo"], 0);
-    let recovered = PathBuf::from(
-        restored["data"]["items"][0]["changes"][0]["worktree"]
-            .as_str()
-            .unwrap(),
-    );
+    let recovered = PathBuf::from(restored["data"]["items"][0]["worktree"].as_str().unwrap());
     assert_eq!(read(&recovered, "f"), "undo edits\n");
     assert_eq!(git(&ws, &["rev-parse", other]), oid);
     assert_eq!(git(&ws, &["rev-parse", name]), oid);

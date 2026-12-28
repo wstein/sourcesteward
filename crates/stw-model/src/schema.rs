@@ -118,7 +118,7 @@ pub fn files() -> Vec<(&'static str, Value)> {
         ),
         (
             "cli/5/change-recover.json",
-            output::<update::Updates<update::Recover>>("change recover", false),
+            output::<update::RecoveryOutput>("change recover", false),
         ),
         (
             "cli/5/change-resolve.json",

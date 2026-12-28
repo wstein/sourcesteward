@@ -142,17 +142,24 @@ pub(super) fn project(ctx: &Ctx, command: &str, preview: bool, report: &mut Repo
     let mut doc = Value::Object(std::mem::take(&mut report.fields));
     let repo = crate::output::model_repo(&ctx.repo)?;
     let dry_run = preview || doc["dry_run"] == true || report.outcome == "planned";
+    let branch =
+        command == "change recover" && doc["id"].as_str().is_some_and(super::edits::standalone);
     let mut changes = Vec::new();
     if command == "change reconcile" {
         for step in doc["changes"].as_array().into_iter().flatten() {
             changes.push(row(ctx, command, step.clone())?);
         }
-    } else if !command.starts_with("change hook ") {
+    } else if !branch && !command.starts_with("change hook ") {
         changes.push(row(ctx, command, doc.take())?);
     }
     let mut item = json!({"repo":repo,"dry_run":dry_run,"changes":changes});
     if command == "change reconcile" {
         item["reconciled"] = doc["reconciled"].clone();
+    } else if branch {
+        item["owner"] = doc["id"].take();
+        for field in ["pins", "ref", "oid", "worktree", "head"] {
+            item[field] = doc[field].take();
+        }
     } else if command.starts_with("change hook ") {
         if command == "change hook status" {
             report.outcome = "shown";
@@ -189,7 +196,7 @@ pub(super) fn project(ctx: &Ctx, command: &str, preview: bool, report: &mut Repo
         "change hook install" => encode::<wire::HookOutput>(output)?,
         "change hook remove" => encode::<wire::HookOutput>(output)?,
         "change label" => encode::<wire::Updates<wire::Label>>(output)?,
-        "change recover" => encode::<wire::Updates<wire::Recover>>(output)?,
+        "change recover" => encode::<wire::RecoveryOutput>(output)?,
         "change resolve" => encode::<wire::Updates<wire::Resolve>>(output)?,
         "change reconcile" => encode::<wire::Reconcile>(output)?,
         "change abandon" => encode::<wire::Updates<wire::Abandon>>(output)?,

@@ -225,13 +225,7 @@
       ],
       "type": "object"
     },
-    "RefName": {
-      "type": "string"
-    },
-    "Repo": {
-      "type": "string"
-    },
-    "UpdatedRepo": {
+    "Recovery": {
       "properties": {
         "changes": {
           "items": {
@@ -242,23 +236,79 @@
         "dry_run": {
           "type": "boolean"
         },
+        "head": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "oid": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "owner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pins": {
+          "items": {
+            "$ref": "#/$defs/Pin"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RefName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "repo": {
           "$ref": "#/$defs/Repo"
+        },
+        "worktree": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "changes",
         "dry_run",
-        "repo"
+        "head",
+        "oid",
+        "owner",
+        "pins",
+        "ref",
+        "repo",
+        "worktree"
       ],
       "type": "object"
     },
-    "Updates": {
-      "description": "A write always has one result per repository, including hooks with no Change.",
+    "RecoveryOutput": {
       "properties": {
         "items": {
           "items": {
-            "$ref": "#/$defs/UpdatedRepo"
+            "$ref": "#/$defs/Recovery"
           },
           "type": "array"
         }
@@ -267,6 +317,12 @@
         "items"
       ],
       "type": "object"
+    },
+    "RefName": {
+      "type": "string"
+    },
+    "Repo": {
+      "type": "string"
     }
   },
   "$id": "https://wstein.github.io/sourcesteward/schema/cli/5/change-recover.json",
@@ -278,7 +334,7 @@
     "data": {
       "anyOf": [
         {
-          "$ref": "#/$defs/Updates"
+          "$ref": "#/$defs/RecoveryOutput"
         },
         {
           "type": "null"

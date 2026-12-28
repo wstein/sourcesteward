@@ -664,7 +664,11 @@ fn recover_drop_waits_for_the_branch_undo_and_hides_the_copy_from_status() {
     let copy = fx.stw_at(&fx.r, &["change", "recover", "undo", "--json"], &[]);
     assert_eq!(copy.rc, 0, "{}/{}", copy.out, copy.err);
     assert_eq!(fx.g(&["status", "--porcelain"]), "");
-    let ws = PathBuf::from(json(&copy)["worktree"].as_str().unwrap());
+    let ws = PathBuf::from(
+        json(&copy)["data"]["items"][0]["worktree"]
+            .as_str()
+            .unwrap(),
+    );
     assert_eq!(std::fs::read_to_string(ws.join("b.txt")).unwrap(), "mine\n");
 }
 
