@@ -32,11 +32,12 @@ fn run(fx: &Fx, args: &[&str]) -> Value {
     }
     assert!(doc["data"].get("next_cursor").is_some());
     assert!(doc["data"].get("total").is_some());
-    let schema = stw_model::schema::files()
-        .into_iter()
-        .find(|(k, _)| *k == format!("cli/5/oplog-{}.json", args[0]))
-        .unwrap()
-        .1;
+    let schema = match args[0] {
+        "operations" => stw_model::schema::oplog_operations(true),
+        "timeline" => stw_model::schema::oplog_timeline(true),
+        "evolog" => stw_model::schema::oplog_evolog(true),
+        _ => unreachable!(),
+    };
     jsonschema::validator_for(&schema)
         .unwrap()
         .validate(&doc)
@@ -169,6 +170,7 @@ fn journal_steps_do_not_depend_on_an_existing_reflog_or_hook() {
     assert_eq!(listed["data"]["items"].as_array().unwrap().len(), 1);
     assert_eq!(listed["notices"][0]["code"], "journal-record-damaged");
     let answer = run(&fx, &["timeline"]);
+    assert_eq!(answer["notices"][0]["code"], "journal-record-damaged");
     assert!(answer["data"]["gaps"]
         .as_array()
         .unwrap()

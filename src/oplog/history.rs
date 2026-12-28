@@ -354,12 +354,23 @@ pub fn timeline(
             text: g.text.clone(),
         })
         .collect();
+    let notices = damaged
+        .iter()
+        .map(|message| stw_model::Notice {
+            code: "journal-record-damaged".into(),
+            message: message.clone(),
+            source: "journal".into(),
+            repos: vec![Repo(repo.clone())],
+            changes: vec![],
+            count: Some(1),
+        })
+        .collect();
     gaps.extend(damaged.into_iter().map(|message| Gap {
         kind: "damaged-journal".into(),
         r#ref: "-".into(),
         text: message,
     }));
-    Ok(list(
+    let mut report = list(
         "oplog timeline",
         Timeline {
             repo: Repo(repo),
@@ -370,7 +381,9 @@ pub fn timeline(
             other_lines,
             gaps,
         },
-    ))
+    );
+    report.notices = notices;
+    Ok(report)
 }
 
 pub fn evolog(ctx: &Ctx, log: &super::evolog::Evolog) -> Result<stw_model::Envelope<Evolog>> {

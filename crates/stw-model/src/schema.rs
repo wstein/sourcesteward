@@ -76,6 +76,14 @@ pub fn hooks_output(command: &str, closed: bool) -> Value {
     output::<hooks::HooksData>(command, closed)
 }
 
+pub fn oplog_timeline(closed: bool) -> Value {
+    output::<history::Timeline>("oplog timeline", closed)
+}
+
+pub fn oplog_evolog(closed: bool) -> Value {
+    output::<history::Evolog>("oplog evolog", closed)
+}
+
 pub fn oplog_operations(closed: bool) -> Value {
     output::<history::Operations>("oplog operations", closed)
 }
@@ -114,14 +122,8 @@ pub fn files() -> Vec<(&'static str, Value)> {
             "model/1/operation.json",
             generate::<history::Operation>(false),
         ),
-        (
-            "cli/5/oplog-timeline.json",
-            output::<history::Timeline>("oplog timeline", false),
-        ),
-        (
-            "cli/5/oplog-evolog.json",
-            output::<history::Evolog>("oplog evolog", false),
-        ),
+        ("cli/5/oplog-timeline.json", oplog_timeline(false)),
+        ("cli/5/oplog-evolog.json", oplog_evolog(false)),
         ("model/1/step.json", generate::<history::Step>(false)),
         ("cli/5/undo.json", return_report("undo", false)),
         ("cli/5/redo.json", return_report("redo", false)),
