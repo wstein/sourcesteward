@@ -4,7 +4,7 @@ mod commands;
 mod policy;
 mod projection;
 pub(super) use projection::inspect;
-pub(crate) use projection::workspace_items;
+pub(crate) use projection::status_items;
 mod record_json;
 pub(crate) use commands::Command;
 pub(super) use commands::{

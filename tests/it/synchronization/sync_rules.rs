@@ -512,7 +512,7 @@ fn cli_json_carries_agent_rules_and_a_refusal_exits_1() {
         other.to_str().unwrap(),
     ]);
     let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
-    assert_eq!(v["agent_rules"]["state"], "current", "{v}");
+    assert_eq!(v["data"]["agent_rules"]["state"], "current", "{v}");
     // --dry-run is the same as --plan
     let o = stw(&["sync", "--root", rs, "--offline", "--dry-run", "--rules"]);
     assert_eq!(o.status.code(), Some(0));

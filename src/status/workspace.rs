@@ -216,7 +216,7 @@ fn repo_row(
         .flatten()
         .filter_map(|row| row["id"].as_str())
         .collect::<Vec<_>>();
-    let mut items = crate::change::local_review::workspace_items(
+    let mut items = crate::change::local_review::status_items(
         &s.checkout_path,
         open["items"].as_array().map_or(&[][..], Vec::as_slice),
     );

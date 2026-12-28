@@ -821,7 +821,7 @@ fn read_change(ctx: &Ctx, id: &str) -> Result<wire::Change> {
 
 /// Keep the same phase, patch set and review calculation as Change list.
 /// A damaged record counts in the total but cannot stand in for an item.
-pub(crate) fn workspace_items(path: &std::path::Path, rows: &[Value]) -> Vec<wire::ChangeItem> {
+pub(crate) fn status_items(path: &std::path::Path, rows: &[Value]) -> Vec<wire::ChangeItem> {
     if rows.is_empty() {
         return Vec::new();
     }

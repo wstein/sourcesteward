@@ -5123,7 +5123,8 @@ fn hotspot_status(repo: &Path, json_output: bool) -> String {
 }
 
 fn predicted(repo: &Path) -> Value {
-    serde_json::from_str::<Value>(&hotspot_status(repo, true)).unwrap()["repos"][0]["hotspots"]
+    serde_json::from_str::<Value>(&hotspot_status(repo, true)).unwrap()["data"]["repos"][0]
+        ["hotspots"]
         .clone()
 }
 
@@ -5135,18 +5136,18 @@ fn hotspot_prediction_counts_distinct_open_changes_and_qualifying_directories() 
     assert_eq!(
         predicted(&fx.path),
         json!([
-            {"path":"src/alpha.rs","count":2,"kind":"predicted"},
-            {"path":"src/beta.rs","count":2,"kind":"predicted"},
-            {"path":"src/","count":2,"kind":"predicted"},
+            {"path":"src/alpha.rs","count":2,"kind":"predicted","partial":false},
+            {"path":"src/beta.rs","count":2,"kind":"predicted","partial":false},
+            {"path":"src/","count":2,"kind":"predicted","partial":false},
         ])
     );
     hotspot_change(&fx.path, &["src/alpha.rs"]);
     assert_eq!(
         predicted(&fx.path),
         json!([
-            {"path":"src/alpha.rs","count":3,"kind":"predicted"},
-            {"path":"src/","count":3,"kind":"predicted"},
-            {"path":"src/beta.rs","count":2,"kind":"predicted"},
+            {"path":"src/alpha.rs","count":3,"kind":"predicted","partial":false},
+            {"path":"src/","count":3,"kind":"predicted","partial":false},
+            {"path":"src/beta.rs","count":2,"kind":"predicted","partial":false},
         ])
     );
     let text = hotspot_status(&fx.path, false);
@@ -5165,7 +5166,7 @@ fn a_single_shared_file_does_not_make_its_directory_a_hotspot() {
     hotspot_change(&fx.path, &["one/shared.txt"]);
     assert_eq!(
         predicted(&fx.path),
-        json!([{"path":"one/shared.txt","count":2,"kind":"predicted"}])
+        json!([{"path":"one/shared.txt","count":2,"kind":"predicted","partial":false}])
     );
 }
 
@@ -5232,7 +5233,7 @@ fn a_partial_hotspot_projection_marks_predictions() {
     hotspot_change(&fx.path, &["shared.txt"]);
     assert_eq!(
         predicted(&fx.path),
-        json!([{"path":"shared.txt","count":2,"kind":"predicted"}])
+        json!([{"path":"shared.txt","count":2,"kind":"predicted","partial":false}])
     );
     let (legacy, legacy_worktree) = start(&fx.path);
     gcommit(
@@ -5244,8 +5245,14 @@ fn a_partial_hotspot_projection_marks_predictions() {
     git(&legacy_worktree, &["checkout", "-q", "--detach", "main"]);
     change(&legacy_worktree, &["save", &legacy], 0);
     let status: Value = serde_json::from_str(&hotspot_status(&fx.path, true)).unwrap();
-    let repo = &status["repos"][0];
-    assert_eq!(repo["changes"]["state"], "partial", "{repo}");
+    let repo = &status["data"]["repos"][0];
+    let incomplete = repo["changes"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == legacy)
+        .unwrap();
+    assert_eq!(incomplete["size"]["state"], "unknown", "{repo}");
     assert_eq!(
         repo["hotspots"],
         json!([{"path":"shared.txt","count":2,"kind":"predicted","partial":true}])
