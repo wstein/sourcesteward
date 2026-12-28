@@ -1043,6 +1043,9 @@ fn repository_name_follows_the_main_checkout() {
     git(&fx.path, &["clone", "--local", ".", "child"]);
     git(&fx.path, &["add", "child"]);
     assert_eq!(repo(&sub), "child");
+    let internal = fx.path.join("second-checkout");
+    git(&sub, &["worktree", "add", "--detach", &path_str(&internal)]);
+    assert_eq!(repo(&internal), "child");
     git(&sub, &["worktree", "add", "--detach", &path_str(&linked)]);
     assert_eq!(repo(&linked), "child");
 }
