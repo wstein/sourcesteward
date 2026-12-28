@@ -10,6 +10,43 @@ use super::change::*;
 use super::change_close::{live, put, repo, snapshot};
 use crate::common::Fx;
 
+/// All single-Change landings have exactly one repository and one step.
+fn land_step(report: &Value) -> &Value {
+    assert_eq!(report["schema_version"], 5, "{report}");
+    assert_eq!(report["command"], "change land", "{report}");
+    let [item] = report["data"]["items"].as_array().unwrap().as_slice() else {
+        panic!("one repository expected: {report}");
+    };
+    assert_eq!(item["dry_run"], report["outcome"] == "planned", "{report}");
+    let [change] = item["changes"].as_array().unwrap().as_slice() else {
+        panic!("one Change expected: {report}");
+    };
+    change
+}
+
+// Schema 5 reports the target and tips. Check how Git moved the ref in its own log.
+fn assert_ref_update(fx: &Fx, branch: &str, head: &str) {
+    let entry = git(
+        &fx.path,
+        &[
+            "reflog",
+            "show",
+            "-1",
+            "--format=%H %gs",
+            &format!("refs/heads/{branch}"),
+        ],
+    );
+    assert_eq!(entry, format!("{head} stw: change"));
+}
+
+fn assert_fast_forward(checkout: &Path, head: &str) {
+    let entry = git(
+        checkout,
+        &["reflog", "show", "-1", "--format=%H %gs", "HEAD"],
+    );
+    assert_eq!(entry, format!("{head} merge {head}: Fast-forward"));
+}
+
 fn main_head(fx: &Fx) -> String {
     git(&fx.path, &["rev-parse", "refs/heads/main"])
 }
@@ -55,10 +92,10 @@ fn land_fast_forwards_the_checked_out_main_and_closes() {
     let base = main_head(&fx);
     let doc = json(&fx.path, &["land", &id], 0);
     assert_eq!(doc["outcome"], "done", "{doc}");
-    assert_eq!(doc["moved"], true);
-    assert_eq!(doc["moved_from"], base.as_str());
-    assert_eq!(doc["moved_to"], head.as_str());
-    assert_eq!(doc["proof"]["kind"], "ancestor");
+    assert_ne!(land_step(&doc)["before"], land_step(&doc)["after"]);
+    assert_eq!(land_step(&doc)["before"], base.as_str());
+    assert_eq!(land_step(&doc)["after"], head.as_str());
+    assert_eq!(land_step(&doc)["disposition"], "ancestor");
     assert_eq!(main_head(&fx), head);
     assert_eq!(fs::read_to_string(fx.path.join("one")).unwrap(), "one\n");
     // the unrelated local edit stays, and nothing else differs
@@ -74,7 +111,7 @@ fn land_fast_forwards_the_checked_out_main_and_closes() {
     // the way back opens the change; the target stays, so landing again only closes
     json(&fx.path, &["reopen", &id], 0);
     let doc = json(&fx.path, &["land", &id], 0);
-    assert_eq!(doc["moved"], false, "{doc}");
+    assert_eq!(land_step(&doc)["before"], land_step(&doc)["after"], "{doc}");
     assert_eq!(main_head(&fx), head);
 }
 
@@ -85,7 +122,9 @@ fn land_moves_a_branch_that_is_checked_out_nowhere_and_takes_master_without_main
     let (id, _, head) = change_with(&fx, "one");
     retarget(&fx.path, &id, "release");
     let doc = json(&fx.path, &["land", &id, "--into", "release"], 0);
-    assert_eq!(doc["via"], "ref update", "{doc}");
+    assert_eq!(land_step(&doc)["landing"]["target"], "refs/heads/release");
+    assert_eq!(land_step(&doc)["after"], head);
+    assert_ref_update(&fx, "release", &head);
     assert_eq!(git(&fx.path, &["rev-parse", "release"]), head);
     assert_ne!(main_head(&fx), head);
     assert!(!fx.path.join("one").exists());
@@ -101,7 +140,11 @@ fn land_moves_a_branch_that_is_checked_out_nowhere_and_takes_master_without_main
     refused(&fx, &ws, &[&id], "target-missing");
     json(&fx.path, &["rebase", &id, "--onto", "master"], 0);
     let doc = json(&fx.path, &["land", &id], 0);
-    assert_eq!(doc["target"], "master", "{doc}");
+    assert_eq!(
+        land_step(&doc)["landing"]["target"],
+        "refs/heads/master",
+        "{doc}"
+    );
 }
 
 #[test]
@@ -159,12 +202,16 @@ fn land_rebases_onto_a_moved_target_and_keeps_the_old_head() {
     let moved = commit(&fx.path, "other", "o\n", "other");
 
     let doc = json(&fx.path, &["land", &id, "--dry-run"], 0);
-    assert_eq!(doc["rebase_needed"], true, "{doc}");
+    assert_eq!(land_step(&doc)["rebase_needed"], true, "{doc}");
     assert_eq!(main_head(&fx), moved);
     assert!(live(&fx, &id));
 
     let doc = json(&fx.path, &["land", &id], 0);
-    assert_eq!(doc["rebased"][0]["old"], two.as_str(), "{doc}");
+    assert_eq!(
+        land_step(&doc)["rebased"][0]["before"],
+        two.as_str(),
+        "{doc}"
+    );
     let landed = main_head(&fx);
     assert_eq!(git(&fx.path, &["rev-parse", "main~2"]), moved);
     assert_eq!(
@@ -173,7 +220,7 @@ fn land_rebases_onto_a_moved_target_and_keeps_the_old_head() {
     );
     assert_eq!(git(&fx.path, &["rev-parse", "at-two"]), two);
     assert_eq!(status(&fx.path), "");
-    assert_eq!(doc["moved_to"], landed.as_str());
+    assert_eq!(land_step(&doc)["after"], landed.as_str());
     // the old head stays reachable from the closed record
     assert!(git(
         &fx.path,
@@ -182,7 +229,7 @@ fn land_rebases_onto_a_moved_target_and_keeps_the_old_head() {
     .contains(&two));
     json(&fx.path, &["reopen", &id], 0);
     let doc = json(&fx.path, &["land", &id], 0);
-    assert_eq!(doc["moved"], false, "{doc}");
+    assert_eq!(land_step(&doc)["before"], land_step(&doc)["after"], "{doc}");
 }
 
 #[test]
@@ -218,9 +265,10 @@ fn work_that_the_target_has_already_only_closes() {
         commit(&fx.path, "later", "l\n", "later");
         let before = main_head(&fx);
         let doc = json(&fx.path, &["land", &id, "--check", "false"], 0);
-        assert_eq!(doc["moved"], false, "{doc}");
-        assert_eq!(doc["proof"]["kind"], kind, "{doc}");
-        assert_eq!(doc["checks"], j!([]));
+        assert_eq!(land_step(&doc)["before"], before);
+        assert_eq!(land_step(&doc)["after"], before);
+        assert_eq!(land_step(&doc)["disposition"], kind, "{doc}");
+        assert_eq!(land_step(&doc)["landing"]["checks"], j!([]));
         assert_eq!(main_head(&fx), before);
     }
 }
@@ -266,9 +314,12 @@ fn the_tree_proof_checks_the_last_sibling_and_a_directory_in_place_of_a_file() {
     let before = std::time::Instant::now();
     let match_all = check(0);
     eprintln!("10,000 siblings, landing preview: {:?}", before.elapsed());
-    assert_eq!(match_all["proof"]["kind"], "tree", "{match_all}");
+    assert_eq!(land_step(&match_all)["disposition"], "tree", "{match_all}");
     assert_eq!(
-        match_all["proof"]["paths"].as_array().unwrap().len(),
+        land_step(&match_all)["carry"]["paths"]
+            .as_array()
+            .unwrap()
+            .len(),
         10_001
     );
     commit(&fx.path, "wide/sub/09999", "different", "last file differs");
@@ -323,7 +374,7 @@ fn a_remote_tracking_branch_proves_and_never_moves() {
     git(&fx.path, &["update-ref", "refs/remotes/origin/main", &head]);
     let before = main_head(&fx);
     let doc = json(&fx.path, &["land", &id, "--into", "origin/main"], 0);
-    assert_eq!(doc["moved"], false, "{doc}");
+    assert_eq!(land_step(&doc)["before"], land_step(&doc)["after"], "{doc}");
     assert_eq!(main_head(&fx), before);
     assert_eq!(git(&fx.path, &["rev-parse", "origin/main"]), head);
 }
@@ -353,9 +404,9 @@ fn land_fast_forwards_a_target_that_is_behind_upstream_and_closes() {
     let base = main_head(&fx);
     let doc = json(&fx.path, &["land", &id], 0);
     assert_eq!(doc["outcome"], "done", "{doc}");
-    assert_eq!(doc["moved"], true, "{doc}");
-    assert_eq!(doc["moved_from"], base.as_str());
-    assert_eq!(doc["moved_to"], head.as_str());
+    assert_ne!(land_step(&doc)["before"], land_step(&doc)["after"], "{doc}");
+    assert_eq!(land_step(&doc)["before"], base.as_str());
+    assert_eq!(land_step(&doc)["after"], head.as_str());
     assert_eq!(main_head(&fx), head);
     assert_eq!(fs::read_to_string(fx.path.join("one")).unwrap(), "one\n");
     assert!(ws.is_dir() && !live(&fx, &id));
@@ -366,7 +417,9 @@ fn land_fast_forwards_a_target_that_is_behind_upstream_and_closes() {
     git(&fx.path, &["branch", "release"]);
     let (id, ws, head) = landed_upstream(&fx, "release");
     let doc = json(&fx.path, &["land", &id, "--into", "release"], 0);
-    assert_eq!(doc["via"], "ref update", "{doc}");
+    assert_eq!(land_step(&doc)["landing"]["target"], "refs/heads/release");
+    assert_eq!(land_step(&doc)["after"], head);
+    assert_ref_update(&fx, "release", &head);
     assert_eq!(git(&fx.path, &["rev-parse", "release"]), head);
     assert!(ws.is_dir() && !live(&fx, &id));
     assert_ne!(main_head(&fx), head);
@@ -377,8 +430,8 @@ fn upstream_fast_forward_reports_no_checks_run() {
     let fx = repo();
     let (id, _, head) = landed_upstream(&fx, "main");
     let doc = json(&fx.path, &["land", &id, "--check", "printf sample"], 0);
-    assert_eq!(doc["moved_to"], head, "{doc}");
-    assert_eq!(doc["checks"], j!([]), "{doc}");
+    assert_eq!(land_step(&doc)["after"], head, "{doc}");
+    assert_eq!(land_step(&doc)["landing"]["checks"], j!([]), "{doc}");
 }
 
 #[test]
@@ -401,10 +454,10 @@ fn the_upstream_fast_forward_is_planned_and_a_dry_run_writes_nothing() {
         0,
     );
     assert_eq!(doc["outcome"], "planned", "{doc}");
-    assert_eq!(doc["would_check"], j!([]), "{doc}");
+    assert_eq!(land_step(&doc)["landing"]["checks"], j!([]), "{doc}");
     assert!(!ws.join("must-not-exist").exists());
-    assert_eq!(doc["would_move"], true, "{doc}");
-    assert_eq!(doc["head"], head.as_str(), "{doc}");
+    assert_ne!(land_step(&doc)["before"], land_step(&doc)["after"], "{doc}");
+    assert_eq!(land_step(&doc)["after"], head.as_str(), "{doc}");
     assert_eq!((snapshot(&fx, &ws), status(&fx.path)), before);
 }
 
@@ -480,7 +533,7 @@ fn merge_commits_are_landed_forward_but_never_flattened() {
     git(&ws, &["merge", "-q", "--no-ff", "-m", "merge", &one]);
     json(&ws, &["save"], 0);
     let doc = json(&fx.path, &["land", &id, "--dry-run"], 0);
-    assert_eq!(doc["rebase_needed"], false, "{doc}");
+    assert_eq!(land_step(&doc)["rebase_needed"], false, "{doc}");
     commit(&fx.path, "other", "o\n", "other");
     refused(&fx, &ws, &[&id], "merge-commits");
 }
@@ -556,7 +609,7 @@ fn expect_head_names_the_reviewed_head() {
     refused(&fx, &ws, &[&id, "--expect-head", &head], "review-outdated");
     git(&fx.path, &["reset", "-q", "--hard", &other]);
     let doc = json(&fx.path, &["land", &id, "--expect-head", &head], 0);
-    assert_eq!(doc["moved"], true, "{doc}");
+    assert_ne!(land_step(&doc)["before"], land_step(&doc)["after"], "{doc}");
 }
 
 #[test]
@@ -624,7 +677,11 @@ fn a_target_that_moves_while_landing_is_read_again_and_at_most_three_times() {
         &["land", &id, "--check", &move_main(&fx, marks.path(), 1)],
         0,
     );
-    assert_eq!(doc["rebased"].as_array().unwrap().len(), 1, "{doc}");
+    assert_eq!(
+        land_step(&doc)["rebased"].as_array().unwrap().len(),
+        1,
+        "{doc}"
+    );
     assert_eq!(git(&fx.path, &["log", "-2", "--format=%s"]), "one\nmoved0");
 
     let marks = crate::common::tempdir();
@@ -659,8 +716,8 @@ fn a_dry_run_writes_nothing() {
         0,
     );
     assert_eq!(doc["outcome"], "planned", "{doc}");
-    assert_eq!(doc["head"], head.as_str());
-    assert_eq!(doc["commits"].as_array().unwrap().len(), 1);
+    assert_eq!(land_step(&doc)["after"], head.as_str());
+    assert_eq!(land_step(&doc)["commits"].as_array().unwrap().len(), 1);
     assert_eq!(doc["writes"], j!([]));
     assert_eq!((snapshot(&fx, &ws), main_head(&fx)), before);
     assert_eq!(git(&fx.path, &["count-objects"]), objects);
@@ -726,13 +783,13 @@ fn a_commit_that_appears_after_the_move_keeps_the_change_open() {
     let doc = json_with_path(&fx.path, &["land", &id], &path, 1);
     assert_eq!(doc["error"]["code"], "close-failed", "{doc}");
     assert_eq!(
-        doc["error"]["next"],
+        doc["error"]["next"][0]["command"],
         format!("stw change land {id} --into main")
     );
     assert_eq!(main_head(&fx), head);
     assert!(live(&fx, &id) && ws.is_dir());
     let doc = json(&fx.path, &["land", &id], 0);
-    assert_eq!(doc["moved"], true, "{doc}");
+    assert_ne!(land_step(&doc)["before"], land_step(&doc)["after"], "{doc}");
     assert!(fx.path.join("late").is_file());
 }
 
@@ -759,7 +816,7 @@ fn an_interrupt_leaves_a_state_that_says_how_to_go_on() {
     assert_eq!(status(&fx.path), "");
     assert!(live(&fx, &id));
     assert_eq!(
-        doc["error"]["next"],
+        doc["error"]["next"][0]["command"],
         format!("stw change land {id} --into main")
     );
     json(&fx.path, &["land", &id], 0);
@@ -783,9 +840,9 @@ fn an_interrupt_leaves_a_state_that_says_how_to_go_on() {
     assert_eq!(doc["error"]["code"], "interrupted", "{doc}");
     assert_eq!(main_head(&fx), moved);
     assert_eq!(status(&ws), "");
-    assert_eq!(json(&fx.path, &[], 0)["findings"], j!([]));
+    assert_eq!(json(&fx.path, &[], 0)["notices"], j!([]));
     let doc = json(&fx.path, &["land", &id], 0);
-    assert_eq!(doc["moved"], true, "{doc}");
+    assert_ne!(land_step(&doc)["before"], land_step(&doc)["after"], "{doc}");
 }
 
 #[test]
@@ -821,7 +878,7 @@ fn work_is_followed_through_moves_amends_and_rebases_of_the_worktree() {
     git(&fx.path, &["merge", "-q", "--ff-only", &head]);
     git(&ws, &["checkout", "-q", "--detach", "HEAD~1"]);
     let doc = json(&fx.path, &["land", &id], 0);
-    assert_eq!(doc["moved"], false, "{doc}");
+    assert_eq!(land_step(&doc)["before"], land_step(&doc)["after"], "{doc}");
 
     // a rebase by hand that drops a commit the target already has
     let (id, ws) = start(&fx.path);
@@ -886,7 +943,7 @@ fn odd_file_names_are_compared_as_bytes() {
     git(&fx.path, &["add", "-A"]);
     git(&fx.path, &["commit", "-qm", "same"]);
     let doc = json(&fx.path, &["land", &id], 0);
-    assert_eq!(doc["moved"], false, "{doc}");
+    assert_eq!(land_step(&doc)["before"], land_step(&doc)["after"], "{doc}");
 }
 
 #[test]
@@ -935,7 +992,7 @@ fn land_works_from_inside_the_worktree_and_its_subfolder() {
         put(&ws, "build.log", "ignored");
 
         let doc = json(&cwd, &["land", &id], 0);
-        assert_eq!(doc["worktree_removed"], false);
+        assert_eq!(land_step(&doc)["landing"]["worktree_removed"], false);
         assert_eq!(fs::read_to_string(ws.join("build.log")).unwrap(), "ignored");
         assert!(cwd.is_dir() && !live(&fx, &id));
         assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
@@ -1279,7 +1336,10 @@ fn exact_head_does_not_close_a_late_patch_equivalent_amend() {
     );
     let doc = json_with_path(&fx.path, &["land", &id, "--expect-head", &head], &path, 1);
     assert_eq!(doc["error"]["code"], "close-failed", "{doc}");
-    assert_eq!(doc["error"]["next"], format!("stw change show {id}"));
+    assert_eq!(
+        doc["error"]["next"][0]["command"],
+        format!("stw change show {id}")
+    );
     assert_eq!(main_head(&fx), head);
     assert_ne!(git(&ws, &["rev-parse", "HEAD"]), head);
     assert!(live(&fx, &id) && ws.is_dir());
@@ -1337,17 +1397,20 @@ fn leased_preview_of_a_checked_out_target_is_read_only() {
         status(&fx.path),
     );
     let plan = json(&fx.path, &args, 0);
-    assert_eq!(plan["target_ref"], "refs/heads/main");
-    assert_eq!(plan["head"], head);
-    assert_eq!(plan["moved_from"], base);
-    assert_eq!(plan["work_heads"], j!([head]));
-    assert_eq!(plan["commits"][0]["sha"], head);
+    assert_eq!(land_step(&plan)["landing"]["target"], "refs/heads/main");
+    assert_eq!(land_step(&plan)["after"], head);
+    assert_eq!(land_step(&plan)["before"], base);
+    assert_eq!(land_step(&plan)["landing"]["work_heads"], j!([head]));
+    assert_eq!(land_step(&plan)["commits"][0]["hash"], head);
     assert_eq!(plan["writes"], j!([]));
-    assert_eq!(plan["would_check"], j!(["touch must-not-exist"]));
-    assert_eq!(plan["would_move"], true);
-    assert_eq!(plan["rebase_needed"], false);
-    assert_eq!(plan["lease_apply_supported"], true);
-    assert_eq!(plan["proof"], Value::Null);
+    assert_eq!(
+        land_step(&plan)["landing"]["checks"],
+        j!([{"command":"touch must-not-exist","commit":null,"ok":null}])
+    );
+    assert_ne!(land_step(&plan)["before"], land_step(&plan)["after"]);
+    assert_eq!(land_step(&plan)["rebase_needed"], false);
+    assert_eq!(land_step(&plan)["landing"]["lease_apply_supported"], true);
+    assert_eq!(land_step(&plan).get("carry"), Some(&Value::Null));
     let mut plain = args.clone();
     plain.retain(|a| *a != "--json");
     let out = stw(&fx.path, &plain);
@@ -1421,7 +1484,7 @@ fn leased_preview_protects_ignored_local_files() {
     let doc = json(&fx.path, &args, 1);
     assert_eq!(doc["error"]["code"], "target-worktree-dirty", "{doc}");
     assert!(
-        doc["error"]["next"]
+        doc["error"]["next"][0]["command"]
             .as_str()
             .unwrap_or("")
             .contains("git --literal-pathspecs stash push --all -- <paths>"),
@@ -1474,7 +1537,7 @@ fn leased_preview_quotes_blocked_paths_and_counts_omitted_paths() {
     assert!(message.contains("\\012"), "{doc}");
     assert!(message.contains("5 more"), "{doc}");
     assert!(
-        error["next"]
+        error["next"][0]["command"]
             .as_str()
             .unwrap()
             .contains("status --short --ignored"),
@@ -1492,13 +1555,10 @@ fn leased_apply_fast_forwards_a_checked_out_target_beside_an_untouched_local_cha
     put(&fx.path, "a", "local edit\n");
     let doc = json(&fx.path, &leased(&id, &head, &base), 0);
     assert_eq!(doc["outcome"], "done", "{doc}");
-    assert_eq!(doc["moved"], true, "{doc}");
-    assert_eq!(doc["moved_from"], base.as_str());
-    assert_eq!(doc["moved_to"], head.as_str());
-    assert_eq!(
-        doc["via"],
-        format!("merge --ff-only in {}", real(&fx.path).display())
-    );
+    assert_ne!(land_step(&doc)["before"], land_step(&doc)["after"], "{doc}");
+    assert_eq!(land_step(&doc)["before"], base.as_str());
+    assert_eq!(land_step(&doc)["after"], head.as_str());
+    assert_fast_forward(&fx.path, &head);
     assert_eq!(main_head(&fx), head);
     assert_eq!(fs::read_to_string(fx.path.join("one")).unwrap(), "one\n");
     assert_eq!(status(&fx.path), "M a");
@@ -1611,11 +1671,9 @@ fn leased_apply_fast_forwards_in_the_linked_work_tree_that_has_the_target() {
         &["worktree", "add", "-q", other.to_str().unwrap(), "main"],
     );
     let doc = json(&fx.path, &leased(&id, &head, &base), 0);
-    assert_eq!(doc["moved"], true, "{doc}");
-    assert_eq!(
-        doc["via"],
-        format!("merge --ff-only in {}", real(&other).display())
-    );
+    assert_ne!(land_step(&doc)["before"], land_step(&doc)["after"], "{doc}");
+    assert_eq!(land_step(&doc)["after"], head);
+    assert_fast_forward(&other, &head);
     assert_eq!(main_head(&fx), head);
     assert_eq!(fs::read_to_string(other.join("one")).unwrap(), "one\n");
 }
@@ -1630,8 +1688,9 @@ fn a_second_leased_run_after_the_fast_forward_only_closes() {
     git(&fx.path, &["merge", "-q", "--ff-only", &head]);
     let doc = json(&fx.path, &leased(&id, &head, &base), 0);
     assert_eq!(doc["outcome"], "done", "{doc}");
-    assert_eq!(doc["moved"], false, "{doc}");
-    assert_eq!(doc["proof"]["kind"], "ancestor");
+    assert_eq!(land_step(&doc)["before"], head);
+    assert_eq!(land_step(&doc)["after"], head);
+    assert_eq!(land_step(&doc)["carry"]["kind"], "ancestor");
     assert_eq!(main_head(&fx), head);
     assert!(ws.is_dir() && !live(&fx, &id));
     // a target that went past the lease without the work is still refused
@@ -1666,10 +1725,11 @@ fn leased_apply_moves_an_unchecked_out_target() {
         ],
         0,
     );
-    assert_eq!(doc["moved"], true, "{doc}");
-    assert_eq!(doc["via"], "ref compare-and-swap");
-    assert_eq!(doc["expect_target"], base);
-    assert_eq!(doc["target_ref"], "refs/heads/landing");
+    assert_ne!(land_step(&doc)["before"], land_step(&doc)["after"], "{doc}");
+    assert_eq!(land_step(&doc)["after"], head);
+    assert_ref_update(&fx, "landing", &head);
+    assert_eq!(land_step(&doc)["before"], base);
+    assert_eq!(land_step(&doc)["landing"]["target"], "refs/heads/landing");
     assert_eq!(git(&fx.path, &["rev-parse", "refs/heads/landing"]), head);
     assert_eq!(main_head(&fx), base);
 }
@@ -1740,8 +1800,9 @@ fn closing_only_preview_does_not_list_checks() {
     git(&fx.path, &["merge", "-q", "--ff-only", &head]);
     let before = snapshot(&fx, &ws);
     let plan = json(&fx.path, &["land", &id, "--check", "false", "--dry-run"], 0);
-    assert_eq!(plan["would_move"], false);
-    assert_eq!(plan["would_check"], j!([]));
+    assert_eq!(land_step(&plan)["before"], head);
+    assert_eq!(land_step(&plan)["after"], head);
+    assert_eq!(land_step(&plan)["landing"]["checks"], j!([]));
     assert_eq!(snapshot(&fx, &ws), before);
 }
 
@@ -1778,14 +1839,18 @@ fn leased_preview_and_close_report_the_same_proof() {
         ];
         let before = snapshot(&fx, &ws);
         let plan = json(&fx.path, &[args.as_slice(), &["--dry-run"]].concat(), 0);
-        assert_eq!(plan["proof"]["kind"], kind, "{plan}");
-        assert_eq!(plan["proof"]["against"], against);
-        assert_eq!(plan["would_move"], false);
-        assert_eq!(plan["lease_apply_supported"], true);
+        assert_eq!(land_step(&plan)["disposition"], kind, "{plan}");
+        assert_eq!(land_step(&plan)["carry"]["kind"], kind);
+        assert_eq!(land_step(&plan)["carry"]["against"], against);
+        assert_eq!(land_step(&plan)["before"], against);
+        assert_eq!(land_step(&plan)["after"], against);
+        assert_eq!(land_step(&plan)["landing"]["lease_apply_supported"], true);
         assert_eq!(snapshot(&fx, &ws), before);
         let actual = json(&fx.path, &args, 0);
-        assert_eq!(actual["moved"], false);
-        assert_eq!(actual["proof"], plan["proof"]);
+        assert_eq!(land_step(&actual)["before"], against);
+        assert_eq!(land_step(&actual)["after"], against);
+        assert_eq!(land_step(&actual)["carry"], land_step(&plan)["carry"]);
+        assert_eq!(land_step(&actual)["disposition"], kind);
         assert_eq!(main_head(&fx), against);
     }
 }
@@ -1813,9 +1878,10 @@ fn lease_uses_the_qualified_ref_even_when_a_local_branch_shadows_the_remote_name
         ],
         0,
     );
-    assert_eq!(plan["target_ref"], remote);
-    assert_eq!(plan["proof"]["kind"], "ancestor");
-    assert_eq!(plan["would_move"], false);
+    assert_eq!(land_step(&plan)["landing"]["target"], remote);
+    assert_eq!(land_step(&plan)["disposition"], "ancestor");
+    assert_eq!(land_step(&plan)["before"], head);
+    assert_eq!(land_step(&plan)["after"], head);
     assert_eq!(
         git(&fx.path, &["rev-parse", "refs/heads/origin/main"]),
         base
@@ -1879,8 +1945,26 @@ fn prepare_rebases_and_saves_the_landing_range() {
     assert_eq!(main_head(&fx), onto);
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), prepared);
     let stored = json(&fx.path, &["show", &id], 0);
-    assert_eq!(stored["change"]["head"], prepared);
-    assert_eq!(stored["change"]["predecessors"], j!([head]));
+    assert_eq!(stored["data"]["change"]["head"], prepared);
+    let sets = stored["data"]["change"]["patch_sets"].as_array().unwrap();
+    assert_eq!(sets.len(), 2, "{stored}");
+    let predecessors = git(
+        &fx.path,
+        &[
+            "for-each-ref",
+            "--format=%(objectname)",
+            &format!("refs/stw/changes/{id}/pred/"),
+        ],
+    );
+    assert_eq!(predecessors, head);
+    assert_eq!(sets[0]["head"], head);
+    assert_eq!(sets[1]["id"], stored["data"]["change"]["current"]);
+    assert_eq!(sets[1]["head"], prepared);
+    assert_eq!(sets[1]["predecessor"]["state"], "ok");
+    assert_eq!(
+        sets[1]["predecessor"]["value"],
+        sets[0]["id"].as_str().unwrap()
+    );
     let plan = json(
         &fx.path,
         &[
@@ -1896,7 +1980,11 @@ fn prepare_rebases_and_saves_the_landing_range() {
         ],
         0,
     );
-    assert_eq!(report["commits"], plan["commits"]);
+    // Prepare still reports the two commit fields of schema 4.
+    let commits: Vec<_> = land_step(&plan)["commits"].as_array().unwrap().iter()
+        .map(|row| j!({"sha": row["hash"].as_str().unwrap(), "subject": row["title"].as_str().unwrap()}))
+        .collect();
+    assert_eq!(report["commits"], j!(commits));
 }
 
 #[test]
@@ -2026,7 +2114,7 @@ fn a_closing_names_the_saved_heads_that_stay_in_json_too() {
     let (id, _ws, _old, new) = rewritten_change(&fx, &AB, &AB, 0);
     git(&fx.path, &["merge", "-q", "--ff-only", &new]);
     let done = json(&fx.path, &["land", &id, "--expect-head", &new], 0);
-    assert_eq!(done["other_heads_kept"], true, "{done}");
+    assert_eq!(land_step(&done)["other_heads_kept"], true, "{done}");
 }
 
 #[test]
@@ -2071,7 +2159,7 @@ fn expect_head_lands_a_change_without_older_heads_as_before() {
     let (id, ws, head) = change_with(&fx, "one");
     json(&ws, &["save"], 0);
     let doc = json(&fx.path, &["land", &id, "--expect-head", &head], 0);
-    assert_eq!(doc["moved"], true, "{doc}");
+    assert_ne!(land_step(&doc)["before"], land_step(&doc)["after"], "{doc}");
     assert_eq!(main_head(&fx), head);
 }
 
@@ -2142,6 +2230,6 @@ fn the_target_takes_the_upstream_tip_when_upstream_has_more_than_the_work() {
         &["update-ref", "refs/remotes/origin/release", &tip],
     );
     let doc = json(&fx.path, &["land", &id, "--into", "release"], 0);
-    assert_eq!(doc["moved_to"], tip.as_str(), "{doc}");
+    assert_eq!(land_step(&doc)["after"], tip.as_str(), "{doc}");
     assert_eq!(git(&fx.path, &["rev-parse", "release"]), tip);
 }

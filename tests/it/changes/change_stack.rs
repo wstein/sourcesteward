@@ -149,10 +149,24 @@ fn two_levels_land_from_the_bottom() {
     assert_eq!(report["commits"].as_array().unwrap().len(), 1, "{report}");
     change(&fx.path, &["land", &b, "--into", TARGET], 0);
     let plan = change(&fx.path, &["land", &c, "--into", TARGET, "--dry-run"], 0);
-    assert_eq!(plan["commits"].as_array().unwrap().len(), 1, "{plan}");
+    assert_eq!(
+        plan["data"]["items"][0]["changes"][0]["commits"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1,
+        "{plan}"
+    );
     assert_eq!(git(&c_ws, &["rev-parse", "HEAD"]), c_head);
     let done = change(&fx.path, &["land", &c, "--into", TARGET], 0);
-    assert_eq!(done["commits"].as_array().unwrap().len(), 1, "{done}");
+    assert_eq!(
+        done["data"]["items"][0]["changes"][0]["commits"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1,
+        "{done}"
+    );
     assert_eq!(
         subjects(&fx, &format!("{TARGET}~3..{TARGET}")),
         "x1\nx2\nx3"
@@ -210,7 +224,14 @@ fn a_change_below_that_landed_as_one_squashed_commit_is_left_out() {
     change(&fx.path, &["land", &lower], 0);
     let tip = git(&fx.path, &["rev-parse", "main"]);
     let done = change(&fx.path, &["land", &upper], 0);
-    assert_eq!(done["commits"].as_array().unwrap().len(), 1, "{done}");
+    assert_eq!(
+        done["data"]["items"][0]["changes"][0]["commits"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1,
+        "{done}"
+    );
     assert_eq!(git(&fx.path, &["rev-parse", "main~1"]), tip);
 }
 
@@ -452,7 +473,10 @@ fn what_no_change_holds_comes_along_with_a_fast_forward_and_is_counted() {
     git(&fx.path, &["checkout", "-q", "main"]);
     let (upper, _, _) = above(&fx, &theirs, "upper");
     let done = change(&fx.path, &["land", &upper], 0);
-    assert_eq!(done["unowned_commits"], 1, "{done}");
+    assert_eq!(
+        done["data"]["items"][0]["changes"][0]["unowned_commits"], 1,
+        "{done}"
+    );
 }
 
 #[test]
@@ -480,9 +504,9 @@ fn only_the_last_landing_of_the_change_below_counts() {
     change(&lower_ws, &["save", &lower], 0);
     change(&fx.path, &["land", &lower], 0);
     change(&fx.path, &["reopen", &lower], 0);
-    let ws = change(&fx.path, &["show", &lower], 0)["worktree"]
+    let ws = change(&fx.path, &["show", &lower], 0)["data"]["change"]["worktree"]["path"]
         .as_str()
-        .map(PathBuf::from)
+        .map(|path| fx.path.join(path))
         .unwrap_or(lower_ws);
     let k3 = has(&fx, &ws, "k3");
     change(&ws, &["save", &lower], 0);
@@ -508,7 +532,7 @@ fn an_abandoned_change_below_is_named_and_reopening_it_leads_on() {
     let report = change(&fx.path, &["land", &upper], 1);
     refused(&report, &format!("{lower}, which was abandoned"));
     assert_eq!(
-        report["error"]["next"],
+        report["error"]["next"][0]["command"],
         format!("stw change reopen {lower}"),
         "{report}"
     );
@@ -547,9 +571,9 @@ fn a_commit_that_the_landed_change_took_back_does_not_come_along() {
     change(&lower_ws, &["save", &lower], 0);
     change(&fx.path, &["land", &lower], 0);
     change(&fx.path, &["reopen", &lower], 0);
-    let ws = change(&fx.path, &["show", &lower], 0)["change"]["worktree"]
+    let ws = change(&fx.path, &["show", &lower], 0)["data"]["change"]["worktree"]["path"]
         .as_str()
-        .map(PathBuf::from)
+        .map(|path| fx.path.join(path))
         .unwrap_or(lower_ws);
     let k2 = has(&fx, &ws, "k2");
     change(&ws, &["save", &lower], 0);
@@ -603,7 +627,10 @@ fn an_own_commit_without_a_line_is_not_counted_as_foreign() {
     );
     assert_eq!(below, "plain|");
     let report = change(&fx.path, &["land", &id, "--dry-run"], 0);
-    assert!(report["unowned_commits"].is_null(), "{report}");
+    assert_eq!(
+        report["data"]["items"][0]["changes"][0]["unowned_commits"], 0,
+        "{report}"
+    );
 }
 
 #[test]
@@ -615,7 +642,10 @@ fn the_advice_for_a_commit_of_no_change_below_leads_on() {
     let (upper, ws, _) = above(&fx, &theirs, "upper");
     commit(&fx.path, "other", "other\n", "On main");
     let report = change(&fx.path, &["land", &upper], 1);
-    let next = report["error"]["next"].as_str().unwrap().to_string();
+    let next = report["error"]["next"][0]["command"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert_eq!(next, format!("git rebase --onto main {theirs}"), "{report}");
     git(&ws, &["rebase", "-q", "--onto", "main", &theirs]);
     change(&ws, &["save", &upper, "--base", "main"], 0);
@@ -870,20 +900,21 @@ fn conflict_listing_survives_damaged_records() {
         let head = git(&fx.path, &["rev-parse", "HEAD"]);
         git(&fx.path, &["update-ref", &reference, &head]);
         let doc = change(&fx.path, &[], 0);
-        let row = doc["changes"]
+        let row = doc["data"]["items"]
             .as_array()
             .unwrap()
             .iter()
             .find(|row| row["id"] == b)
             .unwrap();
-        assert_eq!(row.get("conflicts"), Some(&Value::Null), "{doc}");
+        assert_eq!(row["conflicts"]["state"], "unknown", "{doc}");
+        assert!(row["conflicts"].get("value").is_none(), "{doc}");
         let code = if damage == "meta" {
             "unreadable-record"
         } else {
             "invalid-conflict-record"
         };
         assert!(
-            doc["findings"]
+            doc["notices"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -920,13 +951,16 @@ fn restack_keeps_separate_conflicts_and_a_clean_top_on_the_new_stack() {
     );
     let list = change(&fx.path, &[], 0);
     for id in [&a, &b, &top] {
-        let row = list["changes"]
+        let row = list["data"]["items"]
             .as_array()
             .unwrap()
             .iter()
             .find(|row| row["id"] == *id)
             .unwrap();
-        assert!(!row["conflicts"].as_array().unwrap().is_empty(), "{row}");
+        assert!(
+            !row["conflicts"]["value"].as_array().unwrap().is_empty(),
+            "{row}"
+        );
     }
     let rows = doc["conflicts"].as_array().unwrap();
     assert_eq!(rows.len(), 2);
@@ -958,19 +992,35 @@ fn restack_keeps_separate_conflicts_and_a_clean_top_on_the_new_stack() {
     );
     assert_eq!(git(&c_ws, &["status", "--porcelain"]), "");
     let bottom = change(&fx.path, &["show", &a], 0);
-    assert_eq!(bottom["change"]["base"], target, "{bottom}");
+    assert_eq!(bottom["data"]["change"]["base"], target, "{bottom}");
     assert!(
-        !bottom["change"]["conflicts"].as_array().unwrap().is_empty(),
+        !bottom["data"]["change"]["conflicts"]["value"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| file["path"].clone())
+            .collect::<Value>()
+            .as_array()
+            .unwrap()
+            .is_empty(),
         "{bottom}"
     );
     let upper = change(&fx.path, &["show", &b], 0);
     assert_eq!(
-        upper["change"]["base"],
+        upper["data"]["change"]["base"],
         git(&a_ws, &["rev-parse", "HEAD"]),
         "{upper}"
     );
     assert!(
-        !upper["change"]["conflicts"].as_array().unwrap().is_empty(),
+        !upper["data"]["change"]["conflicts"]["value"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| file["path"].clone())
+            .collect::<Value>()
+            .as_array()
+            .unwrap()
+            .is_empty(),
         "{upper}"
     );
     let stopped = change(&fx.path, &["restack", &b], 1);
@@ -1067,7 +1117,10 @@ fn restack_moves_another_authors_stand_and_leaves_their_claim_with_them() {
     run(&fx.path, "terra-2", &["change", "restack", &a], 0);
     assert_eq!(git(&a_ws, &["rev-parse", "HEAD^"]), target);
     let after = change(&fx.path, &["show", &a], 0);
-    assert_eq!(after["change"]["claim"]["agent"], "terra-1", "{after}");
+    assert_eq!(
+        after["data"]["change"]["claim"]["actor"], "terra-1",
+        "{after}"
+    );
 }
 
 #[test]
@@ -1314,7 +1367,7 @@ fn restack_reports_the_clear_that_moves_with_a_clean_member() {
     assert_eq!(done["carry"][&a]["from"], first);
     let status = review(&fx.path, "terra-1", &["status", &a], 0);
     assert_eq!(
-        status["subjects"][0]["versions"][1]["verdict"], "clear-carried",
+        status["data"]["items"][0]["patch_sets"][1]["verdict"], "clear-carried",
         "{status}"
     );
 }
@@ -1517,17 +1570,30 @@ fn restack_resolve_starts_at_the_oldest_path_and_each_done_is_one_undo() {
     let after_a = change(&fx.path, &["show", &a], 0);
     let after_b = change(&fx.path, &["show", &b], 0);
     assert_eq!(
-        after_a["change"]["conflicts"],
+        after_a["data"]["change"]["conflicts"]["value"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| file["path"].clone())
+            .collect::<Value>(),
         serde_json::json!([]),
         "{after_a}"
     );
     assert_eq!(
-        after_b["change"]["base"],
+        after_b["data"]["change"]["base"],
         git(&a_ws, &["rev-parse", "HEAD"]),
         "{after_b}"
     );
     assert_eq!(
-        after_b["change"]["conflicts"].as_array().unwrap().len(),
+        after_b["data"]["change"]["conflicts"]["value"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| file["path"].clone())
+            .collect::<Value>()
+            .as_array()
+            .unwrap()
+            .len(),
         1,
         "{after_b}"
     );
@@ -1540,7 +1606,16 @@ fn restack_resolve_starts_at_the_oldest_path_and_each_done_is_one_undo() {
     assert_eq!(git(&c_ws, &["show", "HEAD:upper"]), "upper");
     for id in [&a, &b, &c] {
         let doc = change(&fx.path, &["show", id], 0);
-        assert_eq!(doc["change"]["conflicts"], serde_json::json!([]), "{doc}");
+        assert_eq!(
+            doc["data"]["change"]["conflicts"]["value"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|file| file["path"].clone())
+                .collect::<Value>(),
+            serde_json::json!([]),
+            "{doc}"
+        );
     }
     for (state, active) in [
         (half, vec![&b]),
@@ -1551,7 +1626,9 @@ fn restack_resolve_starts_at_the_oldest_path_and_each_done_is_one_undo() {
         assert_eq!(trees(), state);
         for id in [&a, &b] {
             let shown = change(&fx.path, &["show", id], 0);
-            let conflicts = shown["change"]["conflicts"].as_array().unwrap();
+            let conflicts = shown["data"]["change"]["conflicts"]["value"]
+                .as_array()
+                .unwrap();
             assert_eq!(!conflicts.is_empty(), active.contains(&id), "{shown}");
         }
     }
@@ -1654,7 +1731,7 @@ fn restack_resolve_leaves_an_upper_edit_and_open_solution_in_place_then_retries(
     );
     assert_eq!(git(&b_ws, &["show", "HEAD:lower"]), "work saved");
     let after = change(&fx.path, &["show", &b], 0);
-    assert_eq!(after["change"]["claim"]["agent"], "terra-1");
+    assert_eq!(after["data"]["change"]["claim"]["actor"], "terra-1");
     run(&fx.path, "terra-2", &["undo"], 0);
     let reopened = change(&fx.path, &["resolve", &b], 0);
     assert_eq!(reopened["id"], a);
@@ -1735,7 +1812,12 @@ fn restack_done_replays_work_saved_above_the_markers_in_any_member() {
             assert_eq!(ws.join("later").exists(), index >= own, "{id} {done}");
             let shown = change(&fx.path, &["show", id], 0);
             assert_eq!(
-                shown["change"]["conflicts"],
+                shown["data"]["change"]["conflicts"]["value"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|file| file["path"].clone())
+                    .collect::<Value>(),
                 serde_json::json!([]),
                 "{shown}"
             );
@@ -1769,7 +1851,10 @@ fn restack_done_leaves_a_closed_or_relinked_top_behind_and_names_it() {
         let done = change(&fx.path, &["resolve", &a, "--done"], 0);
         assert_eq!(done["left_behind"], serde_json::json!([c]), "{done}");
         assert_eq!(git(&b_ws, &["show", "HEAD:lower"]), "solved");
-        assert_eq!(change(&fx.path, &["show", &c], 0)["change"]["head"], old);
+        assert_eq!(
+            change(&fx.path, &["show", &c], 0)["data"]["change"]["head"],
+            old
+        );
     }
 }
 
@@ -1796,12 +1881,17 @@ fn restack_done_after_a_stop_keeps_the_whole_line_live_and_landable() {
         for (id, ws) in [(&a, &a_ws), (&b, &b_ws), (&c, &c_ws)] {
             let shown = change(&fx.path, &["show", id], 0);
             assert_eq!(
-                shown["change"]["conflicts"],
+                shown["data"]["change"]["conflicts"]["value"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|file| file["path"].clone())
+                    .collect::<Value>(),
                 serde_json::json!([]),
                 "{point}: {shown}"
             );
             assert_eq!(
-                shown["change"]["head"],
+                shown["data"]["change"]["head"],
                 git(ws, &["rev-parse", "HEAD"]),
                 "{point}: {shown}"
             );
@@ -2143,7 +2233,12 @@ fn restack_done_keeps_the_saved_tail_through_two_lower_solutions_and_the_middle_
             assert_eq!(git(ws, &["show", "HEAD:middle"]), "solved middle");
             let shown = change(&fx.path, &["show", id], 0);
             assert_eq!(
-                shown["change"]["conflicts"],
+                shown["data"]["change"]["conflicts"]["value"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|file| file["path"].clone())
+                    .collect::<Value>(),
                 serde_json::json!([]),
                 "{shown}"
             );
@@ -2186,7 +2281,12 @@ fn restack_done_resume_after_the_owners_checkout_agrees_with_save_and_undo() {
     );
     let shown = change(&fx.path, &["show", &a], 0);
     assert_eq!(
-        shown["change"]["conflicts"],
+        shown["data"]["change"]["conflicts"]["value"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| file["path"].clone())
+            .collect::<Value>(),
         serde_json::json!(["lower"]),
         "{shown}"
     );
@@ -2952,6 +3052,20 @@ fn restack_keeps_a_rename_blocked_by_a_directory_through_replay_and_undo() {
     }
 }
 
+fn landing_order(report: &Value) -> Vec<&str> {
+    assert_eq!(report["schema_version"], 5, "{report}");
+    assert_eq!(report["command"], "change land", "{report}");
+    let [item] = report["data"]["items"].as_array().unwrap().as_slice() else {
+        panic!("one repository expected: {report}");
+    };
+    item["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| step["change"].as_str().unwrap())
+        .collect()
+}
+
 #[test]
 fn land_stack_preflights_every_review_then_stops_at_the_named_change() {
     let fx = lines_fixture();
@@ -2972,7 +3086,7 @@ fn land_stack_preflights_every_review_then_stops_at_the_named_change() {
     let mut preview = args.to_vec();
     preview.push("--dry-run");
     let plan = change(&fx.path, &preview, 0);
-    assert_eq!(plan["stack"], serde_json::json!([a, b]));
+    assert_eq!(landing_order(&plan), [a.as_str(), b.as_str()]);
     assert_eq!(git(&fx.path, &["show-ref"]), refs);
     for (expected_head, expected_target, reason) in [
         (&first, &base, "review-outdated"),
@@ -2999,7 +3113,7 @@ fn land_stack_preflights_every_review_then_stops_at_the_named_change() {
     let landed = change(&upper, &args, 0);
     assert_eq!(git(&lower, &["rev-parse", "HEAD"]), first);
     assert_eq!(git(&upper, &["rev-parse", "HEAD"]), second);
-    assert_eq!(landed["stack"], plan["stack"]);
+    assert_eq!(landing_order(&landed), landing_order(&plan));
     assert_eq!(git(&fx.path, &["rev-parse", TARGET]), second);
     change(&fx.path, &["show", &c], 0);
 }
@@ -3024,7 +3138,7 @@ fn land_stack_reports_a_late_ref_lock_and_can_resume_after_it_is_released() {
     assert_eq!(git(&fx.path, &["rev-parse", TARGET]), first);
     std::fs::remove_file(lock).unwrap();
     let retry = change(&fx.path, &args, 0);
-    assert_eq!(retry["stack"], serde_json::json!([b]));
+    assert_eq!(landing_order(&retry), [b.as_str()]);
     assert_eq!(git(&fx.path, &["rev-parse", TARGET]), second);
 }
 
@@ -3068,7 +3182,7 @@ fn land_stack_checked_out_target_previews_then_fast_forwards_files_and_index() {
     let refs = git(&fx.path, &["show-ref"]);
     let index = std::fs::read(fx.path.join(".git/index")).unwrap();
     let preview = change(&fx.path, &["land", &b, "--stack", "--dry-run"], 0);
-    assert_eq!(preview["stack"], serde_json::json!([a, b]));
+    assert_eq!(landing_order(&preview), [a.as_str(), b.as_str()]);
     assert_eq!(git(&fx.path, &["show-ref"]), refs);
     assert_eq!(std::fs::read(fx.path.join(".git/index")).unwrap(), index);
     assert!(!fx.path.join("lower").exists());
@@ -3167,7 +3281,7 @@ fn land_stack_leases_the_linked_checkout_and_only_updates_its_own_head_log() {
         &["land", &b, "--stack", "--into", TARGET, "--dry-run"],
         0,
     );
-    assert_eq!(plan["stack"], serde_json::json!([a, b]));
+    assert_eq!(landing_order(&plan), [a.as_str(), b.as_str()]);
     assert_eq!(git(&dir, &["rev-parse", "HEAD"]), base);
     std::fs::write(dir.join("upper"), "local").unwrap();
     let dirty = change(&fx.path, &args, 1);
@@ -3179,7 +3293,10 @@ fn land_stack_leases_the_linked_checkout_and_only_updates_its_own_head_log() {
         "{dirty}"
     );
     assert!(
-        error["next"].as_str().unwrap().contains("git -C"),
+        error["next"][0]["command"]
+            .as_str()
+            .unwrap()
+            .contains("git -C"),
         "{dirty}"
     );
     assert_eq!(git(&dir, &["rev-parse", "HEAD"]), base);
