@@ -1264,3 +1264,18 @@ fn a_clear_carries_from_the_previous_live_patch_set_across_a_number_gap() {
     assert_carried(&fx, &id, &report, &first, 2);
     assert_eq!(version(&fx, &id, 2)["ps"], 3);
 }
+
+#[test]
+fn older_carry_compares_its_own_predecessor() {
+    let fx = lines_fixture();
+    let (id, ws, first) = cleared(&fx);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let tip = advance(&fx, "upstream", "one\n");
+    git(&ws, &["rebase", "-q", "--onto", &tip, &base]);
+    run(&ws, "sol-1", &["change", "save", &id], 0);
+    commit(&ws, "third", "third\n", "Third");
+    change(&ws, &["save", &id], 0);
+    let carry = &version(&fx, &id, 1)["carry_over"];
+    assert_eq!(carry["possible"], true, "{carry}");
+    assert_eq!(carry["from"], first);
+}
