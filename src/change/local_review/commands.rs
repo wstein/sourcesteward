@@ -264,7 +264,7 @@ impl Command {
                 })
                 .map_err(|error| {
                     let mut refusal =
-                        crate::change::Refusal::new(error.code, error.message, "stw review");
+                        crate::change::Refusal::new(error.code, error.message, error.next);
                     refusal.exit = error.exit;
                     refusal.failed = error.exit == 3;
                     refusal
@@ -1532,7 +1532,11 @@ fn render_body(doc: &Value) -> String {
             .as_str()
             .map(|line| format!("{line}\n"))
             .unwrap_or_default();
-        return format!("{saved}{code}: {}", text(doc, "message"));
+        return format!(
+            "{saved}{code}: {}; next: {}",
+            text(doc, "message"),
+            text(doc, "next")
+        );
     }
     if let Some(line) = ["line", "summary"]
         .iter()

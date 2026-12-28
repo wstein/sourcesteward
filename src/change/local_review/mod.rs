@@ -67,6 +67,7 @@ struct Issue {
     exit: u8,
     code: &'static str,
     message: String,
+    next: String,
     /// The auto-save (S1) that ran before the refusal: it wrote a local ref and the record.
     auto_save: Option<Value>,
 }
@@ -77,6 +78,7 @@ impl Issue {
             exit,
             code,
             message: message.into(),
+            next: "stw review --help".into(),
             auto_save: None,
         }
     }
@@ -85,12 +87,12 @@ impl Issue {
     }
     fn json(&self) -> Value {
         if self.exit == 3 {
-            json!({"v":1, "code": self.code, "message": self.message, "state":"unknown", "incomplete":true})
+            json!({"v":1, "code": self.code, "message": self.message, "next": self.next, "state":"unknown", "incomplete":true})
         } else if let Some(row) = &self.auto_save {
-            json!({"v":1, "code": self.code, "message":self.message,
+            json!({"v":1, "code": self.code, "message":self.message, "next":self.next,
                 "writes":["local-ref","file"], "auto_save": row})
         } else {
-            json!({"v":1, "code": self.code, "message":self.message})
+            json!({"v":1, "code": self.code, "message":self.message, "next":self.next})
         }
     }
 }
@@ -103,15 +105,18 @@ impl<E: std::error::Error> From<E> for Issue {
 
 impl From<super::Refusal> for Issue {
     fn from(error: super::Refusal) -> Self {
-        if error.failed {
-            return Self::incomplete(error.message);
-        }
-        match error.code {
-            "no-change" | "not-found" => Self::new(1, "not-a-change", error.message),
-            "ambiguous-commit" => Self::new(1, "ambiguous", error.message),
-            "unreadable-record" => Self::incomplete(error.message),
-            code => Self::new(error.exit, code, error.message),
-        }
+        let mut issue = if error.failed {
+            Self::incomplete(error.message)
+        } else {
+            match error.code {
+                "no-change" | "not-found" => Self::new(1, "not-a-change", error.message),
+                "ambiguous-commit" => Self::new(1, "ambiguous", error.message),
+                "unreadable-record" => Self::incomplete(error.message),
+                code => Self::new(error.exit, code, error.message),
+            }
+        };
+        issue.next = error.next;
+        issue
     }
 }
 
@@ -174,4 +179,16 @@ pub(super) fn reviewed_head(
         return Err(super::Refusal::new("review-base-changed","the reviewed base differs after a rebase; a direct diff could include unrelated upstream changes",format!("stw change diff {cid}")));
     }
     Ok(head)
+}
+
+#[cfg(test)]
+mod next_step_tests {
+    use super::Issue;
+
+    #[test]
+    fn preserves_the_next_step_of_a_change_refusal() {
+        let refusal = crate::change::Refusal::new("no-change", "no change", "stw change list");
+        let issue = Issue::from(refusal);
+        assert_eq!(issue.json()["next"], "stw change list");
+    }
 }
