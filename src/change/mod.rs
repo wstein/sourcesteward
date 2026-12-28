@@ -536,7 +536,7 @@ fn execute(
         }
     })()?;
     if json && update::handles(command) {
-        update::project(&ctx, command, preview, &mut report)?;
+        project_update(&ctx, command, preview, &mut report)?;
     }
     if json && command == "change land" {
         let data = land::write_result(&ctx, &report)?;
@@ -590,4 +590,25 @@ pub fn record_conflict(
     let ctx = store::Ctx::open(dir).map_err(why)?;
     let updates = conflict_records::stage(&ctx, std::slice::from_ref(record)).map_err(why)?;
     ctx.update_refs(&updates).map_err(why)
+}
+
+fn project_update(ctx: &Ctx, command: &str, preview: bool, report: &mut Report) -> Result<()> {
+    update::project(ctx, command, preview, report).map_err(|mut error| {
+        error.failed = true;
+        error.writes.clone_from(&report.writes);
+        error
+    })
+}
+
+#[test]
+fn projection_failure_preserves_completed_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    gix::init(dir.path()).unwrap();
+    let ctx = Ctx::open(dir.path()).unwrap_or_else(|e| panic!("{}", e.message));
+    let mut report = Report::new("done");
+    report.writes.push("refs");
+    report.field("id", json!("K7M39QW2X4TB"));
+    let error = project_update(&ctx, "change save", false, &mut report).unwrap_err();
+    assert!(error.failed);
+    assert_eq!(error.writes, ["refs"]);
 }
