@@ -1121,7 +1121,33 @@ fn discard_review_lists_the_discussion_and_reserves_the_number() {
     assert_eq!(votes.len(), 1, "{status}");
     assert_eq!(votes[0]["label"], "Code-Review");
     assert_eq!(votes[0]["value"], 2);
+    assert_eq!(versions[1]["request"]["by"], "author-1", "{status}");
+    assert_eq!(versions[1]["request"]["state"], "open");
+    let current = current_patch_set(change);
+    assert_eq!(current["id"], versions[0]["id"]);
+    assert_eq!(current["request"], Value::Null);
+    assert_eq!(current["votes"], serde_json::json!([]));
+    assert_eq!(change["phase"], "not-requested", "{status}");
+    assert_eq!(change["review"]["verdict"], "no-review");
+    assert_eq!(change["review"]["code_review"], Value::Null);
     assert_eq!(change["orphaned"], serde_json::json!([]));
+
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env("STW_AGENT", "author-1")
+        .args(["review", "status", &id])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let listing = String::from_utf8(output.stdout).unwrap();
+    let marked: Vec<_> = listing
+        .lines()
+        .filter(|line| line.contains("(discarded)"))
+        .collect();
+    assert_eq!(marked.len(), 1, "{listing}");
+    assert!(marked[0].trim_start().starts_with("PS 2 "), "{listing}");
+    assert!(marked[0].contains(&second[..12]), "{listing}");
+
     let refused = by(&fx, "author-1", &["review", "start", &id, "--ps", "2"], 1);
     assert_eq!(refused["code"], "discarded");
     own(&ws, "third", "3\n", "third");
@@ -1131,6 +1157,35 @@ fn discard_review_lists_the_discussion_and_reserves_the_number() {
         saved["summary"].as_str().unwrap().ends_with("ps=3"),
         "{saved}"
     );
+}
+
+#[test]
+fn the_previous_patch_set_skips_a_discarded_request_and_vote() {
+    let (fx, id, ws, first, second) = two_beside();
+    clear(&fx, &id, &second);
+    json(&fx.path, &["repair", &id, "--discard-head", &second], 0);
+    clear(&fx, &id, &first);
+
+    // PS 3 repeats the work of PS 1 on a newer main. PS 2 also has a CLEAR, but for different work.
+    let old = git(&fx.path, &["rev-parse", "main"]);
+    let target = commit(&fx.path, "upstream", "upstream\n", "main moves on");
+    git(&ws, &["rebase", "-q", "--onto", &target, &old]);
+    let saved = by(
+        &fx,
+        "author-1",
+        &["change", "save", &id, "--base", &target],
+        0,
+    );
+    assert_eq!(saved["carry"]["carried"], true, "{saved}");
+    assert_eq!(saved["carry"]["from"], first, "{saved}");
+    let status = by(&fx, "author-1", &["review", "status", &id], 0);
+    let change = reviewed_change(&status);
+    assert_eq!(change["patch_sets"][1]["discarded"], true);
+    assert_eq!(change["patch_sets"][1]["head"], second);
+    let current = current_patch_set(change);
+    assert_eq!(current["number"], 3);
+    assert_eq!(current["verdict"], "clear-carried", "{status}");
+    assert_eq!(current["votes"][0]["carried_from"], format!("{id}/1"));
 }
 
 fn discard_with_finding(saved: bool) -> (crate::common::Fx, String, String, String) {
