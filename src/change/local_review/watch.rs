@@ -273,7 +273,7 @@ fn heavy(
         (Err(issue), _) => Err(issue.message.clone()),
         (Ok(history), Some(tip)) => new_entries(ctx, tip, history, known_tip),
     };
-    let patch_sets = subject.versions.last().map_or(0, |version| version.number);
+    let patch_sets = subject.versions.len();
     let Ok(history) = history else {
         return Heavy {
             entries,
@@ -292,7 +292,7 @@ fn heavy(
             patch_sets,
         };
     };
-    let view = subject.versions.last().map(|&ps| review.overview(ps));
+    let view = subject.selected().map(|&ps| review.overview(ps));
     let phase = phase(ctx, &review)
         .map_or("unknown", |phase| phase)
         .to_owned();

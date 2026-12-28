@@ -1937,7 +1937,7 @@ pub(in crate::change) fn public_result(
         if !history.is_empty() {
             let subject = Subject::load(ctx, change.clone())?;
             let review = Review::from_subject(ctx, &subject, &history)?;
-            if let Some(&ps) = subject.versions.last().filter(|ps| ps.head == change.head) {
+            if let Some(&ps) = subject.selected() {
                 let result = review.overview(ps).assessment;
                 if matches!(result.verdict, "clear" | "clear-carried" | "findings") {
                     record["review"] = json!({"verdict":result.verdict,
@@ -1976,8 +1976,7 @@ pub(in crate::change) fn protect_clear(
         let subject = Subject::load(ctx, change.clone())?;
         let review = Review::from_subject(ctx, &subject, &history)?;
         Ok(subject
-            .versions
-            .last()
+            .selected()
             .is_some_and(|&ps| ps.head == change.head && review.overview(ps).ready()))
     })();
     match checked {
@@ -1998,7 +1997,7 @@ pub(in crate::change) fn protect_clear(
 pub(in crate::change) fn pending_request(ctx: &Ctx, cid: &str) -> crate::change::Result<bool> {
     let checked = (|| -> Result<bool> {
         let subject = versions::resolve(ctx, Some(cid))?;
-        let Some(&ps) = subject.versions.last() else {
+        let Some(&ps) = subject.selected() else {
             return Ok(false);
         };
         let history = store::read(&ctx.repo, cid, store::tip(ctx, cid)?)?;
@@ -2178,11 +2177,7 @@ pub(in crate::change) fn reviewed_landing(
 
 fn workflow(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
     let description = super::super::describe(ctx, &review.subject.change)?;
-    let view = review
-        .subject
-        .versions
-        .last()
-        .map(|&ps| review.overview(ps));
+    let view = review.subject.selected().map(|&ps| review.overview(ps));
     let owner = view
         .as_ref()
         .map(|view| view.owner.as_str())
@@ -2383,7 +2378,7 @@ fn phase_with_dependency(
             "abandoned"
         });
     }
-    let Some(&ps) = review.subject.versions.last() else {
+    let Some(&ps) = review.subject.selected() else {
         return Ok("not-requested");
     };
     let view = review.overview(ps);
@@ -2443,7 +2438,7 @@ pub(super) fn status_row(
         store::tip(ctx, &subject.change.id)?,
     )?;
     let review = Review::from_subject(ctx, subject, &history)?;
-    let view = subject.versions.last().map(|&ps| review.overview(ps));
+    let view = subject.selected().map(|&ps| review.overview(ps));
     let last_activity = subject.change.meta["facts"]
         .as_array()
         .into_iter()
@@ -2510,8 +2505,7 @@ pub(super) fn status_row(
     }
     if phase == "awaiting-re-review" {
         if let Some((current, earlier)) = subject
-            .versions
-            .last()
+            .selected()
             .and_then(|current| subject.previous(*current).map(|earlier| (current, earlier)))
         {
             if matches!(
@@ -2607,7 +2601,7 @@ fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
     let mut result = json!({"subject":format!("change:{}",review.subject.change.id), "short_id":short, "title":review.title(),
         "work_item":review.subject.change.work_item(), "topic":review.subject.change.topic(), "postponed":review.subject.change.postponed_json(),
         "claim":crate::change::claim::claim_json(ctx, &review.subject.change.id),
-        "versions":review_versions(ctx,review)?, "orphaned":review.orphaned(), "workflow":workflow(ctx, review)?, "phase":phase(ctx,review)?, "phase_head":review.subject.change.head.to_string(), "votes_summary":review.subject.versions.last().map(|&ps| votes_summary(&review.overview(ps))).unwrap_or_else(||json!({"code_review":null,"carried":false,"votes":[]}))});
+        "versions":review_versions(ctx,review)?, "orphaned":review.orphaned(), "workflow":workflow(ctx, review)?, "phase":phase(ctx,review)?, "phase_head":review.subject.change.head.to_string(), "votes_summary":review.subject.selected().map(|&ps| votes_summary(&review.overview(ps))).unwrap_or_else(||json!({"code_review":null,"carried":false,"votes":[]}))});
     if let Some(entry) = proposal(review.history) {
         result["changelog"] = entry.clone();
     }
@@ -2636,7 +2630,7 @@ fn inbox(ctx: &Ctx, actor: &Actor, refs: &BTreeMap<String, ObjectId>, all: bool)
     let (subjects, warnings) = versions::load_all(ctx, false)?;
     let index = crate::change::shortid::Index::load(ctx)?;
     for subject in &subjects {
-        let Some(&ps) = subject.versions.last() else {
+        let Some(&ps) = subject.selected() else {
             continue;
         };
         let history = store::read(
@@ -2722,8 +2716,7 @@ pub(super) fn attention(
                 )?;
                 let parent_review = Review::from_subject(ctx, parent, &history)?;
                 let parent_owned = parent
-                    .versions
-                    .last()
+                    .selected()
                     .is_some_and(|&ps| parent_review.overview(ps).is_owner(actor_id));
                 if !parent_owned {
                     return Ok(None);

@@ -98,9 +98,17 @@ impl Subject {
                     let head = oid(text(fact, "new"))
                         .ok_or_else(|| Issue::incomplete("invalid new Change head"))?;
                     if edge.is_some_and(|last| last != old) {
-                        return Err(Issue::incomplete(
-                            "Change edges do not form a saved sequence",
-                        ));
+                        // A save after selecting an earlier patch set names that
+                        // set as its predecessor. It starts a new line of work.
+                        let prior = versions.iter().find(|p| p.head == old).filter(|p| {
+                            fact["predecessor"] == format!("{}/{}", change.id, p.number)
+                        });
+                        let Some(prior) = prior else {
+                            return Err(Issue::incomplete(
+                                "Change edges do not form a saved sequence",
+                            ));
+                        };
+                        base = prior.base;
                     }
                     edge = Some(head);
                     if matches!(text(fact, "kind"), "move" | "rewrite" | "rebase") {
@@ -128,7 +136,7 @@ impl Subject {
             }
         }
         if let Some(last) = edge {
-            if last != change.head {
+            if last != change.head && change.meta.get("current").is_none() {
                 return Err(Issue::incomplete("Change head differs from its final edge"));
             }
         } else {
@@ -177,12 +185,28 @@ impl Subject {
         Ok(Self { change, versions })
     }
 
-    pub fn previous(&self, ps: PatchSet) -> Option<PatchSet> {
-        self.versions[..ps.position]
+    /// The selected patch set can precede later saved or discarded ones.
+    pub fn selected(&self) -> Option<&PatchSet> {
+        self.versions
             .iter()
-            .rev()
-            .find(|v| !v.discarded)
-            .copied()
+            .find(|ps| !ps.discarded && ps.head == self.change.head)
+    }
+
+    pub fn previous(&self, ps: PatchSet) -> Option<PatchSet> {
+        let earlier = &self.versions[..ps.position];
+        let head = ps.head.to_string();
+        if let Some(old) = self
+            .change
+            .facts("edge")
+            .find(|f| f["new"] == head && f["predecessor"].is_string())
+            .and_then(|f| f["old"].as_str())
+            .and_then(|s| ObjectId::from_hex(s.as_bytes()).ok())
+        {
+            if let Some(prior) = earlier.iter().find(|p| p.head == old && !p.discarded) {
+                return Some(*prior);
+            }
+        }
+        earlier.iter().rev().find(|v| !v.discarded).copied()
     }
 
     pub fn current(&self, n: Option<usize>) -> Result<PatchSet> {
@@ -201,7 +225,7 @@ impl Subject {
                 }
                 None
             }
-            None => self.versions.last(),
+            None => self.selected(),
         };
         version.copied().ok_or_else(|| {
             Issue::new(

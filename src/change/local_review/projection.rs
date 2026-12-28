@@ -565,10 +565,7 @@ fn project<T>(
     let facts = change.meta["facts"]
         .as_array()
         .ok_or_else(|| Issue::incomplete("missing facts"))?;
-    let current = subject
-        .versions
-        .iter()
-        .find(|ps| !ps.discarded && ps.head == change.head);
+    let current = subject.selected();
     let assessment = current
         .map(|ps| review.overview(*ps).assessment)
         .unwrap_or_default();

@@ -31,7 +31,16 @@ pub fn work_heads(ctx: &Ctx, change: &Change) -> Result<Vec<ObjectId>> {
     };
     let mut live: Vec<ObjectId> = Vec::new();
     let mut kept: BTreeSet<ObjectId> = BTreeSet::new();
+    // A selected historical patch set keeps its own work head. Later
+    // revisions remain available for review without replacing that tip.
+    let mut selected = false;
     for fact in change.meta["facts"].as_array().into_iter().flatten() {
+        if fact["k"] == "edge" && change.meta.get("current").is_some() {
+            if selected {
+                continue;
+            }
+            selected = oid(&fact["new"]) == Some(change.head);
+        }
         if fact["k"] == "edge" {
             match fact["origin"].as_str().unwrap_or("work") {
                 "unknown" => {

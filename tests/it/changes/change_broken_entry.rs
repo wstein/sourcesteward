@@ -590,3 +590,111 @@ fn a_damaged_review_keeps_readable_changes_in_both_lists() {
         );
     }
 }
+
+fn install_record(fx: &Fx, id: &str, doc: &Value) {
+    let path = fx.path.join("patch-set-meta.json");
+    fs::write(&path, serde_json::to_vec_pretty(doc).unwrap()).unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", path.to_str().unwrap()]);
+    git(
+        &fx.path,
+        &["update-ref", &format!("refs/stw/changes/{id}/meta"), &blob],
+    );
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn current_marker_is_written_and_an_old_record_still_resolves() {
+    let fx = fixture();
+    let (id, ws, first) = two_saved(&fx);
+    let mut doc = record(&fx, &id);
+    let last = git(&ws, &["rev-parse", "HEAD"]);
+    assert_eq!(doc["current"], 2, "{doc}");
+    doc.as_object_mut().unwrap().remove("current");
+    install_record(&fx, &id, &doc);
+    let viewed = change(&fx.path, &["show", &id], 0);
+    assert_eq!(viewed["data"]["change"]["current"], format!("{id}/2"));
+    assert_eq!(viewed["data"]["change"]["head"], last);
+    assert_ne!(first, last);
+    assert_eq!(record(&fx, &id), doc);
+    commit(&ws, "three", "third\n", "feat: three");
+    change(&ws, &["save", &id], 0);
+    assert_eq!(record(&fx, &id)["current"], 3);
+}
+
+#[test]
+fn current_marker_selects_an_earlier_saved_range_without_renumbering() {
+    let fx = fixture();
+    let (id, ws, first) = two_saved(&fx);
+    let latest = git(&ws, &["rev-parse", "HEAD"]);
+    let mut doc = record(&fx, &id);
+    // Model a completed checkout. Its saved refs, local lease and checkout agree.
+    git(&ws, &["checkout", "-q", "--detach", &first]);
+    git(
+        &fx.path,
+        &[
+            "update-ref",
+            &format!("refs/stw/changes/{id}/head"),
+            &first,
+            &latest,
+        ],
+    );
+    let local = fx.path.join(format!(".git/stw/changes/{id}.json"));
+    let mut lease: Value = serde_json::from_slice(&fs::read(&local).unwrap()).unwrap();
+    lease["saved_head"] = json!(first);
+    fs::write(local, serde_json::to_vec(&lease).unwrap()).unwrap();
+    doc["current"] = json!(1);
+    install_record(&fx, &id, &doc);
+    let viewed = change(&fx.path, &["show", &id], 0);
+    let current = &viewed["data"]["change"];
+    assert_eq!(current["current"], format!("{id}/1"), "{viewed}");
+    assert_eq!(current["head"], first);
+    assert_eq!(current["patch_sets"][1]["head"], latest);
+    let diff = super::change::stw(&fx.path, &["diff", &id]);
+    assert!(diff.status.success(), "{diff:?}");
+    let body = String::from_utf8(diff.stdout).unwrap();
+    assert!(
+        body.contains("one.txt") && !body.contains("two.txt"),
+        "{body}"
+    );
+    let status = review(&fx.path, "terra-1", &["status", &id], 0);
+    assert_eq!(status["data"]["items"][0]["current"], format!("{id}/1"));
+    let started = review(&fx.path, "terra-1", &["start", &id], 0);
+    assert!(
+        started["summary"].as_str().unwrap().ends_with("ps=1"),
+        "{started}"
+    );
+    let plan = change(&fx.path, &["land", &id, "--dry-run"], 0);
+    assert_eq!(
+        plan["data"]["items"][0]["changes"][0]["after"], first,
+        "{plan}"
+    );
+    assert_eq!(record(&fx, &id), doc);
+    commit(&ws, "three", "three\n", "feat: third");
+    change(&ws, &["save", &id], 0);
+    let saved = record(&fx, &id);
+    assert_eq!(saved["current"], 3);
+    let edge = saved["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|f| f["k"] == "edge")
+        .unwrap();
+    assert_eq!(edge["predecessor"], format!("{id}/1"));
+    let status = review(&fx.path, "terra-1", &["status", &id], 0);
+    assert_eq!(status["data"]["items"][0]["current"], format!("{id}/3"));
+}
+
+#[test]
+fn current_marker_never_silently_selects_a_different_patch_set() {
+    let fx = fixture();
+    let (id, _ws, _) = two_saved(&fx);
+    let mut doc = record(&fx, &id);
+    for marker in [json!(99), json!("oops"), json!(0), Value::Null] {
+        doc["current"] = marker;
+        install_record(&fx, &id, &doc);
+        let refused = change(&fx.path, &["diff", &id], 1);
+        assert!(refused.to_string().contains("current"), "{refused}");
+        assert_eq!(record(&fx, &id), doc);
+    }
+}

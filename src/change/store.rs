@@ -243,7 +243,7 @@ impl Ctx {
             if meta["schema"] != 1 || meta["id"] != cid || !meta["facts"].is_array() {
                 return Err(unreadable("unknown schema or another id".into()));
             }
-            return Ok(Change {
+            let change = Change {
                 id: cid.to_string(),
                 meta,
                 meta_oid: Some(meta_oid),
@@ -254,7 +254,9 @@ impl Ctx {
                 } else {
                     self.local(cid)?
                 },
-            });
+            };
+            change.check_current()?;
+            return Ok(change);
         }
         Err(Refusal::new(
             "not-found",
@@ -759,8 +761,27 @@ impl Change {
     }
 
     pub fn base(&self) -> Result<ObjectId> {
-        self.value("base")
-            .and_then(|b| ObjectId::from_hex(b.as_bytes()).ok())
+        let selected = self.head.to_string();
+        let historical = self.meta["current"].is_number()
+            && self
+                .facts("edge")
+                .last()
+                .is_some_and(|edge| edge["new"] != selected);
+        let base = if historical {
+            let facts = self.meta["facts"].as_array().into_iter().flatten();
+            let mut range = facts.skip_while(|f| f["k"] != "edge" || f["new"] != selected);
+            let edge = range.next();
+            range
+                .take_while(|f| f["k"] != "edge")
+                .filter(|f| f["k"] == "base")
+                .last()
+                .and_then(|f| f["v"].as_str())
+                .or_else(|| edge.and_then(|e| e["base"].as_str()))
+                .or_else(|| self.facts("base").next()?.get("v")?.as_str())
+        } else {
+            self.value("base")
+        };
+        base.and_then(|b| ObjectId::from_hex(b.as_bytes()).ok())
             .ok_or_else(|| {
                 Refusal::new(
                     "unreadable-record",
@@ -1044,11 +1065,56 @@ impl<'a> PatchNumbers<'a> {
                 _ => {}
             }
         }
+        // The high-water mark and history do not move on selection. A bare
+        // ID and the predecessor of the next save refer to the selected set.
+        if let Some(marker) = change.meta.get("current") {
+            result.current = marker.as_u64().and_then(|n| {
+                result
+                    .numbers
+                    .iter()
+                    .find_map(|(&head, &number)| (number == n).then_some(head))
+            });
+        }
         result
     }
 }
 
 impl Change {
+    /// The head ref retains the selected commit. Its lease and the marker are
+    /// written together; never silently redirect a write to an unrelated ref.
+    fn check_current(&self) -> Result<()> {
+        let Some(marker) = self.meta.get("current") else {
+            return Ok(());
+        };
+        let invalid = || {
+            Refusal::new(
+                "unreadable-record",
+                format!("record of {}: invalid current patch set {marker}", self.id),
+                format!("stw change show {}", self.id),
+            )
+        };
+        let head = self.head.to_string();
+        let sets = PatchNumbers::read(self);
+        if marker.is_null() && !sets.numbers.contains_key(head.as_str()) {
+            return Ok(());
+        }
+        let number = marker.as_u64().filter(|n| *n != 0).ok_or_else(invalid)?;
+        if sets.current.is_some() && sets.current != Some(head.as_str()) && self.moved_outside() {
+            return Err(Refusal::new(
+                "moved-since",
+                format!("the head ref of {} moved outside stw", self.id),
+                format!("stw change show {}", self.id),
+            ));
+        }
+        if sets.current != Some(head.as_str())
+            || sets.numbers.values().filter(|&&n| n == number).count() != 1
+            || self.facts("discarded").any(|f| f["v"] == head)
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
     pub(super) fn number_edges(
         &mut self,
         before: &Change,
@@ -1123,6 +1189,10 @@ impl Change {
             }
             previous = Some(high);
         }
-        Ok(())
+        let numbers = PatchNumbers::read(self);
+        let head = self.head.to_string();
+        let current = numbers.numbers.get(head.as_str()).copied();
+        self.meta["current"] = json!(current);
+        self.check_current()
     }
 }
