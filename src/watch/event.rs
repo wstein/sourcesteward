@@ -10,7 +10,7 @@ use std::fmt;
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize, Serializer};
 
-/// `schema_version` of every event line.
+/// Schema version of each stored journal event.
 pub const SCHEMA_VERSION: u32 = 1;
 /// Longest text of a `watch-error` message in bytes (after masking).
 pub const MAX_ERROR_MESSAGE: usize = 512;
