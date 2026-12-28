@@ -77,11 +77,32 @@ fn repair_marks_the_edge_of_a_rewrite_that_save_did_not_recognise() {
     let before = reference(&fx, &id, "meta");
     let plan = json(&fx.path, &["repair", &id, "--dry-run"], 0);
     assert_eq!(plan["outcome"], "planned", "{plan}");
-    assert_eq!(plan["edges"][0]["supersedes_before"], false, "{plan}");
-    assert_eq!(plan["edges"][0]["supersedes_after"], true, "{plan}");
-    assert!(plan["edges"][0]["evidence"].is_string(), "{plan}");
-    assert_eq!(plan["work_heads_before"].as_array().unwrap().len(), 2);
-    assert_eq!(plan["work_heads_after"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        plan["data"]["items"][0]["changes"][0]["edges"][0]["supersedes_before"], false,
+        "{plan}"
+    );
+    assert_eq!(
+        plan["data"]["items"][0]["changes"][0]["edges"][0]["supersedes_after"], true,
+        "{plan}"
+    );
+    assert!(
+        plan["data"]["items"][0]["changes"][0]["edges"][0]["evidence"].is_string(),
+        "{plan}"
+    );
+    assert_eq!(
+        plan["data"]["items"][0]["changes"][0]["work_heads_before"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        plan["data"]["items"][0]["changes"][0]["work_heads_after"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     assert_eq!(
         reference(&fx, &id, "meta"),
         before,
@@ -136,8 +157,14 @@ fn repair_of_a_healthy_record_says_no_edge_changes_and_writes_nothing() {
     let (fx, id, _ws) = rebased_and_saved();
     let before = state(&fx);
     let doc = json(&fx.path, &["repair", &id], 0);
-    assert_eq!(doc["outcome"], "unchanged", "{doc}");
-    assert_eq!(doc["edges"].as_array().unwrap().len(), 0);
+    assert_eq!(doc["outcome"], "ok", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["edges"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
     let out = stw(&fx.path, &["repair", &id]);
     assert!(out.status.success());
     assert!(String::from_utf8(out.stdout)
@@ -153,7 +180,7 @@ fn repair_never_heals_a_real_second_tip() {
     assert_eq!(edge_flags(&fx, &id).last(), Some(&Value::Bool(false)));
     let before = state(&fx);
     let doc = json(&fx.path, &["repair", &id], 0);
-    assert_eq!(doc["outcome"], "unchanged", "{doc}");
+    assert_eq!(doc["outcome"], "ok", "{doc}");
     assert_eq!(state(&fx), before);
     let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
     assert_eq!(refused["error"]["code"], "several-work-heads", "{refused}");
@@ -185,9 +212,17 @@ fn repair_heals_exactly_the_edge_that_the_reflog_walk_affirms() {
     assert!(flags.iter().all(|f| f == false), "{flags:?}");
     let doc = json(&fx.path, &["repair", &id], 0);
     assert_eq!(doc["outcome"], "done", "{doc}");
-    assert_eq!(doc["edges"].as_array().unwrap().len(), 2, "{doc}");
     assert_eq!(
-        doc["edges"][1]["evidence"], "folds and rebases in the reflog",
+        doc["data"]["items"][0]["changes"][0]["edges"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2,
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["edges"][1]["evidence"],
+        "folds and rebases in the reflog",
         "{doc}"
     );
     let after = edge_flags(&fx, &id);
@@ -212,7 +247,7 @@ fn repair_classifies_each_rebase_using_its_recorded_base() {
     }
     as_the_old_save_left_it(&fx, &id);
     let repaired = json(&fx.path, &["repair", &id], 0);
-    let edges = repaired["edges"].as_array().unwrap();
+    let edges = repaired["data"]["items"][0]["changes"][0]["edges"].as_array().unwrap();
     let rebases: Vec<_> = edges
         .iter()
         .filter(|edge| edge["kind"] == "rebase")
@@ -235,7 +270,7 @@ fn repair_twice_changes_nothing_the_second_time() {
     let once = state(&fx);
     let meta = reference(&fx, &id, "meta");
     let again = json(&fx.path, &["repair", &id], 0);
-    assert_eq!(again["outcome"], "unchanged", "{again}");
+    assert_eq!(again["outcome"], "ok", "{again}");
     assert_eq!(reference(&fx, &id, "meta"), meta);
     assert_eq!(state(&fx), once);
 }
@@ -250,7 +285,7 @@ fn repair_refuses_an_unknown_and_a_closed_change() {
     let doc = json(&fx.path, &["repair", &id], 1);
     assert_eq!(doc["error"]["code"], "change-closed", "{doc}");
     assert_eq!(
-        doc["error"]["next"],
+        doc["error"]["next"][0]["command"],
         format!("stw change reopen {id}"),
         "{doc}"
     );
@@ -279,8 +314,11 @@ fn repair_of_a_change_that_another_command_holds_is_busy() {
 fn save_warns_when_the_previous_head_stays_a_second_work_head() {
     let (fx, id, _ws) = second_tip();
     let doc = json(&fx.path, &["save", &id], 0);
-    let old = doc["previous_head"].as_str().unwrap().to_string();
-    let warning = &doc["warnings"][0];
+    let old = doc["data"]["items"][0]["changes"][0]["before"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let warning = &doc["data"]["items"][0]["changes"][0]["warnings"][0];
     assert_eq!(warning["code"], "previous-head-not-replaced", "{doc}");
     assert_eq!(warning["previous_head"], old.as_str(), "{doc}");
     assert!(warning["message"]
@@ -313,7 +351,14 @@ fn save_does_not_warn_in_the_normal_case() {
     let (id, ws) = start(&fx.path);
     own(&ws, "x", "x\n", "one");
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["warnings"].as_array().unwrap().len(), 0, "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["warnings"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0,
+        "{doc}"
+    );
     own(&ws, "y", "y\n", "two");
     let out = stw(&fx.path, &["save", &id]);
     assert!(!String::from_utf8(out.stdout).unwrap().contains("warning:"));
@@ -325,7 +370,14 @@ fn save_does_not_warn_after_a_rebase_with_conflicts_and_a_commit() {
     rebase_with_conflict(&ws, &onto, "merged\n");
     own(&ws, "later", "later\n", "a commit after the rebase");
     let doc = json(&fx.path, &["save", &id, "--base", &onto], 0);
-    assert_eq!(doc["warnings"].as_array().unwrap().len(), 0, "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["warnings"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0,
+        "{doc}"
+    );
 }
 
 /// Rule of the warning: it comes only when the previous head and the new head are both work heads. A head
@@ -337,7 +389,9 @@ fn save_does_not_warn_when_head_only_moved() {
     git(&ws, &["checkout", "-q", "--detach", "HEAD^"]);
     let doc = json(&fx.path, &["save", &id], 0);
     // no second work head; the save only names what it leaves out
-    let warnings = doc["warnings"].as_array().unwrap();
+    let warnings = doc["data"]["items"][0]["changes"][0]["warnings"]
+        .as_array()
+        .unwrap();
     assert_eq!(warnings.len(), 1, "{doc}");
     assert_eq!(warnings[0]["code"], "commits-dropped", "{doc}");
 }
@@ -351,7 +405,9 @@ fn the_second_head_warning_is_one_entry_of_the_warnings_array() {
     git(&ws, &["checkout", "-q", "--detach", &onto]);
     own(&ws, "other", "other\n", "another work");
     let doc = json(&fx.path, &["save", &id], 0);
-    let warnings = doc["warnings"].as_array().unwrap();
+    let warnings = doc["data"]["items"][0]["changes"][0]["warnings"]
+        .as_array()
+        .unwrap();
     // the save also leaves the earlier commit out, and says so after it
     assert_eq!(warnings.len(), 2, "{doc}");
     assert_eq!(warnings[0]["code"], "previous-head-not-replaced", "{doc}");
@@ -359,7 +415,8 @@ fn the_second_head_warning_is_one_entry_of_the_warnings_array() {
 }
 
 fn tips(fx: &crate::common::Fx, id: &str) -> Vec<String> {
-    json(&fx.path, &["repair", id, "--dry-run"], 0)["work_heads_after"]
+    json(&fx.path, &["repair", id, "--dry-run"], 0)["data"]["items"][0]["changes"][0]
+        ["work_heads_after"]
         .as_array()
         .unwrap()
         .iter()
@@ -392,16 +449,43 @@ fn repair_discards_a_stray_work_head_after_a_dry_run_and_keeps_it_in_a_backup() 
         0,
     );
     assert_eq!(plan["outcome"], "planned", "{plan}");
-    assert_eq!(plan["discarded"].as_array().unwrap().len(), 1, "{plan}");
-    assert_eq!(plan["discarded"][0]["commit"], other.as_str(), "{plan}");
-    assert_eq!(plan["discarded"][0]["subject"], "own edit", "{plan}");
-    assert_eq!(plan["kept_head"], saved.as_str(), "{plan}");
+    assert_eq!(
+        plan["data"]["items"][0]["changes"][0]["discarded"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1,
+        "{plan}"
+    );
+    assert_eq!(
+        plan["data"]["items"][0]["changes"][0]["discarded"][0]["commit"],
+        other.as_str(),
+        "{plan}"
+    );
+    assert_eq!(
+        plan["data"]["items"][0]["changes"][0]["discarded"][0]["subject"], "own edit",
+        "{plan}"
+    );
+    assert_eq!(
+        plan["data"]["items"][0]["changes"][0]["after"],
+        saved.as_str(),
+        "{plan}"
+    );
     assert_eq!(state(&fx), before, "a dry run writes nothing");
 
     let done = json(&_ws, &["repair", &id, "--discard-head", &other], 0);
     assert_eq!(done["outcome"], "done", "{done}");
-    assert_eq!(done["discarded"].as_array().unwrap().len(), 1, "{done}");
-    let backup = done["backup_ref"].as_str().unwrap();
+    assert_eq!(
+        done["data"]["items"][0]["changes"][0]["discarded"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1,
+        "{done}"
+    );
+    let backup = done["data"]["items"][0]["changes"][0]["backup_ref"]
+        .as_str()
+        .unwrap();
     assert_eq!(git(&fx.path, &["rev-parse", backup]), other);
     assert_eq!(reference(&fx, &id, "head"), saved);
     assert_eq!(tips(&fx, &id), vec![saved.clone()]);
@@ -423,7 +507,11 @@ fn repair_discards_the_saved_head_and_moves_the_worktree_to_the_other_one() {
     git(&ws, &["checkout", "-q", "--", "other"]);
 
     let done = json(&fx.path, &["repair", &id, "--discard-head", &saved], 0);
-    assert_eq!(done["kept_head"], other.as_str(), "{done}");
+    assert_eq!(
+        done["data"]["items"][0]["changes"][0]["after"],
+        other.as_str(),
+        "{done}"
+    );
     assert_eq!(reference(&fx, &id, "head"), other);
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), other);
     assert_eq!(tips(&fx, &id), vec![other.clone()]);
@@ -484,7 +572,11 @@ fn discarding_names_only_the_commits_that_no_other_head_holds() {
         &["repair", &id, "--discard-head", &first, "--dry-run"],
         0,
     );
-    let gone: Vec<&Value> = plan["discarded"].as_array().unwrap().iter().collect();
+    let gone: Vec<&Value> = plan["data"]["items"][0]["changes"][0]["discarded"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .collect();
     assert_eq!(gone.len(), 1, "{plan}");
     assert_eq!(gone[0]["commit"], first.as_str(), "{plan}");
 }
@@ -831,7 +923,7 @@ fn a_discard_keeps_the_base_when_moving_it_would_drop_work() {
     let beside = git(&fx.path, &["rev-parse", "beside"]);
     let done = json(&fx.path, &["repair", &id, "--discard-head", &second], 0);
     assert_eq!(
-        done["warnings"][0]["suggested_base"],
+        done["data"]["items"][0]["changes"][0]["warnings"][0]["suggested_base"],
         beside.as_str(),
         "{done}"
     );
@@ -887,7 +979,7 @@ fn a_discard_that_keeps_an_older_base_names_the_base() {
         &["repair", &id, "--discard-head", &first],
     ] {
         let done = json(&fx.path, args, 0);
-        let warning = &done["warnings"][0];
+        let warning = &done["data"]["items"][0]["changes"][0]["warnings"][0];
         assert_eq!(warning["code"], "base-older-than-first-parent", "{done}");
         assert_eq!(warning["suggested_base"], side.as_str(), "{done}");
         let command = format!("stw change save {id} --base {side}");
@@ -1176,8 +1268,8 @@ fn the_previous_patch_set_skips_a_discarded_request_and_vote() {
         &["change", "save", &id, "--base", &target],
         0,
     );
-    assert_eq!(saved["carry"]["carried"], true, "{saved}");
-    assert_eq!(saved["carry"]["from"], first, "{saved}");
+    assert_eq!(saved["data"]["items"][0]["changes"][0]["carry"]["carried"], true, "{saved}");
+    assert_eq!(saved["data"]["items"][0]["changes"][0]["carry"]["from"], first, "{saved}");
     let status = by(&fx, "author-1", &["review", "status", &id], 0);
     let change = reviewed_change(&status);
     assert_eq!(change["patch_sets"][1]["discarded"], true);
