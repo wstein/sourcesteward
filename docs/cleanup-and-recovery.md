@@ -52,7 +52,7 @@ The name is renamed to a free name below `<git dir>/stw/stale-refs/`, never unli
 was real: it is put back without writing over anything (or stays below `stale-refs/` when a newer file took its
 place). No ref value is written and `packed-refs` is not changed. Afterwards `git rev-parse --verify` must give the
 packed value (a ref on a blob or tree: the name must be gone). One line on stderr names the refs; `status --json` adds
-`repos[].cleared_refs`. A ref that fails a condition is left as it is and the line says why, unless Git can read it
+`data.repos[].cleared_refs`. A ref that fails a condition is left as it is and the line says why, unless Git can read it
 by then.
 
 A run that is interrupted between the rename and the way back leaves the file below `stale-refs/` and the lock. Git

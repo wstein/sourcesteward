@@ -139,11 +139,10 @@ claim names it (`claim_released`, `handed_over_from`).
 names each one. `--dry-run` writes nothing. Claims of open Changes and of
 branches are kept. Nothing prunes while reading.
 
-`stw change list --json`, `stw change show --json`, and the rows of
-`stw review status --all --json` and `stw status --json`
-(`repos[].open_changes.items[]`) carry `claim`: `null` when nobody holds the
-Change, else `{actor, agent, model, role, since, git_name?, previous?}` (`model` is `null`
-without a label; `git_name` only for the agent `human`; `previous` only after a take-over or hand-over).
+In schema 5, look for the claim on `data.items[]` in `stw change list --json` and
+`stw review status --all --json`, on `data.change` in `stw change show --json` and on
+`data.repos[].changes.items[]` in `stw status --json`. The claim is `null` when nobody
+holds the Change. Otherwise it records `actor`, `model`, `role` and `since`.
 
 The list marks each open Change whose saved head holds an unresolved conflict with `(in conflict)`.
 This includes conflicts inherited from a lower Change. In JSON, `conflicts` lists the paths
@@ -275,9 +274,9 @@ time and the agent; the status stays `open`, so an older version reads the Chang
 `stw undo` does not take it back: use the other option.
 An older stw cannot read a watch state directory that holds the new event: bring both to the same version.
 
-The fields `work_item` and `topic` (`null` when not set) appear in `stw change list --json` and `show --json`
-(`changes[]`, `change`), in `stw status --json` (`open_changes.items[]`) and in `stw review status --json`
-(`subjects[]`). Text output adds them in short form: `[WI-142 · topic stack-1]` in `list` and `review status`,
+The fields `work_item` and `topic` are null when not set. They appear in `data.items[]` for
+`stw change list --json` and `stw review status --json`, in `data.change` for `stw change show --json`
+and in `data.repos[].changes.items[]` for `stw status --json`. Text output adds them in short form: `[WI-142 · topic stack-1]` in `list` and `review status`,
 ` · WI-142 · topic stack-1` in `status`, and the lines `work_item` and `topic` in `show`.
 
 `stw change start` records the caller from `STW_ACTOR` and the optional model label.
@@ -1315,7 +1314,7 @@ recover it. After an interruption or a conflict, run these commands from any wor
 repository. For a sync or undo outside a Change, use the owner printed by `stw edits list` in the ref
 between `autostash/` and the next slash.
 
-- `stw status` shows each saved ref. In JSON, `repos[].edits` holds the owner (`id`), full `ref`
+- `stw status` shows each saved ref. In JSON, `data.repos[].edits` holds the owner (`id`), full `ref`
   and stash object ID (`oid`). `stw edits list` lists the same refs in this repository.
 - To return the edits to their original checkout on its current head, run
   `stw edits restore REF --dry-run` with the full ref. It lists conflicting files in the first
