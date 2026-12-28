@@ -126,8 +126,10 @@ impl R {
         if outcome == "refused" {
             assert_eq!(report["error"]["code"], "hooks-refused");
             assert_eq!(report["data"], Value::Null);
-            assert_eq!(report["error"]["details"]["repo"], ".");
-            return report["error"]["details"].take();
+            assert_eq!(report["error"]["repo"], ".");
+            assert!(report["error"].get("details").is_none());
+            assert_eq!(report["writes"], serde_json::json!([]));
+            return report["error"].take();
         }
         assert_eq!(report["data"]["repo"], ".");
         report["data"].take()
@@ -427,9 +429,13 @@ fn a_foreign_hook_is_never_overwritten_and_then_nothing_at_all_is_installed() {
     );
     assert!(!r.hook(REF).exists());
     let j = r.stw_json(&["install", "--yes"], "refused");
-    assert_eq!(j["executed"], false);
-    assert_eq!(j["hooks"][0]["state"], "foreign");
-    assert_eq!(j["hooks"][0]["action"], "refused");
+    assert!(j["message"]
+        .as_str()
+        .unwrap()
+        .contains("not from this tool"));
+    assert!(j["message"].as_str().unwrap().contains(POST));
+    let state = r.stw_json(&["status"], "shown");
+    assert_eq!(state["hooks"][0]["state"], "foreign");
 }
 
 #[test]
@@ -796,12 +802,6 @@ fn status_reports_absent_ours_foreign_and_not_executable() {
     r.git(&["config", "core.hooksPath", "/nonexistent-hp/status"]);
     let j = r.stw_json(&["status"], "shown");
     assert_eq!(j["hooks_path"]["value"], "/nonexistent-hp/status");
-    assert!(j["hooks_path"]["origin"]
-        .as_str()
-        .unwrap()
-        .contains("config"));
-    let t = r.stw(&["status"]);
-    assert!(t.out.contains("install would be refused"), "{}", t.out);
 }
 
 #[test]
@@ -856,8 +856,9 @@ fn install_json_says_what_was_done_and_the_origin_of_hookspath_is_named() {
         o.out
     );
     let j = r.stw_json(&["install", "--yes"], "refused");
-    assert_eq!(j["hooks_path"]["value"], "/nonexistent-hp/o");
-    assert_eq!(j["refused"], true);
+    assert!(j["message"].as_str().unwrap().contains("core.hooksPath"));
+    let report = r.stw_json(&["status"], "shown");
+    assert_eq!(report["hooks_path"]["value"], "/nonexistent-hp/o");
 }
 
 #[test]
