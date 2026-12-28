@@ -294,22 +294,62 @@ pub fn fast_forward_with(
     }
     let touched: BTreeSet<&BStr> = changes.iter().map(|c| c.path.as_bstr()).collect();
     // 2. overlap: a changed path that is also locally changed (a deleted file that is gone already counts)
-    let mut overlap: Vec<String> = dirty
-        .paths
-        .iter()
-        .filter(|p| touched.contains(p.as_bstr()))
-        .map(|p| p.to_str_lossy().into_owned())
-        .collect();
-    // Status can miss edits under either flag. Only protect entries we would replace or remove.
     use gix::index::entry::Flags;
     let index = repo.index_or_empty()?;
+    let mut overlap = Vec::new();
+    let mut excluded = BTreeSet::new();
+    // Status can miss edits under either flag. Compare against the index without writing
+    // hidden worktree contents to the repository's object database.
+    let memory = repo.clone().with_object_memory();
+    let mut filters = None;
     for path in &touched {
-        if index.entry_by_path(path).is_some_and(|entry| {
-            entry
-                .flags
+        let staged_or_dirty = dirty.paths.contains(*path);
+        let Some(entry) = index.entry_by_path(path).filter(|e| {
+            e.flags
                 .intersects(Flags::ASSUME_VALID | Flags::SKIP_WORKTREE)
+                && !e.mode.is_submodule()
+        }) else {
+            if staged_or_dirty {
+                overlap.push(path.to_str_lossy().into_owned());
+            }
+            continue;
+        };
+        let flag = if entry.flags.contains(Flags::SKIP_WORKTREE) {
+            "skip-worktree"
+        } else {
+            "assume-unchanged"
+        };
+        let name = format!("{} ({flag})", path.to_str_lossy());
+        if staged_or_dirty {
+            overlap.push(name);
+            continue;
+        }
+        let full = workdir.join(rel_path(path)?);
+        match full.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if entry.flags.contains(Flags::SKIP_WORKTREE) {
+                    excluded.insert((*path).to_owned());
+                }
+                continue;
+            }
+            Err(e) => return Err(FfError::Other(format!("{name}: {e}"))),
+            Ok(meta) if !meta.is_file() && !meta.is_symlink() => {
+                overlap.push(name);
+                continue;
+            }
+            Ok(_) => {}
+        }
+        let (pipeline, _) = match &mut filters {
+            Some(pipeline) => pipeline,
+            None => filters.insert(memory.filter_pipeline(None)?),
+        };
+        let actual = pipeline
+            .worktree_file_to_object(path, &index)
+            .map_err(|e| FfError::Other(format!("{name}: {e}")))?;
+        if !actual.is_some_and(|(id, kind, _)| {
+            id == entry.id && entry.mode.to_tree_entry_mode() == Some(kind.into())
         }) {
-            overlap.push(path.to_str_lossy().into_owned());
+            overlap.push(name);
         }
     }
     if !overlap.is_empty() {
@@ -452,10 +492,10 @@ pub fn fast_forward_with(
         // does not write. Removing those entries instead would hide an unchanged `.gitattributes`.
         let mut any = false;
         for (e, p) in partial.entries_mut_with_paths() {
-            if wanted.contains(p) {
+            if wanted.contains(p) && !excluded.contains(p) {
                 any = true;
             } else {
-                e.flags.insert(gix::index::entry::Flags::SKIP_WORKTREE);
+                e.flags.insert(Flags::SKIP_WORKTREE | Flags::EXTENDED);
             }
         }
         if any {
