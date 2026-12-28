@@ -40,8 +40,7 @@ options!(Attention {
     AwaitingClear,
     ReadyToLand,
     Blocked,
-    ChangeUnknown,
-    EditsKept
+    ChangeUnknown
 });
 options!(GitOperation {
     Rebase,

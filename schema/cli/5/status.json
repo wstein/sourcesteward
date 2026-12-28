@@ -179,8 +179,7 @@
         "awaiting-clear",
         "ready-to-land",
         "blocked",
-        "change-unknown",
-        "edits-kept"
+        "change-unknown"
       ],
       "type": "string"
     },
