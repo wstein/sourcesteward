@@ -2251,7 +2251,7 @@ Options:
           What the change is for (required, not blank)
 
       --base <REV>
-          Where the change starts [default: HEAD]
+          Where the change starts [default: HEAD on a durable branch or in a Change, else the tip of the default branch]. Elsewhere HEAD means that tip too
 
       --wi <ID>
           Work item of the change: WI-<digits> (backlog entry) or <owner>/<repo>#<n> (GitHub issue)

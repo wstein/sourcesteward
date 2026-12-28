@@ -61,7 +61,7 @@ pub(super) enum ChangeCommand {
         /// What the change is for (required, not blank)
         #[arg(long, value_name = "TEXT")]
         name: Option<String>,
-        /// Where the change starts [default: HEAD]
+        /// Where the change starts [default: HEAD on a durable branch or in a Change, else the tip of the default branch]. Elsewhere HEAD means that tip too
         #[arg(long, value_name = "REV")]
         base: Option<String>,
         /// Work item of the change: WI-<digits> (backlog entry) or <owner>/<repo>#<n> (GitHub issue)
