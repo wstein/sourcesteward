@@ -145,9 +145,21 @@ fn commits(ctx: &Ctx, ps: versions::PatchSet) -> Result<Vec<wire::Commit>> {
     let Some(base) = ps.base else {
         return Ok(Vec::new());
     };
-    crate::repo::range_commits(&ctx.repo, ps.head, base)
-        .map_err(|why| Issue::incomplete(why.to_string()))?
-        .into_iter()
+    let ids = if ps.head == base {
+        Vec::new()
+    } else if ctx
+        .repo
+        .find_commit(ps.head)?
+        .parent_ids()
+        .map(|oid| oid.detach())
+        .eq([base])
+    {
+        vec![ps.head]
+    } else {
+        crate::repo::range_commits(&ctx.repo, ps.head, base)
+            .map_err(|why| Issue::incomplete(why.to_string()))?
+    };
+    ids.into_iter()
         .rev()
         .map(|oid| {
             let commit = ctx.repo.find_commit(oid)?;
@@ -296,24 +308,25 @@ fn patch_sets(ctx: &Ctx, review: &Review<'_>) -> Result<Vec<wire::PatchSet>> {
     Ok(result)
 }
 
-fn open_findings(sets: &[wire::PatchSet]) -> wire::Open {
+fn open_findings(review: &Review<'_>) -> Result<wire::Open> {
     let mut counts = wire::Open {
         blocking: 0,
         nit: 0,
         info: 0,
     };
-    for finding in sets
-        .iter()
-        .flat_map(|ps| &ps.findings)
-        .filter(|f| f.state == wire::FindingState::Open)
-    {
-        match finding.severity {
-            wire::Severity::Blocking => counts.blocking += 1,
-            wire::Severity::Nit => counts.nit += 1,
-            wire::Severity::Info => counts.info += 1,
+    for &ps in &review.subject.versions {
+        for finding in findings(review, ps)? {
+            if finding.state != wire::FindingState::Open {
+                continue;
+            }
+            match finding.severity {
+                wire::Severity::Blocking => counts.blocking += 1,
+                wire::Severity::Nit => counts.nit += 1,
+                wire::Severity::Info => counts.info += 1,
+            }
         }
     }
-    counts
+    Ok(counts)
 }
 
 fn landing(change: &crate::change::store::Change) -> Result<Option<wire::Landing>> {
@@ -432,27 +445,49 @@ impl Snapshot {
     }
 }
 
-fn batch(ctx: &Ctx, subjects: &[&Subject], peers: &[Subject]) -> Result<Vec<Result<wire::Change>>> {
+type Finish<T> = fn(&Ctx, &Review<'_>, wire::ChangeItem) -> Result<T>;
+
+fn batch<T: Send>(
+    ctx: &Ctx,
+    subjects: &[&Subject],
+    peers: &[Subject],
+    finish: Finish<T>,
+) -> Result<Vec<Result<T>>> {
     let snapshot = Snapshot::new(ctx)?;
     if subjects.len() <= 1 {
         return Ok(subjects
             .iter()
-            .map(|s| project(ctx, s, peers, &snapshot))
+            .map(|s| project(ctx, s, peers, &snapshot, finish))
             .collect());
     }
-    let repo = &ctx.top;
-    Ok(crate::repo::par_map(subjects, 4, |subject| {
-        let worker = Ctx::open(repo)?;
-        project(&worker, subject, peers, &snapshot)
-    }))
+    // A worker keeps its Git cache for its slice, including the objects
+    // reachable from the default branch. Each slice preserves list order.
+    let top = &ctx.top;
+    let slices = subjects
+        .chunks(subjects.len().div_ceil(4))
+        .collect::<Vec<_>>();
+    let pages = crate::repo::par_map(&slices, 4, |slice| -> Result<_> {
+        let worker = Ctx::open(top)?;
+        Ok(slice
+            .iter()
+            .map(|s| project(&worker, s, peers, &snapshot, finish))
+            .collect::<Vec<_>>())
+    });
+    Ok(pages
+        .into_iter()
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        .flatten()
+        .collect())
 }
 
-fn project(
+fn project<T>(
     ctx: &Ctx,
     subject: &Subject,
     peers: &[Subject],
     snapshot: &Snapshot,
-) -> Result<wire::Change> {
+    finish: Finish<T>,
+) -> Result<T> {
     let change = &subject.change;
     let history = store::read(&ctx.repo, &change.id, store::tip(ctx, &change.id)?)?;
     let review = Review::from_subject(ctx, subject, &history)?;
@@ -466,7 +501,6 @@ fn project(
     let facts = change.meta["facts"]
         .as_array()
         .ok_or_else(|| Issue::incomplete("missing facts"))?;
-    let versions = patch_sets(ctx, &review)?;
     let current = subject
         .versions
         .iter()
@@ -590,7 +624,7 @@ fn project(
             verdict,
             code_review: selected.map(|vote| vote.value as i8),
             carried: selected.is_some_and(|vote| vote.carried),
-            open: open_findings(&versions),
+            open: open_findings(&review)?,
         },
         author: known(info["author"].as_object().map(|_| {
             Actor {
@@ -646,6 +680,17 @@ fn project(
         created: Time::from_seconds(created)?,
         updated: Time::from_seconds(updated)?,
     };
+    finish(ctx, &review, item)
+}
+
+/// Lists consume the summary directly. Reading discarded commit ranges,
+/// carry proofs and history only makes sense for the detailed commands.
+fn details(ctx: &Ctx, review: &Review<'_>, item: wire::ChangeItem) -> Result<wire::Change> {
+    let change = &review.subject.change;
+    let facts = change.meta["facts"]
+        .as_array()
+        .ok_or_else(|| Issue::incomplete("missing Change facts"))?;
+    let versions = patch_sets(ctx, review)?;
     let accepted = change.labels().accepted;
     let history = facts
         .iter()
@@ -704,7 +749,7 @@ fn read_change(ctx: &Ctx, id: &str) -> Result<wire::Change> {
             Subject::load(ctx, change)?
         };
     let peers = versions::load_all(ctx, false)?.0;
-    project(ctx, &subject, &peers, &Snapshot::new(ctx)?)
+    project(ctx, &subject, &peers, &Snapshot::new(ctx)?, details)
 }
 
 pub(in crate::change) fn inspect(
@@ -775,12 +820,12 @@ pub(in crate::change) fn inspect(
                     None
                 })
                 .collect::<Vec<_>>();
-            let results = batch(ctx, &selected, &subjects)
+            let results = batch(ctx, &selected, &subjects, |_, _, item| Ok(item))
                 .map_err(|why| crate::error::Error::repository(why.message))?;
             let mut items = Vec::new();
             for (subject, result) in selected.into_iter().zip(results) {
                 match result {
-                    Ok(change) => items.push(change.into_item()),
+                    Ok(item) => items.push(item),
                     Err(error) => findings.push(serde_json::json!({"code":"unreadable-record","id":subject.change.id,"message":error.message})),
                 }
             }
@@ -902,7 +947,7 @@ pub(super) fn status_page(
     let mut items = Vec::new();
     let selected = subjects.iter().collect::<Vec<_>>();
     let mut warnings = Vec::new();
-    for (subject, result) in subjects.iter().zip(batch(ctx, &selected, peers)?) {
+    for (subject, result) in subjects.iter().zip(batch(ctx, &selected, peers, details)?) {
         match result {
             Ok(change) => items.push(change),
             Err(error) if all => {
