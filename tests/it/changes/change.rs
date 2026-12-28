@@ -1714,11 +1714,21 @@ pub(crate) fn recover_from_line(dir: &Path, line: &str) -> PathBuf {
 fn one_broken_conflict_record_has_one_finding_for_all_open_changes() {
     let fx = fixture();
     let (id, _) = start(&fx.path);
-    start(&fx.path);
+    for _ in 0..3 {
+        start(&fx.path);
+    }
     let tip = git(&fx.path, &["rev-parse", "HEAD"]);
     git(
         &fx.path,
         &["update-ref", &format!("refs/stw/data/conflicts/{id}"), &tip],
+    );
+    let output = stw(&fx.path, &[]);
+    let lines = String::from_utf8(output.stdout).unwrap();
+    let findings = lines.split_once("\nfindings\n").unwrap().1;
+    assert_eq!(
+        findings.matches("refs/stw/data/conflicts/").count(),
+        1,
+        "{lines}"
     );
     let doc = json(&fx.path, &[], 0);
     assert_eq!(
@@ -1738,7 +1748,7 @@ fn one_broken_conflict_record_has_one_finding_for_all_open_changes() {
             .iter()
             .filter(|row| row["conflicts"].is_null())
             .count(),
-        2
+        4
     );
 }
 
