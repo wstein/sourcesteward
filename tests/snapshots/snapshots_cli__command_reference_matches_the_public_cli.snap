@@ -432,7 +432,7 @@ Options:
           Merge the fetched upstream into a diverged branch (the only way to get a merge commit; a branch that can be fast-forwarded is still fast-forwarded), with the installed git
 
       --autostash
-          Stash local changes of tracked files around a --rebase or --merge and reapply them (git's autostash); without it a rebase or merge is refused while tracked files have changes
+          Pin tracked edits and the index around a --rebase or --merge and restore both if they apply cleanly
 
       --no-autostash
           Never stash (the default): --rebase and --merge refuse a repository with local changes of tracked files

@@ -57,8 +57,7 @@ pub(super) struct SyncArgs {
     /// fast-forwarded is still fast-forwarded), with the installed git
     #[arg(long)]
     pub(super) merge: bool,
-    /// Stash local changes of tracked files around a --rebase or --merge and reapply them (git's autostash); without
-    /// it a rebase or merge is refused while tracked files have changes
+    /// Pin tracked edits and the index around a --rebase or --merge and restore both if they apply cleanly
     #[arg(long, conflicts_with = "no_autostash")]
     pub(super) autostash: bool,
     /// Never stash (the default): --rebase and --merge refuse a repository with local changes of tracked files

@@ -19,22 +19,26 @@ refs/remotes/origin/<branch>`; `--merge` merges the fetched tip: `git merge --no
 behind is fast-forwarded as without a flag (never a merge commit). `--plan` says `would rebase A local commit(s) onto B new`
 or `would merge B new commit(s) into A local`, fetches like a run (not with `--offline`) and changes nothing else. Both need Git 2.38 (rebase) or 2.36 (merge), checked before git starts.
 Tracked local changes (staged or not; untracked files do not count) refuse the run with the result `skip` ("cannot rebase
-with local changes (use --autostash)") unless `--autostash` is given; `--autostash` stashes and reapplies them (git's own
-autostash), `--no-autostash` is the default. The flag decides every time: the argument vector of git always carries
-`--autostash` or `--no-autostash`, so `rebase.autoStash` and `merge.autoStash` never apply. Every run that changes a branch
+with local changes (use --autostash)") unless `--autostash` is given. The default is `--no-autostash`.
+With `--autostash`, stw pins the index and tracked files under `refs/stw/autostash/sync/`
+(`sync-<hex worktree id>` for a linked checkout). Git always gets `--no-autostash`, so
+`rebase.autoStash` and `merge.autoStash` never apply. The stash list stays untouched. Every run that changes a branch
 writes the journal entry first (recovery ref and record `prepared`, no planned tip), so `stw sync restore` moves a rebased or
 merged branch back to the tip it had. A conflict stops the rebase or merge as git leaves it (result `conflict`, exit 1, the
 reason names `git rebase --continue|--abort` or `git commit|git merge --abort`, `detail` has git's message, the record is
-`failed` with the reason "stopped on a conflict"). A conflict while the stash is put back is `autostash-conflict` (exit 1, the
-stash is kept: `git stash pop` or `git stash drop`). After a successful run the branch must stand on a commit that has the
+`failed` with the reason "stopped on a conflict").
+When the branch update succeeds, stw checks the staged and unstaged layers before applying them.
+If they conflict, the updated checkout stays clean and the result is `autostash-conflict` (exit 1).
+For either kind of conflict the reason names the private pin, if present. Finish or abort any
+pending Git operation before running `stw edits restore <ref>`. Use `stw edits list` to find pins after an interruption. After a successful run the branch must stand on a commit that has the
 fetched upstream tip below it, else the result is `error` (`raced`). JSON: `result` is `rebased`, `merged`, `rebase`, `merge`,
 `conflict`, `autostash-conflict`; `options` carry `rebase` (`true` or null), `merge` and `autostash` (`true`, `false` or null);
-`summary` carries `rebased`, `merged`, `would_rebase`, `would_merge` and `conflicts`; a repository with a conflict has `detail`.
+`summary` carries `rebased`, `merged`, `would_rebase`, `would_merge` and `conflicts`; a stopped Git operation has `detail`.
 Deviations from Go, one by one:
 
 1. No Git configuration is followed (`pull.rebase`, `branch.<name>.rebase`, `pull.ff`, `rebase.autoStash`,
    `merge.autoStash`, `pull.rebase=merges`): only the flags decide. The argument vector pins what a setting could
-   otherwise change: `--no-autostash`/`--autostash`, `--no-update-refs` (`rebase.updateRefs`), `--no-rebase-merges`
+   otherwise change: `--no-autostash`, `--no-update-refs` (`rebase.updateRefs`), `--no-rebase-merges`
    (`rebase.rebaseMerges`: a local merge commit is flattened), `--ff` and `--no-verify-signatures`
    (`merge.verifySignatures` would start the configured `gpg.program`). A set `branch.<name>.mergeoptions` refuses a
    `--merge` (`error`, nothing changes; `--plan` says `skip` and "would be refused"): git would add its options to the command line. A diverged branch with `pull.rebase` set is skipped and
@@ -47,8 +51,7 @@ Deviations from Go, one by one:
    refused (`error`); nothing changes. Go runs git as configured.
 4. The dirty gate is stricter for `--merge`: any tracked change refuses it without `--autostash`; Go refused only when a
    changed file overlapped the update (`git merge` itself refuses then).
-5. The stash entry of an `autostash-conflict` is not claimed: the result has no `stash_oid` and the record no `stash_oid`
-   (Go reads the stash reflog). The record has no `orig_head`.
+5. The reason names the private ref instead of reading the stash reflog. The record has no `orig_head`.
 6. The record of a stopped run has the state `failed` (Go: `conflict`).
 7. A branch that is only behind is fast-forwarded by gix also with `--rebase` or `--merge` and tracked local changes,
    unless they overlap the update (the check of a plain `sync`); Go refuses the rebase then (`sync.go:392`: `git pull
