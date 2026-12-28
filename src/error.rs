@@ -204,6 +204,20 @@ mod code_registry_tests {
         }
     }
 
+    pub(super) fn review_verdict_codes(source: &str) -> BTreeSet<String> {
+        let mut codes = BTreeSet::new();
+        let initial = source
+            .split("let mut result = Assessment {")
+            .nth(1)
+            .expect("review assessment initializer not found")
+            .split("};")
+            .next()
+            .expect("review assessment initializer is incomplete");
+        literal_after(initial, "verdict:", false, &mut codes);
+        assert!(!codes.is_empty(), "initial review verdict is missing");
+        codes
+    }
+
     #[test]
     fn used_refusal_codes_have_one_documented_entry() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -303,6 +317,7 @@ mod code_registry_tests {
             .unwrap();
         literal_after(votes, "=>", false, &mut used);
         literal_after(&policy, "result.verdict =", false, &mut used);
+        used.extend(review_verdict_codes(&policy));
         // Unknown is returned as `incomplete` before it can become a refusal code.
         used.remove("unknown");
         let commands =
@@ -325,5 +340,15 @@ mod code_registry_tests {
             );
         }
         assert_eq!(used, documented);
+    }
+}
+
+#[cfg(test)]
+mod initial_verdict_regression {
+    #[test]
+    fn initial_review_verdict_is_part_of_the_registry_check() {
+        let source = r#"let mut result = Assessment { verdict: "review-probe-initial", ..Assessment::default() };"#;
+        let codes = super::code_registry_tests::review_verdict_codes(source);
+        assert!(codes.contains("review-probe-initial"), "{codes:?}");
     }
 }
