@@ -720,6 +720,16 @@ fn current_marker_keeps_the_selected_base_on_save() {
     git(&ws, &["rebase", "-q", "--onto", &target, &base]);
     change(&ws, &["save", &id, "--base", &target], 0);
     select_first(&fx, &id, &ws, &first);
+    // Legacy edges inherited their base from the preceding facts.
+    let mut doc = record(&fx, &id);
+    let first_edge = doc["facts"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|f| f["k"] == "edge")
+        .unwrap();
+    first_edge.as_object_mut().unwrap().remove("base");
+    install_record(&fx, &id, &doc);
     let selected = change(&fx.path, &["show", &id], 0);
     assert_eq!(selected["data"]["change"]["base"], base);
     commit(&ws, "branch", "new line\n", "feat: branch");

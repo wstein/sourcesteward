@@ -348,3 +348,64 @@ fn a_commit_without_the_id_is_not_confirmed_when_nothing_stamps_it() {
     assert!(facts.iter().any(|f| f["kind"] == "rewrite"), "{meta}");
     assert!(!facts.iter().any(|f| f["why"] == "rewrite"), "{meta}");
 }
+
+#[test]
+fn current_marker_does_not_confirm_a_new_merge() {
+    use super::local_review_autocarry::review;
+    let (fx, id, ws, base) = two_commits();
+    let first = git(&ws, &["rev-parse", "HEAD"]);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let target = commit(&fx.path, "upstream", "new base\n", "feat: upstream");
+    git(&ws, &["rebase", "-q", "--onto", &target, &base]);
+    json(&ws, &["save", &id, "--base", &target], 0);
+    let latest = git(&ws, &["rev-parse", "HEAD"]);
+    git(&ws, &["checkout", "-q", "--detach", &first]);
+    git(
+        &fx.path,
+        &[
+            "update-ref",
+            &format!("refs/stw/changes/{id}/head"),
+            &first,
+            &latest,
+        ],
+    );
+    let local = fx.path.join(format!(".git/stw/changes/{id}.json"));
+    let mut lease: Value = serde_json::from_slice(&std::fs::read(&local).unwrap()).unwrap();
+    lease["saved_head"] = serde_json::json!(first);
+    std::fs::write(local, serde_json::to_vec(&lease).unwrap()).unwrap();
+    let mut doc = record(&fx, &id);
+    doc["current"] = serde_json::json!(1);
+    let file = fx.path.join("selected-record.json");
+    std::fs::write(&file, serde_json::to_vec(&doc).unwrap()).unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(
+        &fx.path,
+        &["update-ref", &format!("refs/stw/changes/{id}/meta"), &blob],
+    );
+    std::fs::remove_file(file).unwrap();
+    let one = git(&ws, &["rev-parse", "HEAD^"]);
+    git(&ws, &["reset", "-q", "--hard", &base]);
+    gcommit(&ws, "three", "3\n", &format!("three\n\nStw-Id: {id}"));
+    git(
+        &ws,
+        &[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            &format!("join\n\nStw-Id: {id}"),
+            &one,
+        ],
+    );
+    json(&fx.path, &["save", &id], 0);
+    let shown = json(&fx.path, &["show", &id], 0);
+    assert_eq!(shown["data"]["change"]["base"], base, "{shown}");
+    let tip = git(&ws, &["rev-parse", "HEAD"]);
+    let refused = review(
+        &fx.path,
+        "sol-1",
+        &["post", "--head", &tip, "--vote", "Code-Review=+1"],
+        1,
+    );
+    assert_eq!(refused["code"], "unknown-base", "{refused}");
+}

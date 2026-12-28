@@ -762,14 +762,17 @@ impl Change {
 
     pub fn base(&self) -> Result<ObjectId> {
         let selected = self.head.to_string();
-        let historical = self.meta["current"].is_number()
-            && self
-                .facts("edge")
-                .last()
-                .is_some_and(|edge| edge["new"] != selected);
-        let base = if historical {
+        // A numbered edge carries its line's bounding base even when a
+        // rewrite still needs an explicit base confirmation for review.
+        let base = if self.meta["current"].is_number() {
             let facts = self.meta["facts"].as_array().into_iter().flatten();
-            let mut range = facts.skip_while(|f| f["k"] != "edge" || f["new"] != selected);
+            let mut range = facts.peekable();
+            let mut inherited = None;
+            while let Some(fact) = range.next_if(|f| f["k"] != "edge" || f["new"] != selected) {
+                if fact["k"] == "base" {
+                    inherited = fact["v"].as_str();
+                }
+            }
             let edge = range.next();
             range
                 .take_while(|f| f["k"] != "edge")
@@ -777,7 +780,7 @@ impl Change {
                 .last()
                 .and_then(|f| f["v"].as_str())
                 .or_else(|| edge.and_then(|e| e["base"].as_str()))
-                .or_else(|| self.facts("base").next()?.get("v")?.as_str())
+                .or(inherited)
         } else {
             self.value("base")
         };
@@ -1133,10 +1136,13 @@ impl Change {
         let Some(facts) = self.meta["facts"].as_array_mut() else {
             return Ok(());
         };
+        let prior_len = before.meta["facts"].as_array().map_or(0, Vec::len);
         for index in 0..facts.len() {
             match facts[index]["k"].as_str() {
                 Some("base") => {
-                    base = facts[index]["v"].as_str().unwrap_or_default().to_owned();
+                    if index >= prior_len {
+                        base = facts[index]["v"].as_str().unwrap_or_default().to_owned();
+                    }
                     continue;
                 }
                 Some("discarded") => {
