@@ -1196,6 +1196,7 @@ fn open(ctx: &Ctx, mut change: Change, note: Option<Value>) -> Result<Report> {
             let ignored = land::ignored_in_the_way(ctx, &worktree.path, change.head, at)?;
             require_free(&cid, ignored, "stw change resolve")?;
             worktree.move_to(at)?;
+            report.writes.push("worktree");
         }
         let record = conflict_records::current(ctx, &cid)?
             .into_iter()
@@ -1258,6 +1259,7 @@ fn open(ctx: &Ctx, mut change: Change, note: Option<Value>) -> Result<Report> {
         set_note(ctx, &mut change, None)?;
         return Err(refusal);
     }
+    report.writes = vec!["worktree", "file"];
     if let Some(reused) = rerere::replay(ctx, &target.record, &files) {
         let written: Vec<String> = reused.changed.keys().cloned().collect();
         if !reused.complete {
@@ -1390,6 +1392,7 @@ fn abort(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
         return Err(unread_note());
     };
     let mut report = Report::new("aborted");
+    report.writes.push("file");
     report.field("id", json!(cid));
     if matches!(close::place(ctx, &change)?, Place::Gone { .. }) {
         let saved = change.head;
@@ -1454,7 +1457,9 @@ fn abort(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
         require_movable(&cid, &worktree, &risk)?;
         if let Some(kept) = kept {
             keep_ref(ctx, &cid, kept)?;
+            report.writes.push("local-ref");
         }
+        report.writes.push("worktree");
         set_aside(ctx, &mut change, &mut note, &worktree, &risk)?;
         let back: BTreeSet<String> = paths.iter().chain(risk.keys()).cloned().collect();
         worktree.restore(ctx, head, None, &back)?;
@@ -2292,6 +2297,7 @@ fn finish(
         set_note(ctx, &mut change, None)?;
     }
     let mut report = Report::new("done");
+    report.writes = vec!["local-ref", "worktree", "file"];
     if !left_behind.is_empty() {
         let _ = writeln!(
             report.text,

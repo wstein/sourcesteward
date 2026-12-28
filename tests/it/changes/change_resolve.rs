@@ -108,11 +108,23 @@ fn rerere_undo_of_the_reuse_opens_the_same_marker_for_manual_editing() {
     let (fx, id, ws) = conflicted();
     let first = change(&fx.path, &["resolve", &id], 0);
     assert_eq!(
+        first["writes"],
+        serde_json::json!(["worktree", "file"]),
+        "{first}"
+    );
+    let again = change(&fx.path, &["resolve", &id], 0);
+    assert_eq!(again["writes"], serde_json::json!([]), "{again}");
+    assert_eq!(
         first["data"]["items"][0]["changes"][0]["rerere_files"],
         serde_json::json!([])
     );
     solve(&ws, "f", "both\n");
-    change(&fx.path, &["resolve", &id, "--done"], 0);
+    let done = change(&fx.path, &["resolve", &id, "--done"], 0);
+    assert_eq!(
+        done["writes"],
+        serde_json::json!(["local-ref", "worktree", "file"]),
+        "{done}"
+    );
     let base = git(&fx.path, &["rev-parse", "main^"]);
     let created = change(&fx.path, &["start", "--name", "second", "--base", &base], 0);
     let upper = created["change"]["id"].as_str().unwrap();
@@ -1539,7 +1551,11 @@ fn later_file() -> (Fx, String, PathBuf) {
 }
 
 fn moved_to(done: &Value) -> PathBuf {
-    PathBuf::from(done["data"]["items"][0]["changes"][0]["moved"][0]["to"].as_str().expect("moved"))
+    PathBuf::from(
+        done["data"]["items"][0]["changes"][0]["moved"][0]["to"]
+            .as_str()
+            .expect("moved"),
+    )
 }
 
 /// A file, a folder or a link of one's own at `w`, untracked, ignored or staged. Returns the file that has `own`.
