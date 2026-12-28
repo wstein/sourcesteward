@@ -365,3 +365,55 @@ fn saving_a_patch_set_records_its_own_caller() {
     let log = run(&fx.path, None, &["oplog", "operations"]);
     assert!(log.to_string().contains(op), "{log}");
 }
+fn closed_meta(repo: &Path, id: &str) -> Value {
+    let name = format!("refs/stw/recovery/{id}/meta");
+    serde_json::from_str(&git(repo, &["cat-file", "blob", &name])).unwrap()
+}
+
+#[test]
+fn the_landing_keeps_the_transition_and_the_checks_that_ran() {
+    let fx = super::change_close::repo();
+    let before = git(&fx.path, &["rev-parse", "main"]);
+    let (id, ws) = started(&fx.path, Some("author-1"));
+    let head = super::change::gcommit(&ws, "a", "work\n", &format!("work\n\nStw-Id: {id}"));
+    run(&fx.path, Some("author-1"), &["claim", &id, "--release"]);
+    run(
+        &fx.path,
+        Some("lander"),
+        &[
+            "change",
+            "land",
+            &id,
+            "--check",
+            "printf one",
+            "--check",
+            "printf two",
+        ],
+    );
+    let record = closed_meta(&fx.path, &id);
+    let landing = facts_of(&record, "closed").next().unwrap();
+    assert_eq!(landing["before"], before, "{landing}");
+    assert_eq!(landing["after"], head, "{landing}");
+    assert_eq!(landing["by"], "lander", "{landing}");
+    assert_eq!(
+        landing["checks"],
+        json!([
+            {"command":"printf one","commit":head,"ok":true},
+            {"command":"printf two","commit":head,"ok":true}
+        ])
+    );
+    run(&fx.path, Some("restorer"), &["change", "reopen", &id]);
+    let reopened = meta(&fx.path, &id);
+    assert_eq!(
+        facts_of(&reopened, "restored").next().unwrap()["by"],
+        "restorer"
+    );
+    run(&fx.path, None, &["change", "land", &id, "--check", "false"]);
+    let again = closed_meta(&fx.path, &id);
+    let closing = facts_of(&again, "closed").next_back().unwrap();
+    assert_eq!(closing["before"], head, "{closing}");
+    assert_eq!(closing["after"], head, "{closing}");
+    assert!(closing.get("by").is_none(), "{closing}");
+    assert_eq!(closing["checks"], json!([]), "{closing}");
+    assert_eq!(facts_of(&again, "closed").next(), Some(landing));
+}

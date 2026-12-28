@@ -89,6 +89,7 @@ pub(super) fn abandon(
             public_record: None,
             status: "abandoned",
             proof: None,
+            landing: None,
             reason: reason.clone(),
             expires_days: days,
         },

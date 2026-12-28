@@ -1250,6 +1250,7 @@ fn land_checked(
     let mut change = write_update(ctx, &change, &update)?;
     let mut rebased: Vec<Value> = Vec::new();
     let mut ran = Vec::new();
+    let mut checks_run = Vec::new();
     let mut moved = false;
     let mut moved_via = None;
     let mut removal = Some(removal);
@@ -1296,6 +1297,10 @@ fn land_checked(
                     &options.checks[..]
                 };
                 ran = run_checks(ctx, cid, ws, admin, head, checks)?;
+                // A moving target may require the checks again on a different commit.
+                checks_run.extend(checks.iter().map(
+                    |command| json!({"command":command, "commit":head.to_string(), "ok":true}),
+                ));
             }
             removal = Some(close::preflight(ctx, &change, &place, false, false)?);
             let _repository = ctx.repo_lock()?;
@@ -1435,6 +1440,11 @@ fn land_checked(
                 public_record: publish.then_some(public_record),
                 status: "landed",
                 proof: Some(recorded),
+                landing: Some(close::Landing {
+                    before: old,
+                    after: if moved { head } else { old },
+                    checks: checks_run,
+                }),
                 reason: None,
                 expires_days: options.expires_days,
             },

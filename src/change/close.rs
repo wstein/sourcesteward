@@ -405,12 +405,20 @@ fn add_worktree(ctx: &Ctx, cid: &str, path: &Path, head: ObjectId) -> Result<()>
     made
 }
 
+/// A target transition witnessed by land. Reconcile only proves containment.
+pub struct Landing {
+    pub before: ObjectId,
+    pub after: ObjectId,
+    pub checks: Vec<Value>,
+}
+
 /// How a change ends.
 pub struct Ending<'a> {
     pub public_record: Option<Value>,
     /// `landed` or `abandoned`.
     pub status: &'a str,
     pub proof: Option<Value>,
+    pub landing: Option<Landing>,
     /// Why the change was given up (`abandon --reason`); `land` has none.
     pub reason: Option<String>,
     pub expires_days: u64,
@@ -584,6 +592,11 @@ pub fn close(
         });
         if let Some(proof) = &ending.proof {
             closed["proof"] = proof.clone();
+        }
+        if let Some(landing) = ending.landing {
+            closed["before"] = json!(landing.before.to_string());
+            closed["after"] = json!(landing.after.to_string());
+            closed["checks"] = Value::Array(landing.checks);
         }
         if let Some(reason) = &ending.reason {
             closed["reason"] = json!(reason);

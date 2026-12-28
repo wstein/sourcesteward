@@ -290,6 +290,7 @@ fn examine(ctx: &Ctx, cid: &str, into: Option<&str>, dry_run: bool) -> Result<Ro
             public_record: publish.then_some(record),
             status: "landed",
             proof: Some(proof),
+            landing: None,
             reason: None,
             expires_days: DEFAULT_EXPIRY_DAYS,
         },
