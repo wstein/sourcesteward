@@ -1,0 +1,20 @@
+{
+  "changelog": {
+    "text": "Record who saved patch sets and changed history, which checks ran at landing and how the target moved. Patch sets name only journaled operations."
+  },
+  "commits": [
+    "cc32d7ee25d375aaa5cddbf6ed0678ea737144b6",
+    "1da7674dd5cd14830299397e0a5dfe41898b5d4a",
+    "2f54431b96b8b6b23fd52a3e5a4023f74a8a2477",
+    "327a0651595db4777f893f4a53a122b0d57924dd",
+    "90d789e16975cd6fbf2f3aa4b927eef051b54426"
+  ],
+  "head": "cc32d7ee25d375aaa5cddbf6ed0678ea737144b6",
+  "id": "VF8JPD031QCQC",
+  "review": {
+    "head": "cc32d7ee25d375aaa5cddbf6ed0678ea737144b6",
+    "reviewer": "claude-review-model-opus",
+    "verdict": "clear"
+  },
+  "v": 1
+}
