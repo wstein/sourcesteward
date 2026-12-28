@@ -404,6 +404,30 @@ pub(super) fn around<'a, T>(
     park_and_publish(ctx, planned, None, items, report, publish)
 }
 
+fn snapshot<'a>(ctx: &Ctx, item: Move<'a>, undo_of: Option<&str>) -> Result<Option<Backup<'a>>> {
+    let paths = tracked(item.ws)?;
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    validate_paths(ctx, &item, &paths)?;
+    let oid = capture(item.ws)?;
+    if layers(ctx, oid)?.0 != item.old {
+        return Err(Refusal::failed("worktree moved during autostash"));
+    }
+    let stash = crate::journal::new_id("stash");
+    let suffix = match undo_of {
+        Some(target) => format!("{target}-{stash}"),
+        None => stash,
+    };
+    let name = format!("refs/stw/autostash/{}/{suffix}", item.id);
+    Ok(Some(Backup {
+        item,
+        name,
+        oid,
+        paths,
+    }))
+}
+
 fn park_and_publish<'a, T>(
     ctx: &Ctx,
     planned: &gix::Repository,
@@ -421,27 +445,9 @@ fn park_and_publish<'a, T>(
         }
         // Rebase keeps the planned commit in memory until publication.
         item.preview(planned)?;
-        let paths = tracked(item.ws)?;
-        if paths.is_empty() {
-            continue;
+        if let Some(backup) = snapshot(ctx, item, undo_of)? {
+            backups.push(backup);
         }
-        validate_paths(ctx, &item, &paths)?;
-        let oid = capture(item.ws)?;
-        if layers(ctx, oid)?.0 != item.old {
-            return Err(Refusal::failed("worktree moved during autostash"));
-        }
-        let stash = crate::journal::new_id("stash");
-        let suffix = match undo_of {
-            Some(target) => format!("{target}-{stash}"),
-            None => stash,
-        };
-        let name = format!("refs/stw/autostash/{}/{suffix}", item.id);
-        backups.push(Backup {
-            item,
-            name,
-            oid,
-            paths,
-        });
     }
     if backups.is_empty() {
         // Even a loose-files-only worktree may change after the locked check.
