@@ -104,9 +104,25 @@ fn mixed_id_widths_are_loaded_and_listed_in_record_order() {
     let out = fx.stw(&["oplog", "operations", "--limit", "1", "--json"]);
     assert_eq!(out.rc, 0, "{}\n{}", out.out, out.err);
     let doc = json(&out);
-    assert_eq!(doc["total"], 3);
-    assert_eq!(doc["operations"][0]["id"], extended);
-    assert_eq!(doc["operations"].as_array().unwrap().len(), 1);
+    assert_eq!(doc["schema_version"], 5);
+    assert_eq!(doc["command"], "oplog operations");
+    assert_eq!(doc["outcome"], "shown");
+    assert_eq!(doc["data"]["total"], 3);
+    let operation = &doc["data"]["operations"][0];
+    assert_eq!(operation["id"], extended);
+    assert_eq!(operation["repo"], ".");
+    assert_eq!(operation["worktree"], ".");
+    assert_eq!(operation["at"], "2026-11-11T12:54:56.000001Z");
+    assert_eq!(
+        operation["by"],
+        serde_json::json!({"state":"unknown","reason":"not-recorded"})
+    );
+    assert_eq!(operation["state"], "completed");
+    assert_eq!(operation["args"], serde_json::json!([]));
+    assert!(operation.get("yours").is_none());
+    assert!(operation["undo_of"].is_null());
+    assert!(operation["undone_by"].is_null());
+    assert_eq!(doc["data"]["operations"].as_array().unwrap().len(), 1);
     assert_eq!(doc["writes"], serde_json::json!([]));
 
     // Empty records let the dry-run test name resolution without any ref changes.

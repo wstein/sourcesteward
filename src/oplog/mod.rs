@@ -77,3 +77,23 @@ pub fn repo_key(common: &Path) -> String {
     let root = crate::repo::topmost_superproject(&top);
     stw_model::FilePath::new(&root, &top).path
 }
+/// A stored path may point at a removed or external checkout. An admin
+/// directory name is not its checkout path.
+pub(crate) fn worktree_key(common: &std::path::Path, name: &str) -> Option<String> {
+    if name.is_empty() {
+        return None;
+    }
+    let main = primary(common)?;
+    let actual = std::path::Path::new(name);
+    if !actual.is_absolute() {
+        return None;
+    }
+    let path = actual.canonicalize().unwrap_or_else(|_| actual.into());
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return None;
+    }
+    Some(stw_model::FilePath::new(&main, &path).path)
+}

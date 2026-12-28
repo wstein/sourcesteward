@@ -2477,6 +2477,7 @@ fn run_cmd(
     }
 }
 
+mod operations;
 /// `stw oplog operations`: the journal, newest last. Read-only.
 pub(crate) fn operations(
     json_out: bool,
@@ -2495,23 +2496,8 @@ pub(crate) fn operations(
     let skip = records.len().saturating_sub(limit);
     let shown_records = &records[skip..];
     if json_out {
-        let list: Vec<Value> = shown_records
-            .iter()
-            .map(|r| {
-                json!({"id": r.id, "command": r.command, "started": r.started, "state": r.state,
-                       "worktree": r.worktree, "yours": mine(r, &top), "undo_of": r.undo_of,
-                       "undone_by": r.undone_by,
-                       "refs": r.refs.iter().map(|e| json!({"ref": e.name, "before": e.before, "after": e.after,
-                                                              "state": e.state, "files": if e.moved {"moved"} else {"untouched"},
-                                                              "kind": e.kind.map(RefKind::name)})).collect::<Vec<_>>(),
-                       "notes": r.notes})
-            })
-            .collect();
-        print_json(
-            &json!({"schema_version": 2, "command": "oplog operations", "outcome": "shown",
-                           "writes": [], "operation": null, "undo": null, "next": [],
-                           "operations": list, "total": records.len()}),
-        );
+        let report = operations::report(&repo, &records, shown_records, &damaged);
+        print_json(&serde_json::to_value(report).expect("operations report serializes"));
     } else if shown_records.is_empty() {
         println!("no operations in the journal");
     } else {
