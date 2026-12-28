@@ -275,11 +275,12 @@ pub(super) fn start(
 ) -> Result<Report> {
     let name = clean_name(name)?;
     meta::validate(wi, topic)?;
-    let (destination, selected) = super::defaults::starting(ctx, rev)?;
-    let rev = selected.as_deref().or(rev).unwrap_or("HEAD");
-    if rev == "HEAD" {
+    // before anything reads a branch to find the target
+    if rev.is_none_or(|rev| rev == "HEAD") {
         require_readable_refs(ctx, &[])?;
     }
+    let (destination, selected) = super::defaults::starting(ctx, rev)?;
+    let rev = selected.as_deref().or(rev).unwrap_or("HEAD");
     let base = ctx
         .repo
         .rev_parse_single(rev)
