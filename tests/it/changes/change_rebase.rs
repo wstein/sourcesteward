@@ -278,7 +278,7 @@ fn a_conflict_is_kept_and_blocks_the_landing() {
     assert!(file.contains("STW conflict 1 of 1"), "{file}");
     assert!(file.contains("mine") && file.contains("upstream"), "{file}");
     assert_eq!(git(&ws, &["status", "--porcelain"]), "");
-    let refused = change(&fx.path, &["land", &id, "--into", "main"], 1);
+    let refused = change(&fx.path, &["land", &id, "--into", "main"], 2);
     assert_eq!(refused["error"]["code"], "conflicted", "{refused}");
     let shown = change(&fx.path, &["show", &id], 0);
     assert_eq!(
@@ -297,7 +297,7 @@ fn a_conflict_is_kept_and_blocks_the_landing() {
     assert!(status.contains("conflict in f"), "{status}");
     // a view is not replayed again
     upstream(&fx, "more", "more\n");
-    let again = change(&fx.path, &["rebase", &id], 1);
+    let again = change(&fx.path, &["rebase", &id], 2);
     assert_eq!(again["error"]["code"], "conflicted", "{again}");
 }
 
@@ -448,7 +448,7 @@ fn recover_a_missing_registered_checkout_leaves_no_empty_path_and_gives_a_way_ba
         worktree.starts_with(&expected_root),
         "{worktree:?} outside {expected_root:?}"
     );
-    let blocked = change(&ws, &["recover", &id], 1);
+    let blocked = change(&ws, &["recover", &id], 2);
     let why = blocked["error"]["message"].as_str().unwrap();
     assert!(
         why.contains("git worktree remove")
@@ -512,7 +512,7 @@ fn recover_lists_undo_pins_and_ignores_names_outside_the_private_format() {
         "{list}"
     );
     assert_eq!(list["data"]["items"][0]["pins"][0]["ref"], name);
-    change(&ws, &["recover", "undo", "--drop", other], 1);
+    change(&ws, &["recover", "undo", "--drop", other], 2);
     let restored = change(&ws, &["recover", "undo"], 0);
     let recovered = PathBuf::from(restored["data"]["items"][0]["worktree"].as_str().unwrap());
     assert_eq!(read(&recovered, "f"), "undo edits\n");
@@ -569,7 +569,7 @@ fn recover_lists_the_latest_pin_keeps_the_source_and_drops_only_the_named_ref() 
     assert_eq!(git(&ws, &["show", ":f"]), "index new");
     assert_eq!(read(&ws, "f"), "file new\n");
     std::fs::write(path.join("f"), "changed after recovery\n").unwrap();
-    change(&ws, &["recover", &id], 1);
+    change(&ws, &["recover", &id], 2);
     assert_eq!(read(&path, "f"), "changed after recovery\n");
     let previous = change(&ws, &["recover", &id, &older], 0);
     let copy = PathBuf::from(
@@ -585,7 +585,7 @@ fn recover_lists_the_latest_pin_keeps_the_source_and_drops_only_the_named_ref() 
         } else {
             vec!["recover", &id, "--drop", invalid]
         };
-        change(&ws, &args, 1);
+        change(&ws, &args, 2);
     }
     assert_eq!(
         git(&ws, &["rev-parse", &older]),
@@ -868,7 +868,7 @@ fn sync_is_the_next_step_when_the_landing_is_already_upstream() {
         &fx.path,
         &["update-ref", "refs/remotes/origin/main", &unrelated],
     );
-    let missing = change(&fx.path, &["rebase", above, "--onto", "main"], 1);
+    let missing = change(&fx.path, &["rebase", above, "--onto", "main"], 2);
     assert_eq!(
         missing["error"]["next"],
         format!("stw change reopen {lower}"),
@@ -878,11 +878,11 @@ fn sync_is_the_next_step_when_the_landing_is_already_upstream() {
         &fx.path,
         &["update-ref", "refs/remotes/origin/main", &landing],
     );
-    let refused = change(&fx.path, &["rebase", above, "--onto", "main"], 1);
+    let refused = change(&fx.path, &["rebase", above, "--onto", "main"], 2);
     assert_eq!(refused["next"][0]["command"], "stw sync", "{refused}");
 
     upstream(&fx, "other", "other\n");
-    let diverged = change(&fx.path, &["rebase", above, "--onto", "main"], 1);
+    let diverged = change(&fx.path, &["rebase", above, "--onto", "main"], 2);
     assert_eq!(
         diverged["next"][0]["command"],
         format!("stw change reopen {lower}"),
@@ -1477,7 +1477,7 @@ fn an_abandoned_predecessor_cannot_be_a_default_target() {
     let (above, ws, old) = on_top(&fx, &head, "above");
     change(&fx.path, &["abandon", &below], 0);
     upstream(&fx, "later", "later\n");
-    let refused = change(&fx.path, &["rebase", &above], 1);
+    let refused = change(&fx.path, &["rebase", &above], 2);
     assert_eq!(
         refused["error"]["next"],
         format!("stw change reopen {below}"),
@@ -1520,7 +1520,7 @@ fn rebase_rechecks_the_target_and_the_follows_record_under_the_lock() {
                 real_git().display()
             ),
         );
-        let refused = json_with_path(&fx.path, &["rebase", &id], &path, 1);
+        let refused = json_with_path(&fx.path, &["rebase", &id], &path, 2);
         assert_eq!(refused["error"]["code"], "target-moved", "{refused}");
         assert_eq!(git(&ws, &["rev-parse", "HEAD"]), old);
         assert_eq!(git(&fx.path, &["rev-parse", &reference]), value);

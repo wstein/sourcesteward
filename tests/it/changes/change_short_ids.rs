@@ -152,7 +152,7 @@ fn a_prefix_that_names_an_open_and_a_closed_change_names_the_open_one_and_says_s
 #[test]
 fn a_prefix_that_names_two_open_changes_stays_ambiguous_and_lists_the_candidates() {
     let (fx, _, _) = planted(&[OPEN_A, OPEN_B], &[CLOSED_C]);
-    let doc = change(&fx.path, &["show", "GGGG12"], 1);
+    let doc = change(&fx.path, &["show", "GGGG12"], 2);
     assert_eq!(doc["error"]["code"], "ambiguous-id", "{doc}");
     let message = text(&doc["error"]["message"]);
     assert!(
@@ -160,7 +160,7 @@ fn a_prefix_that_names_two_open_changes_stays_ambiguous_and_lists_the_candidates
         "{message}"
     );
     // with the closed one among the matches it is listed, too
-    let doc = change(&fx.path, &["show", "GGGG1"], 1);
+    let doc = change(&fx.path, &["show", "GGGG1"], 2);
     assert_eq!(doc["error"]["code"], "ambiguous-id", "{doc}");
     assert!(text(&doc["error"]["message"]).contains(CLOSED_C), "{doc}");
 }

@@ -391,18 +391,18 @@ fn a_broken_record_is_named_and_does_not_stop_the_lookup() {
 fn an_unknown_hash_a_blob_and_too_few_digits_are_refused() {
     let fx = fixture();
     two_commits(&fx);
-    let doc = json(&fx.path, &["show", "dead"], 1);
+    let doc = json(&fx.path, &["show", "dead"], 2);
     assert_eq!(doc["error"]["code"], "not-found", "{doc}");
     assert!(
         text(&doc["error"]["message"]).contains("no commit"),
         "{doc}"
     );
     assert_eq!(doc["error"]["next"][0]["command"], "stw change --all");
-    let doc = json(&fx.path, &["show", &"0123456789".repeat(4)], 1);
+    let doc = json(&fx.path, &["show", &"0123456789".repeat(4)], 2);
     assert_eq!(doc["error"]["code"], "not-found", "{doc}");
     let blob = git(&fx.path, &["rev-parse", "HEAD:a"]);
     for typed in [blob.as_str(), &blob[..8]] {
-        let doc = json(&fx.path, &["show", typed], 1);
+        let doc = json(&fx.path, &["show", typed], 2);
         assert_eq!(doc["error"]["code"], "not-found", "{typed}: {doc}");
         assert!(
             text(&doc["error"]["message"]).contains("is no commit"),
@@ -501,7 +501,7 @@ fn a_lookup_writes_nothing() {
     let before = state(&fx);
     json(&fx.path, &["show", &one], 0);
     json(&fx.path, &["show", &one[..6]], 0);
-    json(&fx.path, &["show", "dead"], 1);
+    json(&fx.path, &["show", "dead"], 2);
     assert_eq!(state(&fx), before);
 }
 

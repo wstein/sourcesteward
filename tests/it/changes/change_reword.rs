@@ -816,7 +816,7 @@ fn a_commit_of_other_work_above_the_named_one_is_refused() {
     git(&ws, &["merge", "-q", "--ff-only", &other]);
     save(&fx, &id);
     refused(&ws, &fx, &id, &ws, &second, "x", "commit-not-in-change");
-    let no = run(&ws, &["change", "rewrite", "reword", &second, "-m", "x"], 1);
+    let no = run(&ws, &["change", "rewrite", "reword", &second, "-m", "x"], 2);
     assert!(
         no["error"]["message"].as_str().unwrap().contains(&other),
         "{no}"

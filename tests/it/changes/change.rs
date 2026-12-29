@@ -673,7 +673,7 @@ fn a_refused_save_writes_nothing() {
 
     let refused = |args: &[&str], code: &str| {
         let before = state(&fx);
-        let doc = json(&fx.path, args, 1);
+        let doc = json(&fx.path, args, 2);
         assert_eq!(doc["outcome"], "refused", "{doc}");
         assert_eq!(doc["error"]["code"], code, "{doc}");
         assert_eq!(state(&fx), before, "{code}");

@@ -188,7 +188,7 @@ fn save_base_refuses_what_is_no_base_of_the_head() {
     let own_two = own(&ws, "two", "2\n", "two");
     let refused = |rev: &str, code: &str| {
         let before = state(&fx);
-        let doc = json(&fx.path, &["save", &id, "--base", rev], 1);
+        let doc = json(&fx.path, &["save", &id, "--base", rev], 2);
         assert_eq!(doc["outcome"], "refused", "{doc}");
         assert_eq!(doc["error"]["code"], code, "{doc}");
         assert!(

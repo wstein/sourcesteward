@@ -479,7 +479,7 @@ fn abandon_with_a_head_ref_moved_outside_stw_says_so() {
         &fx.path,
         &["update-ref", &format!("refs/stw/changes/{id}/head"), &base],
     );
-    let refused = change(&fx.path, &["abandon", &id], 1);
+    let refused = change(&fx.path, &["abandon", &id], 2);
     assert_eq!(refused["error"]["code"], "moved-since", "{refused}");
 }
 

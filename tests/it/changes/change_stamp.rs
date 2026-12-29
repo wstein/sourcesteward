@@ -230,7 +230,7 @@ fn land_refuses_a_commit_without_trailer_and_names_save() {
         vec!["land", id.as_str(), "--dry-run"],
         vec!["land", id.as_str()],
     ] {
-        let doc = json(&fx.path, &args, 1);
+        let doc = json(&fx.path, &args, 2);
         refused(&doc, "missing-change-trailer");
         assert_eq!(
             doc["error"]["next"][0]["command"],
@@ -241,7 +241,7 @@ fn land_refuses_a_commit_without_trailer_and_names_save() {
         assert_eq!(git(&fx.path, &["rev-parse", "main"]), main);
     }
     fs::remove_file(ws.join("stray")).unwrap();
-    let dry = json(&fx.path, &["land", &id, "--dry-run"], 1);
+    let dry = json(&fx.path, &["land", &id, "--dry-run"], 2);
     refused(&dry, "missing-change-trailer");
     json(&fx.path, &["save", &id], 0);
     json(&fx.path, &["land", &id], 0);

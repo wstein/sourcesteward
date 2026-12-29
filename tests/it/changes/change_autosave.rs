@@ -226,7 +226,7 @@ fn dry_runs_and_reads_do_not_save() {
         ],
         0,
     );
-    change(&fx.path, &["publish", &id, "--branch", "x", "--dry-run"], 1);
+    change(&fx.path, &["publish", &id, "--branch", "x", "--dry-run"], 2);
     change(&fx.path, &["show", &id], 0);
     change(&fx.path, &[], 0);
     review(&fx.path, "terra-1", &["check", &id], 0);
@@ -856,7 +856,7 @@ fn the_refusal_leads_to_save_when_the_worktree_holds_commits_of_its_own() {
         let fx = fixture();
         let (id, ws, _saved) = two_saved(&fx);
         leave_out(&ws, how);
-        let doc = change(&fx.path, &["rebase", &id], 1);
+        let doc = change(&fx.path, &["rebase", &id], 2);
         let advice = doc["error"]["next"].as_str().unwrap_or_default();
         assert!(advice.contains(next), "{how}: {doc}");
         let lost = doc.to_string().contains("not found again");

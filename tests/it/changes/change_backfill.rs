@@ -822,7 +822,7 @@ fn apply_writes_nothing_when_a_record_moves_after_the_plan() {
     let before = refs(&fx);
     fs::write(&release, "").unwrap();
     let out = child.wait_with_output().unwrap();
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["error"]["code"], "moved-since", "{doc}");
     assert_eq!(

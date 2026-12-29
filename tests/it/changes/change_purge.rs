@@ -327,10 +327,10 @@ fn a_trash_that_is_a_link_is_refused_by_the_plan_and_by_apply_and_nothing_outsid
     put(&victim, "precious", "keep");
     fs::create_dir_all(fx.path.join(".worktrees")).unwrap();
     std::os::unix::fs::symlink(outside.path(), fx.path.join(".worktrees/.trash")).unwrap();
-    let doc = json(&fx.path, &["purge"], 1);
+    let doc = json(&fx.path, &["purge"], 2);
     assert_eq!(doc["error"]["code"], "unsafe-path", "{doc}");
     let sum = "0".repeat(64);
-    let doc = json(&fx.path, &["purge", "--apply", "--plan-sum", &sum], 1);
+    let doc = json(&fx.path, &["purge", "--apply", "--plan-sum", &sum], 2);
     assert_eq!(doc["error"]["code"], "unsafe-path", "{doc}");
     assert!(victim.join("precious").is_file());
 }

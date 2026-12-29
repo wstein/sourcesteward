@@ -163,7 +163,7 @@ fn restack_refuses_itself_a_circle_and_a_name_of_nothing() {
         (&low, third.as_str(), "follows-cycle"),
         (&low, "no-such-thing", "unknown-follows"),
     ] {
-        let no = change(&fx.path, &["restack", id, "--onto", value], 1);
+        let no = change(&fx.path, &["restack", id, "--onto", value], 2);
         assert_eq!(no["error"]["code"], code, "{value}: {no}");
         assert_eq!(state(&fx), before, "{value}");
     }
@@ -771,7 +771,7 @@ fn a_link_undo_refuses_a_rewritten_record_or_a_multi_fact_edit() {
             );
         }
         let before = record(&fx, &b);
-        let refused = super::local_review_autocarry::run(&fx.path, "terra-1", &["undo", id], 1);
+        let refused = super::local_review_autocarry::run(&fx.path, "terra-1", &["undo", id], 2);
         assert_eq!(refused["error"]["code"], "moved-since", "{refused}");
         assert_eq!(record(&fx, &b), before);
     }
@@ -813,7 +813,7 @@ fn onto_rejects_a_closed_target_without_touching_the_child() {
     let (b, _) = saved(&fx, "upper", None);
     change(&fx.path, &["abandon", &a], 0);
     let before = state(&fx);
-    let no = change(&fx.path, &["restack", &b, "--onto", &a], 1);
+    let no = change(&fx.path, &["restack", &b, "--onto", &a], 2);
     assert!(
         no["error"]["message"].as_str().unwrap().contains(&a),
         "{no}"

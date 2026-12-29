@@ -41,7 +41,7 @@ pub(crate) fn snapshot(fx: &Fx, ws: &Path) -> (String, Vec<String>) {
 
 fn refused(fx: &Fx, ws: &Path, id: &str, code: &str) -> Value {
     let before = snapshot(fx, ws);
-    let doc = json(&fx.path, &["abandon", id], 1);
+    let doc = json(&fx.path, &["abandon", id], 2);
     assert_eq!(doc["error"]["code"], code, "{doc}");
     assert_eq!(snapshot(fx, ws), before, "{code} changed something");
     assert_eq!(doc["writes"], j!([]));
@@ -214,11 +214,11 @@ fn abandon_refuses_before_it_changes_anything() {
     sleeper.kill().unwrap();
     sleeper.wait().unwrap();
 
-    let doc = json(&ws, &["abandon", &id], 1);
+    let doc = json(&ws, &["abandon", &id], 2);
     assert_eq!(doc["error"]["code"], "caller-in-worktree", "{doc}");
 
     json(&fx.path, &["abandon", &id], 0);
-    let doc = json(&fx.path, &["abandon", &id], 1);
+    let doc = json(&fx.path, &["abandon", &id], 2);
     assert_eq!(doc["error"]["code"], "change-closed", "{doc}");
 }
 
@@ -470,7 +470,7 @@ fn a_commit_made_after_the_checks_stops_the_close() {
             ws.display()
         ),
     );
-    let doc = json_with_path(&fx.path, &["abandon", &id], &path, 1);
+    let doc = json_with_path(&fx.path, &["abandon", &id], &path, 2);
     assert_eq!(doc["error"]["code"], "moved-since", "{doc}");
     assert!(ws.join(".env").is_file() && live(&fx, &id));
     assert!(trashed(&fx, &id).is_empty());
@@ -1080,7 +1080,7 @@ fn only_the_owner_abandons_with_discard_and_the_output_names_one_period() {
     assert!(run("alpha", &["claim", "--steal", &id]).status.success());
     let before = snapshot(&fx, &ws);
     let out = run("beta", &["change", "abandon", &id, "--discard", "--json"]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["error"]["code"], "claimed-by-other", "{doc}");
     assert_eq!(snapshot(&fx, &ws), before);

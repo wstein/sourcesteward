@@ -1269,7 +1269,7 @@ fn a_land_killed_between_its_rebase_and_the_record_names_the_way_out() {
     let path = fake_git_wrapping(bin.path(), "reset --keep", "", "kill -KILL $PPID");
     let out = run_with_path(&fx.path, &["land", &id], &path);
     assert_eq!(out.status.code(), None, "{out:?}");
-    let doc = json(&fx.path, &["land", &id], 1);
+    let doc = json(&fx.path, &["land", &id], 2);
     let way = format!("git -C {} checkout --detach {head}", ws.display());
     assert!(
         doc["error"]["message"].as_str().unwrap().contains(&way),
@@ -2021,7 +2021,7 @@ fn prepare_refuses_stale_dirty_and_unsaved_states_without_writes() {
     let base = main_head(&fx);
     let verify = |reviewed, onto, code| {
         let before = snapshot(&fx, &ws);
-        let report = json(&fx.path, &prepare_args(&id, reviewed, onto), 1);
+        let report = json(&fx.path, &prepare_args(&id, reviewed, onto), 2);
         assert_eq!(report["error"]["code"], code, "{report}");
         assert_eq!(report["writes"], j!([]));
         assert_eq!(snapshot(&fx, &ws), before);

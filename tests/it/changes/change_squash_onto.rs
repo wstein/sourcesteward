@@ -196,7 +196,7 @@ fn a_shallow_clone_does_not_stop_the_save() {
         git(&ws, &["rev-parse", "HEAD"]).as_str(),
         "{saved}"
     );
-    let landed = json(&clone, &["land", &id, "--dry-run"], 1);
+    let landed = json(&clone, &["land", &id, "--dry-run"], 2);
     assert_eq!(landed["outcome"], "refused", "{landed}");
 }
 
