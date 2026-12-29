@@ -1187,7 +1187,7 @@ fn push_all_without_a_workspace_is_a_refusal_before_writes() {
             assert_eq!(doc["outcome"], "refused", "{doc}");
             assert_eq!(doc["writes"], json!([]), "{doc}");
             let next = doc["error"]["next"].as_str().unwrap();
-            assert_eq!(next, "stw push --all --root PATH", "{doc}");
+            assert_eq!(next, "stw push --all --root PATH --dry-run --json", "{doc}");
             assert_eq!(doc["next"][0]["command"], next, "{doc}");
             let (_keep, bare, one, _) = pair();
             let before = git(&bare, &["for-each-ref"]);
@@ -1206,7 +1206,6 @@ fn push_all_without_a_workspace_is_a_refusal_before_writes() {
                 .current_dir(dir.path())
                 .env_remove("STW_ROOT")
                 .args(&args)
-                .arg("--json")
                 .output()
                 .unwrap();
             assert_eq!(retried.status.code(), Some(0), "{retried:?}");
@@ -1219,8 +1218,10 @@ fn push_all_without_a_workspace_is_a_refusal_before_writes() {
                 "{doc}"
             );
         } else {
+            let text = String::from_utf8_lossy(&out.stderr);
+            assert!(text.contains("workspace root"), "{out:?}");
             assert!(
-                String::from_utf8_lossy(&out.stderr).contains("workspace root"),
+                text.contains("stw push --all --root PATH --dry-run"),
                 "{out:?}"
             );
         }
@@ -1275,4 +1276,57 @@ fn push_all_refuses_an_unsafe_gitlink_before_writes() {
         "{doc}"
     );
     assert_eq!(git(&bare, &["rev-parse", "main"]), before);
+}
+
+#[test]
+fn no_root_retry_preserves_data_settings_and_quotes_the_path() {
+    let dir = crate::common::tempdir();
+    let (_keep, bare, one, _) = pair();
+    let name = dir.path().join("settings ' dir");
+    std::fs::create_dir(&name).unwrap();
+    let settings = name.join("workspace config.json");
+    std::fs::write(&settings, r#"{"repositories":[]}"#).unwrap();
+    let before = git(&bare, &["for-each-ref"]);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(dir.path())
+        .env_remove("STW_ROOT")
+        .args([
+            "push",
+            "--all",
+            "--dry-run",
+            "--data",
+            "--workspace-settings",
+        ])
+        .arg(&settings)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["writes"], json!([]), "{doc}");
+    let next = doc["error"]["next"].as_str().unwrap();
+    assert_eq!(doc["next"][0]["command"], next, "{doc}");
+    assert!(
+        next.contains(" --dry-run")
+            && next.contains(" --data")
+            && next.contains(" --workspace-settings ")
+            && next.contains(" --json"),
+        "{doc}"
+    );
+    let quote = |word: &str| format!("'{}'", word.replace('\'', "'\\''"));
+    let next = next
+        .replacen("stw ", &format!("{} ", quote(env!("CARGO_BIN_EXE_stw"))), 1)
+        .replacen("PATH", &quote(one.path.to_str().unwrap()), 1);
+    let retried = std::process::Command::new("sh")
+        .current_dir(dir.path())
+        .env_remove("STW_ROOT")
+        .arg("-c")
+        .arg(next)
+        .output()
+        .unwrap();
+    assert_eq!(retried.status.code(), Some(0), "{retried:?}");
+    let retried: serde_json::Value = serde_json::from_slice(&retried.stdout).unwrap();
+    assert_eq!(retried["dry_run"], true, "{retried}");
+    assert_eq!(retried["writes"], json!([]), "{retried}");
+    assert_eq!(git(&bare, &["for-each-ref"]), before);
 }

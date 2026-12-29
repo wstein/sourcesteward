@@ -144,6 +144,26 @@ impl WorkspaceSettings {
     }
 }
 
+fn retry_all(args: &PushArgs) -> String {
+    let mut command = String::from("stw push --all --root PATH");
+    if args.dry_run {
+        command.push_str(" --dry-run");
+    }
+    if args.data {
+        command.push_str(" --data");
+    }
+    if let Some(path) = &args.workspace_settings {
+        command.push_str(" --workspace-settings ");
+        command.push_str(&crate::oplog::undo_plan::shell_word(
+            &path.to_string_lossy(),
+        ));
+    }
+    if args.json {
+        command.push_str(" --json");
+    }
+    command
+}
+
 pub(crate) fn run(
     args: PushArgs,
     select: impl FnOnce(Option<&Path>, Option<&str>) -> crate::error::Result<RepoRef>,
@@ -162,7 +182,7 @@ pub(crate) fn run(
                     Refusal::new(
                         "failed",
                         "no workspace root: pass --root PATH or run inside a workspace",
-                        "stw push --all --root PATH",
+                        retry_all(&args),
                     )
                 })?
                 .canonicalize()?;
