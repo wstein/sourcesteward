@@ -417,7 +417,9 @@ The phase follows the same review and landing checks as `change show`.
 `blocker` gives the code, message and next step when landing is blocked.
 `size.value` holds the commit count, files, additions and deletions as
 `commits`, `files`, `added` and `removed`. A failed diff, a time limit and an
-unverified range each leave `size` unknown with a reason.
+unverified range each leave `size` unknown with a reason. A range over 200 commits has
+reason `limit`; a missing work head has `no-commits`, and a saved head that differs
+from the sole work head has `work-head-mismatch`.
 
 The scan reads `files.value` with `staged`, `unstaged`, `untracked` and `conflicts`.
 It shares a time budget of 3 seconds per repository and 8 seconds for the run with

@@ -863,6 +863,9 @@ fn projected_size(row: &Value) -> Known<wire::Size> {
         Known::Unknown {
             reason: match row["stats_reason"].as_str() {
                 Some("time-budget") => Reason::TimeBudget,
+                Some("limit") => Reason::Limit,
+                Some("no-commits") => Reason::NoCommits,
+                Some("work-head-mismatch") => Reason::WorkHeadMismatch,
                 Some("foreign-commit") => Reason::ForeignCommit,
                 Some("merge-commit") => Reason::MergeCommit,
                 Some("work-heads-unknown" | "several-work-heads") => Reason::WorkHeadsUnknown,
@@ -1085,4 +1088,21 @@ pub(super) fn status_page(
         next_cursor: None,
     })?;
     Ok((data, warnings))
+}
+
+#[cfg(test)]
+mod size_reason_tests {
+    use super::*;
+
+    #[test]
+    fn preserves_bounded_walk_reasons() {
+        for reason in ["limit", "no-commits", "work-head-mismatch"] {
+            let row = serde_json::json!({"stats_reason": reason});
+            assert_eq!(
+                serde_json::to_value(projected_size(&row)).unwrap(),
+                serde_json::json!({"state":"unknown", "reason":reason}),
+                "{reason}"
+            );
+        }
+    }
 }

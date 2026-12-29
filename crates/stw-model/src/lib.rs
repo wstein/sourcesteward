@@ -103,6 +103,8 @@ pub enum Reason {
     ForeignCommit,
     MergeCommit,
     WorkHeadsUnknown,
+    NoCommits,
+    WorkHeadMismatch,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]

@@ -1847,7 +1847,9 @@
         "records-incomplete",
         "foreign-commit",
         "merge-commit",
-        "work-heads-unknown"
+        "work-heads-unknown",
+        "no-commits",
+        "work-head-mismatch"
       ],
       "type": "string"
     },
