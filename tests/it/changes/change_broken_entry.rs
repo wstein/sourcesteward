@@ -1134,9 +1134,49 @@ fn patch_address_review_head_belongs_to_the_named_change() {
     let fx = fixture();
     let (id, ws, first) = two_saved(&fx);
     review(&fx.path, "terra-1", &["start", &id, "--ps", "1"], 0);
+    let moving = format!("{id}/-1");
+    let comment = review(
+        &fx.path,
+        "sol-9",
+        &[
+            "comment",
+            "--head",
+            &moving,
+            "--file",
+            "one.txt",
+            "--line",
+            "1",
+            "--severity",
+            "nit",
+            "--text",
+            "Check this",
+        ],
+        0,
+    );
+    assert_eq!(
+        comment["data"]["items"][0]["changes"][0]["after"], first,
+        "{comment}"
+    );
+    let finding = comment["data"]["items"][0]["changes"][0]["finding"]["id"]
+        .as_str()
+        .unwrap();
+    review(
+        &fx.path,
+        "sol-9",
+        &[
+            "resolve",
+            "--head",
+            &moving,
+            finding,
+            "--withdrawn",
+            "--note",
+            "Withdrawn",
+        ],
+        0,
+    );
     let reason = fx.path.join("why");
     fs::write(&reason, "Reviewed first patch").unwrap();
-    let address = format!("{id}/-1");
+    let address = format!("{id}/1");
     let posted = review(
         &fx.path,
         "sol-9",
@@ -1448,7 +1488,7 @@ fn patch_address_review_requires_a_saved_patch_and_a_matching_change() {
     let (other, _, _) = two_saved(&fx);
     let missing = change(&fx.path, &["show", &format!("{id}/reviewed")], 1);
     assert_eq!(missing["error"]["code"], "no-clear");
-    for (selector, code) in [("/1^", "not-a-version"), ("/99", "not-a-version")] {
+    for (selector, code, exit) in [("/1^", "usage", 2), ("/99", "not-a-version", 1)] {
         let failure = review(
             &fx.path,
             "sol-9",
@@ -1459,7 +1499,7 @@ fn patch_address_review_requires_a_saved_patch_and_a_matching_change() {
                 "--vote",
                 "Code-Review=+1",
             ],
-            1,
+            exit,
         );
         assert_eq!(failure["code"], code, "{failure}");
     }
