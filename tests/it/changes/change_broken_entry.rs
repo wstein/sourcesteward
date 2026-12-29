@@ -616,7 +616,7 @@ fn numbered_record_without_current_marker_names_the_migration() {
     assert_eq!(doc["current"], 2, "{doc}");
     doc.as_object_mut().unwrap().remove("current");
     install_record(&fx, &id, &doc);
-    let refused = change(&fx.path, &["show", &id], 1);
+    let refused = change(&fx.path, &["show", &id], 2);
     assert_eq!(
         refused["error"]["code"], "record-migration-required",
         "{refused}"
@@ -801,13 +801,13 @@ fn external_head_remains_readable_and_savable_with_a_lease() {
             .any(|row| row["id"] == id),
         "{list}"
     );
-    let refused = change(&ws, &["save", &id], 1);
+    let refused = change(&ws, &["save", &id], 2);
     assert_eq!(refused["error"]["code"], "moved-since", "{refused}");
     let meta = git(
         &fx.path,
         &["rev-parse", &format!("refs/stw/changes/{id}/meta")],
     );
-    let stale = change(&ws, &["save", &id, "--expect-head", &old], 1);
+    let stale = change(&ws, &["save", &id, "--expect-head", &old], 2);
     assert_eq!(stale["error"]["code"], "moved-since", "{stale}");
     assert_eq!(
         git(
@@ -850,7 +850,7 @@ fn old_writer_record_is_refused_with_migration_guidance() {
         &fx.path,
         &["rev-parse", &format!("refs/stw/changes/{id}/meta")],
     );
-    let shown = change(&fx.path, &["show", &id], 1);
+    let shown = change(&fx.path, &["show", &id], 2);
     assert_eq!(
         shown["error"]["code"], "record-migration-required",
         "{shown}"
@@ -936,7 +936,7 @@ fn review_start_refuses_an_externally_moved_saved_head() {
             &latest,
         ],
     );
-    let refusal = review(&fx.path, "terra-1", &["start", &id], 1);
+    let refusal = review(&fx.path, "terra-1", &["start", &id], 2);
     assert_eq!(refusal["code"], "moved-since", "{refusal}");
     let result = super::change::stw(&fx.path, &["diff", &id]);
     assert!(!result.status.success(), "{result:?}");

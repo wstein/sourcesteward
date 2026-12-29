@@ -1148,13 +1148,13 @@ fn an_older_writer_record_requires_migration_before_save() {
     }
     write_record(&fx, &id, &doc);
     let before = state(&fx);
-    let status = by(&fx, "author-1", &["review", "status", &id], 1);
+    let status = by(&fx, "author-1", &["review", "status", &id], 2);
     assert_eq!(
         status["error"]["code"], "record-migration-required",
         "{status}"
     );
     assert!(status["error"].to_string().contains("WI-0341"), "{status}");
-    let refused = json(&fx.path, &["save", &id], 1);
+    let refused = json(&fx.path, &["save", &id], 2);
     assert_eq!(
         refused["error"]["code"], "record-migration-required",
         "{refused}"

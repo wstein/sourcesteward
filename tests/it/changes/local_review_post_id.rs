@@ -193,7 +193,7 @@ fn an_old_record_without_stored_numbers_names_the_migration() {
         );
     };
     install(&record);
-    let refused = review(&fx.path, &as_agent("terra", &["status", &id]), 1);
+    let refused = review(&fx.path, &as_agent("terra", &["status", &id]), 2);
     assert_eq!(
         refused["error"]["code"], "record-migration-required",
         "{refused}"
