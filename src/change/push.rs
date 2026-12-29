@@ -158,7 +158,13 @@ pub(crate) fn run(
                 .root
                 .clone()
                 .or_else(|| repo::default_root(&cwd))
-                .ok_or_else(|| Refusal::failed("no workspace root"))?
+                .ok_or_else(|| {
+                    Refusal::new(
+                        "failed",
+                        "no workspace root",
+                        "pass --root PATH or run inside a workspace",
+                    )
+                })?
                 .canonicalize()?;
             let root = if repo::top_level(&root).as_deref() == Some(root.as_path()) {
                 Ctx::open(&root)?.main
@@ -166,10 +172,11 @@ pub(crate) fn run(
                 root
             };
             if let Some((path, reason)) = repo::rejected_paths(&root).first() {
-                return Err(Refusal::failed(format!(
-                    "{}: unavailable submodule {path}: {reason}",
-                    root.display()
-                )));
+                return Err(Refusal::new(
+                    "failed",
+                    format!("{}: unavailable submodule {path}: {reason}", root.display()),
+                    "stw change",
+                ));
             }
             repo::list_repos_checked(&root)?
         } else {
@@ -194,11 +201,15 @@ pub(crate) fn run(
             let mut commits = Vec::new();
             let behind = if let Some(base) = old {
                 if ctx.repo.find_commit(base).is_err() {
-                    return Err(Refusal::failed(format!(
-                        "{} ({}): fetch origin before checking {branch} at {base}",
-                        r.name,
-                        ctx.top.display()
-                    )));
+                    return Err(Refusal::new(
+                        "failed",
+                        format!(
+                            "{} ({}): fetch origin before checking {branch} at {base}",
+                            r.name,
+                            ctx.top.display()
+                        ),
+                        "stw change",
+                    ));
                 }
                 repo::is_ancestor(&ctx.repo, tip, base)?
             } else {

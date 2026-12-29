@@ -1167,3 +1167,87 @@ fn push_rejects_invalid_settings_before_fetch_but_reports_read_failures() {
         }
     }
 }
+
+#[test]
+fn push_all_without_a_workspace_is_a_refusal_before_writes() {
+    let dir = crate::common::tempdir();
+    for json in [false, true] {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_stw"));
+        command
+            .current_dir(dir.path())
+            .env_remove("STW_ROOT")
+            .args(["push", "--all", "--dry-run"]);
+        if json {
+            command.arg("--json");
+        }
+        let out = command.output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        if json {
+            let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(doc["outcome"], "refused", "{doc}");
+            assert_eq!(doc["writes"], json!([]), "{doc}");
+            assert!(
+                doc["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("workspace root"),
+                "{doc}"
+            );
+        } else {
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("workspace root"),
+                "{out:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn push_refuses_unfetched_remote_head_before_writes() {
+    let (_keep, bare, one, other) = pair();
+    git(&other, &["commit", "--allow-empty", "-qm", "remote ahead"]);
+    git(&other, &["push", "-q", "origin", "main"]);
+    let remote = git(&bare, &["rev-parse", "main"]);
+    let root = one.path.to_str().unwrap();
+    for args in [
+        &["push", "--dry-run"][..],
+        &["push", "--all", "--root", root, "--dry-run"][..],
+    ] {
+        let (rc, doc) = data(&one.path, args, "");
+        assert_eq!(rc, 2, "{doc}");
+        assert_eq!(doc["writes"], json!([]), "{doc}");
+        assert!(
+            doc["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("fetch origin before checking"),
+            "{doc}"
+        );
+        assert_eq!(git(&bare, &["rev-parse", "main"]), remote);
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn push_all_refuses_an_unsafe_gitlink_before_writes() {
+    use std::os::unix::fs::symlink;
+    let (_keep, bare, one, _) = pair();
+    let (_child, child_remote, _, _) = pair();
+    add_local_child(&one, &child_remote);
+    let sub = one.path.join("child");
+    let moved = one.path.join("child-moved");
+    std::fs::rename(&sub, &moved).unwrap();
+    symlink(&moved, &sub).unwrap();
+    let before = git(&bare, &["rev-parse", "main"]);
+    let (rc, doc) = data(&one.path, &["push", "--all", "--dry-run"], "");
+    assert_eq!(rc, 2, "{doc}");
+    assert_eq!(doc["writes"], json!([]), "{doc}");
+    assert!(
+        doc["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("unavailable submodule"),
+        "{doc}"
+    );
+    assert_eq!(git(&bare, &["rev-parse", "main"]), before);
+}
