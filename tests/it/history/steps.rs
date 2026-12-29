@@ -134,6 +134,13 @@ fn same_second_moves_keep_distinct_ids_and_an_invalid_row_leaves_a_gap() {
     std::fs::write(fx.path.join(file), broken).unwrap();
     let second = run(&fx, &["timeline"]);
     assert_eq!(second["data"]["items"].as_array().unwrap().len(), 2);
+    let unreadable = second["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["moves"][0]["new"] == b)
+        .unwrap();
+    assert_eq!(unreadable["text"], "");
     assert!(second["data"]["gaps"]
         .as_array()
         .unwrap()
