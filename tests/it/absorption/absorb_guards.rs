@@ -145,7 +145,7 @@ fn git_environment_overrides_are_refused() {
         ("GIT_OBJECT_DIRECTORY", format!("{r}/.git/objects")),
     ];
     for (var, val) in &cases {
-        let d = fx.error_rc("environment-override", &[], &[(var, val)], 1);
+        let d = fx.error_rc("environment-override", &[], &[(var, val)], 2);
         assert!(
             d["error"]["message"].as_str().unwrap().contains(var),
             "{var}"
@@ -190,7 +190,7 @@ fn the_error_document_is_written_for_json_only() {
     let fx = Fx::on_topic();
     fx.base10(false);
     let o = fx.run(&[]);
-    assert_eq!(o.rc, 1);
+    assert_eq!(o.rc, 2);
     assert!(o.out.is_empty(), "no document without --json: {}", o.out);
     assert!(o.err.contains("nothing-staged"), "{}", o.err);
     let o = fx.run(&["--json"]);
@@ -229,7 +229,7 @@ fn jj_in_an_ancestor_up_to_the_git_boundary() {
     std::fs::create_dir(fx.r.join(".jj")).unwrap();
     std::fs::create_dir(fx.r.join("sub")).unwrap();
     let o = fx.stw_in(&fx.r.join("sub"), &["--json"], &[]);
-    assert_eq!(o.rc, 1, "{}", o.err);
+    assert_eq!(o.rc, 2, "{}", o.err);
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&o.out).unwrap()["error"]["code"],
         "unsupported-backend"

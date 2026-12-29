@@ -50,12 +50,12 @@ fn repository_tree_is_identical_after_refusals() {
     scenario(&fx);
     std::fs::create_dir(fx.r.join(".git/gitbutler")).unwrap();
     let before = Fx::snapshot(&fx.r);
-    assert_eq!(fx.run(&["--json"]).rc, 1);
+    assert_eq!(fx.run(&["--json"]).rc, 2);
     assert_eq!(Fx::snapshot(&fx.r), before);
     std::fs::remove_dir(fx.r.join(".git/gitbutler")).unwrap();
     fx.g(&["reset", "-q"]);
     let before = Fx::snapshot(&fx.r);
-    assert_eq!(fx.run(&["--json"]).rc, 1);
+    assert_eq!(fx.run(&["--json"]).rc, 2);
     assert_eq!(Fx::snapshot(&fx.r), before);
 }
 
@@ -270,7 +270,7 @@ fn partial_clone_is_refused_and_nothing_is_fetched() {
     );
     let before = Fx::snapshot(&clone);
     let o = fx.stw_in(&clone, &["--json"], &[]);
-    assert_eq!(o.rc, 1, "{}", o.err);
+    assert_eq!(o.rc, 2, "{}", o.err);
     let d: Value =
         serde_json::from_str(&o.out).unwrap_or_else(|e| panic!("{e}: {} / {}", o.out, o.err));
     assert_eq!(d["error"]["code"], "partial-clone-unsupported");

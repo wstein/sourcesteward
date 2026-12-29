@@ -419,7 +419,7 @@ impl Fx {
     }
 
     pub fn error(&self, code: &str, args: &[&str]) -> Value {
-        self.error_rc(code, args, &[], 1)
+        self.error_rc(code, args, &[], 2)
     }
 
     /// A `git` first on PATH that logs its arguments and `GIT_OPTIONAL_LOCKS`/`GIT_NO_LAZY_FETCH`, then runs the real git.

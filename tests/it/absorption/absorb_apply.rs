@@ -171,9 +171,11 @@ fn apply_refuses_a_locked_index() {
     let plan = fx.plan(&[]);
     let lock = fx.r.join(".git/index.lock");
     fs::write(&lock, b"other writer").unwrap();
-    fx.error(
+    fx.error_rc(
         "index-lock",
         &["--apply", "--plan-sum", plan["plan_sum"].as_str().unwrap()],
+        &[],
+        1,
     );
     assert_eq!(fx.g(&["rev-parse", "HEAD"]), before);
     assert_eq!(fs::read(&lock).unwrap(), b"other writer");
@@ -216,9 +218,11 @@ fn apply_distinguishes_an_unreadable_path_from_an_empty_file() {
     let file = fx.r.join("a.txt");
     fs::remove_file(&file).unwrap();
     fs::create_dir(&file).unwrap();
-    fx.error(
+    fx.error_rc(
         "worktree-unreadable",
         &["--apply", "--plan-sum", plan["plan_sum"].as_str().unwrap()],
+        &[],
+        1,
     );
     assert_eq!(fx.g(&["rev-parse", "HEAD"]), before);
     assert!(file.is_dir());

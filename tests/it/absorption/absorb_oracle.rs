@@ -54,8 +54,10 @@ fn run_spike(fx: &Fx, spike: &std::path::Path, args: &[&str]) -> (i32, String) {
 fn compare(fx: &Fx, spike: &std::path::Path, name: &str, args: &[&str]) {
     let ours = fx.stw_in(&fx.r, &[&["--json"], args].concat(), &[]);
     let (rc, theirs) = run_spike(fx, spike, args);
+    // The accepted spike predates the exit-code distinction: its refusals use 1.
+    let expected = if rc == 1 { 2 } else { rc };
     assert_eq!(
-        ours.rc, rc,
+        ours.rc, expected,
         "{name} {args:?}: exit codes; ours {} / {}; spike {theirs}",
         ours.out, ours.err
     );
