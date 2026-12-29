@@ -23,6 +23,7 @@ impl Refusal {
     ) -> Refusal {
         let failed = matches!(code, "unreadable-record" | "ref-unreadable");
         Refusal {
+            object_writes_unknown: false,
             code,
             message: message.into(),
             next: next.into(),

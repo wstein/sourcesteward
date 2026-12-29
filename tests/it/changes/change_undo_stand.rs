@@ -378,7 +378,15 @@ fn undo_autostash_failure_after_parking_exits_one() {
     assert_eq!(doc["error"]["code"], "untracked-in-the-way", "{doc}");
     assert_eq!(doc["outcome"], "failed", "{doc}");
     assert_ne!(git(&ws, &["count-objects", "-v"]), before_objects);
-    assert_eq!(doc["writes"], json!(["objects", "local-ref"]), "{doc}");
+    assert_eq!(doc["writes"], json!(["local-ref"]), "{doc}");
+    assert!(
+        doc["notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["code"] == "object-writes-unknown"),
+        "{doc}"
+    );
     assert_eq!(head(&ws), before);
     assert_eq!(
         fs::read_to_string(ws.join("f")).unwrap(),

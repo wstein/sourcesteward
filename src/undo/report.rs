@@ -159,6 +159,16 @@ pub(super) fn emit(
             crate::error::exit::OK
         }
         Err(r) => {
+            if r.object_writes_unknown {
+                doc.notices.push(stw_model::Notice {
+                    code: crate::error::OBJECT_WRITES_UNKNOWN.into(),
+                    message: crate::error::OBJECT_WRITES_UNKNOWN_MESSAGE.into(),
+                    source: cmd.name().into(),
+                    repos: repo.clone().into_iter().collect(),
+                    changes: vec![],
+                    count: None,
+                });
+            }
             if let Some(mut partial) = r.partial {
                 doc.outcome = Outcome::Failed;
                 doc.writes = partial.writes.drain(..).map(String::from).collect();

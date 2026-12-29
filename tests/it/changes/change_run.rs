@@ -1002,6 +1002,7 @@ fn undo_autostash_late_failure_preserves_both_write_reports() {
         w.contains(&json!("objects")) && w.contains(&json!("local-ref")),
         "{doc}"
     );
+    assert_unknown(&doc);
 }
 
 #[test]
@@ -1037,11 +1038,12 @@ fn undo_autostash_retained_recovery_pin_is_reported_with_objects() {
         w.contains(&json!("objects")) && w.contains(&json!("local-ref")),
         "{doc}"
     );
+    assert_unknown(&doc);
 }
 
 #[test]
 #[cfg(unix)]
-fn undo_autostash_reports_objects_when_pin_creation_fails() {
+fn undo_autostash_pin_failure_reports_unknown_object_writes() {
     use std::os::unix::fs::PermissionsExt;
     let t = setup();
     fs::write(t.b.ws.join("b1"), "changed\n").unwrap();
@@ -1065,12 +1067,303 @@ fn undo_autostash_reports_objects_when_pin_creation_fails() {
     assert_eq!(out.status.code(), Some(1), "{doc}");
     assert_eq!(state(&t), before);
     assert_ne!(old, count(), "no objects written: {doc}");
+    assert_eq!(doc["writes"], json!([]), "{doc}");
+    assert!(doc["data"].is_null(), "{doc}");
+    assert_unknown(&doc);
+}
+
+#[test]
+#[cfg(unix)]
+fn undo_autostash_captures_partial_objects_on_a_failed_stash_create() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = setup();
+    fs::write(t.b.ws.join("b1"), "new content for a failed stash create\n").unwrap();
+    let oid = git(&t.b.ws, &["hash-object", "b1"]);
+    let dir = t.fx.path.join(".git/objects").join(&oid[..2]);
+    fs::create_dir_all(&dir).unwrap();
+    let perms = fs::metadata(&dir).unwrap().permissions();
+    let count = || git(&t.fx.path, &["count-objects", "-v"]);
+    let before = state(&t);
+    let old = count();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&t.fx.path)
+        .env("STW_AGENT", "author-1")
+        .env_remove("STW_MODEL")
+        .args(["undo", RUN, "--autostash", "--json"])
+        .output();
+    fs::set_permissions(&dir, perms).unwrap();
+    let out = out.unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{doc}");
+    assert_eq!(state(&t), before);
+    let new = count();
+    assert_ne!(old, new, "no new objects {doc}");
+    assert_eq!(doc["writes"], json!([]), "{doc} {old} -> {new}");
+    assert_unknown(&doc);
+}
+#[test]
+fn undo_autostash_failed_stash_create_without_writes_does_not_claim_objects() {
+    let t = setup();
+    fs::write(t.b.ws.join("b1"), "changed\n").unwrap();
+    let dir = crate::common::tempdir();
+    let path = super::change::fake_git(dir.path(), "case \"$*\" in *stash*create*) exit 1;; esac");
+    let before = state(&t);
+    let count = || git(&t.fx.path, &["count-objects", "-v"]);
+    let old = count();
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&t.fx.path)
+        .env("STW_AGENT", "author-1")
+        .env_remove("STW_MODEL")
+        .env("PATH", path)
+        .args(["undo", RUN, "--autostash", "--json"])
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{doc}");
+    assert_eq!(state(&t), before);
+    assert_eq!(old, count(), "{doc}");
+    assert_eq!(doc["writes"], json!([]), "{doc}");
+    assert_unknown(&doc);
+}
+#[test]
+fn undo_autostash_second_capture_refused_reports_unknown_objects() {
+    let t = setup();
+    fs::write(t.a.ws.join("a1"), "changed\n").unwrap();
+    fs::write(t.b.ws.join("b1"), "changed\n").unwrap();
+    let dir = crate::common::tempdir();
+    let marker = dir.path().join("captured");
+    let path = super::change::fake_git(
+        dir.path(),
+        &format!(
+            "case \"$*\" in *stash*create*) if test -f '{}'; then exit 1; fi; touch '{}';; esac",
+            marker.display(),
+            marker.display()
+        ),
+    );
+    let before = state(&t);
+    let count = || git(&t.fx.path, &["count-objects", "-v"]);
+    let old = count();
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&t.fx.path)
+        .env("STW_AGENT", "author-1")
+        .env_remove("STW_MODEL")
+        .env("PATH", path)
+        .args(["undo", RUN, "--autostash", "--json"])
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{doc}");
+    assert_eq!(state(&t), before);
+    assert_ne!(old, count(), "{doc}");
+    assert_eq!(doc["writes"], json!([]), "{doc}");
+    assert_unknown(&doc);
+}
+
+fn assert_unknown(doc: &Value) {
     assert!(
-        doc["writes"]
+        doc["notices"]
             .as_array()
             .unwrap()
-            .contains(&json!("objects")),
+            .iter()
+            .any(|n| n["code"] == "object-writes-unknown"
+                && n["message"].as_str().unwrap().contains("may have written")),
         "{doc}"
     );
-    assert_eq!(doc["data"]["items"][0]["refs"], json!([]), "{doc}");
+}
+
+#[test]
+fn undo_autostash_failure_before_capture_has_no_unknown_notice() {
+    let t = setup();
+    fs::write(t.b.ws.join("b1"), "changed\n").unwrap();
+    let dir = crate::common::tempdir();
+    let path = super::change::fake_git(
+        dir.path(),
+        "case \"$*\" in *status*--porcelain*) exit 1;; esac",
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&t.fx.path)
+        .env("STW_AGENT", "author-1")
+        .env_remove("STW_MODEL")
+        .env("PATH", path)
+        .args(["undo", RUN, "--autostash", "--json"])
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{doc}");
+    assert_eq!(doc["writes"], json!([]), "{doc}");
+    assert!(
+        !doc["notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["code"] == "object-writes-unknown"),
+        "{doc}"
+    );
+}
+
+#[test]
+fn undo_autostash_does_not_attribute_other_writers_objects() {
+    let t = setup();
+    fs::write(t.b.ws.join("b1"), "changed\n").unwrap();
+    let dir = crate::common::tempdir();
+    let real_git = super::change::real_git();
+    let body = format!("case \"$*\" in *stash*create*) printf foreign-writer | '{}' hash-object -w --stdin >/dev/null; exit 1;; esac", real_git.display());
+    let path = super::change::fake_git(dir.path(), &body);
+    let count = || git(&t.fx.path, &["count-objects", "-v"]);
+    let before = count();
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&t.fx.path)
+        .env("STW_AGENT", "author-1")
+        .env_remove("STW_MODEL")
+        .env("PATH", path)
+        .args(["undo", RUN, "--autostash", "--json"])
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{doc}");
+    assert_ne!(before, count(), "{doc}");
+    assert_eq!(doc["writes"], json!([]), "{doc}");
+    assert_unknown(&doc);
+}
+
+#[test]
+fn undo_autostash_capture_failure_prints_unknown_notice_in_text() {
+    let t = setup();
+    fs::write(t.b.ws.join("b1"), "changed\n").unwrap();
+    let dir = crate::common::tempdir();
+    let path = super::change::fake_git(dir.path(), "case \"$*\" in *stash*create*) exit 1;; esac");
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&t.fx.path)
+        .env("STW_AGENT", "author-1")
+        .env_remove("STW_MODEL")
+        .env("PATH", path)
+        .args(["undo", RUN, "--autostash"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("object-writes-unknown") && stderr.contains("may have written"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn undo_autostash_failed_park_capture_reports_unknown_and_prior_writes() {
+    let t = setup();
+    fs::write(t.b.ws.join("b1"), "changed\n").unwrap();
+    let dir = crate::common::tempdir();
+    let marker = dir.path().join("first-capture");
+    let body = format!("case \"$*\" in *stash*create*) if test -f '{}'; then rm '{}'; exit 1; fi; touch '{}';; esac", marker.display(), marker.display(), marker.display());
+    let path = super::change::fake_git(dir.path(), &body);
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&t.fx.path)
+        .env("STW_AGENT", "author-1")
+        .env_remove("STW_MODEL")
+        .env("PATH", path)
+        .args(["undo", RUN, "--autostash", "--json"])
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{doc}");
+    assert_eq!(doc["writes"], json!(["local-ref"]), "{doc}");
+    assert_unknown(&doc);
+}
+
+#[test]
+fn undo_autostash_success_has_no_unknown_notice() {
+    let t = setup();
+    fs::write(t.b.ws.join("b1"), "changed\n").unwrap();
+    let doc = run(&t.fx.path, &["undo", RUN, "--autostash"], None, 0);
+    assert!(
+        !doc["notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["code"] == "object-writes-unknown"),
+        "{doc}"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn undo_autostash_reused_objects_are_not_new_writes() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = setup();
+    fs::write(t.b.ws.join("b1"), "fixed content\n").unwrap();
+    let real_git = super::change::real_git();
+    let time = "2001-02-03T04:05:06Z";
+    let pre = Command::new(&real_git)
+        .current_dir(&t.b.ws)
+        .env("GIT_AUTHOR_DATE", time)
+        .env("GIT_COMMITTER_DATE", time)
+        .args(["stash", "create"])
+        .output()
+        .unwrap();
+    assert!(pre.status.success(), "{pre:?}");
+    assert!(!pre.stdout.is_empty());
+    let count = || git(&t.fx.path, &["count-objects", "-v"]);
+    let before = count();
+    let dir = crate::common::tempdir();
+    let path = super::change::fake_git(
+        dir.path(),
+        &format!("export GIT_AUTHOR_DATE='{time}' GIT_COMMITTER_DATE='{time}'"),
+    );
+    let refs = t.fx.path.join(".git/refs/stw/autostash");
+    fs::create_dir_all(&refs).unwrap();
+    let perms = fs::metadata(&refs).unwrap().permissions();
+    fs::set_permissions(&refs, fs::Permissions::from_mode(0o555)).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&t.fx.path)
+        .env("STW_AGENT", "author-1")
+        .env_remove("STW_MODEL")
+        .env("PATH", path)
+        .args(["undo", RUN, "--autostash", "--json"])
+        .output();
+    fs::set_permissions(&refs, perms).unwrap();
+    let out = out.unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{doc}");
+    assert_eq!(
+        before,
+        count(),
+        "fixture must reuse existing objects: {doc}"
+    );
+    assert_eq!(doc["writes"], json!([]), "{doc}");
+    assert_unknown(&doc);
+}
+
+#[test]
+fn undo_autostash_failed_rollback_capture_reports_unknown() {
+    let t = setup();
+    git(&t.fx.path, &["config", "extensions.worktreeConfig", "true"]);
+    git(&t.b.ws, &["config", "--worktree", "commit.gpgsign", "true"]);
+    git(&t.b.ws, &["config", "--worktree", "gpg.format", "invalid"]);
+    fs::write(t.b.ws.join("b1"), "changed\n").unwrap();
+    let dir = crate::common::tempdir();
+    let counter = dir.path().join("captures");
+    let body = format!("case \"$*\" in *stash*create*) n=0; test ! -f '{}' || n=$(cat '{}'); n=$((n+1)); printf %s \"$n\" > '{}'; test \"$n\" -ne 3 || exit 1;; esac", counter.display(), counter.display(), counter.display());
+    let path = super::change::fake_git(dir.path(), &body);
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&t.fx.path)
+        .env("STW_AGENT", "author-1")
+        .env_remove("STW_MODEL")
+        .env("PATH", path)
+        .args(["undo", RUN, "--autostash", "--json"])
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{doc}");
+    assert_eq!(doc["error"]["code"], "signing-failed", "{doc}");
+    assert!(
+        !git(&t.fx.path, &["for-each-ref", "refs/stw/autostash/"]).is_empty(),
+        "{doc}"
+    );
+    let writes = doc["writes"].as_array().unwrap();
+    assert!(
+        writes.contains(&json!("objects")) && writes.contains(&json!("local-ref")),
+        "{doc}"
+    );
+    assert_unknown(&doc);
 }

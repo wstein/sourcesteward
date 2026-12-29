@@ -56,6 +56,7 @@ pub struct Error {
 /// A stable code, what happened and what to do next.
 #[derive(Clone, Debug)]
 pub struct Refusal<P = (), A = ()> {
+    pub(crate) object_writes_unknown: bool,
     pub code: &'static str,
     pub message: String,
     pub next: String,
@@ -70,6 +71,7 @@ pub struct Refusal<P = (), A = ()> {
 impl<P, A> Default for Refusal<P, A> {
     fn default() -> Self {
         Self {
+            object_writes_unknown: false,
             code: "failed",
             message: "operation failed".into(),
             next: "stw --help".into(),
@@ -82,6 +84,10 @@ impl<P, A> Default for Refusal<P, A> {
         }
     }
 }
+
+pub(crate) const OBJECT_WRITES_UNKNOWN: &str = "object-writes-unknown";
+pub(crate) const OBJECT_WRITES_UNKNOWN_MESSAGE: &str =
+    "git stash create may have written objects; the operation did not complete";
 
 pub type Result<T> = std::result::Result<T, Error>;
 

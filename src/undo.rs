@@ -1161,8 +1161,10 @@ fn plan_for(
                     old: journal::parse_oid(old).map_err(failed)?,
                     new: journal::parse_oid(new).map_err(failed)?,
                 };
-                item.preview(repo)
-                    .map_err(|(code, message, next)| refuse(code, message, next))?;
+                item.preview(repo).map_err(|error| Refusal {
+                    exit: error.exit_code(),
+                    ..refuse(error.code, error.message, error.next)
+                })?;
                 carry.push(item);
             }
         }
@@ -1402,6 +1404,7 @@ fn carry_and_execute(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Resul
             }
         }
         Refusal {
+            object_writes_unknown: error.object_writes_unknown,
             exit: if error.exit == exit::USAGE
                 && (error.failed || !error.writes.is_empty() || partial.is_some())
             {
@@ -2596,6 +2599,13 @@ fn run_cmd(
             exit::OK
         }
         Err(r) => {
+            if r.object_writes_unknown {
+                eprintln!(
+                    "notice: {}: {}",
+                    crate::error::OBJECT_WRITES_UNKNOWN,
+                    crate::error::OBJECT_WRITES_UNKNOWN_MESSAGE
+                );
+            }
             eprintln!("error: {}: {}\nnext:  {}", r.code, r.message, r.next);
             r.exit
         }

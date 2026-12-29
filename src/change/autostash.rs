@@ -166,12 +166,19 @@ fn validate_paths(ctx: &Ctx, item: &Move<'_>, paths: &[String]) -> Result<()> {
 }
 
 impl Move<'_> {
-    fn git(&self, op: WorktreeOp) -> Result<Vec<u8>> {
+    fn run_git(
+        &self,
+        op: WorktreeOp,
+    ) -> std::result::Result<git_runner::Output, git_runner::GitError> {
         if self.id == "sync" {
-            output(self.ws, git_runner::shared().run_sync_pin(self.ws, op))
+            git_runner::shared().run_sync_pin(self.ws, op)
         } else {
-            git(self.ws, op)
+            git_runner::shared().run(self.ws, Op::Worktree(op))
         }
+    }
+
+    fn git(&self, op: WorktreeOp) -> Result<Vec<u8>> {
+        output(self.ws, self.run_git(op))
     }
 
     pub(super) fn needs_clean_checkout(&self, ctx: &Ctx) -> Result<bool> {
@@ -231,7 +238,26 @@ fn capture(item: &Move<'_>) -> Result<ObjectId> {
 }
 
 fn capture_tracked(item: &Move<'_>, wrote_objects: &mut bool) -> Result<ObjectId> {
-    let output = item.git(WorktreeOp::CreateStash)?;
+    let result = item.run_git(WorktreeOp::CreateStash);
+    let uncertain = match &result {
+        Err(
+            git_runner::GitError::NotFound
+            | git_runner::GitError::Version { .. }
+            | git_runner::GitError::Repo(_)
+            | git_runner::GitError::Refused { .. }
+            | git_runner::GitError::Argument(_)
+            | git_runner::GitError::Transport { .. },
+        ) => false,
+        Err(git_runner::GitError::IncompleteOutput { command, .. }) if command == "--version" => {
+            false
+        }
+        Err(_) => true,
+        Ok(_) => false,
+    };
+    let output = output(item.ws, result).map_err(|mut error| {
+        error.object_writes_unknown = uncertain;
+        error
+    })?;
     *wrote_objects = true;
     String::from_utf8_lossy(&output)
         .trim()
@@ -460,15 +486,12 @@ impl UndoMove {
         }
     }
 
-    pub(crate) fn preview(
-        &self,
-        repo: &gix::Repository,
-    ) -> std::result::Result<(), super::stand::Failure> {
-        self.item().preview(repo).map_err(super::stand::failure)?;
-        let paths = tracked(&self.ws).map_err(super::stand::failure)?;
+    pub(crate) fn preview(&self, repo: &gix::Repository) -> Result<()> {
+        self.item().preview(repo)?;
+        let paths = tracked(&self.ws)?;
         if !paths.is_empty() {
-            let ctx = Ctx::open(&self.ws).map_err(super::stand::failure)?;
-            validate_paths(&ctx, &self.item(), &paths).map_err(super::stand::failure)?;
+            let ctx = Ctx::open(&self.ws)?;
+            validate_paths(&ctx, &self.item(), &paths)?;
         }
         Ok(())
     }
@@ -613,9 +636,7 @@ pub(crate) fn park_sync(
 fn capture_failure(mut error: Refusal, wrote_objects: bool) -> Refusal {
     if wrote_objects {
         error = error.after_start_if(true);
-        if !error.writes.contains(&"objects") {
-            error.writes.push("objects");
-        }
+        error.object_writes_unknown = true;
     }
     error
 }
@@ -682,6 +703,7 @@ fn park_and_publish<'a, T>(
         }
         for backup in &backups {
             if let Err(failure) = backup.rollback(ctx) {
+                error.object_writes_unknown |= failure.object_writes_unknown;
                 error.message.push_str(&format!(
                     "; {}: {} kept at {}",
                     backup.item.ws.display(),
