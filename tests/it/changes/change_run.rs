@@ -218,7 +218,7 @@ fn a_ref_that_moved_since_leaves_every_ref_of_the_run() {
     let t = setup();
     git(&t.fx.path, &["branch", "-f", "extra", &t.a.first]);
     let before = state(&t);
-    let no = run(&t.fx.path, &["undo"], None, 1);
+    let no = run(&t.fx.path, &["undo"], None, 2);
     assert_eq!(no["error"]["code"], "moved-since", "{no}");
     assert_eq!(state(&t), before);
 }
@@ -525,7 +525,7 @@ fn a_ref_that_moved_after_an_interrupted_run_refuses_the_whole_run() {
     });
     git(&t.fx.path, &["branch", "-f", "extra", &t.a.first]);
     let before = state(&t);
-    let no = run(&t.fx.path, &["undo", RUN], None, 1);
+    let no = run(&t.fx.path, &["undo", RUN], None, 2);
     assert_eq!(no["error"]["code"], "moved-since", "{no}");
     let message = no["error"]["message"].as_str().unwrap();
     assert!(message.contains("extra"), "{message}");
@@ -670,7 +670,8 @@ fn an_interrupted_record_is_checked_like_its_target() {
             }
             fs::write(&path, record.to_string()).unwrap();
             let before = state(&t);
-            let no = run(&t.fx.path, &[way], None, 1);
+            let exit = if code == "damaged-record" { 1 } else { 2 };
+            let no = run(&t.fx.path, &[way], None, exit);
             assert_eq!(no["error"]["code"], code, "{way} {change}: {no}");
             assert_eq!(state(&t), before, "{way} {change}");
             assert_eq!(rev(&clone, "HEAD"), tip, "{way} {change}");
@@ -865,4 +866,30 @@ fn an_interrupted_record_cannot_give_a_stand_another_content() {
     let no = run(&t.fx.path, &["undo"], None, 1);
     assert_eq!(no["error"]["code"], "damaged-record", "{no}");
     assert_eq!(state(&t), before);
+}
+
+#[test]
+fn undo_reports_the_first_copy_when_a_later_signer_is_invalid() {
+    let t = setup();
+    git(&t.fx.path, &["config", "extensions.worktreeConfig", "true"]);
+    git(&t.b.ws, &["config", "--worktree", "commit.gpgsign", "true"]);
+    git(&t.b.ws, &["config", "--worktree", "gpg.format", "invalid"]);
+    let before = state(&t);
+    let count = || git(&t.fx.path, &["count-objects", "-v"]);
+    let old = count();
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&t.fx.path)
+        .stdin(Stdio::null())
+        .env("STW_AGENT", "author-1")
+        .env_remove("STW_MODEL")
+        .args(["undo", RUN, "--json"])
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["error"]["code"], "signing-failed", "{doc}");
+    assert_eq!(state(&t), before);
+    let new = count();
+    assert_ne!(old, new, "first stand wrote no object! {doc}");
+    assert_eq!(out.status.code(), Some(1), "{doc} {old} -> {new}");
+    assert_eq!(doc["writes"], json!(["objects"]), "{doc}");
 }

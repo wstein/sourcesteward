@@ -1419,9 +1419,11 @@ fn execute_plan(
         line.as_str()
     };
     // A resumed operation may need the same unreferenced blob as a fresh one.
+    let mut wrote_objects = false;
     for step in &plan.steps {
         if let Some(bytes) = &step.merged_record {
             repo.write_blob(bytes).map_err(failed)?;
+            wrote_objects = true;
         }
     }
     // the undo record: one entry per ref, in the direction of the undo
@@ -1454,12 +1456,32 @@ fn execute_plan(
                                 .and_then(|id| restored.get(id))
                                 .copied();
                             let made = back.copy(parent).map_err(|error| {
-                                let exit = error.exit_code();
-                                Refusal {
+                                let code = error.exit_code();
+                                let exit = if wrote_objects && code == exit::USAGE {
+                                    exit::FAILED
+                                } else {
+                                    code
+                                };
+                                let message = if wrote_objects {
+                                    format!(
+                                        "{}; objects were written before the failure",
+                                        error.message.trim_end_matches("; nothing was changed")
+                                    )
+                                } else {
+                                    error.message
+                                };
+                                let mut failure = Refusal {
                                     exit,
-                                    ..refuse(error.code, error.message, error.next)
+                                    ..refuse(error.code, message, error.next)
+                                };
+                                if wrote_objects {
+                                    let mut partial = report("failed", None, plan, String::new());
+                                    partial.writes.push("objects");
+                                    failure.partial = Some(Box::new(partial));
                                 }
+                                failure
                             })?;
+                            wrote_objects = true;
                             if target.is_run() {
                                 restored.insert(
                                     back.cid.clone(),

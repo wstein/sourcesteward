@@ -242,7 +242,14 @@ fn a_commit_killed_in_the_middle_leaves_a_readable_record_and_changes_nothing_el
         .filter(|item| item["state"] == "prepared" && item["command"] == "commit")
         .collect();
     assert_eq!(prepared.len(), 1, "{ops}");
-    run(&ws, &["undo"], 1);
+    run(&ws, &["undo"], 2);
+||||||| parent of 0cf330e7 (fix(undo): report objects written before later refusals)
+    assert_eq!(
+        ops["data"]["items"].as_array().unwrap().last().unwrap()["state"],
+        "prepared",
+        "{ops}"
+    );
+    run(&ws, &["undo"], 2);
     assert_eq!(head(&ws), at);
 }
 
@@ -299,7 +306,7 @@ fn two_worktrees_take_turns_and_only_their_own_commit_ends_the_redo() {
     git(&one, &["reset", "-q", "--hard"]);
     commit(&one, "i", "i\n", "feat: i");
     run(&one, &["undo"], 0);
-    let no = run(&one, &["redo", &undone], 1);
+    let no = run(&one, &["redo", &undone], 2);
     assert_eq!(no["error"]["code"], "moved-since", "{no}");
 }
 
