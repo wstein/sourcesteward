@@ -975,10 +975,10 @@ fn undo_and_redo(file: &str, mine: &str, upstream_content: Option<&str>) {
         serde_json::json!([file]),
         "{shown}"
     );
-    let refused = change(&fx.path, &["land", &id, "--into", "main"], 1);
+    let refused = change(&fx.path, &["land", &id, "--into", "main"], 2);
     assert_eq!(refused["error"]["code"], "conflicted", "{refused}");
     upstream(&fx, "more", "more\n");
-    let refused = change(&fx.path, &["rebase", &id], 1);
+    let refused = change(&fx.path, &["rebase", &id], 2);
     assert_eq!(refused["error"]["code"], "conflicted", "{refused}");
 }
 
