@@ -1476,6 +1476,10 @@ fn execute_plan(
                                 };
                                 if wrote_objects {
                                     let mut partial = report("failed", None, plan, String::new());
+                                    // No planned ref or worktree move has happened at this point.
+                                    partial.refs.clear();
+                                    partial.changes.clear();
+                                    partial.published_differs = None;
                                     partial.writes.push("objects");
                                     failure.partial = Some(Box::new(partial));
                                 }

@@ -892,4 +892,6 @@ fn undo_reports_the_first_copy_when_a_later_signer_is_invalid() {
     assert_ne!(old, new, "first stand wrote no object! {doc}");
     assert_eq!(out.status.code(), Some(1), "{doc} {old} -> {new}");
     assert_eq!(doc["writes"], json!(["objects"]), "{doc}");
+    assert_eq!(doc["data"]["items"][0]["changes"], json!([]), "{doc}");
+    assert_eq!(doc["data"]["items"][0]["refs"], json!([]), "{doc}");
 }
