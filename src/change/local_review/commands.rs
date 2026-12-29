@@ -743,15 +743,24 @@ impl Command {
                 if let Some(target) = &by_change {
                     fields["by_change"] = json!(target);
                 }
-                append_with(ctx, &actor, &subject, ps, base, fields, crate::change::address::parse(&head)?.is_none(), |_, _| {
-                    if let (Some(target), Some(head)) = (&by_change, &by_head) {
-                        let (cid, resolving) = resolving_change(ctx, target, head)?;
-                        if cid == subject.change.id {
-                            require_resolving_order(resolving, ps)?;
+                append_with(
+                    ctx,
+                    &actor,
+                    &subject,
+                    ps,
+                    base,
+                    fields,
+                    crate::change::address::parse(&head)?.is_none(),
+                    |_, _| {
+                        if let (Some(target), Some(head)) = (&by_change, &by_head) {
+                            let (cid, resolving) = resolving_change(ctx, target, head)?;
+                            if cid == subject.change.id {
+                                require_resolving_order(resolving, ps)?;
+                            }
                         }
-                    }
-                    Ok(())
-                })
+                        Ok(())
+                    },
+                )
                 .map(|mut entry| {
                     if json_output {
                         entry["comment"] = (*finding).clone();

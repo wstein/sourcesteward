@@ -299,7 +299,43 @@ fn astra_comment_address_disambiguates_shared_head() {
     let fx = fixture();
     let (a, _, _, _) = shared_head(&fx.path);
     let id = format!("{a}/1");
-    let comment = review(&fx.path, &as_agent("sol", &["comment", "--head", &id, "--file", "notes.txt", "--line", "1", "--text", "Test", "--severity", "blocking"]), 0);
-    let key = comment["data"]["items"][0]["changes"][0]["finding"]["id"].as_str().unwrap();
-    let _resolved = review(&fx.path, &as_agent("sol", &["resolve", "--head", &id, key, "--withdrawn", "--note", "Withdraw"]), 0);
+    let comment = review(
+        &fx.path,
+        &as_agent(
+            "sol",
+            &[
+                "comment",
+                "--head",
+                &id,
+                "--file",
+                "notes.txt",
+                "--line",
+                "1",
+                "--text",
+                "Test",
+                "--severity",
+                "blocking",
+            ],
+        ),
+        0,
+    );
+    let key = comment["data"]["items"][0]["changes"][0]["finding"]["id"]
+        .as_str()
+        .unwrap();
+    let _resolved = review(
+        &fx.path,
+        &as_agent(
+            "sol",
+            &[
+                "resolve",
+                "--head",
+                &id,
+                key,
+                "--withdrawn",
+                "--note",
+                "Withdraw",
+            ],
+        ),
+        0,
+    );
 }
