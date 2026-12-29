@@ -455,6 +455,7 @@ impl Command {
                 };
                 // The review protocol and persistent record bind to a commit,
                 // even when the caller supplied a movable address.
+                let unique = change.is_none() && crate::change::address::parse(&head)?.is_none();
                 let head = ps.head.to_string();
                 let prior = subject.change.head != ps.head || subject.change.closed;
                 if prior && !historical {
@@ -528,7 +529,7 @@ impl Command {
                     ps,
                     base,
                     fields,
-                    change.is_none(),
+                    unique,
                     |_, history| {
                         if code == Some(2)
                             && Review::from_subject(ctx, &subject, history)?
@@ -580,7 +581,7 @@ impl Command {
                 anchor(ctx, ps.head, &file, line)?;
                 bounded_note(&message, true)?;
                 let inheritance = inherit_request(ctx, &review, ps, base)?;
-                let entry = append(
+                let entry = append_with(
                     ctx,
                     &actor,
                     &subject,
@@ -590,6 +591,7 @@ impl Command {
                         "inheritance":inheritance, "parent":reply_to, "file":policy::clean(&file,4096), "line":line, "side":"new",
                         "severity":severity, "text":policy::clean(&message,2000),
                     }),
+                    crate::change::address::parse(&head)?.is_none(),
                     |entries, _| {
                         if reply_to.as_ref().is_some_and(|id| {
                             !entries
@@ -741,7 +743,7 @@ impl Command {
                 if let Some(target) = &by_change {
                     fields["by_change"] = json!(target);
                 }
-                append(ctx, &actor, &subject, ps, base, fields, |_, _| {
+                append_with(ctx, &actor, &subject, ps, base, fields, crate::change::address::parse(&head)?.is_none(), |_, _| {
                     if let (Some(target), Some(head)) = (&by_change, &by_head) {
                         let (cid, resolving) = resolving_change(ctx, target, head)?;
                         if cid == subject.change.id {
