@@ -213,11 +213,12 @@ pub(super) fn addressed(
         .map_err(|why| super::Refusal::new(why.code, why.message, "stw change list"))?;
     let (ps, head) = resolve_patch(ctx, &subject, address)?;
     let mut view = subject.change;
-    view.head = head;
-    if let Some(base) = ps.base {
-        view.add_fact("base", json!({"v":base.to_string(),"why":"address"}));
-    }
+    view.head = ps.head;
     view.meta["current"] = json!(ps.number);
+    let base = view.base()?;
+    view.head = head;
+    view.meta["current"] = Value::Null;
+    view.add_fact("base", json!({"v":base.to_string(),"why":"address"}));
     Ok(view)
 }
 

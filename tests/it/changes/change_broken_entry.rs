@@ -1184,3 +1184,39 @@ fn patch_address_review_requires_a_saved_patch_and_a_matching_change() {
     );
     assert_eq!(mismatch["code"], "head-not-in-change", "{mismatch}");
 }
+
+#[test]
+fn astra_unsaved_parent_uses_rebased_range() {
+    let fx = fixture();
+    let (id, ws, _) = two_saved(&fx);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let target = commit(&fx.path, "upstream", "new base\n", "feat: upstream");
+    git(&ws, &["rebase", "-q", "--onto", &target, &base]);
+    change(&ws, &["save", &id, "--base", &target], 0);
+    let selected = format!("{id}/3~1");
+    let parent = git(&ws, &["rev-parse", "HEAD~1"]);
+    let shown = change(&fx.path, &["show", &selected], 0);
+    let diff = super::change::stw(&fx.path, &["diff", &selected]);
+    assert!(diff.status.success(), "{diff:?}");
+    let patch = String::from_utf8(diff.stdout).unwrap();
+    assert_eq!(shown["data"]["change"]["head"], parent);
+    assert_eq!(shown["data"]["change"]["base"], target, "old={base}, patch={patch}");
+    assert!(patch.contains("one.txt") && !patch.contains("upstream"), "{patch}");
+}
+
+#[test]
+fn astra_historical_branch_uses_original_range() {
+    let fx = fixture();
+    let (id, ws, first) = two_saved(&fx);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let target = commit(&fx.path, "upstream", "new base\n", "feat: upstream");
+    git(&ws, &["rebase", "-q", "--onto", &target, &base]);
+    change(&ws, &["save", &id, "--base", &target], 0);
+    let branch = format!("refs/heads/{id}/1");
+    git(&fx.path, &["update-ref", &branch, &first]);
+    let diff = super::change::stw(&fx.path, &["diff", &branch]);
+    assert!(diff.status.success(), "{diff:?}");
+    let patch = String::from_utf8(diff.stdout).unwrap();
+    assert!(patch.contains("one.txt") && !patch.contains("upstream"), "{patch}");
+}
+
