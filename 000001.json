@@ -1,0 +1,45 @@
+{
+  "changelog": {
+    "text": "Read message, data, clone, watch, repo bump and worktree handoff results through schema 5, with a schema file for each report."
+  },
+  "commits": [
+    "f1cafd3af851351460c15f824eeb753bd3560526",
+    "62fa98716cf31aabe77ba3c732cd9d56ec3d3e7f",
+    "96da652f8cd04f73198c53d0433b739d48fa4f8b",
+    "9d4dfc8d13d87f164d77979aee64132213607d7c",
+    "90877e6b409bf762281528962fa50ea81e751251",
+    "64eb85451229dac82c0d27e9aeff54404b72dfa8",
+    "2d6529be5bec98ed5d4571bd8a0375decb9a6fe1",
+    "f34eb386ccefffad23083707946dc274cb683baa",
+    "5a430f7b11fcd4c391d913f25586dbcacdfa66ec",
+    "61b236e87fa95188095b99509423d54644f9c9ef",
+    "7e7549866bbc586d4bfe07f1c4e3f4be432d0d4a",
+    "75fe24946cebd7817f35808cf2a54f6a7c54c0c6",
+    "205beb7880d1211ac86318998f3370374b067570",
+    "ec12460761e3480f0093ce29faa71431b0b12dd6",
+    "7f07b8a6945f1a84425f1d75b0f745c9741a1b3b",
+    "489f2cb5eb765e9fb88124ca6135ad2b247984b9",
+    "ca674746e9e1a750b188f8304078e4eab6dc2ce8",
+    "19664b6c55321a3ef268b868718d75b8fe8f93d1",
+    "594d5cafdf7b39bacb7ef9bcb8ee4c5ef9d32f8a",
+    "cdb5c257c35d6ca10aa6541200818930b2603081",
+    "cf2a6fe1010391dfbb78c6bd082c2f4e5fe0b66e",
+    "b7600f01c4e8553764a634d802d033cea4a9ef09",
+    "9ad7efb872ceb5c4e34732eb45e991797e195c22",
+    "840c34676b0f4c2a4672bb81d653e78fc34681fa",
+    "85aec903da93f62aee326ea6021ae716d51b9557",
+    "582a2278c17b4a488b2d0bdd2f9fe4e1e4acc8af",
+    "d666d9eba8490037d5e596b0bbf00d65514811f0",
+    "0d6ccf409c36ccb195f0829c87c46436e87b5c22",
+    "b9d72c080dac81fb9a6745955128bd432fea5ab9",
+    "b05d7874b88f4339114d8ee4ac3a1c27d45b1101"
+  ],
+  "head": "f1cafd3af851351460c15f824eeb753bd3560526",
+  "id": "HWCKWEGKYNE97",
+  "review": {
+    "head": "f1cafd3af851351460c15f824eeb753bd3560526",
+    "reviewer": "claude-rev-p1",
+    "verdict": "clear"
+  },
+  "v": 1
+}
