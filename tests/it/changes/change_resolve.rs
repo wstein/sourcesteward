@@ -1766,6 +1766,12 @@ fn abort_after_a_stopped_done_names_its_backup() {
 #[test]
 fn a_name_that_is_not_utf8_is_refused_before_anything_moves() {
     use std::os::unix::ffi::OsStrExt;
+    let refuse = |dir: &Path, args: &[&str]| {
+        let doc = change(dir, args, 2);
+        assert_eq!(doc["error"]["code"], "resolve-unsupported", "{doc}");
+        assert_eq!(doc["writes"], serde_json::json!([]));
+        doc["error"]["message"].as_str().unwrap().to_string()
+    };
     let odd = std::ffi::OsStr::from_bytes(b"x\xff");
     let fx = repo();
     let (id, ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
@@ -1776,7 +1782,7 @@ fn a_name_that_is_not_utf8_is_refused_before_anything_moves() {
     git(&ws, &["commit", "-qm", "Odd name"]);
     change(&ws, &["save", &id], 0);
     let at = head(&ws);
-    let message = refused(&fx.path, &["resolve", &id], "resolve-unsupported");
+    let message = refuse(&fx.path, &["resolve", &id]);
     assert!(message.contains("x\\xff"), "{message}");
     assert_eq!(head(&ws), at);
 
@@ -1788,15 +1794,11 @@ fn a_name_that_is_not_utf8_is_refused_before_anything_moves() {
     git(&ws, &["add", "-A"]);
     git(&ws, &["commit", "-qm", "Odd name"]);
     let own = head(&ws);
-    let message = refused(
-        &fx.path,
-        &["resolve", &id, "--abort"],
-        "resolve-unsupported",
-    );
+    let message = refuse(&fx.path, &["resolve", &id, "--abort"]);
     assert_eq!(head(&ws), own);
     let back = format!("git -C {} reset --keep {conflict}", ws.display());
     assert!(message.contains(&back), "{message}");
-    let doc = change(&fx.path, &["resolve", &id, "--abort"], 1);
+    let doc = change(&fx.path, &["resolve", &id, "--abort"], 2);
     assert_eq!(doc["error"]["next"][0]["command"], back.as_str(), "{doc}");
     git(&ws, &["reset", "-q", "--keep", &conflict]);
     change(&fx.path, &["resolve", &id, "--abort"], 0);
