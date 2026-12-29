@@ -161,8 +161,8 @@ pub(crate) fn run(
                 .ok_or_else(|| {
                     Refusal::new(
                         "failed",
-                        "no workspace root",
-                        "pass --root PATH or run inside a workspace",
+                        "no workspace root: pass --root PATH or run inside a workspace",
+                        "stw push --all --root PATH",
                     )
                 })?
                 .canonicalize()?;

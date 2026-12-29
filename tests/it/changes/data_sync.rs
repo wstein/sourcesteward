@@ -1186,6 +1186,31 @@ fn push_all_without_a_workspace_is_a_refusal_before_writes() {
             let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
             assert_eq!(doc["outcome"], "refused", "{doc}");
             assert_eq!(doc["writes"], json!([]), "{doc}");
+            let next = doc["error"]["next"].as_str().unwrap();
+            assert_eq!(next, "stw push --all --root PATH", "{doc}");
+            assert_eq!(doc["next"][0]["command"], next, "{doc}");
+            let (_keep, bare, one, _) = pair();
+            let before = git(&bare, &["for-each-ref"]);
+            let args = next
+                .split_whitespace()
+                .skip(1)
+                .map(|part| {
+                    if part == "PATH" {
+                        one.path.to_str().unwrap()
+                    } else {
+                        part
+                    }
+                })
+                .collect::<Vec<_>>();
+            let retried = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+                .current_dir(dir.path())
+                .env_remove("STW_ROOT")
+                .args(&args)
+                .arg("--json")
+                .output()
+                .unwrap();
+            assert_eq!(retried.status.code(), Some(0), "{retried:?}");
+            assert_eq!(git(&bare, &["for-each-ref"]), before);
             assert!(
                 doc["error"]["message"]
                     .as_str()
