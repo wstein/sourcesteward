@@ -61,6 +61,11 @@ fn hook_write_keeps_the_status_fields_on_the_item() {
     expected["changes"] = json!([]);
     let data: HooksData = serde_json::from_value(status).unwrap();
     let item = HookWrite::from_data(data, true);
+    let encoded = serde_json::to_string(&item).unwrap();
+    assert!(
+        encoded.starts_with("{\"dry_run\":true,\"changes\":[],\"repo\":"),
+        "{encoded}"
+    );
     assert_eq!(to_value(item).unwrap(), expected);
     let read: HookWrite = serde_json::from_value(expected).unwrap();
     assert_eq!(read.repo.0, ".");
