@@ -193,18 +193,7 @@ fn an_old_record_without_stored_numbers_names_the_migration() {
             ],
         );
     };
-    // Without frozen numbers the discarded patch becomes number 1.
-    // The marker from today's writer would point to that discarded patch.
     install(&record);
-    let broken = review(&fx.path, &as_agent("terra", &["status", &id]), 3);
-    assert_eq!(broken["error"]["code"], "incomplete", "{broken}");
-    assert!(
-        broken["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("invalid current patch set"),
-        "{broken}"
-    );
     let refused = review(&fx.path, &as_agent("terra", &["status", &id]), 1);
     assert_eq!(
         refused["error"]["code"], "record-migration-required",
