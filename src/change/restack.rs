@@ -602,6 +602,7 @@ fn stage(
     } else {
         update.mark_rebased(member.onto, &old);
     }
+    update.change.head = member.head;
     update.change.number_edges(
         change,
         operation.split('-').next().unwrap_or("restack"),
