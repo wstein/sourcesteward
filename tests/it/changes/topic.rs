@@ -1783,6 +1783,10 @@ fn resume_with_checked_out_branch_reports_deleted_tracking_ref() {
             .contains(&json!("local-ref")),
         "{doc}"
     );
+    assert!(
+        doc["writes"].as_array().unwrap().contains(&json!("remote")),
+        "{doc}"
+    );
 }
 
 #[test]
