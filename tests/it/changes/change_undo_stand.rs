@@ -351,6 +351,7 @@ fn undo_autostash_failure_after_parking_exits_one() {
     git(&ws, &["commit", "-qm", "Remove f"]);
     save(&fx, &id);
     let before = head(&ws);
+    let before_objects = git(&ws, &["count-objects", "-v"]);
     fs::write(ws.join("g"), "local edits\n").unwrap();
     let release = fx.path.join("release-undo");
     let mut child = Command::new(env!("CARGO_BIN_EXE_stw"))
@@ -376,7 +377,8 @@ fn undo_autostash_failure_after_parking_exits_one() {
     let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(doc["error"]["code"], "untracked-in-the-way", "{doc}");
     assert_eq!(doc["outcome"], "failed", "{doc}");
-    assert_eq!(doc["writes"], json!(["local-ref"]), "{doc}");
+    assert_ne!(git(&ws, &["count-objects", "-v"]), before_objects);
+    assert_eq!(doc["writes"], json!(["objects", "local-ref"]), "{doc}");
     assert_eq!(head(&ws), before);
     assert_eq!(
         fs::read_to_string(ws.join("f")).unwrap(),

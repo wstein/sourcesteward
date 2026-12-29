@@ -1381,14 +1381,30 @@ fn carry_and_execute(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Resul
             }
         })
     })
-    .map_err(|error| {
+    .map_err(|mut error| {
         if partial.is_none() && !error.writes.is_empty() {
             let mut report = report("failed", None, &plan, String::new());
-            report.writes = error.writes.clone();
+            report.refs.clear();
+            report.changes.clear();
+            report.published_differs = None;
             partial = Some(Box::new(report));
         }
+        if let Some(report) = partial.as_mut() {
+            for write in &error.writes {
+                if !report.writes.contains(write) {
+                    report.writes.push(write);
+                }
+            }
+            if !report.writes.is_empty() {
+                error.message = error
+                    .message
+                    .replace("; nothing was changed", "; the operation did not complete");
+            }
+        }
         Refusal {
-            exit: if error.failed || !error.writes.is_empty() || partial.is_some() {
+            exit: if error.exit == exit::USAGE
+                && (error.failed || !error.writes.is_empty() || partial.is_some())
+            {
                 exit::FAILED
             } else {
                 error.exit

@@ -967,3 +967,110 @@ fn undo_reports_objects_when_a_ref_transaction_fails_after_preparation() {
     assert!(writes.contains(&json!("local-ref")), "{doc}");
     assert!(writes.contains(&json!("file")), "{doc}");
 }
+
+#[test]
+fn undo_autostash_refusal_does_not_report_moves_that_never_happened() {
+    let t = setup();
+    git(&t.fx.path, &["config", "extensions.worktreeConfig", "true"]);
+    git(&t.a.ws, &["config", "--worktree", "commit.gpgsign", "true"]);
+    git(&t.a.ws, &["config", "--worktree", "gpg.format", "invalid"]);
+    fs::write(t.b.ws.join("b1"), "changed\n").unwrap();
+    let before = state(&t);
+    let doc = run(&t.fx.path, &["undo", RUN, "--autostash"], None, 1);
+    assert_eq!(doc["error"]["code"], "signing-failed", "{doc}");
+    assert_eq!(state(&t), before);
+    assert_eq!(fs::read_to_string(t.b.ws.join("b1")).unwrap(), "changed\n");
+    assert_eq!(doc["data"]["items"][0]["refs"], json!([]), "{doc}");
+    assert_eq!(doc["data"]["items"][0]["changes"], json!([]), "{doc}");
+}
+
+#[test]
+fn undo_autostash_late_failure_preserves_both_write_reports() {
+    let t = setup();
+    git(&t.fx.path, &["config", "extensions.worktreeConfig", "true"]);
+    git(&t.b.ws, &["config", "--worktree", "commit.gpgsign", "true"]);
+    git(&t.b.ws, &["config", "--worktree", "gpg.format", "invalid"]);
+    fs::write(t.b.ws.join("b1"), "changed\n").unwrap();
+    let before = state(&t);
+    let doc = run(&t.fx.path, &["undo", RUN, "--autostash"], None, 1);
+    assert_eq!(doc["error"]["code"], "signing-failed", "{doc}");
+    assert_eq!(state(&t), before);
+    assert_eq!(fs::read_to_string(t.b.ws.join("b1")).unwrap(), "changed\n");
+    assert_eq!(doc["data"]["items"][0]["refs"], json!([]), "{doc}");
+    let w = doc["writes"].as_array().unwrap();
+    assert!(
+        w.contains(&json!("objects")) && w.contains(&json!("local-ref")),
+        "{doc}"
+    );
+}
+
+#[test]
+fn undo_autostash_retained_recovery_pin_is_reported_with_objects() {
+    let t = setup();
+    git(&t.fx.path, &["config", "extensions.worktreeConfig", "true"]);
+    git(&t.b.ws, &["config", "--worktree", "commit.gpgsign", "true"]);
+    git(&t.b.ws, &["config", "--worktree", "gpg.format", "invalid"]);
+    fs::write(t.b.ws.join("b1"), "changed\n").unwrap();
+    let dir = crate::common::tempdir();
+    let path = super::change::fake_git(dir.path(), "case \"$*\" in *stash*apply*) exit 1;; esac");
+    assert_eq!(
+        git(&t.fx.path, &["for-each-ref", "refs/stw/autostash/"]),
+        ""
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&t.fx.path)
+        .env("STW_AGENT", "author-1")
+        .env_remove("STW_MODEL")
+        .env("PATH", path)
+        .args(["undo", RUN, "--autostash", "--json"])
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{doc}");
+    assert_eq!(doc["error"]["code"], "signing-failed", "{doc}");
+    assert!(
+        !git(&t.fx.path, &["for-each-ref", "refs/stw/autostash/"]).is_empty(),
+        "{doc}"
+    );
+    let w = doc["writes"].as_array().unwrap();
+    assert!(
+        w.contains(&json!("objects")) && w.contains(&json!("local-ref")),
+        "{doc}"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn undo_autostash_reports_objects_when_pin_creation_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = setup();
+    fs::write(t.b.ws.join("b1"), "changed\n").unwrap();
+    let before = state(&t);
+    let count = || git(&t.fx.path, &["count-objects", "-v"]);
+    let old = count();
+    let dir = t.fx.path.join(".git/refs/stw/autostash");
+    fs::create_dir_all(&dir).unwrap();
+    let perms = fs::metadata(&dir).unwrap().permissions();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&t.fx.path)
+        .stdin(Stdio::null())
+        .env("STW_AGENT", "author-1")
+        .env_remove("STW_MODEL")
+        .args(["undo", RUN, "--autostash", "--json"])
+        .output();
+    fs::set_permissions(&dir, perms).unwrap();
+    let out = output.unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{doc}");
+    assert_eq!(state(&t), before);
+    assert_ne!(old, count(), "no objects written: {doc}");
+    assert!(
+        doc["writes"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("objects")),
+        "{doc}"
+    );
+    assert_eq!(doc["data"]["items"][0]["refs"], json!([]), "{doc}");
+}

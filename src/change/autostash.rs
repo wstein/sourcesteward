@@ -227,7 +227,12 @@ fn tracked_paths(status: Vec<u8>, ignore: impl Fn(&[u8]) -> Result<bool>) -> Res
 }
 
 fn capture(item: &Move<'_>) -> Result<ObjectId> {
+    capture_tracked(item, &mut false)
+}
+
+fn capture_tracked(item: &Move<'_>, wrote_objects: &mut bool) -> Result<ObjectId> {
     let output = item.git(WorktreeOp::CreateStash)?;
+    *wrote_objects = true;
     String::from_utf8_lossy(&output)
         .trim()
         .parse()
@@ -505,13 +510,18 @@ pub(super) fn around<'a, T>(
     park_and_publish(ctx, planned, None, items, report, publish)
 }
 
-fn snapshot<'a>(ctx: &Ctx, item: Move<'a>, undo_of: Option<&str>) -> Result<Option<Backup<'a>>> {
+fn snapshot<'a>(
+    ctx: &Ctx,
+    item: Move<'a>,
+    undo_of: Option<&str>,
+    wrote_objects: &mut bool,
+) -> Result<Option<Backup<'a>>> {
     let paths = item.tracked(ctx)?;
     if paths.is_empty() {
         return Ok(None);
     }
     validate_paths(ctx, &item, &paths)?;
-    let oid = capture(&item)?;
+    let oid = capture_tracked(&item, wrote_objects)?;
     if layers(ctx, oid)?.0 != item.old {
         return Err(Refusal::failed("worktree moved during autostash"));
     }
@@ -578,7 +588,7 @@ pub(crate) fn park_sync(
             old,
             new: tip,
         };
-        let Some(backup) = snapshot(&ctx, item, None)? else {
+        let Some(backup) = snapshot(&ctx, item, None, &mut false)? else {
             return Ok(None);
         };
         item.preview(&ctx.repo)?;
@@ -600,6 +610,16 @@ pub(crate) fn park_sync(
     save().map_err(|e| e.message)
 }
 
+fn capture_failure(mut error: Refusal, wrote_objects: bool) -> Refusal {
+    if wrote_objects {
+        error = error.after_start_if(true);
+        if !error.writes.contains(&"objects") {
+            error.writes.push("objects");
+        }
+    }
+    error
+}
+
 fn park_and_publish<'a, T>(
     ctx: &Ctx,
     planned: &gix::Repository,
@@ -611,13 +631,18 @@ fn park_and_publish<'a, T>(
     let moves = items.into_iter().collect::<Vec<_>>();
     crate::journal::pause_point("autostash-before-recheck");
     let mut backups = Vec::new();
+    let mut wrote_objects = false;
+    let track_objects = undo_of.is_some();
     for &item in &moves {
         if item.old == item.new {
             continue;
         }
         // Rebase keeps the planned commit in memory until publication.
-        item.preview(planned)?;
-        if let Some(backup) = snapshot(ctx, item, undo_of)? {
+        item.preview(planned)
+            .map_err(|error| capture_failure(error, track_objects && wrote_objects))?;
+        if let Some(backup) = snapshot(ctx, item, undo_of, &mut wrote_objects)
+            .map_err(|error| capture_failure(error, track_objects && wrote_objects))?
+        {
             backups.push(backup);
         }
     }
@@ -634,7 +659,8 @@ fn park_and_publish<'a, T>(
         .map(|one| (one.name.clone(), None, Some(one.oid)))
         .collect::<Vec<_>>();
     let _hold = crate::signals::hold();
-    ctx.update_refs(&refs)?;
+    ctx.update_refs(&refs)
+        .map_err(|error| capture_failure(error, track_objects && wrote_objects))?;
     let result = (|| {
         crate::journal::kill_point("autostash-before-clean");
         crate::journal::pause_point("autostash-before-clean");
@@ -648,7 +674,8 @@ fn park_and_publish<'a, T>(
         }
         publish()
     })()
-    .map_err(|mut error| {
+    .map_err(|error| {
+        let mut error = capture_failure(error, track_objects && wrote_objects);
         error.failed = true;
         if !error.writes.contains(&"local-ref") {
             error.writes.push("local-ref");
