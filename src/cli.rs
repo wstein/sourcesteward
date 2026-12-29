@@ -920,10 +920,11 @@ mod next_command_tests {
                         normalized.push(c);
                     }
                 }
-                // PR numbers are parsed as integers; N and a format slot stand for a valid example.
+                // PR and patch-set numbers are parsed as integers; format slots need numeric examples.
                 normalized = normalized
                     .replace("--pr N", "--pr 1")
-                    .replace("--pr TEST", "--pr 1");
+                    .replace("--pr TEST", "--pr 1")
+                    .replace("--ps TEST", "--ps 1");
                 if !next_command_parses(&normalized) {
                     bad.push(format!("{}: {}", path.display(), normalized));
                 }
@@ -945,6 +946,12 @@ mod next_command_tests {
     #[test]
     fn recognizes_commands_and_rejects_a_removed_subcommand() {
         assert!(next_command_parses("stw review status CHANGE"));
+        assert!(next_command_parses(
+            "stw review start CHANGE --ps 1 --base REV"
+        ));
+        assert!(!next_command_parses(
+            "stw review start CHANGE --ps invalid --base REV"
+        ));
         assert!(next_command_parses("stw change start --name ''"));
         assert!(next_command_parses(
             "stw change start --name \"what changes\""
