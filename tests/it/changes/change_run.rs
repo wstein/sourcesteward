@@ -895,3 +895,75 @@ fn undo_reports_the_first_copy_when_a_later_signer_is_invalid() {
     assert_eq!(doc["data"]["items"][0]["changes"], json!([]), "{doc}");
     assert_eq!(doc["data"]["items"][0]["refs"], json!([]), "{doc}");
 }
+
+#[test]
+#[cfg(unix)]
+fn undo_journal_failure_after_writing_objects() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = setup();
+    let before = state(&t);
+    let count = || git(&t.fx.path, &["count-objects", "-v"]);
+    let old = count();
+    let dir = t.fx.path.join(".git/refs/stw/op");
+    let perms = fs::metadata(&dir).unwrap().permissions();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&t.fx.path)
+        .stdin(Stdio::null())
+        .env("STW_AGENT", "author-1")
+        .env_remove("STW_MODEL")
+        .args(["undo", RUN, "--json"])
+        .output();
+    fs::set_permissions(&dir, perms).unwrap();
+    let out = output.unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{doc}");
+    assert_eq!(doc["error"]["code"], "journal-failed", "{doc}");
+    assert_eq!(state(&t), before);
+    let new = count();
+    assert_ne!(old, new, "no objects written {doc}");
+    assert_eq!(doc["writes"], json!(["objects"]), "{doc} {old} -> {new}");
+    assert!(
+        !doc["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("nothing was changed"),
+        "{doc}"
+    );
+    assert_eq!(doc["data"]["items"][0]["changes"], json!([]), "{doc}");
+    assert_eq!(doc["data"]["items"][0]["refs"], json!([]), "{doc}");
+}
+
+#[test]
+#[cfg(unix)]
+fn undo_reports_objects_when_a_ref_transaction_fails_after_preparation() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = setup();
+    let before_a = rev(&t.a.ws, "HEAD");
+    let before_b = rev(&t.b.ws, "HEAD");
+    let before_branch = rev(&t.fx.path, "refs/heads/extra");
+    let count = || git(&t.fx.path, &["count-objects", "-v"]);
+    let old = count();
+    let dir = t.fx.path.join(".git/refs/heads");
+    let perms = fs::metadata(&dir).unwrap().permissions();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&t.fx.path)
+        .stdin(Stdio::null())
+        .env("STW_AGENT", "author-1")
+        .env_remove("STW_MODEL")
+        .args(["undo", RUN, "--json"])
+        .output()
+        .unwrap();
+    fs::set_permissions(&dir, perms).unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{doc}");
+    assert_ne!(old, count(), "no objects written: {doc}");
+    assert_eq!(rev(&t.a.ws, "HEAD"), before_a);
+    assert_eq!(rev(&t.b.ws, "HEAD"), before_b);
+    assert_eq!(rev(&t.fx.path, "refs/heads/extra"), before_branch);
+    let writes = doc["writes"].as_array().unwrap();
+    assert!(writes.contains(&json!("objects")), "{doc}");
+    assert!(writes.contains(&json!("local-ref")), "{doc}");
+    assert!(writes.contains(&json!("file")), "{doc}");
+}

@@ -552,8 +552,12 @@ impl StandReturn {
     }
 
     /// The new commit that holds the content of `wanted`: one that was never a head of the change.
-    pub(crate) fn copy(&self, parent: Option<(&str, ObjectId, ObjectId)>) -> Result<ObjectId> {
-        self.write_copy(parent)
+    pub(crate) fn copy(
+        &self,
+        parent: Option<(&str, ObjectId, ObjectId)>,
+        wrote_objects: &mut bool,
+    ) -> Result<ObjectId> {
+        self.write_copy(parent, wrote_objects)
     }
 
     /// Reconnect only a linear suffix whose base is a stand of the preceding
@@ -564,6 +568,7 @@ impl StandReturn {
         parent: Option<(&str, ObjectId, ObjectId)>,
         parents: Vec<ObjectId>,
         signer: &crate::commit_write::Signer,
+        wrote_objects: &mut bool,
     ) -> Result<Vec<ObjectId>> {
         let (Some((cid, old, new)), Some(base), [tip]) =
             (parent, base_of(change, self.wanted), parents.as_slice())
@@ -600,11 +605,16 @@ impl StandReturn {
             copy.extra_headers
                 .retain(|(key, _)| key != "gpgsig" && key != "gpgsig-sha256");
             onto = signer.write(repo, copy)?;
+            *wrote_objects = true;
         }
         Ok(vec![onto])
     }
 
-    fn write_copy(&self, parent: Option<(&str, ObjectId, ObjectId)>) -> Result<ObjectId> {
+    fn write_copy(
+        &self,
+        parent: Option<(&str, ObjectId, ObjectId)>,
+        wrote_objects: &mut bool,
+    ) -> Result<ObjectId> {
         let repo = &self.ctx.repo;
         let change = self.ctx.load(&self.cid)?;
         // An empty child has no commit of its own to copy.
@@ -638,7 +648,7 @@ impl StandReturn {
         let signer = crate::repo::open_for_commit(&self.worktree)
             .map_err(|e| Refusal::failed(format!("opening the worktree: {e}")))
             .and_then(|worktree| Ok(crate::commit_write::Signer::load(&worktree)?))?;
-        let parents = self.aligned_parents(&change, parent, parents, &signer)?;
+        let parents = self.aligned_parents(&change, parent, parents, &signer, wrote_objects)?;
         // every round writes another commit, so one of the first `known.len() + 1` is new
         for _ in 0..=known.len() {
             let copy = gix::objs::Commit {
@@ -652,6 +662,7 @@ impl StandReturn {
                 extra_headers: vec![],
             };
             let written = signer.write(repo, copy)?;
+            *wrote_objects = true;
             if !known.contains(&written) {
                 return Ok(written);
             }

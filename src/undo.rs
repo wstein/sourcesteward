@@ -1403,6 +1403,26 @@ fn carry_and_execute(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Resul
     Ok(done)
 }
 
+/// Account for objects written during preparation, before any planned ref or worktree move.
+fn with_prepared_objects(plan: &Plan, mut error: Refusal, wrote_objects: bool) -> Refusal {
+    if wrote_objects {
+        if error.exit == exit::USAGE {
+            error.exit = exit::FAILED;
+        }
+        error.message = format!(
+            "{}; objects were written before the failure",
+            error.message.trim_end_matches("; nothing was changed")
+        );
+        let mut partial = report("failed", None, plan, String::new());
+        partial.refs.clear();
+        partial.changes.clear();
+        partial.published_differs = None;
+        partial.writes.push("objects");
+        error.partial = Some(Box::new(partial));
+    }
+    error
+}
+
 fn execute_plan(
     repo: &gix::Repository,
     plan: &mut Plan,
@@ -1422,7 +1442,8 @@ fn execute_plan(
     let mut wrote_objects = false;
     for step in &plan.steps {
         if let Some(bytes) = &step.merged_record {
-            repo.write_blob(bytes).map_err(failed)?;
+            repo.write_blob(bytes)
+                .map_err(|e| with_prepared_objects(plan, failed(e), wrote_objects))?;
             wrote_objects = true;
         }
     }
@@ -1447,7 +1468,8 @@ fn execute_plan(
                     name: s.entry.name.clone(),
                     // the entry holds the value the undo replaces and goes to the old value; a saved stand goes to a
                     // new commit with the old content
-                    before: oid(&s.current).map_err(failed)?,
+                    before: oid(&s.current)
+                        .map_err(|e| with_prepared_objects(plan, failed(e), wrote_objects))?,
                     after: match &s.kind {
                         Kind::Stand(back) => {
                             let parent = plan
@@ -1455,37 +1477,14 @@ fn execute_plan(
                                 .get(&back.cid)
                                 .and_then(|id| restored.get(id))
                                 .copied();
-                            let made = back.copy(parent).map_err(|error| {
-                                let code = error.exit_code();
-                                let exit = if wrote_objects && code == exit::USAGE {
-                                    exit::FAILED
-                                } else {
-                                    code
-                                };
-                                let message = if wrote_objects {
-                                    format!(
-                                        "{}; objects were written before the failure",
-                                        error.message.trim_end_matches("; nothing was changed")
-                                    )
-                                } else {
-                                    error.message
-                                };
-                                let mut failure = Refusal {
+                            let made = back.copy(parent, &mut wrote_objects).map_err(|error| {
+                                let exit = error.exit_code();
+                                let failure = Refusal {
                                     exit,
-                                    ..refuse(error.code, message, error.next)
+                                    ..refuse(error.code, error.message, error.next)
                                 };
-                                if wrote_objects {
-                                    let mut partial = report("failed", None, plan, String::new());
-                                    // No planned ref or worktree move has happened at this point.
-                                    partial.refs.clear();
-                                    partial.changes.clear();
-                                    partial.published_differs = None;
-                                    partial.writes.push("objects");
-                                    failure.partial = Some(Box::new(partial));
-                                }
-                                failure
+                                with_prepared_objects(plan, failure, wrote_objects)
                             })?;
-                            wrote_objects = true;
                             if target.is_run() {
                                 restored.insert(
                                     back.cid.clone(),
@@ -1494,7 +1493,8 @@ fn execute_plan(
                             }
                             Some(made)
                         }
-                        _ => oid(&s.entry.before).map_err(failed)?,
+                        _ => oid(&s.entry.before)
+                            .map_err(|e| with_prepared_objects(plan, failed(e), wrote_objects))?,
                     },
                     moved: !matches!(s.kind, Kind::RefOnly),
                     worktree: match &s.kind {
@@ -1504,9 +1504,12 @@ fn execute_plan(
                 });
             }
             // all entries in one write: a record with a part of them never exists
-            j.prepare_refs(repo, &entries).map_err(|e| Refusal {
-                exit: exit::FAILED,
-                ..refuse("journal-failed", format!("{e}; nothing was changed"), retry)
+            j.prepare_refs(repo, &entries).map_err(|e| {
+                let failure = Refusal {
+                    exit: exit::FAILED,
+                    ..refuse("journal-failed", format!("{e}; nothing was changed"), retry)
+                };
+                with_prepared_objects(plan, failure, wrote_objects)
             })?;
             j
         }
@@ -1514,7 +1517,18 @@ fn execute_plan(
     let mut progress = report::Progress::new(plan, &undo.rec);
     apply_prepared(repo, plan, my, retry, undo, &mut progress).map_err(|mut err| {
         err.partial = progress.failure(plan);
-        err.exit = exit::FAILED;
+        if wrote_objects {
+            if let Some(partial) = &mut err.partial {
+                if !partial.writes.contains(&"objects") {
+                    partial.writes.push("objects");
+                }
+            } else {
+                err = with_prepared_objects(plan, err, true);
+            }
+        }
+        if err.exit <= exit::USAGE {
+            err.exit = exit::FAILED;
+        }
         err
     })
 }
