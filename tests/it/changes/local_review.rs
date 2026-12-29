@@ -1275,12 +1275,23 @@ fn explicit_vote_target_never_defaults_to_the_current_patch_set() {
         &["rev-parse", &format!("refs/stw/review/{id}/meta")],
     );
     let vote = "Code-Review=+1";
+    for target in [format!("{id}/2~1"), format!("{id}/2^")] {
+        let refused = review(
+            &fx.path,
+            "sol",
+            &["post", &target, "--historical", "--vote", vote],
+            2,
+        );
+        assert_eq!(refused["code"], "usage", "{refused}");
+    }
     for target in [
         "",
         &id,
         &id[..4],
         &format!("{id}/latest"),
         &format!("{id}/-1"),
+        &format!("{id}/2~1"),
+        &format!("{id}/2^"),
     ] {
         let mut args = vec!["post", "--vote", vote];
         if !target.is_empty() {
