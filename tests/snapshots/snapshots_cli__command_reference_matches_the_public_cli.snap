@@ -747,11 +747,11 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```text
 Record review votes for an exact local patch-set head and notify the request owner
 
-Usage: stw review post [OPTIONS] --head <HEAD> --vote <LABEL=VALUE> [CHANGE]
+Usage: stw review post [OPTIONS] --vote <LABEL=VALUE> [CHANGE]
 
 Arguments:
   [CHANGE]
-          Change ID: the head must be a patch set of this Change (also decides a head shared by several Changes)
+          Numbered patch set (ID/2), or a Change ID to disambiguate --head
 
 Options:
   -C <PATH>
