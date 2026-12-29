@@ -717,6 +717,8 @@ pub fn local_branches(repo: &gix::Repository) -> Result<Vec<(String, ObjectId)>>
 /// Upstream facts of a local branch.
 #[derive(Clone, Debug, Default)]
 pub struct Upstream {
+    /// Full configured tracking ref, even when it is missing.
+    pub full: Option<String>,
     /// `origin/main`, when the tracking ref exists.
     pub short: Option<String>,
     /// Name of the configured upstream even when its tracking ref is gone (git's `%(upstream:short)`).
@@ -739,8 +741,9 @@ pub fn upstream_of(repo: &gix::Repository, branch: &str) -> Upstream {
                     let short = t
                         .strip_prefix("refs/remotes/")
                         .map(str::to_string)
-                        .unwrap_or(t);
+                        .unwrap_or_else(|| t.clone());
                     Upstream {
+                        full: Some(t.clone()),
                         short: Some(short.clone()),
                         name: Some(short),
                         tip: Some(tip),
@@ -751,8 +754,9 @@ pub fn upstream_of(repo: &gix::Repository, branch: &str) -> Upstream {
                     let short = t
                         .strip_prefix("refs/remotes/")
                         .map(str::to_string)
-                        .unwrap_or(t);
+                        .unwrap_or_else(|| t.clone());
                     Upstream {
+                        full: Some(t.clone()),
                         short: None,
                         name: Some(short),
                         tip: None,
@@ -763,6 +767,7 @@ pub fn upstream_of(repo: &gix::Repository, branch: &str) -> Upstream {
         }
         // no remote-tracking ref can exist (remote is a URL, or no merge ref): git reports no upstream
         _ => Upstream {
+            full: None,
             short: None,
             name: None,
             tip: None,

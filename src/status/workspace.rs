@@ -240,11 +240,7 @@ fn repo_row(
             .find(|rname| repo::resolve(r, rname).is_some())
             .map(str::to_owned)
     });
-    let upstream=s.facts.upstream.name.as_ref().map(|name|{
-        let target=if name.starts_with("refs/"){name.clone()}
-        else if opened.as_ref().is_some_and(|r|repo::resolve(r,&format!("refs/heads/{name}")).is_some()) {format!("refs/heads/{name}")}
-        else if name.contains('/') {format!("refs/remotes/{name}")}
-        else {format!("refs/heads/{name}")};
+    let upstream = s.facts.upstream.full.as_ref().map(|target| {
         json!({"ref":target,"ahead":s.facts.ahead,"behind":s.facts.behind,"gone":s.facts.upstream.gone})
     });
     let open = &s.open_changes;

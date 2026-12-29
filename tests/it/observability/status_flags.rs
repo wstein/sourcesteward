@@ -1588,3 +1588,16 @@ fn timeout_covers_the_version_read_of_git() {
     assert_eq!(row["worktree"]["files"]["reason"], "time-budget", "{row}");
     assert!(row["worktree"]["files"].get("value").is_none(), "{row}");
 }
+
+#[test]
+fn upstream_ref_preserves_tracking_namespace_when_local_name_collides() {
+    let f = fetch_setup();
+    f.w.commit(&f.ws, "local.txt", "local\n");
+    f.w.git(&f.ws, &["branch", "origin/main"]);
+    let o = status_of(&f, &["--offline", "--json"]);
+    assert_eq!(o.status.code(), Some(0), "{}{}", out(&o), err(&o));
+    let v = json_of(&o);
+    let upstream = &v["data"]["repos"][0]["upstream"];
+    assert_eq!(upstream["ref"], "refs/remotes/origin/main", "{upstream}");
+    assert_eq!(upstream["ahead"], 1, "{upstream}");
+}
