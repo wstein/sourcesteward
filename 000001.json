@@ -1,0 +1,43 @@
+{
+  "changelog": {
+    "text": "Read clone-local history steps, journal operations, hook reports and undo or redo results in JSON schema 5."
+  },
+  "commits": [
+    "3c86bad5c7ab4c0c0d57f53951a325c8f5ee23fd",
+    "7b561e9a163a2ed69e1df4d51ac6859b1a7dcdee",
+    "57bc1af0c1562f6c3709a23cc4007af01dd86c7d",
+    "1ca803af4f1d9b026e3c247d290171face98c9b4",
+    "9ca40c930dc306c135440a8a68a5b15f39624cb9",
+    "b1d41bf5ed293e080feea2c5fa923a689324abc0",
+    "1781e57c46b5b7b4a4b1fd570bac9639427b7751",
+    "8d22a7752868a2e0e5921e2aa7915a65c18107c5",
+    "06da116ad001242740eb8acf9f69280f772fe70f",
+    "6450c8e3089979ffd4f6b617ab55d1fd2f17d25c",
+    "88b4c45d5e480dc2d38c23228cf735104515cfc8",
+    "aa30898a029770ddf234294ae21411f5a072c2c3",
+    "ea66ba076405beee4acb64fe7e5133ba47a32906",
+    "c0dc9c03703dabb6a65d4e89d6c4dfd869283229",
+    "c4ce3ab4e781390e6e01467ed3a2a77c4d99905f",
+    "f241e0b5f1ee326c66f0c231ad325826a98b3b0d",
+    "e90b9bcab4711a32cae404477b321b34abf6387a",
+    "e877e093b48d65e60d536f83da50ca1707507912",
+    "710171b65456f87637c09f330b81a5fea16ee1ac",
+    "b4f70f68b08c4ee39419281b596bbd771f925d03",
+    "cf210ebdf211f4d03bbb4075d05fe8634ddc3681",
+    "80471d322741f94021b478178e46def900a215d4",
+    "b84adcd4afbf04806c107ecd1fe10f1d18e1afdc",
+    "bb6e3c2f4de71a83a55f8f03c1d54d675f0d3aec",
+    "3d8cad09624617e274666c3faaf6d25ea798e171",
+    "9febcb70d60d9da79500897f42bc278f57d29b27",
+    "51445f0dba38e9ebd04365ec978b204372102562",
+    "eab4858552f4be1ec263a1ef911c64b578b839f3"
+  ],
+  "head": "3c86bad5c7ab4c0c0d57f53951a325c8f5ee23fd",
+  "id": "RMH4CKDKGYV7V",
+  "review": {
+    "head": "3c86bad5c7ab4c0c0d57f53951a325c8f5ee23fd",
+    "reviewer": "claude-rev-p1",
+    "verdict": "clear"
+  },
+  "v": 1
+}
