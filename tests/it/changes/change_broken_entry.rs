@@ -2,7 +2,7 @@
 //! operations on that Change and is a warning line elsewhere. And `save` does not write such an edge.
 use std::{fs, path::Path, process::Command};
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::change::{commit, fixture, git, json as change, record, start};
 use crate::common::Fx;
@@ -1155,6 +1155,58 @@ fn patch_address_review_head_belongs_to_the_named_change() {
         "{saved}"
     );
     assert_ne!(git(&ws, &["rev-parse", "HEAD"]), first);
+}
+
+#[test]
+fn reviewed_address_skips_a_clear_that_was_revoked() {
+    let fx = fixture();
+    let (id, _, first) = two_saved(&fx);
+    let reason = fx.path.join("why");
+    fs::write(&reason, "Reviewed patch").unwrap();
+    for (number, historical) in [("1", true), ("2", false)] {
+        review(&fx.path, "terra-1", &["start", &id, "--ps", number], 0);
+        let address = format!("{id}/{number}");
+        let mut args = vec![
+            "post",
+            "--head",
+            address.as_str(),
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ];
+        if historical {
+            args.push("--historical");
+        }
+        review(&fx.path, "sol-9", &args, 0);
+    }
+    let before = change(&fx.path, &["show", &format!("{id}/reviewed")], 0);
+    assert_eq!(
+        before["data"]["change"]["current"],
+        format!("{id}/2"),
+        "{before}"
+    );
+    review(
+        &fx.path,
+        "sol-9",
+        &[
+            "post",
+            "--head",
+            &format!("{id}/2"),
+            "--vote",
+            "Code-Review=-1",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    let after = change(&fx.path, &["show", &format!("{id}/reviewed")], 0);
+    assert_eq!(after["data"]["change"]["head"], first, "{after}");
+    assert_eq!(
+        after["data"]["change"]["current"],
+        format!("{id}/1"),
+        "{after}"
+    );
 }
 
 #[test]
