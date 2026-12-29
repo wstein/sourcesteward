@@ -115,7 +115,7 @@ Usage: stw status [OPTIONS] [PATH]...
 
 Arguments:
   [PATH]...
-          Only these repositories, in one line each with the stack of the current branch and the GitHub counts; with --json the same document plus `kind`, `depth` and `stack` per repository. A PATH that is a repository (a checkout or a linked worktree) shows it with its nested submodules; any other directory is scanned below for repositories. The key of a repository is its path relative to the current directory. Not with --long, --icons, --worktrees, --review, --stats, --verbose, --repo. Without a PATH: the repositories of the workspace
+          Only these repositories, in one line each with the stack of the current branch and the GitHub counts; with --json the same document plus `kind`, `depth` and `stack` per repository. A PATH that is a repository (a checkout or a linked worktree) shows it with its nested submodules; any other directory is scanned below for repositories. The JSON key of a repository is its path relative to the workspace root. Text uses the current directory. Not with --long, --icons, --worktrees, --review, --stats, --verbose, --repo. Without a PATH: the repositories of the workspace
 
 Options:
       --json
