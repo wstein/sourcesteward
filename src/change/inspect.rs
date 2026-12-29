@@ -11,6 +11,20 @@ fn saved(ctx: &Ctx, id: Option<&str>) -> Result<Change> {
     ctx.load(&cid)
 }
 
+fn require_recorded_head(change: &Change) -> Result<()> {
+    if change.moved_outside() {
+        return Err(Refusal::new(
+            "moved-since",
+            format!("the head ref of {} moved outside stw", change.id),
+            format!(
+                "stw change save {} --expect-head {}",
+                change.id, change.head
+            ),
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn path(ctx: &Ctx, id: &str) -> Result<Report> {
     let change = saved(ctx, Some(id))?;
     let Worktree::Ok { path, .. } = ctx.worktree_state(&change) else {
@@ -32,6 +46,7 @@ pub(super) fn path(ctx: &Ctx, id: &str) -> Result<Report> {
 
 pub(super) fn log(ctx: &Ctx, id: Option<&str>) -> Result<Report> {
     let change = saved(ctx, id)?;
+    require_recorded_head(&change)?;
     let base = change.base()?;
     let mut report = Report::new("shown");
     let mut commits = Vec::new();
@@ -56,6 +71,7 @@ pub(super) fn diff(
     paths: Vec<String>,
 ) -> Result<Report> {
     let change = saved(ctx, id)?;
+    require_recorded_head(&change)?;
     use std::io::IsTerminal;
     if raw && std::io::stdout().is_terminal() {
         return Err(Refusal::usage(

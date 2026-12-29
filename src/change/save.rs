@@ -120,7 +120,8 @@ pub(super) fn save_reporting(
         None => current_id(ctx)?,
     };
     let _lock = (!dry_run).then(|| ctx.lock(&cid)).transpose()?;
-    let change = ctx.load(&cid)?;
+    let mut change = ctx.load(&cid)?;
+    let observed = change.clone();
     super::resolve::require_closed(ctx, &change)?;
     let look = format!("stw change show {cid}");
     if change.closed {
@@ -184,6 +185,16 @@ pub(super) fn save_reporting(
         ));
     }
 
+    if observed.moved_outside() {
+        // Reconcile from the last recorded head while leasing the ref we observed above.
+        change.head = observed
+            .local
+            .get("saved_head")
+            .and_then(Value::as_str)
+            .and_then(|id| ObjectId::from_hex(id.as_bytes()).ok())
+            .ok_or_else(|| Refusal::failed("invalid saved head"))?;
+    }
+
     // new commits or a new base are work: a postponed change says so instead of taking them
     if head != change.head || base.is_some() {
         super::meta::require_not_postponed(&change)?;
@@ -219,6 +230,10 @@ pub(super) fn save_reporting(
     let finish = || -> Result<(Report, Option<String>)> {
         edges::refuse_repeat(&change, head)?;
         let mut update = edges::update(ctx, &change, head, &edges::reflog(&admin))?;
+        if observed.moved_outside() {
+            // Even when the worktree is already at the saved head, restore the leased ref.
+            update.changed = true;
+        }
         // with --dry-run the commits that lack the trailer are not stamped yet
         if dry_run {
             update.confirm_base(ctx, &lacking)?;
@@ -235,7 +250,7 @@ pub(super) fn save_reporting(
             (true, true) => "planned",
             (true, false) => "done",
         });
-        report.field("previous_head", json!(change.head.to_string()));
+        report.field("previous_head", json!(observed.head.to_string()));
         report.field("new_head", json!(head.to_string()));
         report.field("kind", json!(update.kind));
         match &stamped {
@@ -290,9 +305,15 @@ pub(super) fn save_reporting(
         let mut carry = None;
         let mut operation = None;
         if update.changed && !dry_run {
-            (after, operation) = stand::journaled(ctx, &change, update.change.head, &path, || {
-                write_update(ctx, &change, &update)
-            })?;
+            (after, operation) =
+                stand::journaled(ctx, &observed, update.change.head, &path, || {
+                    super::shared::write_update_with_head_lease(
+                        ctx,
+                        &change,
+                        &update,
+                        observed.head,
+                    )
+                })?;
             report.writes = if stamped.is_some() {
                 vec!["local-ref", "worktree-head", "file"]
             } else {
@@ -309,6 +330,11 @@ pub(super) fn save_reporting(
             Some(kind) => format!(
                 "{} -> {} ({kind})\n",
                 short(&change.head.to_string()),
+                short(&head.to_string())
+            ),
+            None if observed.moved_outside() => format!(
+                "ref {} -> {}\n",
+                short(&observed.head.to_string()),
                 short(&head.to_string())
             ),
             None => "head unchanged\n".to_string(),

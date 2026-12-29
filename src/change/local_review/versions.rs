@@ -28,6 +28,9 @@ pub(super) struct Subject {
 
 impl Subject {
     pub fn load(ctx: &Ctx, change: Change) -> Result<Self> {
+        if change.moved_outside() {
+            return Err(Issue::new(1, "moved-since", format!("the head ref of {} moved outside stw; check it, then run stw change save {} --expect-head {}", change.id, change.id, change.head)));
+        }
         let prefix = format!(
             "{}{}/pred/",
             if change.closed { CLOSED } else { LIVE },
@@ -299,7 +302,7 @@ pub(super) fn unreadable_holding(ctx: &Ctx, head: ObjectId) -> Result<Option<Str
         for (_, pred) in ctx.refs_below(&format!("{LIVE}{id}/pred/"))? {
             heads.insert(pred);
         }
-        if let Ok(change) = ctx.load(&id) {
+        if let Ok(change) = ctx.load_for_evidence(&id) {
             heads.insert(change.head);
             heads.extend(
                 change

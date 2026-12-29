@@ -16,6 +16,15 @@ pub(super) fn full_id(typed: &str) -> Result<ObjectId> {
 /// Write what [`edges::update`] found: head, record and predecessors in one ref transaction.
 /// Returns the change as it is stored now.
 pub(super) fn write_update(ctx: &Ctx, before: &Change, update: &edges::Update) -> Result<Change> {
+    write_update_with_head_lease(ctx, before, update, before.head)
+}
+
+pub(super) fn write_update_with_head_lease(
+    ctx: &Ctx,
+    before: &Change,
+    update: &edges::Update,
+    observed: ObjectId,
+) -> Result<Change> {
     if !update.changed {
         return Ok(before.clone());
     }
@@ -29,7 +38,7 @@ pub(super) fn write_update(ctx: &Ctx, before: &Change, update: &edges::Update) -
     after.number_edges(before, command, operation.as_deref())?;
     let meta = ctx.write_record(&after.meta)?;
     let mut refs = vec![
-        (format!("{LIVE}{cid}/head"), Some(before.head), Some(head)),
+        (format!("{LIVE}{cid}/head"), Some(observed), Some(head)),
         (format!("{LIVE}{cid}/meta"), before.meta_oid, Some(meta)),
     ];
     for (number, commit) in &update.preds {

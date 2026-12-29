@@ -205,15 +205,20 @@ impl Ctx {
     }
 
     pub fn load(&self, cid: &str) -> Result<Change> {
-        self.load_record(cid, false)
+        self.load_record(cid, false, true)
     }
 
     /// Automatic status reads must never open an unbounded or special local file.
     pub(super) fn load_for_status(&self, cid: &str) -> Result<Change> {
-        self.load_record(cid, true)
+        self.load_record(cid, true, true)
     }
 
-    fn load_record(&self, cid: &str, bounded: bool) -> Result<Change> {
+    /// Read bounded raw metadata only to find possible heads of an unreadable record.
+    pub(super) fn load_for_evidence(&self, cid: &str) -> Result<Change> {
+        self.load_record(cid, true, false)
+    }
+
+    fn load_record(&self, cid: &str, bounded: bool, validate: bool) -> Result<Change> {
         for (namespace, closed) in [(LIVE, false), (CLOSED, true)] {
             let Some(meta_oid) = self.reference(&format!("{namespace}{cid}/meta"))? else {
                 continue;
@@ -255,7 +260,9 @@ impl Ctx {
                     self.local(cid)?
                 },
             };
-            change.check_current()?;
+            if validate {
+                change.check_current()?;
+            }
             return Ok(change);
         }
         Err(Refusal::new(
@@ -1003,8 +1010,7 @@ mod lock_tests {
     }
 }
 
-/// Replay 0.7 order until a writer fixes the numbers. Older writers can append
-/// unnumbered edges afterwards, so allocate those above the high-water mark too.
+/// Compute patch-set numbers, including edges being prepared for a write.
 #[derive(Default)]
 pub(super) struct PatchNumbers<'a> {
     pub numbers: std::collections::BTreeMap<&'a str, u64>,
@@ -1078,12 +1084,13 @@ impl<'a> PatchNumbers<'a> {
         // The high-water mark and history do not move on selection. A bare
         // ID and the predecessor of the next save refer to the selected set.
         if let Some(marker) = change.meta.get("current") {
-            result.current = marker.as_u64().and_then(|n| {
+            let marked = marker.as_u64().and_then(|n| {
                 result
                     .numbers
                     .iter()
                     .find_map(|(&head, &number)| (number == n).then_some(head))
             });
+            result.current = marked;
         }
         result
     }
@@ -1093,8 +1100,33 @@ impl Change {
     /// The head ref retains the selected commit. Its lease and the marker are
     /// written together; never silently redirect a write to an unrelated ref.
     fn check_current(&self) -> Result<()> {
+        let migration = || {
+            Refusal::new(
+            "record-migration-required",
+            format!("record of {} has an older or inconsistent form; WI-0341 describes the one-off migration after the 0.8 record formats are fixed", self.id),
+            "Follow WI-0341 for the one-off migration after the 0.8 formats are fixed",
+        )
+        };
+        let mut base = None;
+        for fact in self.meta["facts"].as_array().into_iter().flatten() {
+            match fact["k"].as_str() {
+                Some("base") => base = fact["v"].as_str(),
+                Some("edge") => {
+                    let returns_to_base = fact["new"].as_str() == base
+                        && !matches!(fact["kind"].as_str(), Some("move" | "rewrite" | "rebase"));
+                    if fact.get("number").is_none() && !returns_to_base {
+                        return Err(migration());
+                    }
+                }
+                _ => {}
+            }
+        }
         let Some(marker) = self.meta.get("current") else {
-            return Ok(());
+            return if self.facts("edge").any(|edge| edge["number"].is_number()) {
+                Err(migration())
+            } else {
+                Ok(())
+            };
         };
         let invalid = || {
             Refusal::new(
@@ -1109,12 +1141,15 @@ impl Change {
             return Ok(());
         }
         let number = marker.as_u64().filter(|n| *n != 0).ok_or_else(invalid)?;
-        if sets.current.is_some() && sets.current != Some(head.as_str()) && self.moved_outside() {
-            return Err(Refusal::new(
-                "moved-since",
-                format!("the head ref of {} moved outside stw", self.id),
-                format!("stw change show {}", self.id),
-            ));
+        if self.moved_outside()
+            && sets.current == self.local.get("saved_head").and_then(Value::as_str)
+            && sets.numbers.values().filter(|&&n| n == number).count() == 1
+            && !self
+                .facts("discarded")
+                .any(|f| f["v"] == sets.current.unwrap())
+        {
+            // A moved ref is readable; write commands still enforce their leases.
+            return Ok(());
         }
         if sets.current != Some(head.as_str())
             || sets.numbers.values().filter(|&&n| n == number).count() != 1

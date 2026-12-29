@@ -514,10 +514,13 @@ fn batch<T: Send>(
     finish: Finish<T>,
 ) -> Result<Vec<Result<T>>> {
     let snapshot = Snapshot::new(ctx)?;
+    let incomplete = peers.iter().any(|peer| peer.change.moved_outside())
+        || peers.iter().filter(|peer| !peer.change.closed).count()
+            < ctx.ids(crate::change::store::LIVE)?.len();
     if subjects.len() <= 1 {
         return Ok(subjects
             .iter()
-            .map(|s| project(ctx, s, peers, &snapshot, None, finish))
+            .map(|s| project(ctx, s, peers, incomplete, &snapshot, None, finish))
             .collect());
     }
     // A worker keeps its Git cache for its slice, including the objects
@@ -530,7 +533,7 @@ fn batch<T: Send>(
         let worker = Ctx::open(top)?;
         Ok(slice
             .iter()
-            .map(|s| project(&worker, s, peers, &snapshot, None, finish))
+            .map(|s| project(&worker, s, peers, incomplete, &snapshot, None, finish))
             .collect::<Vec<_>>())
     });
     Ok(pages
@@ -545,6 +548,7 @@ fn project<T>(
     ctx: &Ctx,
     subject: &Subject,
     peers: &[Subject],
+    incomplete: bool,
     snapshot: &Snapshot,
     observed: Option<&Value>,
     finish: Finish<T>,
@@ -554,7 +558,19 @@ fn project<T>(
     let review = Review::from_subject(ctx, subject, &history)?;
     let row = match observed {
         Some(read) => read.clone(),
-        None => status_row(ctx, subject, Some(peers))?,
+        None => {
+            let mut row = status_row(ctx, subject, Some(peers))?;
+            if incomplete
+                && matches!(
+                    row["phase"].as_str(),
+                    Some("ready-to-land" | "ready-to-publish")
+                )
+                && super::versions::unreadable_holding(ctx, subject.change.base()?)?.is_some()
+            {
+                row = status_row(ctx, subject, None)?;
+            }
+            row
+        }
     };
     let mut info = view::describe(ctx, change)?;
     if let Some(entry) = change.facts("closed").last().filter(|_| change.closed) {
@@ -813,8 +829,16 @@ fn read_change(ctx: &Ctx, id: &str) -> Result<wire::Change> {
         } else {
             Subject::load(ctx, change)?
         };
-    let peers = versions::load_all(ctx, false)?.0;
-    project(ctx, &subject, &peers, &Snapshot::new(ctx)?, None, details)
+    let (peers, warnings) = versions::load_all(ctx, false)?;
+    project(
+        ctx,
+        &subject,
+        &peers,
+        !warnings.is_empty(),
+        &Snapshot::new(ctx)?,
+        None,
+        details,
+    )
 }
 
 /// Keep the same phase, patch set and review calculation as Change list.
@@ -833,9 +857,15 @@ pub(crate) fn status_items(path: &std::path::Path, rows: &[Value]) -> Vec<wire::
         .filter_map(|row| {
             let id = row["id"].as_str()?;
             let subject = Subject::load(&ctx, ctx.load_for_status(id).ok()?).ok()?;
-            project(&ctx, &subject, &[], &snapshot, Some(row), |_, _, item| {
-                Ok(item)
-            })
+            project(
+                &ctx,
+                &subject,
+                &[],
+                false,
+                &snapshot,
+                Some(row),
+                |_, _, item| Ok(item),
+            )
             .ok()
         })
         .collect()
@@ -913,7 +943,7 @@ pub(in crate::change) fn inspect(
             serde_json::to_value(wire::ChangePath { change }).map_err(model_error)
         }
         "change list" => {
-            let (subjects, broken) = versions::scan(ctx, true)
+            let (mut subjects, broken) = versions::scan(ctx, true)
                 .map_err(|why| crate::error::Error::repository(why.message))?;
             let ordered = fields["changes"]
                 .as_array()
@@ -922,6 +952,23 @@ pub(in crate::change) fn inspect(
                 .map(|entry| text(entry, "id"))
                 .filter(|id| !id.is_empty())
                 .collect::<Vec<_>>();
+            // A moved ref stays visible, but has no selected review patch set until saved.
+            let known: std::collections::BTreeSet<_> = subjects
+                .iter()
+                .map(|subject| subject.change.id.clone())
+                .collect();
+            for id in &ordered {
+                if !known.contains(*id) {
+                    if let Ok(change) = ctx.load(id) {
+                        if change.moved_outside() {
+                            subjects.push(Subject {
+                                change,
+                                versions: Vec::new(),
+                            });
+                        }
+                    }
+                }
+            }
             let by_id = subjects
                 .iter()
                 .map(|s| (s.change.id.as_str(), s))

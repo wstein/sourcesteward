@@ -383,8 +383,8 @@ pub(crate) fn open_changes(
             };
             uncertain.insert(head);
             uncertain.extend(previous.into_iter().map(|(_, oid)| oid));
-            // A readable record may still have an invalid patch sequence.
-            if let Ok(change) = ctx.load_for_status(id) {
+            // Inspect bounded raw metadata only for possible heads; it stays unavailable.
+            if let Ok(change) = ctx.load_for_evidence(id) {
                 if change.meta["facts"]
                     .as_array()
                     .is_none_or(|facts| facts.len() > 2000)

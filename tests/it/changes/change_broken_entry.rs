@@ -44,8 +44,14 @@ fn corrupt(fx: &Fx, reference: &str) -> String {
         .collect();
     let (first, last) = (&edges[0]["new"], &edges[edges.len() - 1]["new"]);
     let doubled = first.as_str().unwrap().to_string();
+    let number = edges
+        .iter()
+        .filter_map(|edge| edge["number"].as_u64())
+        .max()
+        .unwrap_or(0)
+        + 1;
     doc["facts"].as_array_mut().unwrap().push(json!({
-        "k": "edge", "old": last, "new": first, "kind": "rewrite",
+        "k": "edge", "old": last, "new": first, "kind": "rewrite", "number": number,
         "detected": false, "origin": "work", "supersedes": false
     }));
     let file = fx.path.join("corrupt-meta.json");
@@ -603,19 +609,30 @@ fn install_record(fx: &Fx, id: &str, doc: &Value) {
 }
 
 #[test]
-fn current_marker_is_written_and_an_old_record_still_resolves() {
+fn numbered_record_without_current_marker_names_the_migration() {
     let fx = fixture();
-    let (id, ws, first) = two_saved(&fx);
+    let (id, _, _) = two_saved(&fx);
     let mut doc = record(&fx, &id);
-    let last = git(&ws, &["rev-parse", "HEAD"]);
     assert_eq!(doc["current"], 2, "{doc}");
     doc.as_object_mut().unwrap().remove("current");
     install_record(&fx, &id, &doc);
-    let viewed = change(&fx.path, &["show", &id], 0);
-    assert_eq!(viewed["data"]["change"]["current"], format!("{id}/2"));
-    assert_eq!(viewed["data"]["change"]["head"], last);
-    assert_ne!(first, last);
+    let refused = change(&fx.path, &["show", &id], 1);
+    assert_eq!(
+        refused["error"]["code"], "record-migration-required",
+        "{refused}"
+    );
+    assert!(
+        refused["error"].to_string().contains("WI-0341"),
+        "{refused}"
+    );
     assert_eq!(record(&fx, &id), doc);
+}
+
+#[test]
+fn saving_numbered_patch_sets_advances_the_current_marker() {
+    let fx = fixture();
+    let (id, ws, _) = two_saved(&fx);
+    assert_eq!(record(&fx, &id)["current"], 2);
     commit(&ws, "three", "third\n", "feat: three");
     change(&ws, &["save", &id], 0);
     assert_eq!(record(&fx, &id)["current"], 3);
@@ -740,4 +757,254 @@ fn current_marker_keeps_the_selected_base_on_save() {
     );
     let shown = change(&fx.path, &["show", &id], 0);
     assert_eq!(shown["data"]["change"]["base"], base, "{saved} {shown}");
+}
+
+#[test]
+fn external_head_remains_readable_and_savable_with_a_lease() {
+    let fx = fixture();
+    let (id, ws, _) = two_saved(&fx);
+    let old = git(&ws, &["rev-parse", "HEAD"]);
+    let new = commit(
+        &ws,
+        "external",
+        "new\n",
+        &format!("external\n\nStw-Id: {id}"),
+    );
+    git(
+        &fx.path,
+        &[
+            "update-ref",
+            &format!("refs/stw/changes/{id}/head"),
+            &new,
+            &old,
+        ],
+    );
+    let shown = change(&fx.path, &["show", &id], 0);
+    assert_eq!(shown["data"]["change"]["head"], new, "{shown}");
+    let list = change(&fx.path, &["list"], 0);
+    assert!(
+        list["data"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == id),
+        "{list}"
+    );
+    let refused = change(&ws, &["save", &id], 1);
+    assert_eq!(refused["error"]["code"], "moved-since", "{refused}");
+    let meta = git(
+        &fx.path,
+        &["rev-parse", &format!("refs/stw/changes/{id}/meta")],
+    );
+    let stale = change(&ws, &["save", &id, "--expect-head", &old], 1);
+    assert_eq!(stale["error"]["code"], "moved-since", "{stale}");
+    assert_eq!(
+        git(
+            &fx.path,
+            &["rev-parse", &format!("refs/stw/changes/{id}/meta")]
+        ),
+        meta
+    );
+    change(&ws, &["save", &id, "--expect-head", &new], 0);
+    let saved = change(&fx.path, &["show", &id], 0);
+    assert_eq!(saved["data"]["change"]["head"], new, "{saved}");
+    assert_eq!(
+        saved["data"]["change"]["current"],
+        format!("{id}/3"),
+        "{saved}"
+    );
+}
+
+#[test]
+fn old_writer_record_is_refused_with_migration_guidance() {
+    let fx = fixture();
+    let (id, ws, _) = two_saved(&fx);
+    let mut doc = record(&fx, &id);
+    doc["current"] = json!(1);
+    let edge = doc["facts"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .rev()
+        .find(|f| f["k"] == "edge")
+        .unwrap()
+        .as_object_mut()
+        .unwrap();
+    for key in ["number", "predecessor", "base", "command", "operation"] {
+        edge.remove(key);
+    }
+    install_record(&fx, &id, &doc);
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    let meta = git(
+        &fx.path,
+        &["rev-parse", &format!("refs/stw/changes/{id}/meta")],
+    );
+    let shown = change(&fx.path, &["show", &id], 1);
+    assert_eq!(
+        shown["error"]["code"], "record-migration-required",
+        "{shown}"
+    );
+    assert!(shown["error"].to_string().contains("WI-0341"), "{shown}");
+    let list = change(&fx.path, &["list"], 0);
+    assert!(list.to_string().contains("WI-0341"), "{list}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
+    assert_eq!(
+        git(
+            &fx.path,
+            &["rev-parse", &format!("refs/stw/changes/{id}/meta")]
+        ),
+        meta
+    );
+}
+
+#[test]
+fn selected_predecessor_supplies_review_carry_and_base() {
+    let fx = fixture();
+    let (id, ws, first) = two_saved(&fx);
+    review(&fx.path, "terra-1", &["start", &id, "--ps", "1"], 0);
+    let reason = fx.path.join("why-ps1");
+    fs::write(&reason, "Reviewed exact work").unwrap();
+    review(
+        &fx.path,
+        "sol-9",
+        &[
+            "post",
+            "--historical",
+            "--head",
+            &first,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let upstream = commit(&fx.path, "upstream", "new\n", "upstream");
+    git(&ws, &["rebase", "-q", "--onto", &upstream, &base]);
+    change(&ws, &["save", &id, "--base", &upstream], 0);
+    select_first(&fx, &id, &ws, &first);
+    commit(&ws, "branch", "third\n", "third");
+    change(&ws, &["save", &id], 0);
+    let status = review(&fx.path, "terra-1", &["status", &id], 0);
+    let sets = status["data"]["items"][0]["patch_sets"].as_array().unwrap();
+    let current = sets.iter().find(|ps| ps["number"] == 4).unwrap();
+    assert_eq!(current["base"]["value"], base, "{status}");
+    assert_eq!(current["carry"]["possible"], false, "{status}");
+}
+
+#[test]
+fn a_moved_ref_back_to_a_saved_head_is_reconciled_by_save() {
+    let fx = fixture();
+    let (id, ws, first) = two_saved(&fx);
+    let latest = git(&ws, &["rev-parse", "HEAD"]);
+    let head_ref = format!("refs/stw/changes/{id}/head");
+    git(&fx.path, &["update-ref", &head_ref, &first, &latest]);
+    change(&ws, &["save", &id, "--expect-head", &first], 0);
+    assert_eq!(git(&fx.path, &["rev-parse", &head_ref]), latest);
+    let shown = change(&fx.path, &["show", &id], 0);
+    assert_eq!(
+        shown["data"]["change"]["current"],
+        format!("{id}/2"),
+        "{shown}"
+    );
+    change(&ws, &["save", &id], 0);
+}
+
+#[test]
+fn review_start_refuses_an_externally_moved_saved_head() {
+    let fx = fixture();
+    let (id, ws, first) = two_saved(&fx);
+    let latest = git(&ws, &["rev-parse", "HEAD"]);
+    git(
+        &fx.path,
+        &[
+            "update-ref",
+            &format!("refs/stw/changes/{id}/head"),
+            &first,
+            &latest,
+        ],
+    );
+    let refusal = review(&fx.path, "terra-1", &["start", &id], 1);
+    assert_eq!(refusal["code"], "moved-since", "{refusal}");
+    let result = super::change::stw(&fx.path, &["diff", &id]);
+    assert!(!result.status.success(), "{result:?}");
+}
+
+#[test]
+fn a_moved_parent_does_not_make_its_child_look_ready_in_change_list() {
+    let fx = fixture();
+    let (parent, ws, first) = two_saved(&fx);
+    let latest = git(&ws, &["rev-parse", "HEAD"]);
+    let (child, _) = stacked(&fx, &latest, "child", "terra-3");
+    git(
+        &fx.path,
+        &[
+            "update-ref",
+            &format!("refs/stw/changes/{parent}/head"),
+            &first,
+            &latest,
+        ],
+    );
+    let list = change(&fx.path, &["list"], 0);
+    let row = list["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == child)
+        .unwrap();
+    assert_eq!(row["phase"], "unknown", "{list}");
+}
+
+#[test]
+fn a_moved_parent_does_not_make_its_child_look_ready_in_change_show() {
+    let fx = fixture();
+    let (parent, ws, first) = two_saved(&fx);
+    let latest = git(&ws, &["rev-parse", "HEAD"]);
+    let (child, _) = stacked(&fx, &latest, "child", "terra-3");
+    git(
+        &fx.path,
+        &[
+            "update-ref",
+            &format!("refs/stw/changes/{parent}/head"),
+            &first,
+            &latest,
+        ],
+    );
+    let shown = change(&fx.path, &["show", &child], 0);
+    assert_eq!(shown["data"]["change"]["phase"], "unknown", "{shown}");
+    let status = review(&fx.path, "terra-3", &["status", &child], 0);
+    assert_eq!(status["data"]["items"][0]["phase"], "unknown", "{status}");
+}
+
+#[test]
+fn an_old_parent_does_not_make_its_child_look_ready() {
+    let fx = fixture();
+    let (parent, ws, _) = two_saved(&fx);
+    let latest = git(&ws, &["rev-parse", "HEAD"]);
+    let (child, _) = stacked(&fx, &latest, "child", "terra-3");
+    let mut doc = record(&fx, &parent);
+    doc["facts"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .rev()
+        .find(|f| f["k"] == "edge")
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("number");
+    install_record(&fx, &parent, &doc);
+    let shown = change(&fx.path, &["show", &child], 0);
+    assert_eq!(shown["data"]["change"]["phase"], "unknown", "{shown}");
+    let status = review(&fx.path, "terra-3", &["status", &child], 0);
+    assert_eq!(status["data"]["items"][0]["phase"], "unknown", "{status}");
+    let list = change(&fx.path, &["list"], 0);
+    let row = list["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == child)
+        .unwrap();
+    assert_eq!(row["phase"], "unknown", "{list}");
 }
