@@ -133,7 +133,7 @@ fn same_second_moves_keep_distinct_ids_and_an_invalid_row_leaves_a_gap() {
     broken[second + 1] = 0xff;
     std::fs::write(fx.path.join(file), broken).unwrap();
     let second = run(&fx, &["timeline"]);
-    assert_eq!(second["data"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(second["data"]["items"].as_array().unwrap().len(), 2);
     assert!(second["data"]["gaps"]
         .as_array()
         .unwrap()
@@ -267,4 +267,147 @@ fn the_normalized_journal_instant_also_drives_matching_and_order() {
     assert_eq!(items[0]["at"], "2023-11-14T22:13:20.1Z");
     assert_eq!(items[0]["sources"], json!(["stw", "reflog"]));
     assert_eq!(items[0]["operation"], id);
+}
+
+#[test]
+fn filtered_timeline_does_not_assert_a_false_left_behind_count() {
+    let fx = Fx::new();
+    let a = fx.commit(None, &[], "a");
+    let b = fx.commit(Some(a), &[], "b");
+    let c = fx.commit(Some(b), &[], "c");
+    fx.branch("a", a);
+    fx.branch("b", c);
+    let zero = "0".repeat(40);
+    fx.write(".git/logs/refs/heads/a", &format!("{zero} {c} A <a@b> 1700000000 +0000\tbranch: create\n{c} {a} A <a@b> 1700000001 +0000\treset: a\n"));
+    fx.write(
+        ".git/logs/refs/heads/b",
+        &format!("{zero} {c} A <a@b> 1700000002 +0000\tbranch: create\n"),
+    );
+    let all = run(&fx, &["timeline"]);
+    let find = |doc: Value| {
+        doc["data"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| {
+                row["moves"][0]["old"] == c.to_string() && row["moves"][0]["new"] == a.to_string()
+            })
+            .unwrap()
+            .clone()
+    };
+    let unfiltered = find(all);
+    assert_eq!(
+        unfiltered["left_behind"],
+        json!({"count":2,"kind":"replaced"})
+    );
+    let filtered = find(run(&fx, &["timeline", "--ref", "refs/heads/a"]));
+    assert_eq!(filtered["id"], unfiltered["id"]);
+    assert!(filtered["left_behind"]["count"].is_null(), "{filtered}");
+}
+
+#[test]
+fn ambiguous_duplicate_reflog_moves_do_not_merge_with_one_journal_step() {
+    let fx = Fx::new();
+    let repo = fx.repo();
+    let old = fx.commit(None, &[], "old");
+    let new = fx.commit(Some(old), &[], "new");
+    let id = stw::journal::new_id("amend");
+    let mut op = stw::journal::Journal::begin(&repo, id.clone(), "amend", &fx.path, "");
+    op.rec.started = "2023-11-14T22:13:20Z".into();
+    op.prepare_ref(&repo, "refs/heads/topic", Some(old), Some(new), false, "")
+        .unwrap();
+    op.finish_ref(&repo, 0, stw::journal::STATE_COMPLETED, Some(new))
+        .unwrap();
+    op.finish().unwrap();
+    let row = format!("{old} {new} A <a@b> 1700000000 +0000\tamend: test\n");
+    fx.write(".git/logs/refs/heads/topic", &row.repeat(2));
+    let doc = run(&fx, &["timeline", "--ref", "refs/heads/topic"]);
+    let items = doc["data"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3, "{items:?}");
+    assert_eq!(items.iter().filter(|row| row["operation"] == id).count(), 1);
+    assert_eq!(
+        items
+            .iter()
+            .filter(|row| row["sources"] == json!(["reflog"]))
+            .count(),
+        2
+    );
+}
+#[test]
+fn a_truncated_newer_reflog_makes_older_counts_unknown() {
+    let fx = Fx::new();
+    let a = fx.commit(None, &[], "a");
+    let b = fx.commit(Some(a), &[], "b");
+    let zero = "0".repeat(40);
+    fx.branch("a", b);
+    fx.branch("b", b);
+    fx.write(".git/logs/refs/heads/a", &format!("{zero} {a} A <a@b> 1700000000 +0000\tbranch: create\n{a} {b} A <a@b> 1700000002 +0000\tcommit: next\n"));
+    fx.write(
+        ".git/logs/refs/heads/b",
+        &format!("{a} {b} A <a@b> 1700000001 +0000\treset: cut\n"),
+    );
+    let doc = run(&fx, &["timeline"]);
+    let items = doc["data"]["items"].as_array().unwrap();
+    let older = items
+        .iter()
+        .find(|row| row["moves"][0]["ref"] == "refs/heads/a" && row["moves"][0]["old"].is_null())
+        .unwrap();
+    assert!(older["left_behind"]["count"].is_null(), "{older}");
+}
+
+#[test]
+fn uncovered_and_unknown_old_are_step_gaps() {
+    let fx = Fx::new();
+    let zero = "0".repeat(40);
+    let a = "a".repeat(40);
+    let b = "b".repeat(40);
+    fx.write(
+        ".git/stw/oplog/events-refhook.log",
+        "2020-01-01T00:00:00Z\tinstall\n",
+    );
+    fx.write(".git/logs/refs/heads/a", &format!("{zero} {a} A <a@b> 1700000000 +0000\tbranch: create\n{a} {b} A <a@b> 1700000001 +0000\tcommit: next\n"));
+    fx.write(
+        ".git/stw/oplog/refs.log",
+        &format!("2023-11-14T22:13:22Z\t{zero}\t{zero}\trefs/heads/gone\tref-transaction\tmain\n"),
+    );
+    let doc = run(&fx, &["timeline"]);
+    let items = doc["data"]["items"].as_array().unwrap();
+    assert!(
+        items
+            .iter()
+            .any(|row| row["moves"][0]["ref"] == "refs/heads/a"
+                && row["moves"][0]["new"] == b
+                && row["gap"] == "uncovered"),
+        "{items:?}"
+    );
+    assert!(
+        items
+            .iter()
+            .any(|row| row["moves"][0]["ref"] == "refs/heads/gone" && row["gap"] == "old-unknown"),
+        "{items:?}"
+    );
+}
+
+#[test]
+fn head_and_branch_reflogs_are_separate_steps_for_the_same_event() {
+    let fx = Fx::new();
+    let zero = "0".repeat(40);
+    let a = "a".repeat(40);
+    let row = format!("{zero} {a} A <a@b> 1700000000 +0000\tcommit: example\n");
+    fx.write(".git/logs/HEAD", &row);
+    fx.write(".git/logs/refs/heads/a", &row);
+    let doc = run(&fx, &["timeline"]);
+    let items = doc["data"]["items"].as_array().unwrap();
+    assert!(
+        items
+            .iter()
+            .any(|s| s["head"]["new"] == a && s["moves"] == json!([])),
+        "{items:?}"
+    );
+    assert!(
+        items
+            .iter()
+            .any(|s| s["head"]["new"].is_null() && s["moves"][0]["new"] == a),
+        "{items:?}"
+    );
 }

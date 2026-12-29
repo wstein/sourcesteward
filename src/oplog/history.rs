@@ -255,7 +255,10 @@ pub fn timeline_steps(
     }
     rows.sort_by_key(|(at, _)| *at);
     let mut items: Vec<_> = rows.into_iter().map(|(_, item)| item).collect();
-    count_lost(ctx, &mut items);
+    // A ref filter omits other moves needed to reconstruct earlier branch tips.
+    if options.pattern.is_none() {
+        count_lost(ctx, &mut items);
+    }
     items.reverse();
     Ok((items, damaged))
 }
