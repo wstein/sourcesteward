@@ -422,7 +422,7 @@ unverified range each leave `size` unknown with a reason.
 The scan reads `files.value` with `staged`, `unstaged`, `untracked` and `conflicts`.
 It shares a time budget of 3 seconds per repository and 8 seconds for the run with
 the Change statistics. The deadline stops a running file scan or diff. An unread checkout
-can add `files-unknown` to `attention`. A timeout on a diff has reason `time-budget`.
+can add `files-unknown` to `attention`. A diff stopped by its own two-second limit has reason `git-failed`; exhaustion of the overall scan deadline has reason `time-budget`.
 The claim and basic facts of every listed Change are read before these statistics.
 Nothing is cached on disk.
 
@@ -488,7 +488,7 @@ The last column of the table describes which rows the human output shows.
 |---|---|---|
 | `main-checkout` | the main working tree | never |
 | `change` | the worktree of an open Change (`change`; `unsaved` is true with unsaved commits) | never; it is part of the Change rows |
-| `integration` | no Change, on a branch containing landed work (the saved Change head, its recorded landing target, or a commit with the canonical `Stw-Id` of that landed Change; a display classification only) that is not yet on local `main` (`master` if `main` is absent); without either local branch or complete evidence about its history this kind is not used | when `dirty_count` is not 0 or `age_days >= 7` |
+| `integration` | no Change, on a branch containing landed work (the saved Change head, its recorded landing target, or a commit with the canonical `Stw-Id` of that landed Change; a display classification only) that is not yet on local `main` (`master` if `main` is absent); without either local branch or complete evidence about its history this kind is not used | with changed files or unused for 7 days |
 | `unknown` | no Change, any other branch or detached | same as `integration` |
 | `trash` | below `.worktrees/.trash/` (a closed Change) | always |
 | `landed` | the worktree of a landed Change still in place | always |
