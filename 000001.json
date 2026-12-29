@@ -1,0 +1,20 @@
+{
+  "changelog": {
+    "text": "The shared data model now describes commits, file changes and bounded diffs, including both content hashes and shallow history."
+  },
+  "commits": [
+    "4f6ad1debb95105acddc45bc35cb526eb5b691f3",
+    "fcae8dc8766ae483827746de6e1cef85dadb2ed4",
+    "d85417dd86d1616cdc06c3184d2d4e7e4ca6761c",
+    "918b9d6a0cd0422817f0b8b2002c452978afa060",
+    "847f0e5122075f72f7b700d675efe63aa44cbb1c"
+  ],
+  "head": "4f6ad1debb95105acddc45bc35cb526eb5b691f3",
+  "id": "X71EMZQ5YV12A",
+  "review": {
+    "head": "4f6ad1debb95105acddc45bc35cb526eb5b691f3",
+    "reviewer": "claude-rev-p1",
+    "verdict": "clear"
+  },
+  "v": 1
+}
