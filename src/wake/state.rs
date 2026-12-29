@@ -10,6 +10,8 @@ pub(super) struct State {
     calls: Vec<f64>,
     #[serde(default)]
     second: BTreeMap<String, f64>,
+    #[serde(default)]
+    second_stores: BTreeMap<String, BTreeSet<String>>,
 }
 
 pub(super) struct Batch {
@@ -77,23 +79,56 @@ impl State {
         }
     }
 
-    /// Keep a retry for an absent message until every selected store has been read.
+    /// Prune only stores that were read completely; unselected stores keep their retries.
+    pub fn reconcile(
+        &mut self,
+        stores: &BTreeMap<String, BTreeSet<String>>,
+        scanned: &BTreeSet<String>,
+    ) -> bool {
+        let before = (self.second.clone(), self.second_stores.clone());
+        for (id, owners) in &mut self.second_stores {
+            owners.retain(|store| {
+                !scanned.contains(store) || stores.get(id).is_some_and(|s| s.contains(store))
+            });
+            if let Some(seen) = stores.get(id) {
+                owners.extend(seen.iter().cloned());
+            }
+        }
+        self.second.retain(|id, _| {
+            self.second_stores
+                .get(id)
+                .is_none_or(|owners| !owners.is_empty())
+        });
+        self.second_stores
+            .retain(|id, _| self.second.contains_key(id));
+        // Legacy reservations have no store information until they are seen again.
+        for id in self.second.keys() {
+            if let Some(owners) = stores.get(id) {
+                self.second_stores
+                    .entry(id.clone())
+                    .or_default()
+                    .extend(owners.iter().cloned());
+            }
+        }
+        before != (self.second.clone(), self.second_stores.clone())
+    }
+
     pub fn reserve(
         &mut self,
         batch: &Batch,
-        found: &BTreeMap<String, i64>,
-        complete: bool,
+        stores: &BTreeMap<String, BTreeSet<String>>,
         now: f64,
     ) {
-        if complete {
-            self.second.retain(|id, _| found.contains_key(id));
-        }
         for id in &batch.again {
             self.second.remove(id);
+            self.second_stores.remove(id);
         }
         for id in &batch.first {
             self.covered.insert(id.clone());
             self.second.insert(id.clone(), now);
+            if let Some(owners) = stores.get(id) {
+                self.second_stores.insert(id.clone(), owners.clone());
+            }
         }
         self.calls.push(now);
     }

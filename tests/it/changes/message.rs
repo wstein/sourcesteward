@@ -1110,6 +1110,55 @@ fn wake_uses_only_fixed_user_arguments_and_never_marks_messages() {
 }
 
 #[test]
+fn wake_keeps_repeats_across_repository_selections_and_discards_read_ones() {
+    let a = fixture();
+    let b = fixture();
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    fake_adapter(home, &home.join("fake"), 0);
+    let first = send(&a.path, "alice", "worker", "first");
+    let second = send(&b.path, "alice", "worker", "second");
+    let run = |repo: &Path| {
+        let out = try_wake(
+            repo,
+            home,
+            &[
+                "--minutes",
+                "0",
+                "--again-minutes",
+                "0",
+                "--max-per-hour",
+                "20",
+            ],
+        );
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["data"]["items"][0]["action"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(run(&a.path), "called");
+    assert_eq!(run(&b.path), "called");
+    assert_eq!(run(&a.path), "called");
+    assert_eq!(run(&b.path), "called");
+    let state: Value = serde_json::from_slice(
+        &std::fs::read(home.join(".local/state/stw-wake/worker/state.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(state["second"].get(&first).is_none());
+    assert!(state["second"].get(&second).is_none());
+    let third = send(&a.path, "alice", "worker", "read before repeat");
+    assert_eq!(run(&a.path), "called");
+    message(&a.path, &["read", "--as", "worker", &third], 0);
+    assert_eq!(run(&a.path), "idle");
+    let state: Value = serde_json::from_slice(
+        &std::fs::read(home.join(".local/state/stw-wake/worker/state.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(state["second"].get(&third).is_none());
+}
+
+#[test]
 fn wake_refuses_repo_commands_and_counts_failed_attempts() {
     let fx = fixture();
     let temp = tempfile::tempdir().unwrap();

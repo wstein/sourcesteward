@@ -5,7 +5,7 @@ mod state;
 use crate::watch::{lock, statedir};
 use adapter::{Adapter, Delivery};
 use state::State;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -39,7 +39,13 @@ pub(crate) struct Args {
     dry_run: bool,
 }
 
-type Inbox = (BTreeMap<String, i64>, bool, Option<Repo>);
+type Inbox = (
+    BTreeMap<String, i64>,
+    BTreeMap<String, BTreeSet<String>>,
+    BTreeSet<String>,
+    bool,
+    Option<Repo>,
+);
 
 fn envelope() -> Envelope<Wakes> {
     Envelope {
@@ -122,12 +128,13 @@ fn pass(
         Some(lock::acquire(dir).map_err(|_| "wake state is busy or unavailable")?)
     };
     let mut state = State::load(dir)?;
-    let (found, complete, root) = scan();
+    let (found, stores, scanned, complete, root) = scan();
     let repo = root.ok_or("cannot open a selected message repository")?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| "invalid local clock")?
         .as_secs_f64();
+    let changed = state.reconcile(&stores, &scanned);
     let batch = state.plan(&found, now, opts);
     let mut report = envelope();
     let mut action = batch.action;
@@ -135,7 +142,7 @@ fn pass(
         report.outcome = Outcome::Planned;
     } else if action == "planned" {
         let previous = state.clone();
-        state.reserve(&batch, &found, complete, now);
+        state.reserve(&batch, &stores, now);
         state.save(dir)?;
         report.writes.push("file".into());
         report.writes.push("process".into());
@@ -160,6 +167,10 @@ fn pass(
                 "failed"
             }
         };
+    }
+    if !opts.dry_run && action != "called" && batch.action != "planned" && changed {
+        state.save(dir)?;
+        report.writes.push("file".into());
     }
     if !complete && report.error.is_none() {
         problem(

@@ -915,6 +915,8 @@ pub(crate) fn run(
                     .collect()
             };
             let mut found = BTreeMap::new();
+            let mut stores = BTreeMap::new();
+            let mut scanned = BTreeSet::new();
             let mut complete = true;
             let mut root = None;
             for path in &paths {
@@ -937,12 +939,24 @@ pub(crate) fn run(
                     complete = false;
                     continue;
                 };
+                let Ok(store) = ctx.repo.common_dir().canonicalize() else {
+                    complete = false;
+                    continue;
+                };
+                let store = format!("{store:?}");
                 complete &= warnings.is_empty();
+                if warnings.is_empty() {
+                    scanned.insert(store.clone());
+                }
                 for m in messages.into_iter().filter(|m| m.unread(&agent)) {
+                    stores
+                        .entry(m.id.clone())
+                        .or_insert_with(BTreeSet::new)
+                        .insert(store.clone());
                     found.insert(m.id, m.at);
                 }
             }
-            (found, complete, root)
+            (found, stores, scanned, complete, root)
         });
     }
     let place = Place {
