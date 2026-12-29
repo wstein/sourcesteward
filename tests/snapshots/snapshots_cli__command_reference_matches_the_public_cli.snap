@@ -4031,7 +4031,7 @@ Options:
           Run as if stw had been started in PATH
 
       --repo <NAME>
-          Repository of the workspace, repeatable for wake [default: current repository]
+          Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
 
       --root <PATH>
           Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
@@ -4100,7 +4100,7 @@ Options:
           Report one decision without running a program or writing state
 
       --repo <NAME>
-          Repository of the workspace, repeatable for wake [default: current repository]
+          Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
 
       --root <PATH>
           Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
@@ -4141,7 +4141,7 @@ Options:
           Run as if stw had been started in PATH
 
       --repo <NAME>
-          Repository of the workspace, repeatable for wake [default: current repository]
+          Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
 
       --root <PATH>
           Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
@@ -4188,7 +4188,7 @@ Options:
           Run as if stw had been started in PATH
 
       --repo <NAME>
-          Repository of the workspace, repeatable for wake [default: current repository]
+          Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
 
       --root <PATH>
           Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
@@ -4238,7 +4238,7 @@ Options:
           Run as if stw had been started in PATH
 
       --repo <NAME>
-          Repository of the workspace, repeatable for wake [default: current repository]
+          Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
 
       --root <PATH>
           Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
@@ -4286,7 +4286,7 @@ Options:
           Run as if stw had been started in PATH
 
       --repo <NAME>
-          Repository of the workspace, repeatable for wake [default: current repository]
+          Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
 
       --root <PATH>
           Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]

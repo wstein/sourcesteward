@@ -63,7 +63,7 @@ pub(crate) struct MessageArgs {
     /// Run as if stw had been started in PATH
     #[arg(short = 'C', value_name = "PATH", global = true)]
     directory: Option<PathBuf>,
-    /// Repository of the workspace, repeatable for wake [default: current repository]
+    /// Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
     #[arg(long, value_name = "NAME", global = true)]
     repo: Vec<String>,
     /// Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
