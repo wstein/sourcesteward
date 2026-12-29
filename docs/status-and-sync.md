@@ -651,13 +651,11 @@ Which repositories:
 - Several PATHs are listed in the order of the arguments, sorted inside one PATH. A repository that comes more than once (`.` and
   `..`, a symbolic link, a submodule of an earlier repository) is listed once, by its canonical path, at its first mention
   (`kind` and `depth` are those of that mention).
-- A PATH that does not exist, is no directory or cannot be read is a usage error (exit 2); nothing is printed.
+- A PATH that does not exist, is no directory or cannot be read is a usage error (exit 2); text mode prints no report, and `--json` returns a refused envelope.
 - The agent-rules checkout (`--rules-path`, default `<workspace>/.agents`) is not listed by a scan or as a submodule unless it is named as a PATH.
   The workspace root for this is `--root`, else the one `status` finds from the current directory, else the current directory; no workspace is needed for a PATH.
 
-The key of a repository, in the text, the notices and the JSON member `path`, is its path relative to the current directory
-(`.` for the directory itself, `..` components for a repository next to it; the absolute path when the argument was absolute and the repository lies
-outside the current directory). The name (`name` in the JSON) is display only, so two repositories with the same name differ by their key.
+In text the key of a repository is relative to the current directory (`.` for the directory itself, `..` components for a repository next to it; the absolute path when the argument was absolute and the repository lies outside the current directory). In JSON, `data.repos[].repo` is relative to `data.root`, or absolute outside it. The name (`name` in the JSON) is display only.
 
 Text (the blocks of the default text are not printed):
 
