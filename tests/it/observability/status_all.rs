@@ -1977,3 +1977,100 @@ fn invalid_utf8_status_keys_remain_distinct_from_each_other_and_literal_text() {
         assert_ne!(key, key_of(&literal, anchor, is_absolute));
     }
 }
+
+#[test]
+fn depth_limit_notices_use_workspace_keys_from_nested_cwd() {
+    let (s, grp) = grouped();
+    let root = s.w.base.to_str().unwrap();
+    let neighbor = s.w.base.join("ws");
+    std::fs::create_dir(&neighbor).unwrap();
+    s.w.git(&neighbor, &["init", "-q"]);
+    let r = run(
+        &s.w,
+        &grp,
+        None,
+        &[
+            "status",
+            "--root",
+            root,
+            ".",
+            "../ws",
+            "--depth",
+            "1",
+            "--offline",
+            "--json",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    let v = r.json();
+    let rows = v["data"]["repos"].as_array().unwrap();
+    let notes = v["notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["code"] == "depth-limit" && n["source"] == "submodules")
+        .map(|n| n["repos"][0].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 2, "{v}");
+    assert!(rows.iter().any(|r| r["repo"] == "ws"), "{v}");
+    assert!(rows.iter().any(|r| r["repo"] == "grp/ws"), "{v}");
+    assert_eq!(notes, vec!["grp/ws"], "{v}");
+}
+
+#[test]
+fn depth_limit_notices_keep_distinct_long_workspace_keys() {
+    let (s, _) = grouped();
+    let root = s.w.base.to_str().unwrap();
+    let scan = s.w.base.join("long-scan");
+    let prefix = scan.join("x".repeat(155)).join("y".repeat(152));
+    std::fs::create_dir_all(&prefix).unwrap();
+    s.w.git(
+        &s.w.p("c.git"),
+        &["fetch", "-q", s.c.to_str().unwrap(), "HEAD:refs/heads/main"],
+    );
+    for leaf in ["end-a", "end-b"] {
+        let destination = prefix.join(leaf);
+        s.w.git(
+            &s.w.base,
+            &[
+                "clone",
+                "-q",
+                "--recurse-submodules",
+                s.ws.to_str().unwrap(),
+                destination.to_str().unwrap(),
+            ],
+        );
+    }
+    let r = run(
+        &s.w,
+        &scan,
+        None,
+        &[
+            "status",
+            "--root",
+            root,
+            ".",
+            "--depth",
+            "3",
+            "--offline",
+            "--json",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    let v = r.json();
+    let expected = v["data"]["repos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["repo"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    let actual = v["notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["code"] == "depth-limit" && n["source"] == "submodules")
+        .map(|n| n["repos"][0].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(expected.len(), 2, "{v}");
+    assert_eq!(actual, expected, "{v}");
+}

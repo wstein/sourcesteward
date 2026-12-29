@@ -44,8 +44,8 @@ pub struct Resolved {
     pub targets: Vec<Target>,
     /// Paths of `.gitmodules` that are not accepted, below the key of their repository.
     pub rejected: Vec<(String, String)>,
-    /// Keys of the repositories whose submodules the depth bound left out.
-    pub cut: Vec<String>,
+    /// Display keys and checkout paths whose submodules the depth bound left out.
+    pub cut: Vec<(String, PathBuf)>,
     /// Keys of the scanned directories with repositories below the depth bound.
     pub beyond: Vec<String>,
     /// Scanned directories in which no repository was found, with whether the directory is a bare repository.
@@ -187,9 +187,10 @@ pub fn resolve(
                 });
             }
             for c in &l.cut {
-                let k = key(&top.join(c));
-                if !out.cut.contains(&k) {
-                    out.cut.push(k);
+                let path = canon(&top.join(c));
+                let k = key(&path);
+                if !out.cut.iter().any(|(_, seen)| *seen == path) {
+                    out.cut.push((k, path));
                 }
             }
             let top_key = key(top);
@@ -311,7 +312,7 @@ pub fn stack_of(repo: &gix::Repository, branch: &str) -> StackFacts {
 /// out (`cut`: their keys) and the scanned directories with repositories below the bound (`beyond`: their keys).
 pub fn extra_notices(
     list: &[RepoStatus],
-    cut: &[String],
+    cut: &[(String, PathBuf)],
     beyond: &[String],
     empty: &[(String, bool)],
     depth: usize,
@@ -330,13 +331,13 @@ pub fn extra_notices(
             });
         }
     }
-    for c in cut {
+    for (c, path) in cut {
         let name = status::escape_for_text(c);
         v.push(Notice {
             code: "depth-limit",
             source: "submodules",
             repos: vec![name.clone()],
-            repo_path: None,
+            repo_path: Some(path.clone()),
             message: format!("{name}: submodules below depth {depth} not listed"),
             count: 1,
         });
