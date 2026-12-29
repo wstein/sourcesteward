@@ -1274,3 +1274,78 @@ fn reviewer_saved_parent_uses_consistent_merge_base() {
     );
     assert_eq!(patch.contains("upstream"), json_base == upstream);
 }
+
+#[test]
+fn reviewer_carry_destination_is_sha_only_or_refuses_shared_destination() {
+    for shared in [false, true] {
+        let fx = fixture();
+        let (id, worktree) = start(&fx.path);
+        let old = commit(
+            &worktree,
+            "one",
+            "one\n",
+            &format!("Original message\n\nStw-Id: {id}"),
+        );
+        change(&worktree, &["save", &id], 0);
+        review(&fx.path, "terra", &["start", &id], 0);
+        let reason = fx.path.join("reason.txt");
+        fs::write(&reason, "Reviewed exact changes.").unwrap();
+        review(
+            &fx.path,
+            "reviewer",
+            &[
+                "post",
+                "--head",
+                &old,
+                "--vote",
+                "Code-Review=+2",
+                "--body-file",
+                reason.to_str().unwrap(),
+            ],
+            0,
+        );
+        let amended = format!("Improved message\n\nStw-Id: {id}");
+        git(&worktree, &["commit", "--amend", "-m", &amended]);
+        change(&worktree, &["save", &id], 0);
+        let new = git(&worktree, &["rev-parse", "HEAD"]);
+        let target = format!("{id}/2");
+        if shared {
+            let (other, second) = start(&fx.path);
+            git(&second, &["checkout", "--detach", &new]);
+            change(&second, &["save", &other], 0);
+        }
+        let before = git(&fx.path, &["show-ref"]);
+        if shared {
+            let by_sha = review(
+                &fx.path,
+                "sol",
+                &["carry", "--msg-only", "--from", &old, "--to", &new],
+                1,
+            );
+            assert_eq!(by_sha["code"], "ambiguous-change", "{by_sha}");
+            let addressed = review(
+                &fx.path,
+                "sol",
+                &["carry", "--msg-only", "--from", &old, "--to", &target],
+                2,
+            );
+            assert_eq!(addressed["code"], "usage", "{addressed}");
+            assert_eq!(git(&fx.path, &["show-ref"]), before);
+        } else {
+            let addressed = review(
+                &fx.path,
+                "sol",
+                &["carry", "--msg-only", "--from", &old, "--to", &target],
+                2,
+            );
+            assert_eq!(addressed["code"], "usage", "{addressed}");
+            let by_sha = review(
+                &fx.path,
+                "sol",
+                &["carry", "--msg-only", "--from", &old, "--to", &new],
+                0,
+            );
+            assert_eq!(by_sha["head"], new, "{by_sha}");
+        }
+    }
+}

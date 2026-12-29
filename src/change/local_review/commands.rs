@@ -832,6 +832,7 @@ impl Command {
                 msg_only,
                 ..
             } => {
+                exact(&to)?;
                 let (subject, new) = for_head(ctx, &to)?;
                 let old = subject.patch(exact(&from)?).map_err(|_| {
                     Issue::new(
