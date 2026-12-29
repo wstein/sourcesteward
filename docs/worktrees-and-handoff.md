@@ -177,12 +177,14 @@ Use `stw change path ID` to print the verified local worktree path, for example
   A carried CLEAR supplies the reviewed head on the new base, also after further commits.
   A request alone has no reviewed head. If the base changed, use the full patch to avoid including upstream edits.
 
-In `change show`, `change diff` and `review --head`, use `ID/2` for saved patch set 2,
-`ID/latest` for the newest one and `ID/-1` for the preceding one, even when an older
-patch set is current. `ID/reviewed` selects the last CLEAR and `ID/landed` selects the landed work.
-`ID~3`, `ID^` and `ID/2~3` follow commit parents as in Git. For review, the commit must
-belong to a saved patch set of the named Change. To name a branch with the same spelling,
-use its full name, for example `refs/heads/ID/2`. `@` and `%` after an ID are reserved.
+In `change show`, `change diff` and non-vote review `--head` options, use `ID/2` for saved
+patch set 2, `ID/latest` for the newest one and `ID/-1` for the preceding one, even when an
+older patch set is current. `ID/reviewed` selects the last CLEAR and `ID/landed` selects the
+landed work. `ID~3`, `ID^` and `ID/2~3` follow commit parents as in Git. For review, the
+commit must belong to a saved patch set of the named Change. A vote requires a numbered
+patch set or a full commit SHA; moving addresses and branch names are refused. In the
+other commands named above, use a branch's full name, for example `refs/heads/ID/2`.
+`@` and `%` after an ID are reserved.
 
 Each command accepts `--json` and reads the Change without saving worktree edits.
 Diff needs Git 2.41 or later. It ignores worktree attributes and produces binary patches.
