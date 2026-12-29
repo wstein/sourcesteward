@@ -940,3 +940,22 @@ fn shell_word_quotes_every_character_a_shell_treats_specially() {
     assert_eq!(shell_word("a'b"), r"'a'\''b'");
     assert_eq!(shell_word(""), "''");
 }
+
+#[test]
+fn undo_plan_counts_reflog_rows_with_non_utf8_committer() {
+    for corrupt in [1, 2] {
+        let (fx, [a, _, _]) = undo_fx();
+        let path = fx.path.join(".git/logs/refs/heads/work");
+        let mut rows: Vec<Vec<u8>> = std::fs::read(&path)
+            .unwrap()
+            .split(|b| *b == b'\n')
+            .map(|x| x.to_vec())
+            .collect();
+        let pos = rows[corrupt].iter().position(|b| *b == b'T').unwrap();
+        rows[corrupt][pos] = 0xff;
+        std::fs::write(path, rows.join(&b'\n')).unwrap();
+        let plan = json_success(&fx, &["undo-plan", "work", "--steps", "2"]);
+        assert_eq!(plan["target"], a.to_string(), "{plan}");
+        assert_eq!(plan["executable"], true, "{plan}");
+    }
+}

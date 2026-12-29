@@ -224,25 +224,32 @@ fn is_hash(s: &str) -> bool {
 pub fn parse_reflog(data: &[u8]) -> Vec<ReflogEntry> {
     let mut out = Vec::new();
     for raw in data.split(|b| *b == b'\n') {
-        let Ok(l) = std::str::from_utf8(raw) else {
+        let l = raw.strip_suffix(b"\r").unwrap_or(raw);
+        let (head, message) = l
+            .iter()
+            .position(|b| *b == b'\t')
+            .map_or((l, &[][..]), |i| (&l[..i], &l[i + 1..]));
+        let mut it = head.splitn(3, |b| *b == b' ');
+        let (Some(old), Some(new), Some(ident)) = (it.next(), it.next(), it.next()) else {
             continue;
         };
-        let l = l.strip_suffix('\r').unwrap_or(l);
-        let (head, message) = l.split_once('\t').unwrap_or((l, ""));
-        let mut it = head.splitn(3, ' ');
-        let (Some(old), Some(new), Some(ident)) = (it.next(), it.next(), it.next()) else {
+        let (Ok(old), Ok(new)) = (std::str::from_utf8(old), std::str::from_utf8(new)) else {
             continue;
         };
         if !is_hash(old) || !is_hash(new) {
             continue;
         }
-        let mut tail = ident.rsplit(' ');
+        let mut tail = ident.rsplit(|b| *b == b' ');
         let (_tz, Some(ts)) = (tail.next(), tail.next()) else {
             continue;
         };
-        let Ok(epoch) = ts.parse::<i64>() else {
+        let Some(epoch) = std::str::from_utf8(ts)
+            .ok()
+            .and_then(|ts| ts.parse::<i64>().ok())
+        else {
             continue;
         };
+        let message = std::str::from_utf8(message).unwrap_or("");
         out.push(ReflogEntry {
             old: old.into(),
             new: new.into(),

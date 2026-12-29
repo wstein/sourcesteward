@@ -227,7 +227,7 @@ pub fn build(ctx: &super::Ctx, opts: &Options) -> Timeline {
                     &mut gaps,
                     "invalid-utf8",
                     &f.label,
-                    "Skipped a reflog row with invalid UTF-8".into(),
+                    "A reflog contains invalid UTF-8; unreadable messages are empty".into(),
                 );
             }
             if rows.is_empty() {
