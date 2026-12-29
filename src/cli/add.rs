@@ -48,7 +48,11 @@ pub(super) fn run_add(a: AddArgs) -> Result<u8> {
                     "error": {"code": r.code, "message": r.message, "next": r.next},
                 }));
                 eprintln!("stw: {e}");
-                return Ok(exit::FAILED);
+                return Ok(if e.kind() == Kind::Usage {
+                    exit::USAGE
+                } else {
+                    exit::FAILED
+                });
             }
             _ => return Err(e),
         },

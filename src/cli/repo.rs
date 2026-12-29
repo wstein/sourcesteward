@@ -49,7 +49,17 @@ pub(super) fn run(action: Action) -> Result<u8> {
         notices: vec![],
         error: None,
     };
-    let result = execute(&path, root, to.as_deref(), dry_run, json, &mut doc);
+    let mut started = false;
+    let result = execute(
+        &path,
+        root,
+        to.as_deref(),
+        dry_run,
+        json,
+        &mut doc,
+        &mut started,
+    )
+    .map_err(|error| if started { error.after_start() } else { error });
     if !json {
         return result.map(|_| crate::error::exit::OK);
     }
@@ -82,11 +92,7 @@ pub(super) fn run(action: Action) -> Result<u8> {
                     why: "check the workspace and the submodule before retrying".into(),
                 }],
             });
-            if usage {
-                crate::error::exit::USAGE
-            } else {
-                crate::error::exit::FAILED
-            }
+            e.exit_code()
         }
     };
     crate::output::print_report(&doc);
@@ -100,14 +106,21 @@ fn execute(
     dry_run: bool,
     json: bool,
     doc: &mut Envelope<Bumps>,
+    started: &mut bool,
 ) -> Result<()> {
+    let to = to
+        .map(|id| {
+            gix::ObjectId::from_hex(id.as_bytes())
+                .map_err(|_| Error::usage("--to needs a full commit id"))
+        })
+        .transpose()?;
     let root = root
         .or_else(|| repo::add_root(&std::env::current_dir().ok()?))
         .ok_or_else(|| Error::usage("pass --root PATH or run inside the workspace"))?;
     let root = add::absolute_root(&root)?;
     let child = super::selected_repo(Some(&root), Some(path))?;
     if child.path == root.join(path) && repo::submodule_paths(&root).iter().any(|p| p == path) {
-        bump(&root, path, to, dry_run, json, doc)?;
+        bump(&root, path, to, dry_run, json, doc, started)?;
     } else {
         return Err(Error::usage("expected a direct checked-out submodule"));
     }
@@ -117,10 +130,11 @@ fn execute(
 fn bump(
     root: &std::path::Path,
     path: &str,
-    to: Option<&str>,
+    to: Option<gix::ObjectId>,
     dry_run: bool,
     json: bool,
     doc: &mut Envelope<Bumps>,
+    started: &mut bool,
 ) -> Result<()> {
     let ws = repo::open(root)?;
     let parent = ws.head_commit()?;
@@ -129,7 +143,7 @@ fn bump(
     let entry = baseline
         .entry_by_path(path.into())
         .filter(|e| e.mode == gix::index::entry::Mode::COMMIT)
-        .ok_or_else(|| Error::repository("expected an existing gitlink in HEAD"))?;
+        .ok_or_else(|| Error::preflight("expected an existing gitlink in HEAD"))?;
     let old = entry.id;
     let dir = root.join(path);
     let checkout = repo::open(&dir)?;
@@ -140,12 +154,13 @@ fn bump(
         .strings_by("remote", Some("origin".into()), "fetch")
         .unwrap_or_default();
     if specs.len() != 1 || specs[0].to_string() != "+refs/heads/*:refs/remotes/origin/*" {
-        return Err(Error::repository(
+        return Err(Error::preflight(
             "expected the standard origin fetch mapping +refs/heads/*:refs/remotes/origin/*",
         ));
     }
     let client = crate::github::Client::from_env();
     let tracking = json.then(|| tracking_tips(&checkout)).transpose()?;
+    *started = true;
     let fetched = fetch::fetch_origin_with(&checkout, client.as_ref(), fetch::Prune::Off);
     if let Some(before) = tracking {
         if tracking_tips(&repo::open(&dir)?)? != before {
@@ -164,11 +179,7 @@ fn bump(
     let tip =
         repo::resolve(&sub, &branch).ok_or_else(|| Error::repository("missing origin tip"))?;
     verify_origin(&dir, &branch, tip)?;
-    let target = match to {
-        Some(id) => gix::ObjectId::from_hex(id.as_bytes())
-            .map_err(|_| Error::usage("--to needs a full commit id"))?,
-        None => tip,
-    };
+    let target = to.unwrap_or(tip);
     sub.find_commit(target)?;
     if !repo::is_ancestor(&sub, target, tip)? {
         return Err(Error::repository(

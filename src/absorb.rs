@@ -55,6 +55,8 @@ pub struct Options {
 pub struct Fail {
     pub code: &'static str,
     pub message: String,
+    /// Whether the operation or a required subprocess started before this failure.
+    pub started: bool,
 }
 
 impl Fail {
@@ -66,6 +68,7 @@ impl Fail {
 
 fn fail<T>(code: &'static str, message: impl Into<String>) -> Result<T, Fail> {
     Err(Fail {
+        started: false,
         code,
         message: message.into(),
     })
@@ -185,6 +188,7 @@ pub fn environment_override() -> Option<Fail> {
         .iter()
         .find(|v| std::env::var_os(v).is_some_and(|x| !x.is_empty()))
         .map(|v| Fail {
+            started: false,
             code: "environment-override",
             message: format!(
                 "{v} is set: the repository would not be the one of the current directory; unset it"
@@ -281,6 +285,7 @@ pub fn plan(dir: &Path, start: &Path, runner: &Runner, opts: &Options) -> Result
 
 pub(crate) fn open_repository(dir: &Path, start: &Path) -> Result<gix::Repository, Fail> {
     let repo = repo::open(dir).map_err(|e| Fail {
+        started: false,
         code: "git-failed",
         message: format!("cannot open the repository: {e}"),
     })?;
@@ -454,11 +459,13 @@ impl Planner<'_> {
     fn read_err(&self, what: &str, e: impl std::fmt::Display) -> Fail {
         if self.partial {
             Fail {
+                started: false,
                 code: "partial-clone-unsupported",
                 message: format!("{what} failed in a partial clone (objects may be missing; no lazy fetch is allowed): {e}"),
             }
         } else {
             Fail {
+                started: false,
                 code: "git-failed",
                 message: format!("{what} failed: {e}"),
             }
@@ -522,6 +529,7 @@ impl Planner<'_> {
 
     fn resolve_base(&self, rev: &str) -> Result<ObjectId, Fail> {
         let bad = || Fail {
+            started: false,
             code: "bad-base",
             message: format!("--base {} is not a commit", sanitize(rev)),
         };
@@ -972,6 +980,7 @@ impl Planner<'_> {
     fn blame(&self, path: &[u8], hunk: &Hunk) -> Result<Vec<(ObjectId, usize)>, Fail> {
         let shown = sanitize_bytes(path);
         let no_evidence = |why: String| Fail {
+            started: false,
             code: "blame-failed",
             message: format!("no evidence for the lines removed in {shown}: {why}"),
         };
@@ -997,7 +1006,18 @@ impl Planner<'_> {
                 if self.partial {
                     self.read_err("blame", e)
                 } else {
-                    no_evidence(e.to_string())
+                    let started = !matches!(
+                        e,
+                        crate::git_runner::GitError::NotFound
+                            | crate::git_runner::GitError::Version { .. }
+                            | crate::git_runner::GitError::Repo(_)
+                            | crate::git_runner::GitError::Refused { .. }
+                            | crate::git_runner::GitError::Argument(_)
+                            | crate::git_runner::GitError::Transport { .. }
+                    );
+                    let mut failure = no_evidence(e.to_string());
+                    failure.started = started;
+                    failure
                 }
             })?;
         let mut counts: Vec<(ObjectId, usize)> = Vec::new();

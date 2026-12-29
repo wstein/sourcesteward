@@ -393,7 +393,7 @@ fn sync_pin_restore_respects_the_linked_checkout_lock_and_checkout_line_endings(
         pin.starts_with("refs/stw/autostash/sync-73696465/"),
         "{pin}"
     );
-    let busy = edits(&d, &["restore", pin], 1);
+    let busy = edits(&d, &["restore", pin], 2);
     assert_eq!(busy["error"]["code"], "worktree-busy", "{busy}");
     d.w.git(&linked, &["rebase", "--abort"]);
     let lock = std::fs::OpenOptions::new()
@@ -404,7 +404,7 @@ fn sync_pin_restore_respects_the_linked_checkout_lock_and_checkout_line_endings(
         .unwrap();
     lock.lock().unwrap();
     for action in ["restore", "drop"] {
-        let blocked = edits(&d, &[action, pin], 1);
+        let blocked = edits(&d, &[action, pin], 2);
         assert_eq!(blocked["error"]["code"], "change-busy", "{blocked}");
     }
     lock.unlock().unwrap();
@@ -684,7 +684,7 @@ fn sync_pin_restore_leaves_the_dirty_submodule_and_refuses_new_loose_files() {
     std::fs::write(&sub, "inside\n").unwrap();
     let loose = d.ws.join("new.txt");
     std::fs::write(&loose, "keep\n").unwrap();
-    let refused = edits(&d, &["restore", pin], 1);
+    let refused = edits(&d, &["restore", pin], 2);
     assert_eq!(refused["error"]["code"], "uncommitted-work", "{refused}");
     assert_eq!(std::fs::read_to_string(&loose).unwrap(), "keep\n");
     std::fs::rename(loose, d.w.p("aside")).unwrap();

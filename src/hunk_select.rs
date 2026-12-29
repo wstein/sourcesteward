@@ -25,6 +25,29 @@ pub struct Fail {
 
 impl Fail {
     fn new(code: &'static str, message: impl Into<String>, status: u8) -> Fail {
+        let status = if status == exit::FAILED
+            && matches!(
+                code,
+                "bad-path"
+                    | "detached-head"
+                    | "symlink"
+                    | "unknown-hunk"
+                    | "intent-to-add"
+                    | "unrelated-staged"
+                    | "bad-plan"
+                    | "stale-branch"
+                    | "stale-worktree"
+                    | "stale-index"
+                    | "bad-index-action"
+                    | "bad-ref"
+                    | "plan-sum-required"
+                    | "plan-sum-mismatch"
+                    | "hunk-id-mismatch"
+            ) {
+            exit::USAGE
+        } else {
+            status
+        };
         Fail {
             code,
             message: message.into(),
@@ -1783,50 +1806,56 @@ pub fn apply_plan(
     let tree = text(&git(root, WorktreeOp::WriteTree(index_file))?)
         .trim()
         .to_string();
-    let head_tree = text(&git(root, WorktreeOp::RevParseHeadTree)?)
+    (|| {
+        let head_tree = text(&git(root, WorktreeOp::RevParseHeadTree)?)
+            .trim()
+            .to_string();
+        if tree == head_tree {
+            return Err(Fail::new(
+                "empty-commit",
+                "selected hunks would make an empty commit",
+                1,
+            ));
+        }
+        let tree_id = Hex40::parse(&tree)
+            .ok_or_else(|| Fail::new("git", "write-tree did not return a sha", 1))?;
+        let parent =
+            Hex40::parse(&head).ok_or_else(|| Fail::new("bad-plan", "head is not 40 hex", 1))?;
+        let mut message_bytes = message.as_bytes().to_vec();
+        if !message_bytes.ends_with(b"\n") {
+            message_bytes.push(b'\n');
+        }
+        let commit = text(&git_in(
+            root,
+            WorktreeOp::CommitTree {
+                tree: tree_id,
+                parents: vec![parent],
+            },
+            Some(&message_bytes),
+        )?)
         .trim()
         .to_string();
-    if tree == head_tree {
-        return Err(Fail::new(
-            "empty-commit",
-            "selected hunks would make an empty commit",
-            1,
-        ));
-    }
-    let tree_id = Hex40::parse(&tree)
-        .ok_or_else(|| Fail::new("git", "write-tree did not return a sha", 1))?;
-    let parent =
-        Hex40::parse(&head).ok_or_else(|| Fail::new("bad-plan", "head is not 40 hex", 1))?;
-    let mut message_bytes = message.as_bytes().to_vec();
-    if !message_bytes.ends_with(b"\n") {
-        message_bytes.push(b'\n');
-    }
-    let commit = text(&git_in(
-        root,
-        WorktreeOp::CommitTree {
-            tree: tree_id,
-            parents: vec![parent],
-        },
-        Some(&message_bytes),
-    )?)
-    .trim()
-    .to_string();
-    // Git wrote the commit unsigned: sign it before anything names it
-    let commit = sealed(root, &commit)?;
-    let actions = plan_index_actions(root, plan, &commit)?;
-    publish(root, plan, &reference, &head, &commit, &actions, tmp.path())?;
-    Ok(json!({
-        "schema_version": SCHEMA,
-        "command": format!("{COMMAND} apply"),
-        "old_head": head,
-        "commit": commit,
-        "ref": reference,
-        "tree": tree,
-        "selected": selected.iter().map(|h| h["id"].clone()).collect::<Vec<_>>(),
-        "index_actions": actions,
-        "plan_sum": got_sum,
-        "outcome": "ok",
-    }))
+        // Git wrote the commit unsigned: sign it before anything names it
+        let commit = sealed(root, &commit)?;
+        let actions = plan_index_actions(root, plan, &commit)?;
+        publish(root, plan, &reference, &head, &commit, &actions, tmp.path())?;
+        Ok(json!({
+            "schema_version": SCHEMA,
+            "command": format!("{COMMAND} apply"),
+            "old_head": head,
+            "commit": commit,
+            "ref": reference,
+            "tree": tree,
+            "selected": selected.iter().map(|h| h["id"].clone()).collect::<Vec<_>>(),
+            "index_actions": actions,
+            "plan_sum": got_sum,
+            "outcome": "ok",
+        }))
+    })()
+    .map_err(|mut fail: Fail| {
+        fail.status = exit::FAILED;
+        fail
+    })
 }
 
 fn refused(command: &str, fail: &Fail) -> Value {

@@ -223,3 +223,37 @@ fn apply_distinguishes_an_unreadable_path_from_an_empty_file() {
     assert_eq!(fx.g(&["rev-parse", "HEAD"]), before);
     assert!(file.is_dir());
 }
+#[test]
+fn a_worktree_change_during_signing_after_object_writes_is_a_failed_run() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+    let fx = Fx::on_topic();
+    fx.commit1("a.txt", "one\n", "feat: one");
+    fx.stage1("a.txt", "one\ntwo\n");
+    let before = fx.g(&["rev-parse", "HEAD"]);
+    let plan = fx.plan(&[]);
+    let sum = plan["plan_sum"].as_str().unwrap();
+    let key = fx.s.join("signing-key");
+    assert!(Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+        .arg(&key)
+        .status()
+        .unwrap()
+        .success());
+    let signer = fx.s.join("signing-wrapper");
+    fs::write(
+        &signer,
+        format!(
+            "#!/bin/sh\nprintf 'race\\n' >> '{}'\nexec ssh-keygen \"$@\"\n",
+            fx.r.join("a.txt").display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&signer, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(&fx.cfg, format!("[user]\n name = Test\n email = t@example.invalid\n signingkey = {}\n[commit]\n gpgsign = true\n[gpg]\n format = ssh\n[gpg \"ssh\"]\n program = {}\n", key.display(), signer.display())).unwrap();
+    let out = fx.run(&["--json", "--apply", "--plan-sum", sum]);
+    assert_eq!(out.rc, 1, "{} {}", out.out, out.err);
+    let doc: serde_json::Value = serde_json::from_str(&out.out).unwrap();
+    assert_eq!(doc["error"]["code"], "worktree-changed", "{doc}");
+    assert_eq!(fx.g(&["rev-parse", "HEAD"]), before);
+}

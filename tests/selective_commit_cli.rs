@@ -247,3 +247,101 @@ fn a_file_directory_replacement_must_not_capture_unselected_deletions() {
         "{error}"
     );
 }
+
+#[test]
+fn cli_distinguishes_a_refused_preview_from_a_failed_index_lock() {
+    let fixture = Fixture::new();
+    let saved = fixture.plan(Source::Worktree);
+    let plan_path = fixture.root().join("plan.json");
+    fs::write(&plan_path, serde_json::to_vec(&saved).unwrap()).unwrap();
+    fixture.git(&["update-index", "--assume-unchanged", "selected"]);
+    let refused = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(fixture.root())
+        .args([
+            "worktree",
+            "commit-plan",
+            "--source",
+            "index",
+            "selected",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(String::from_utf8_lossy(&refused.stdout).contains("hidden"));
+    fixture.git(&["update-index", "--no-assume-unchanged", "selected"]);
+    fs::write(fixture.root().join(".git/index.lock"), "held").unwrap();
+    let failed = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(fixture.root())
+        .args(["worktree", "commit-apply"])
+        .arg(&plan_path)
+        .args(["--message", "selected", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+    assert!(String::from_utf8_lossy(&failed.stdout).contains("lock the index"));
+}
+
+fn apply_saved_cli(f: &Fixture, plan: &Path) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(f.root())
+        .args(["worktree", "commit-apply"])
+        .arg(plan)
+        .args(["--message", "selected", "--json"])
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn index_parse_failure_is_not_an_outdated_plan() {
+    let f = Fixture::new();
+    let path = f.root().join("plan.json");
+    fs::write(
+        &path,
+        serde_json::to_vec(&f.plan(Source::Worktree)).unwrap(),
+    )
+    .unwrap();
+    fs::write(f.root().join(".git/index"), b"broken index").unwrap();
+    let out = apply_saved_cli(&f, &path);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+}
+#[test]
+fn forbidden_signer_is_refused_before_selective_commit() {
+    let f = Fixture::new();
+    let path = f.root().join("plan.json");
+    fs::write(
+        &path,
+        serde_json::to_vec(&f.plan(Source::Worktree)).unwrap(),
+    )
+    .unwrap();
+    f.git(&["config", "commit.gpgsign", "true"]);
+    f.git(&["config", "gpg.program", "/bin/false"]);
+    let index = f.index();
+    let out = apply_saved_cli(&f, &path);
+    assert_eq!(f.index(), index);
+    assert_eq!(f.git(&["rev-parse", "HEAD"]), f.head);
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("refused"),
+        "{out:?}"
+    );
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+}
+
+#[test]
+fn invalid_signing_format_is_refused_before_selective_commit() {
+    let fixture = Fixture::new();
+    let path = fixture.root().join("plan.json");
+    fs::write(
+        &path,
+        serde_json::to_vec(&fixture.plan(Source::Worktree)).unwrap(),
+    )
+    .unwrap();
+    fixture.git(&["config", "commit.gpgsign", "true"]);
+    fixture.git(&["config", "gpg.format", "invalid"]);
+    let out = apply_saved_cli(&fixture, &path);
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("gpg.format"),
+        "{out:?}"
+    );
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+}

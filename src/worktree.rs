@@ -272,9 +272,10 @@ pub(crate) fn run(command: WorktreeCommand) -> Result<u8> {
             if let Some(r) = error.refusal() {
                 report["error"] = json!({"code": r.code, "message": r.message, "next": r.next});
             }
-            match error.kind() {
-                crate::error::Kind::Usage => exit::USAGE,
-                _ => exit::FAILED,
+            if report["_begun"] == true {
+                exit::FAILED
+            } else {
+                error.exit_code()
             }
         }
     };
@@ -342,7 +343,7 @@ fn hunk_commit_plan(root: &Path, args: &CommitPlanArgs) -> u8 {
         });
         println!("{}", serde_json::to_string_pretty(&doc).unwrap_or_default());
         eprintln!("stw worktree commit-plan: hunk-and-paths: --hunk and PATHS cannot be combined");
-        return crate::error::exit::FAILED;
+        return crate::error::exit::USAGE;
     }
     if matches!(args.source, Some(CommitSource::Index)) {
         let command = if args.hunk.is_empty() {
@@ -419,7 +420,7 @@ fn git_paths(root: &Path, op: Git) -> Result<BTreeSet<String>> {
 
 fn worktree_config(repo: &gix::Repository) -> Result<()> {
     if repo.state().is_some() {
-        return Err(Error::repository("a Git operation is in progress"));
+        return Err(Error::preflight("a Git operation is in progress"));
     }
     full_worktree_config(repo)
 }
@@ -427,19 +428,19 @@ fn worktree_config(repo: &gix::Repository) -> Result<()> {
 fn full_worktree_config(repo: &gix::Repository) -> Result<()> {
     let config = repo.config_snapshot();
     if config.boolean("core.sparseCheckout").unwrap_or(false) {
-        return Err(Error::repository(
+        return Err(Error::preflight(
             "sparse checkout is outside worktree checkpoint support",
         ));
     }
     if config.boolean("core.splitIndex").unwrap_or(false) {
-        return Err(Error::repository(
+        return Err(Error::preflight(
             "split indexes are outside worktree checkpoint support",
         ));
     }
     for dir in [repo.common_dir(), repo.git_dir()] {
         match fs::read(dir.join("info/attributes")) {
             Ok(bytes) if !bytes.is_empty() => {
-                return Err(Error::repository(
+                return Err(Error::preflight(
                     "info/attributes is outside worktree checkpoint support",
                 ))
             }
@@ -459,7 +460,7 @@ fn check_index_flags(repo: &gix::Repository) -> Result<()> {
             .flags
             .intersects(Flags::INTENT_TO_ADD | Flags::ASSUME_VALID | Flags::SKIP_WORKTREE)
     }) {
-        return Err(Error::repository(
+        return Err(Error::preflight(
             "intent-to-add and hidden index entries are outside worktree checkpoint support",
         ));
     }
@@ -475,12 +476,12 @@ fn check_entries(root: &Path, entries: &[u8], index: bool) -> Result<()> {
             .ok_or_else(|| Error::repository("unexpected Git index or tree record"))?;
         let (meta, name) = (&entry[..tab], &entry[tab + 1..]);
         if meta.starts_with(b"160000 ") {
-            return Err(Error::repository(
+            return Err(Error::preflight(
                 "submodules are outside worktree checkpoint support",
             ));
         }
         if index && !meta.ends_with(b" 0") {
-            return Err(Error::repository("unmerged index entries"));
+            return Err(Error::preflight("unmerged index entries"));
         }
         check_path(root, std::str::from_utf8(name)?)?;
     }
@@ -497,7 +498,7 @@ fn check_path(root: &Path, name: &str) -> Result<()> {
             .skip(1)
             .any(|dir| root.join(dir).join(".gitattributes").exists())
     {
-        return Err(Error::repository(
+        return Err(Error::preflight(
             "worktree attributes are outside worktree checkpoint support",
         ));
     }
@@ -579,7 +580,7 @@ fn checkpoint(
             let saved: CheckpointPlan = serde_json::from_slice(&fs::read(path)?)
                 .map_err(|error| Error::usage(format!("invalid saved checkpoint plan: {error}")))?;
             if saved != current {
-                return Err(Error::repository(
+                return Err(Error::preflight(
                     "saved checkpoint plan no longer matches task, base, ref, or selection",
                 ));
             }
@@ -690,7 +691,7 @@ fn describe(id: Hex40, record: &Record, report: &mut Value) {
 
 fn inspect(repo: &gix::Repository, root: &Path, args: &TaskArgs, report: &mut Value) -> Result<()> {
     let id = task_checkpoint(repo, &args.task)?
-        .ok_or_else(|| Error::repository("task has no published checkpoint"))?;
+        .ok_or_else(|| Error::preflight("task has no published checkpoint"))?;
     describe(id, &record(root, id)?, report);
     report["published"] = json!(true);
     report["next"] = json!("resume");
@@ -705,7 +706,7 @@ fn retirement_plan(
 ) -> Result<()> {
     report["ready"] = json!(false);
     let checkpoint = task_checkpoint(repo, &args.task)?
-        .ok_or_else(|| Error::repository("task has no published checkpoint"))?;
+        .ok_or_else(|| Error::preflight("task has no published checkpoint"))?;
     let record = record(root, checkpoint)?;
     describe(checkpoint, &record, report);
     // Unlike capture, preview must observe active operations and unmerged entries.
@@ -798,7 +799,7 @@ fn canonical_destination(repo: &gix::Repository, path: &Path) -> Result<PathBuf>
 
 fn require_vacant(destination: &Path) -> Result<()> {
     match destination.symlink_metadata() {
-        Ok(_) => Err(Error::repository("destination is occupied")),
+        Ok(_) => Err(Error::preflight("destination is occupied")),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error.into()),
     }
@@ -847,7 +848,7 @@ fn add_apply(
         return Err(Error::usage("invalid saved worktree plan format"));
     }
     if repo.common_dir().canonicalize()?.to_str() != Some(plan.common_dir.as_str()) {
-        return Err(Error::repository(
+        return Err(Error::preflight(
             "saved worktree plan belongs to a different Git repository",
         ));
     }
@@ -911,10 +912,11 @@ fn add_apply(
     // creator cannot claim the path between validation and worktree add.
     if let Err(error) = fs::create_dir(&destination) {
         if error.kind() == ErrorKind::AlreadyExists {
-            return Err(Error::repository("destination is occupied"));
+            return Err(Error::preflight("destination is occupied"));
         }
         return Err(error.into());
     }
+    report["_begun"] = json!(true);
     git(
         root,
         Git::AddWorktree {
@@ -957,7 +959,7 @@ fn resume(
     report["marker"] = json!(marker);
     if marker.symlink_metadata().is_ok() {
         report["incomplete"] = json!(true);
-        return Err(Error::repository("a previous resume is incomplete"));
+        return Err(Error::preflight("a previous resume is incomplete"));
     }
     require_vacant(&destination)?;
     report["_begun"] = json!(true);

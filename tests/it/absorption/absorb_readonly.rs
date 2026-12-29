@@ -307,7 +307,7 @@ fn a_missing_git_program_is_blame_failed_too() {
     fx.stage1("a.txt", &replace_line(&t3, 3, "fixed"));
     let empty = fx.s.join("bin");
     let o = fx.run_with_path(&["--json"], empty.to_str().unwrap());
-    assert_eq!(o.rc, 1, "{}", o.out);
+    assert_eq!(o.rc, 2, "{}", o.out);
     assert_eq!(
         serde_json::from_str::<Value>(&o.out).unwrap()["error"]["code"],
         "blame-failed"

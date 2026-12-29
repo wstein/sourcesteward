@@ -95,6 +95,7 @@ fn way_back(operation: &str) -> String {
 
 fn fail(code: &'static str, message: impl Into<String>) -> Fail {
     Fail {
+        started: false,
         code,
         message: message.into(),
     }
@@ -177,7 +178,12 @@ pub fn apply(
     }
     // signed in the sandbox: a signature that fails leaves nothing on disk
     let unsigned = |e: crate::commit_write::SignError| {
-        fail(e.code, format!("{}; try `{}`", e.message, e.next))
+        let error = fail(e.code, format!("{}; try `{}`", e.message, e.next));
+        if e.started {
+            mark_started(error)
+        } else {
+            error
+        }
     };
     let sealed = crate::commit_write::Signer::load(&repo)
         .and_then(|signer| signer.seal(&sandbox, &written))
@@ -186,124 +192,132 @@ pub fn apply(
     if let Some(mut objects) = sandbox.objects.take_object_memory() {
         for (_, (kind, data)) in objects.drain() {
             repo.objects.write_buf(kind, &data).map_err(|e| {
-                fail(
+                mark_started(fail(
                     "apply-failed",
                     format!("could not persist rewritten objects: {e}"),
-                )
+                ))
             })?;
         }
     }
-    if index_bytes(&index_path)? != index_before {
-        return Err(fail(
+    if index_bytes(&index_path).map_err(mark_started)? != index_before {
+        return Err(mark_started(fail(
             "index-changed",
             "the index changed while apply ran; the branch was not moved",
-        ));
+        )));
     }
     if let Err(reason) = same_bytes(&repo, &files) {
-        return Err(fail(
+        return Err(mark_started(fail(
             "worktree-changed",
             format!("{reason}; the branch was not moved"),
-        ));
+        )));
     }
-    let backup_ref = snapshot(&repo, old_head)?;
-    if index_bytes(&index_path)? != index_before {
-        return Err(fail(
-            "index-changed",
-            "the index changed while apply ran; the branch was not moved",
-        ));
-    }
-    // the detached HEAD of a change is recorded with its worktree: `stw undo` moves it only there
-    let workdir = repo.workdir().unwrap_or(dir).to_path_buf();
-    let mut j = crate::journal::Journal::begin(
-        &repo,
-        crate::journal::new_id("absorb"),
-        "absorb",
-        &workdir,
-        "",
-    );
-    j.rec.change = change.clone().unwrap_or_default();
-    let head_worktree = if change.is_some() {
-        crate::output::p2s(&workdir)
-    } else {
-        String::new()
-    };
-    let entry = j
-        .prepare_ref(
+    let backup_ref = snapshot(&repo, old_head).map_err(mark_started)?;
+    (|| {
+        if index_bytes(&index_path)? != index_before {
+            return Err(fail(
+                "index-changed",
+                "the index changed while apply ran; the branch was not moved",
+            ));
+        }
+        // the detached HEAD of a change is recorded with its worktree: `stw undo` moves it only there
+        let workdir = repo.workdir().unwrap_or(dir).to_path_buf();
+        let mut j = crate::journal::Journal::begin(
             &repo,
-            reference,
-            Some(old_head),
-            Some(tip),
-            false,
-            &head_worktree,
-        )
-        .map_err(|e| {
-            fail(
-                "journal-failed",
-                format!("the branch was not moved ({e}); the backup {backup_ref} stays"),
-            )
-        })?;
-    if let Err(e) = move_branch(&repo, reference, old_head, tip, change.is_some()) {
-        let _ = j.finish_ref(&repo, entry, crate::journal::STATE_FAILED, None);
-        let _ = j.finish();
-        return Err(fail(
-            "apply-failed",
-            format!(
-                "the branch was not moved ({e}); the backup {backup_ref} stays and holds {}",
-                old_head
-            ),
-        ));
-    }
-    log_ref_update(
-        &repo,
-        &RefUpdate {
-            refname: reference,
-            old: Some(old_head),
-            new: Some(tip),
-        },
-    );
-    if let Err(reason) = same_bytes(&repo, &files) {
-        let outcome = match move_branch(&repo, reference, tip, old_head, change.is_some()) {
-            Ok(()) => {
-                log_ref_update(
-                    &repo,
-                    &RefUpdate {
-                        refname: reference,
-                        old: Some(tip),
-                        new: Some(old_head),
-                    },
-                );
-                let _ = j.finish_ref(&repo, entry, crate::journal::STATE_FAILED, None);
-                let _ = j.finish();
-                format!("the branch was moved back to {}", old_head)
-            }
-            Err(error) => format!("could not move the branch back to {} ({error})", old_head),
+            crate::journal::new_id("absorb"),
+            "absorb",
+            &workdir,
+            "",
+        );
+        j.rec.change = change.clone().unwrap_or_default();
+        let head_worktree = if change.is_some() {
+            crate::output::p2s(&workdir)
+        } else {
+            String::new()
         };
-        return Err(fail(
-            "worktree-changed",
-            format!("{reason}; {outcome}; backup {backup_ref}"),
-        ));
-    }
-    j.finish_ref(&repo, entry, crate::journal::STATE_COMPLETED, Some(tip))
-        .and_then(|()| j.finish())
-        .map_err(|e| {
-            fail(
-                "journal-failed",
-                format!("the branch moved to {tip}, but its record stays unfinished: {e}"),
+        let entry = j
+            .prepare_ref(
+                &repo,
+                reference,
+                Some(old_head),
+                Some(tip),
+                false,
+                &head_worktree,
             )
-        })?;
-    crate::journal::retain(&repo, crate::journal::now_secs());
-    let operation = j.id().to_string();
-    Ok(Applied {
-        operation,
-        old_head: old_head.to_string(),
-        new_head: tip.to_string(),
-        branch: branch.to_owned(),
-        reference: reference.to_owned(),
-        backup_ref,
-        plan_sum: given_sum.to_string(),
-        keep,
-        change,
-    })
+            .map_err(|e| {
+                fail(
+                    "journal-failed",
+                    format!("the branch was not moved ({e}); the backup {backup_ref} stays"),
+                )
+            })?;
+        if let Err(e) = move_branch(&repo, reference, old_head, tip, change.is_some()) {
+            let _ = j.finish_ref(&repo, entry, crate::journal::STATE_FAILED, None);
+            let _ = j.finish();
+            return Err(fail(
+                "apply-failed",
+                format!(
+                    "the branch was not moved ({e}); the backup {backup_ref} stays and holds {}",
+                    old_head
+                ),
+            ));
+        }
+        log_ref_update(
+            &repo,
+            &RefUpdate {
+                refname: reference,
+                old: Some(old_head),
+                new: Some(tip),
+            },
+        );
+        if let Err(reason) = same_bytes(&repo, &files) {
+            let outcome = match move_branch(&repo, reference, tip, old_head, change.is_some()) {
+                Ok(()) => {
+                    log_ref_update(
+                        &repo,
+                        &RefUpdate {
+                            refname: reference,
+                            old: Some(tip),
+                            new: Some(old_head),
+                        },
+                    );
+                    let _ = j.finish_ref(&repo, entry, crate::journal::STATE_FAILED, None);
+                    let _ = j.finish();
+                    format!("the branch was moved back to {}", old_head)
+                }
+                Err(error) => format!("could not move the branch back to {} ({error})", old_head),
+            };
+            return Err(fail(
+                "worktree-changed",
+                format!("{reason}; {outcome}; backup {backup_ref}"),
+            ));
+        }
+        j.finish_ref(&repo, entry, crate::journal::STATE_COMPLETED, Some(tip))
+            .and_then(|()| j.finish())
+            .map_err(|e| {
+                fail(
+                    "journal-failed",
+                    format!("the branch moved to {tip}, but its record stays unfinished: {e}"),
+                )
+            })?;
+        crate::journal::retain(&repo, crate::journal::now_secs());
+        let operation = j.id().to_string();
+        Ok(Applied {
+            operation,
+            old_head: old_head.to_string(),
+            new_head: tip.to_string(),
+            branch: branch.to_owned(),
+            reference: reference.to_owned(),
+            backup_ref,
+            plan_sum: given_sum.to_string(),
+            keep,
+            change,
+        })
+    })()
+    .map_err(mark_started)
+}
+
+fn mark_started(mut fail: Fail) -> Fail {
+    fail.started = true;
+    fail
 }
 
 fn tree_of(repo: &gix::Repository, id: ObjectId) -> Result<ObjectId, Fail> {

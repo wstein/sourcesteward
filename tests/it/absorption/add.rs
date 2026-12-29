@@ -329,6 +329,10 @@ fn a_clone_with_another_origin_is_refused() {
         &req("octo", "tool", "projects/tool"),
         "origin of the clone",
     );
+    let error = e
+        .run(&c, &req("octo", "tool", "projects/tool"), false)
+        .unwrap_err();
+    assert_eq!(error.kind(), Kind::Repository, "{error}");
 }
 
 #[test]
@@ -589,6 +593,19 @@ fn without_a_git_identity_nothing_is_touched() {
         .unwrap_err();
     assert_eq!(err.kind(), Kind::Usage, "{err}");
     assert!(err.to_string().contains("user.name"), "{err}");
+    assert_eq!(fingerprint(&e.ws.path), before);
+}
+
+#[test]
+fn a_failed_clone_is_a_failed_run() {
+    let e = env();
+    let c = cloner(|_, _| Err("connection refused".into()));
+    let before = fingerprint(&e.ws.path);
+    let error = e
+        .run(&c, &req("octo", "tool", "deep/er/tool"), false)
+        .unwrap_err();
+    assert_eq!(error.kind(), Kind::Repository, "{error}");
+    assert!(error.to_string().contains("connection refused"), "{error}");
     assert_eq!(fingerprint(&e.ws.path), before);
 }
 
@@ -1207,6 +1224,7 @@ fn a_failing_or_silent_check_attr_refuses() {
             false,
         )
         .unwrap_err();
+        assert_eq!(err.kind(), Kind::Repository, "{body}: {err}");
         assert!(err.to_string().contains("check-attr"), "{body}: {err}");
         assert_eq!(fingerprint(&e.ws.path), before);
         let _ = &src;

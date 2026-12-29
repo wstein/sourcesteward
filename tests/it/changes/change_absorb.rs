@@ -118,7 +118,7 @@ fn a_shallow_history_cannot_rule_out_a_damaged_sibling() {
 
 fn assert_unreadable_sibling(ws: &Path, text: &str, other: &str) {
     stage(ws, "f", &with_line(text, 3, "l03 folded"));
-    let doc = json(ws, &["absorb", "--plan"], 1);
+    let doc = json(ws, &["absorb", "--plan"], 2);
     assert_eq!(doc["error"]["code"], "unreadable-record", "{doc}");
     assert!(
         doc["error"]["message"].as_str().unwrap().contains(other),
@@ -146,7 +146,7 @@ fn damaged_holder_stops_absorb(suffix: &str) {
     git(&fx.path, &["update-ref", &format!("{name}/{suffix}"), &tip]);
     git(&fx.path, &["update-ref", &format!("{name}/meta"), &blob]);
     stage(&ws, "f", &with_line(&text, 3, "l03 folded"));
-    let doc = json(&ws, &["absorb", "--plan"], 1);
+    let doc = json(&ws, &["absorb", "--plan"], 2);
     assert_eq!(doc["error"]["code"], "unreadable-record", "{doc}");
     assert!(
         doc["error"]["message"].to_string().contains(&other),
@@ -197,7 +197,7 @@ fn a_hunk_of_a_commit_below_the_base_is_outside_the_change_and_skipped() {
             "--json",
         ],
     );
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
     let err: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(err["error"]["code"], "nothing-to-apply", "{err}");
 }
@@ -258,7 +258,7 @@ fn apply_rewrites_only_the_commits_of_the_change_and_moves_the_worktree_head() {
     let backup = done["backup_ref"].as_str().unwrap();
     assert_eq!(git(&ws, &["rev-parse", backup]), before);
     let text = stw(&ws, &["absorb"]);
-    assert_eq!(text.status.code(), Some(1), "nothing is staged any more");
+    assert_eq!(text.status.code(), Some(2), "nothing is staged any more");
 }
 
 #[test]
@@ -266,10 +266,10 @@ fn a_wrong_checksum_and_a_missing_one_write_nothing() {
     let (_fx, _id, ws, text) = two_commit_change();
     let before = git(&ws, &["rev-parse", "HEAD"]);
     stage(&ws, "f", &with_line(&text, 3, "l03 folded"));
-    let missing = json(&ws, &["absorb", "--apply"], 1);
+    let missing = json(&ws, &["absorb", "--apply"], 2);
     assert_eq!(missing["error"]["code"], "plan-sum-required", "{missing}");
     let sum = "a".repeat(64);
-    let wrong = json(&ws, &["absorb", "--apply", "--plan-sum", &sum], 1);
+    let wrong = json(&ws, &["absorb", "--apply", "--plan-sum", &sum], 2);
     assert_eq!(wrong["error"]["code"], "plan-sum-mismatch", "{wrong}");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), before);
     assert!(git(&ws, &["for-each-ref", "refs/stw/backup"]).is_empty());
@@ -295,7 +295,15 @@ fn refused(dir: &Path, args: &[&str], code: &str, exit: i32) -> Value {
     let before = state(dir);
     let doc = json(dir, args, exit);
     assert_eq!(doc["error"]["code"], code, "{doc}");
-    assert_eq!(doc["outcome"], "refused", "{doc}");
+    assert_eq!(
+        doc["outcome"],
+        if code == "apply-failed" {
+            "failed"
+        } else {
+            "refused"
+        },
+        "{doc}"
+    );
     assert_eq!(state(dir), before, "{args:?} changed the repository");
     doc
 }
@@ -365,18 +373,18 @@ fn on_the_default_branch_it_refuses() {
     let (fx, _text) = topic();
     git(&fx.path, &["switch", "-q", "main"]);
     stage(&fx.path, "f", &with_line(TEN, 3, "x"));
-    refused(&fx.path, &["absorb"], "default-branch", 1);
+    refused(&fx.path, &["absorb"], "default-branch", 2);
     refused(
         &fx.path,
         &["absorb", "--apply", "--plan-sum", &"a".repeat(64)],
         "default-branch",
-        1,
+        2,
     );
     for name in ["master", "Main"] {
         git(&fx.path, &["switch", "-q", "-c", "tmp"]);
         git(&fx.path, &["branch", "-q", "-M", "main", "old"]);
         git(&fx.path, &["branch", "-q", "-m", "tmp", name]);
-        refused(&fx.path, &["absorb"], "default-branch", 1);
+        refused(&fx.path, &["absorb"], "default-branch", 2);
         git(&fx.path, &["branch", "-q", "-m", name, "tmp"]);
         git(&fx.path, &["branch", "-q", "-m", "old", "main"]);
         git(&fx.path, &["switch", "-q", "main"]);
@@ -400,7 +408,7 @@ fn on_the_branch_that_origin_names_as_default_it_refuses() {
         ],
     );
     stage(&fx.path, "f", &with_line(&text, 3, "x"));
-    refused(&fx.path, &["absorb"], "default-branch", 1);
+    refused(&fx.path, &["absorb"], "default-branch", 2);
 }
 
 #[test]
@@ -411,7 +419,7 @@ fn a_branch_that_is_an_alias_of_the_default_branch_is_refused() {
         &["symbolic-ref", "refs/heads/alias", "refs/heads/main"],
     );
     git(&fx.path, &["symbolic-ref", "HEAD", "refs/heads/alias"]);
-    refused(&fx.path, &["absorb"], "default-branch", 1);
+    refused(&fx.path, &["absorb"], "default-branch", 2);
 }
 
 /// A Change from `main` with one commit of `f`, saved and landed into the new branch `target`.
@@ -434,8 +442,8 @@ fn a_branch_that_changes_land_in_is_refused() {
         let (fx, text) = landed_into(target);
         git(&fx.path, &["switch", "-q", target]);
         stage(&fx.path, "f", &with_line(&text, 3, "l03 again"));
-        refused(&fx.path, &["absorb"], "landing-target", 1);
-        refused(&fx.path, &["absorb", "--base", "main"], "landing-target", 1);
+        refused(&fx.path, &["absorb"], "landing-target", 2);
+        refused(&fx.path, &["absorb", "--base", "main"], "landing-target", 2);
     }
 }
 
@@ -478,7 +486,7 @@ fn the_default_branch_of_a_clone_with_another_remote_name_is_refused() {
     git(&other, &["config", "user.email", "t@example.com"]);
     commit(&other, "f", &with_line(TEN, 3, "l03 by one"), "one");
     stage(&other, "f", &with_line(TEN, 3, "x"));
-    refused(&other, &["absorb"], "default-branch", 1);
+    refused(&other, &["absorb"], "default-branch", 2);
 }
 
 #[test]
@@ -500,7 +508,7 @@ fn the_configured_default_branch_is_refused() {
     let (fx, text) = topic();
     git(&fx.path, &["config", "init.defaultBranch", "topic"]);
     stage(&fx.path, "f", &with_line(&text, 3, "x"));
-    refused(&fx.path, &["absorb"], "default-branch", 1);
+    refused(&fx.path, &["absorb"], "default-branch", 2);
 }
 
 #[test]
@@ -552,7 +560,7 @@ fn a_git_operation_on_a_topic_branch_is_refused() {
         }
         assert!(fx.path.join(".git").join(marker).exists(), "{marker}");
         stage(&fx.path, "f", &with_line(&text, 3, "x"));
-        let doc = refused(&fx.path, &["absorb"], "operation-in-progress", 1);
+        let doc = refused(&fx.path, &["absorb"], "operation-in-progress", 2);
         assert!(
             doc["error"]["message"].as_str().unwrap().contains(marker),
             "{doc}"
@@ -595,7 +603,7 @@ fn a_detached_head_outside_a_change_is_refused() {
     let (fx, text) = topic();
     git(&fx.path, &["switch", "-q", "--detach"]);
     stage(&fx.path, "f", &with_line(&text, 3, "x"));
-    let doc = refused(&fx.path, &["absorb"], "detached-head", 1);
+    let doc = refused(&fx.path, &["absorb"], "detached-head", 2);
     assert!(
         doc["error"]["message"]
             .as_str()
@@ -618,7 +626,7 @@ fn a_closed_change_is_refused() {
     );
     let admin = PathBuf::from(git(&other, &["rev-parse", "--absolute-git-dir"]));
     fs::write(admin.join("stw-change-marker"), marker).unwrap();
-    let doc = json(&other, &["absorb"], 1);
+    let doc = json(&other, &["absorb"], 2);
     assert_eq!(doc["error"]["code"], "change-closed", "{doc}");
 }
 
@@ -699,7 +707,7 @@ fn a_base_that_is_no_ancestor_of_head_names_the_save_command() {
     let root = git(&ws, &["rev-list", "--max-parents=0", "HEAD"]);
     git(&ws, &["reset", "-q", "--hard", &root]);
     stage(&ws, "a", "a\nb\n");
-    let doc = json(&ws, &["absorb"], 1);
+    let doc = json(&ws, &["absorb"], 2);
     assert_eq!(doc["error"]["code"], "base-not-ancestor", "{doc}");
     let message = doc["error"]["message"].as_str().unwrap();
     assert!(message.contains(&id), "{doc}");
@@ -953,6 +961,6 @@ fn work_on_another_line_of_history_stays_a_second_work_head() {
     git(&ws, &["checkout", "-q", "--detach", "HEAD~2"]);
     own(&ws, "other", "other\n", "unrelated work");
     json(&ws, &["save"], 0);
-    let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
+    let refused = json(&fx.path, &["land", &id, "--dry-run"], 2);
     assert_eq!(refused["error"]["code"], "several-work-heads", "{refused}");
 }

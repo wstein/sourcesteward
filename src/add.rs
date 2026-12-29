@@ -252,7 +252,7 @@ impl Report {
 }
 
 fn refused(msg: impl Into<String>) -> Error {
-    Error::repository(msg)
+    Error::usage(msg)
 }
 
 /// Add `req` to the Workspace `ws` (an absolute path, the top level of a git repository).
@@ -317,7 +317,7 @@ pub fn add(
         Ok(report) => Ok(report),
         Err(e) => {
             let note = undo.rollback();
-            Err(e.with_note(&note))
+            Err(e.with_note(&note).after_start())
         }
     }
 }
@@ -588,18 +588,18 @@ fn check_gitmodules_attributes(ws: &Path, runner: &Runner) -> Result<()> {
     for cached in [false, true] {
         let out = runner
             .run(ws, Op::CheckAttrGitmodules { cached })
-            .map_err(|e| refused(format!("git check-attr failed: {e}")))?;
+            .map_err(|e| Error::repository(format!("git check-attr failed: {e}")))?;
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         let mut seen = 0;
         for line in text.lines() {
             let mut it = line.rsplitn(3, ": ");
             let (Some(value), Some(attr), Some(path)) = (it.next(), it.next(), it.next()) else {
-                return Err(refused(format!(
+                return Err(Error::repository(format!(
                     "git check-attr printed {line:?}; not understood"
                 )));
             };
             if path != ".gitmodules" || !matches!(attr, "filter" | "diff" | "merge") {
-                return Err(refused(format!(
+                return Err(Error::repository(format!(
                     "git check-attr printed {line:?}; not understood"
                 )));
             }
@@ -611,7 +611,7 @@ fn check_gitmodules_attributes(ws: &Path, runner: &Runner) -> Result<()> {
             seen += 1;
         }
         if seen != 3 {
-            return Err(refused(format!(
+            return Err(Error::repository(format!(
                 "git check-attr printed {seen} of 3 attributes for .gitmodules; not understood"
             )));
         }

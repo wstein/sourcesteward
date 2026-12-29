@@ -206,7 +206,7 @@ fn checkpoint_inspect_resume_schema5_preserves_the_plan_and_facts() {
     assert_eq!(resumed["outcome"], "done");
     assert_eq!(resumed["writes"], serde_json::json!(["file", "worktree"]));
     assert_eq!(resumed["data"]["items"][0]["restored"], true);
-    let refused = raw(&fx.path, &["resume", id, dest.to_str().unwrap()], 1);
+    let refused = raw(&fx.path, &["resume", id, dest.to_str().unwrap()], 2);
     assert_eq!(refused["schema_version"], 5);
     assert_eq!(refused["outcome"], "refused");
     assert!(refused["data"].is_null());
@@ -253,7 +253,7 @@ fn a_saved_plan_refuses_changed_selection_base_or_ref_before_writing_objects() {
             _ => unreachable!(),
         }
         let objects_before = git(&fx.path, &["count-objects", "-v"]);
-        let refused = apply(&fx.path, &path, include, 1);
+        let refused = apply(&fx.path, &path, include, 2);
         assert!(refused["published"].is_null(), "{changed}");
         assert!(refused["checkpoint"].is_null(), "{changed}");
         assert!(refused["blocker"].as_str().is_some(), "{changed}");
@@ -324,7 +324,7 @@ fn plan_and_resume_preserve_the_selected_worktree_state() {
     for path in ["ignored", "omitted", "staged-delete", "unstaged-delete"] {
         assert!(!dest.join(path).exists());
     }
-    let refusal = run(&fx.path, &["resume", &id, dest_str], 1);
+    let refusal = run(&fx.path, &["resume", &id, dest_str], 2);
     assert_eq!(refusal["blocker"], "destination is occupied");
 }
 
@@ -442,7 +442,7 @@ fn refused_and_incomplete_operations_are_non_destructive() {
     let fx = fixture();
     let id = save(&fx.path);
     git(&fx.path, &["update-index", "--assume-unchanged", "mixed"]);
-    let refused = run(&fx.path, &["checkpoint", "--task", "demo"], 1);
+    let refused = run(&fx.path, &["checkpoint", "--task", "demo"], 2);
     assert!(refused["published"].is_null());
     assert!(refused["checkpoint"].is_null());
     assert_eq!(
@@ -452,7 +452,7 @@ fn refused_and_incomplete_operations_are_non_destructive() {
     let dest = fx.path.with_file_name("incomplete");
     let marker = dest.with_extension("stw-handoff-incomplete");
     fs::write(&marker, "marker left by an interrupted process").unwrap();
-    let retry = run(&fx.path, &["resume", &id, dest.to_str().unwrap()], 1);
+    let retry = run(&fx.path, &["resume", &id, dest.to_str().unwrap()], 2);
     assert!(retry["incomplete"].is_null());
     assert!(retry["restored"].is_null());
     assert!(retry["blocker"].as_str().unwrap().contains("incomplete"));
@@ -854,7 +854,7 @@ fn add_apply_refuses_invalid_plans_and_occupied_destinations() {
         (
             "common_dir",
             root.to_str().unwrap().to_owned(),
-            1,
+            2,
             "different Git repository",
         ),
         (
@@ -882,14 +882,14 @@ fn add_apply_refuses_invalid_plans_and_occupied_destinations() {
     );
     let mut unsupported = plan.clone();
     unsupported["base"] = Value::String(with_attributes.to_string());
-    let report = apply(&unsupported, 1);
+    let report = apply(&unsupported, 2);
     assert!(
         report["blocker"].as_str().unwrap().contains("attributes"),
         "{report}"
     );
     assert!(!target.exists());
     fs::create_dir(&target).unwrap();
-    let occupied = apply(&plan, 1);
+    let occupied = apply(&plan, 2);
     assert!(
         occupied["blocker"].as_str().unwrap().contains("occupied"),
         "{occupied}"
@@ -897,4 +897,27 @@ fn add_apply_refuses_invalid_plans_and_occupied_destinations() {
     assert_eq!(target.read_dir().unwrap().count(), 0);
     assert_eq!(git(root, &["worktree", "list", "--porcelain"]), before);
     assert_eq!(git(root, &["show-ref"]), refs);
+}
+
+#[test]
+fn a_missing_task_checkpoint_is_refused_before_writing() {
+    let fx = fixture();
+    for command in ["inspect", "retirement-plan"] {
+        let out = command_for_absent(&fx.path, command);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(doc["outcome"], "refused", "{doc}");
+        if doc["schema_version"] == 5 {
+            assert_eq!(doc["writes"], serde_json::json!([]));
+        }
+        let message = doc["error"]["message"]
+            .as_str()
+            .or_else(|| doc["blocker"].as_str())
+            .unwrap();
+        assert!(message.contains("no published checkpoint"), "{doc}");
+    }
+}
+
+fn command_for_absent(repo: &Path, name: &str) -> Output {
+    command(repo, &[name, "--task", "absent"]).output().unwrap()
 }

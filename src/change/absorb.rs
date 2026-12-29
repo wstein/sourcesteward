@@ -28,7 +28,22 @@ pub(super) struct Request {
 
 /// A refusal of the planner or of the fold, with the code it names.
 fn refused(fail: Fail, next: &str) -> Refusal {
-    Refusal::new(fail.code, fail.message, next)
+    let failed = fail.started
+        || matches!(
+            fail.code,
+            "git-failed"
+                | "apply-failed"
+                | "signing-failed"
+                | "index-lock"
+                | "index-unreadable"
+                | "worktree-unreadable"
+        );
+    let mut refusal = Refusal::new(fail.code, fail.message, next);
+    if failed {
+        refusal.failed = true;
+        refusal.exit = crate::error::exit::FAILED;
+    }
+    refusal
 }
 
 /// The id in the marker of the worktree this runs in; a checkout without one is no change.

@@ -195,21 +195,21 @@ fn an_unknown_run_and_a_workspace_without_a_journal_are_refused_and_nothing_chan
     let j = setup();
     // no journal at all
     let (code, v, err) = restore(&j, &[]);
-    assert_eq!(code, 1, "{v} {err}");
+    assert_eq!(code, 2, "{v} {err}");
     assert_eq!(v["error"]["code"], "sync-restore-no-run");
     assert_eq!(
         v["error"]["message"],
         "no stw sync run is journaled in this workspace"
     );
     let (code, out, err) = j.text(&["restore"]);
-    assert_eq!(code, 1, "{out}");
+    assert_eq!(code, 2, "{out}");
     assert!(err.contains("sync-restore-no-run"), "{err}");
     assert!(out.is_empty(), "{out}");
     run(&j);
     // a well-formed ID that no repository has
     let other = "20200101T000000000000Z-deadbeef";
     let (code, v, _) = restore(&j, &["--run", other]);
-    assert_eq!(code, 1, "{v}");
+    assert_eq!(code, 2, "{v}");
     assert_eq!(v["error"]["code"], "sync-restore-no-run");
     assert_eq!(
         v["error"]["message"],

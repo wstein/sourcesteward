@@ -120,6 +120,10 @@ pub(super) fn run_sync_restore(
     };
     let ws = workspace(&c, None)?;
     let result = sync::restore::restore(&ws.repos, r.run.as_deref());
+    let no_run = result
+        .error
+        .as_ref()
+        .is_some_and(|(code, _)| *code == "sync-restore-no-run");
     if json {
         print_json(&sync::restore::to_json(
             &ws.root,
@@ -127,14 +131,21 @@ pub(super) fn run_sync_restore(
             rejected_json(&ws.rejected),
         ));
     } else if let Some((code, message)) = &result.error {
-        return Err(Error::repository(format!("sync: {code}: {message}")));
+        let message = format!("sync: {code}: {message}");
+        return Err(if no_run {
+            Error::usage(message)
+        } else {
+            Error::repository(message)
+        });
     } else {
         print!("{}", sync::restore::render_human(&result));
         for n in rejected_notices(&ws.rejected) {
             println!("({n})");
         }
     }
-    Ok(if result.failed() {
+    Ok(if no_run {
+        exit::USAGE
+    } else if result.failed() {
         exit::FAILED
     } else {
         exit::OK

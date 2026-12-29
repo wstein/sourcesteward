@@ -100,7 +100,7 @@ pub fn apply(root: &Path, saved: &Plan, message: &str) -> Result<Applied> {
         .iter()
         .map(|s| PathBuf::from(&s.path))
         .collect();
-    let mut current = preview(&repo, &root, saved.source, &paths).map_err(stale)?;
+    let mut current = preview(&repo, &root, saved.source, &paths).map_err(stale_error)?;
     if current.plan != *saved {
         return Err(stale("the branch, index, or selected content changed"));
     }
@@ -120,7 +120,7 @@ pub fn apply(root: &Path, saved: &Plan, message: &str) -> Result<Applied> {
     }
     let tree = tree.write()?.detach();
     if tree == current.head_tree {
-        return Err(Error::repository(
+        return Err(Error::preflight(
             "selected content would make an empty commit",
         ));
     }
@@ -164,9 +164,10 @@ pub fn apply(root: &Path, saved: &Plan, message: &str) -> Result<Applied> {
         }
     }
     for (path, selected) in saved.selected.iter().zip(&current.selections) {
-        let bytes = worktree_bytes(&root, Path::new(&path.path)).map_err(stale)?;
+        let bytes = worktree_bytes(&root, Path::new(&path.path))
+            .map_err(|error| stale(error).after_start())?;
         if bytes != selected.worktree {
-            return Err(stale("selected worktree content changed"));
+            return Err(stale("selected worktree content changed").after_start());
         }
     }
     check_inputs(
@@ -175,7 +176,8 @@ pub fn apply(root: &Path, saved: &Plan, message: &str) -> Result<Applied> {
         &current.index_bytes,
         &saved.r#ref,
         current.head,
-    )?;
+    )
+    .map_err(Error::after_start)?;
     move_ref(
         &repo,
         &saved.r#ref,
@@ -218,9 +220,19 @@ pub fn apply(root: &Path, saved: &Plan, message: &str) -> Result<Applied> {
 }
 
 fn stale(error: impl std::fmt::Display) -> Error {
-    Error::repository(format!(
+    Error::preflight(format!(
         "stale preview: {error}; preview again before applying"
     ))
+}
+
+fn stale_error(error: Error) -> Error {
+    if error.exit_code() == crate::error::exit::USAGE {
+        stale(error)
+    } else {
+        Error::repository(format!(
+            "stale preview: {error}; preview again before applying"
+        ))
+    }
 }
 
 fn open(path: &Path) -> Result<(gix::Repository, PathBuf)> {
@@ -245,11 +257,11 @@ fn read_head(repo: &gix::Repository) -> Result<(String, ObjectId)> {
     let mut head = repo.head()?;
     let reference = head
         .referent_name()
-        .ok_or_else(|| Error::repository("expected a named local branch"))?
+        .ok_or_else(|| Error::preflight("expected a named local branch"))?
         .as_bstr()
         .to_str()?;
     if !reference.starts_with("refs/heads/") {
-        return Err(Error::repository("expected a named local branch"));
+        return Err(Error::preflight("expected a named local branch"));
     }
     let reference = reference.to_owned();
     Ok((reference, head.peel_to_commit()?.id))
@@ -262,10 +274,11 @@ fn check_inputs(
     reference: &str,
     head: ObjectId,
 ) -> Result<()> {
-    let (now_ref, now_head) = read_head(repo).map_err(stale)?;
+    let (now_ref, now_head) = read_head(repo).map_err(stale_error)?;
     if now_ref != reference
         || now_head != head
-        || fs::read(index).map_err(stale)? != index_before
+        || fs::read(index).map_err(|error| Error::repository(format!("stale preview: {error}")))?
+            != index_before
         || repo.state().is_some()
     {
         return Err(stale("the branch, index, or Git operation changed"));
@@ -283,7 +296,7 @@ fn preview(
         return Err(Error::usage("select at least one path"));
     }
     if repo.state().is_some() {
-        return Err(Error::repository("a Git operation is in progress"));
+        return Err(Error::preflight("a Git operation is in progress"));
     }
     let index_path = repo.index_path();
     let index_bytes = fs::read(&index_path)?;
@@ -291,7 +304,7 @@ fn preview(
     let head_tree = repo.find_commit(head)?.tree_id()?.detach();
     let index = gix::index::File::at(&index_path, repo.object_hash(), false, Default::default())?;
     if index.is_sparse() || index.link().is_some() {
-        return Err(Error::repository(
+        return Err(Error::preflight(
             "sparse and split indexes are outside selective commit support",
         ));
     }
@@ -300,7 +313,7 @@ fn preview(
         .iter()
         .any(|entry| entry.stage() != gix::index::entry::Stage::Unconflicted)
     {
-        return Err(Error::repository("the index has unmerged entries"));
+        return Err(Error::preflight("the index has unmerged entries"));
     }
     let baseline = repo.index_from_tree(&head_tree)?;
     let mut seen = BTreeSet::new();
@@ -315,14 +328,14 @@ fn preview(
         }
         let key = path.as_bytes().as_bstr();
         let position = index.entry_index_by_path(key).map_err(|_| {
-            Error::repository(format!("expected a regular index entry for {path:?}"))
+            Error::preflight(format!("expected a regular index entry for {path:?}"))
         })?;
         let entry = &index.entries()[position];
         if entry
             .flags
             .intersects(Flags::INTENT_TO_ADD | Flags::SKIP_WORKTREE | Flags::ASSUME_VALID)
         {
-            return Err(Error::repository(format!(
+            return Err(Error::preflight(format!(
                 "{path:?} has a hidden or intent-to-add index entry"
             )));
         }
@@ -330,7 +343,7 @@ fn preview(
             Mode::FILE => (EntryKind::Blob, "100644"),
             Mode::FILE_EXECUTABLE => (EntryKind::BlobExecutable, "100755"),
             _ => {
-                return Err(Error::repository(format!(
+                return Err(Error::preflight(format!(
                     "expected a regular index entry for {path:?}"
                 )))
             }
@@ -348,7 +361,7 @@ fn preview(
                         .is_some()
                 })
         {
-            return Err(Error::repository(format!(
+            return Err(Error::preflight(format!(
                 "{path:?} would replace other paths in HEAD"
             )));
         }
@@ -413,7 +426,7 @@ fn staged_paths(
                 None
             } else {
                 Some(path.to_str().map(str::to_owned).map_err(|_| {
-                    Error::repository(
+                    Error::preflight(
                         "a staged path is not UTF-8; it cannot be reported in this preview",
                     )
                 }))

@@ -486,10 +486,16 @@ fn add_dry_run_checks_and_changes_nothing_and_bad_arguments_exit_2() {
         let o = stw(&args);
         assert_eq!(code(&o), 2, "{args:?}: {}", text(&o.stderr));
     }
-    // a refused workspace state is exit 1
+    // A refused workspace state leaves the existing files untouched.
     fx.write("projects/tool/f", "x");
     let o = stw(&["add", "--dry-run", "--root", root_arg, "octo/tool"]);
-    assert_eq!(code(&o), 1, "{}", text(&o.stderr));
+    assert_eq!(code(&o), 2, "{}", text(&o.stderr));
+    assert!(
+        text(&o.stderr).contains("exists already"),
+        "{}",
+        text(&o.stderr)
+    );
+    assert_eq!(fx.read("projects/tool/f").as_deref(), Some("x"));
 }
 
 #[test]

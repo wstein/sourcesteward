@@ -654,7 +654,7 @@ fn stale_and_unknown_and_usage() {
             plan["plan_sum"].as_str().unwrap(),
         ],
     );
-    assert_eq!(code, 1, "{raw}");
+    assert_eq!(code, 2, "{raw}");
     assert_eq!(doc["error"]["code"], "stale-branch");
 
     let (code, doc, _) = stw(
@@ -668,7 +668,7 @@ fn stale_and_unknown_and_usage() {
             "nope:1:1:1:1:deadbeef",
         ],
     );
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert_eq!(doc["error"]["code"], "unknown-hunk");
     assert_eq!(doc["outcome"], "refused");
 
@@ -699,7 +699,7 @@ fn stale_and_unknown_and_usage() {
             "f.txt",
         ],
     );
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert_eq!(doc["error"]["code"], "hunk-and-paths");
 }
 
@@ -763,7 +763,7 @@ fn stale_worktree_and_index_and_unrelated_and_lock() {
             plan["plan_sum"].as_str().unwrap(),
         ],
     );
-    assert_eq!(code, 1, "{raw}");
+    assert_eq!(code, 2, "{raw}");
     assert_eq!(doc["error"]["code"], "stale-worktree");
     assert_eq!(git(repo.path(), &["rev-parse", "HEAD"]), head_before);
     assert_eq!(file_sha(&repo.path().join(".git/index")), index_before);
@@ -815,7 +815,7 @@ fn stale_worktree_and_index_and_unrelated_and_lock() {
             plan["plan_sum"].as_str().unwrap(),
         ],
     );
-    assert_eq!(code, 1, "{raw}");
+    assert_eq!(code, 2, "{raw}");
     assert!(doc["error"]["code"] == "stale-index", "{raw}");
     assert_eq!(git(repo.path(), &["rev-parse", "HEAD"]), head_before);
 
@@ -856,7 +856,7 @@ fn stale_worktree_and_index_and_unrelated_and_lock() {
             id,
         ],
     );
-    assert_eq!(code, 1, "{raw}");
+    assert_eq!(code, 2, "{raw}");
     assert_eq!(doc["error"]["code"], "unrelated-staged");
 
     repo.write("f.txt", edited.as_bytes());
@@ -1222,7 +1222,7 @@ fn crlf_and_untracked_apply_and_plan_sum_mismatch() {
             &"0".repeat(64),
         ],
     );
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert_eq!(doc["error"]["code"], "plan-sum-mismatch");
 }
 
@@ -1512,7 +1512,7 @@ fn plan_without_plan_sum_or_with_edited_hunk_text_is_refused() {
             "missing sum",
         ],
     );
-    assert_eq!(code, 1, "{raw}");
+    assert_eq!(code, 2, "{raw}");
     assert_eq!(doc["error"]["code"], "plan-sum-required");
     assert_eq!(
         doc["error"]["message"],
@@ -1540,7 +1540,7 @@ fn plan_without_plan_sum_or_with_edited_hunk_text_is_refused() {
             &sum,
         ],
     );
-    assert_eq!(code, 1, "{raw}");
+    assert_eq!(code, 2, "{raw}");
     assert_eq!(doc["error"]["code"], "hunk-id-mismatch");
     assert_eq!(git(repo.path(), &["rev-parse", "HEAD"]), head);
     assert_eq!(fs::read(repo.path().join("f.txt")).unwrap(), before);
@@ -1746,7 +1746,7 @@ fn a_path_with_a_space_stays_that_file() {
         .into_iter()
         .find(|hunk| hunk["path"] == "sp ace.txt")
         .unwrap_or_else(|| panic!("intent path missing in {raw}"));
-    // `git add -N` is named. The exit code stays 1. The header still names this path.
+    // `git add -N` is named. The exit code is 2. The header still names this path.
     let (code, doc, raw) = stw(
         repo.path(),
         &[
@@ -1758,7 +1758,7 @@ fn a_path_with_a_space_stays_that_file() {
             intent["id"].as_str().unwrap(),
         ],
     );
-    assert_eq!(code, 1, "{raw}");
+    assert_eq!(code, 2, "{raw}");
     assert_eq!(doc["error"]["code"], "intent-to-add", "{raw}");
     assert!(raw.contains("sp ace.txt"), "{raw}");
 }
@@ -2048,7 +2048,7 @@ fn intent_to_add_is_refused_and_tracked_newline_changes_keep_the_bytes() {
             .contains("+x\n\\ No newline at end of file\n"),
         "{raw}"
     );
-    // `git add -N` is named intent-to-add. The exit code stays 1, so the
+    // `git add -N` is named intent-to-add. The exit code is 2, so the
     // marker cannot be committed from this state.
     let (code, doc, raw) = stw(
         repo.path(),
@@ -2061,7 +2061,7 @@ fn intent_to_add_is_refused_and_tracked_newline_changes_keep_the_bytes() {
             hit["id"].as_str().unwrap(),
         ],
     );
-    assert_eq!(code, 1, "{raw}");
+    assert_eq!(code, 2, "{raw}");
     assert_eq!(doc["error"]["code"], "intent-to-add", "{raw}");
 
     repo.write("lose.txt", b"one\ntwo\n");
@@ -2474,7 +2474,7 @@ fn intent_to_add_is_named() {
             &id,
         ],
     );
-    assert_eq!(code, 1, "{raw}");
+    assert_eq!(code, 2, "{raw}");
     assert_eq!(plan["error"]["code"], "intent-to-add", "{raw}");
 }
 
@@ -2644,7 +2644,7 @@ fn plan_sum_checks_every_hunk_and_rejects_a_bad_id() {
     assert_eq!(code, 0, "{raw}");
     plan["plan_sum"] = serde_json::json!("");
     let (code, doc, raw) = apply_saved(&repo, &plan, "empty sum");
-    assert_eq!(code, 1, "{raw}");
+    assert_eq!(code, 2, "{raw}");
     assert_eq!(doc["error"]["code"], "plan-sum-mismatch", "{raw}");
 
     let (code, mut plan, raw) = stw(
@@ -2665,7 +2665,7 @@ fn plan_sum_checks_every_hunk_and_rejects_a_bad_id() {
     plan["selected"][1]["text"] = serde_json::json!(format!("{text}+EVIL\n"));
     reseal(&mut plan);
     let (code, doc, raw) = apply_saved(&repo, &plan, "second");
-    assert_eq!(code, 1, "{raw}");
+    assert_eq!(code, 2, "{raw}");
     assert_eq!(doc["error"]["code"], "hunk-id-mismatch", "{raw}");
 
     let (code, mut plan, raw) = stw(
@@ -2690,7 +2690,7 @@ fn plan_sum_checks_every_hunk_and_rejects_a_bad_id() {
     plan["selected"][0]["id"] = serde_json::json!(format!("{prefix}:{hash}"));
     plan["plan_sum"] = serde_json::json!(kept_sum);
     let (code, doc, raw) = apply_saved(&repo, &plan, "sum omits selected");
-    assert_eq!(code, 1, "{raw}");
+    assert_eq!(code, 2, "{raw}");
     assert_eq!(doc["error"]["code"], "plan-sum-mismatch", "{raw}");
 
     let (code, mut plan, raw) = stw(
@@ -2710,17 +2710,17 @@ fn plan_sum_checks_every_hunk_and_rejects_a_bad_id() {
     plan["selected"][0]["id"] = serde_json::json!(format!("{prefix}:abc1234"));
     reseal(&mut plan);
     let (code, doc, raw) = apply_saved(&repo, &plan, "short id");
-    assert_eq!(code, 1, "{raw}");
+    assert_eq!(code, 2, "{raw}");
     assert_eq!(doc["error"]["code"], "hunk-id-mismatch", "{raw}");
     plan["selected"][0]["id"] = serde_json::json!(format!("{prefix}:ABCDEF12"));
     reseal(&mut plan);
     let (code, doc, raw) = apply_saved(&repo, &plan, "upper id");
-    assert_eq!(code, 1, "{raw}");
+    assert_eq!(code, 2, "{raw}");
     assert_eq!(doc["error"]["code"], "hunk-id-mismatch", "{raw}");
     plan["selected"][0].as_object_mut().unwrap().remove("id");
     reseal(&mut plan);
     let (code, doc, raw) = apply_saved(&repo, &plan, "missing id");
-    assert_eq!(code, 1, "{raw}");
+    assert_eq!(code, 2, "{raw}");
     assert_eq!(doc["error"]["code"], "hunk-id-mismatch", "{raw}");
 }
 
@@ -2900,7 +2900,7 @@ fn a_path_that_looks_like_ls_files_flags_is_not_intent_to_add() {
             hunk["id"].as_str().unwrap(),
         ],
     );
-    assert_eq!(code, 1, "{raw}");
+    assert_eq!(code, 2, "{raw}");
     assert_eq!(plan["error"]["code"], "unrelated-staged", "{raw}");
 }
 

@@ -87,6 +87,57 @@ fn bumps_only_the_gitlink_after_fetch() {
             .unwrap();
         doc
     };
+    let bump_output = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_stw"))
+            .fixture_env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", dir.path())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .current_dir(dir.path())
+            .args(["repo", "bump", "projects/demo"])
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let tracking_before = git(&[
+        "-C",
+        "projects/demo",
+        "rev-parse",
+        "refs/remotes/origin/main",
+    ]);
+    for json in [false, true] {
+        let mut args = vec!["--dry-run", "--to", "xyz"];
+        if json {
+            args.push("--json");
+        }
+        let out = bump_output(&args);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        if json {
+            let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(doc["outcome"], "refused", "{doc}");
+            assert_eq!(doc["writes"], serde_json::json!([]));
+        }
+        assert_eq!(
+            git(&[
+                "-C",
+                "projects/demo",
+                "rev-parse",
+                "refs/remotes/origin/main"
+            ]),
+            tracking_before
+        );
+    }
+    // A refusal from the signer after fetch has advanced a tracking ref is a failed run.
+    git(&["config", "commit.gpgsign", "true"]);
+    git(&["config", "gpg.program", "/bin/false"]);
+    let out = bump_output(&["--json"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let failed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(failed["error"]["code"], "refused", "{failed}");
+    assert_eq!(failed["writes"], serde_json::json!(["local-ref"]));
+    assert_eq!(git(&["rev-parse", "HEAD"]), first);
+    git(&["config", "--unset", "commit.gpgsign"]);
+    git(&["config", "--unset", "gpg.program"]);
     git(&["-C", "source", "push", "origin", "main:side"]);
     git(&["-C", "projects/demo", "fetch", "origin"]);
     git(&[
@@ -103,6 +154,14 @@ fn bumps_only_the_gitlink_after_fetch() {
         "remote.origin.fetch",
         "+refs/heads/side:refs/remotes/origin/side",
     ]);
+    for json in [false, true] {
+        let mut args = vec!["--dry-run"];
+        if json {
+            args.push("--json");
+        }
+        let out = bump_output(&args);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+    }
     bump(&["--dry-run"], false);
     let denied = bump_json(&["--dry-run"], false);
     assert_eq!(denied["outcome"], "refused");
