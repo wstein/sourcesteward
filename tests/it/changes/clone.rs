@@ -222,13 +222,13 @@ fn an_existing_directory_is_an_error_as_with_git_and_stays_as_it_was() {
     std::fs::create_dir(&taken).unwrap();
     std::fs::write(taken.join("mine"), "x").unwrap();
     let (code, out, err) = clone(work.path(), &[bare.to_str().unwrap(), "taken"]);
-    assert_ne!(code, 0, "{out}");
+    assert_eq!(code, 1, "{out}");
     assert!(err.contains("already exists"), "{err}");
     assert_eq!(std::fs::read_to_string(taken.join("mine")).unwrap(), "x");
     assert!(!taken.join(".git").exists());
     let (rc, doc) = clone_json(work.path(), &[bare.to_str().unwrap(), "taken"]);
-    assert_ne!(rc, 0);
-    assert_eq!(doc["outcome"], "refused");
+    assert_eq!(rc, 1);
+    assert_eq!(doc["outcome"], "failed");
     assert!(doc["data"].is_null());
     assert_eq!(doc["writes"], json!([]));
     assert_eq!(doc["error"]["code"], "clone-failed");

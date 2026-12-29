@@ -130,7 +130,7 @@ fn stw(dir: &Path, args: &[&str]) -> Output {
 /// The error code of a refused command, of `change` and of `review`.
 fn refused(dir: &Path, args: &[&str]) -> (String, String) {
     let out = stw(dir, args);
-    assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+    assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let error = if doc["error"].is_object() {
         &doc["error"]

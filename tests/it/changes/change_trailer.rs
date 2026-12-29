@@ -742,7 +742,7 @@ fn the_commit_msg_hook_refuses_a_real_custom_path_without_touching_either_direct
             .unwrap();
         assert_eq!(
             out.status.code(),
-            Some(i32::from(action != "status")),
+            Some(if action == "status" { 0 } else { 2 }),
             "{out:?}"
         );
         let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();

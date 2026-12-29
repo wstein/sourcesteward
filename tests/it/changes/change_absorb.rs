@@ -118,7 +118,7 @@ fn a_shallow_history_cannot_rule_out_a_damaged_sibling() {
 
 fn assert_unreadable_sibling(ws: &Path, text: &str, other: &str) {
     stage(ws, "f", &with_line(text, 3, "l03 folded"));
-    let doc = json(ws, &["absorb", "--plan"], 2);
+    let doc = json(ws, &["absorb", "--plan"], 1);
     assert_eq!(doc["error"]["code"], "unreadable-record", "{doc}");
     assert!(
         doc["error"]["message"].as_str().unwrap().contains(other),
@@ -146,7 +146,7 @@ fn damaged_holder_stops_absorb(suffix: &str) {
     git(&fx.path, &["update-ref", &format!("{name}/{suffix}"), &tip]);
     git(&fx.path, &["update-ref", &format!("{name}/meta"), &blob]);
     stage(&ws, "f", &with_line(&text, 3, "l03 folded"));
-    let doc = json(&ws, &["absorb", "--plan"], 2);
+    let doc = json(&ws, &["absorb", "--plan"], 1);
     assert_eq!(doc["error"]["code"], "unreadable-record", "{doc}");
     assert!(
         doc["error"]["message"].to_string().contains(&other),

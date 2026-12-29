@@ -328,7 +328,7 @@ fn the_tree_proof_checks_the_last_sibling_and_a_directory_in_place_of_a_file() {
         10_001
     );
     commit(&fx.path, "wide/sub/09999", "different", "last file differs");
-    let last = check(1);
+    let last = check(2);
     assert!(
         last["error"]["message"]
             .as_str()
@@ -339,7 +339,7 @@ fn the_tree_proof_checks_the_last_sibling_and_a_directory_in_place_of_a_file() {
     git(&fx.path, &["restore", "--source=HEAD^", "wide/sub/09999"]);
     fs::create_dir(fx.path.join("a")).unwrap();
     commit(&fx.path, "a/file", "replacement", "directory in place of a");
-    let directory = check(1);
+    let directory = check(2);
     assert_eq!(directory["error"]["code"], "not-landed", "{directory}");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), tip);
 }

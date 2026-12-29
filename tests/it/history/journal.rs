@@ -129,7 +129,7 @@ fn mixed_id_widths_are_loaded_and_listed_in_record_order() {
     // Empty records let the dry-run test name resolution without any ref changes.
     let prefix = "tidy-20261111T123456Z-aaa";
     let out = fx.stw(&["undo", prefix, "--dry-run", "--json"]);
-    assert_eq!(out.rc, 1, "{}\n{}", out.out, out.err);
+    assert_eq!(out.rc, 2, "{}\n{}", out.out, out.err);
     let doc = json(&out);
     assert_eq!(doc["error"]["code"], "ambiguous-id");
     assert_eq!(doc["writes"], serde_json::json!([]));
@@ -139,7 +139,7 @@ fn mixed_id_widths_are_loaded_and_listed_in_record_order() {
         ("tidy-20261111T123456Z-aaaa0", extended),
     ] {
         let out = fx.stw(&["undo", typed, "--dry-run", "--json"]);
-        assert_eq!(out.rc, 1, "{}\n{}", out.out, out.err);
+        assert_eq!(out.rc, 2, "{}\n{}", out.out, out.err);
         let doc = json(&out);
         assert_eq!(doc["error"]["code"], "nothing-to-undo");
         assert_eq!(

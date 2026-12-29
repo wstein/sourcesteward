@@ -1444,7 +1444,7 @@ fn a_damaged_newest_record_stops_a_bare_undo_instead_of_undoing_an_older_operati
     )
     .unwrap();
     let o = undo(&fx, &[]);
-    assert_eq!(o.rc, 2, "{}\n{}", o.out, o.err);
+    assert_eq!(o.rc, 1, "{}\n{}", o.out, o.err);
     assert!(
         o.err.contains("damaged-record") && o.err.contains("dead"),
         "{}",

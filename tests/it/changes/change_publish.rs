@@ -433,7 +433,7 @@ fn publish_refuses_stw_targets_in_every_form() {
             &bare,
             &["publish", &id, "--branch", "safe", &option],
             "unknown-remote",
-            1,
+            2,
         );
     }
     assert_eq!(git(&bare, &["for-each-ref"]), "");
@@ -527,7 +527,7 @@ fn publish_refuses_hostile_push_config_before_writes() {
             if dry_run {
                 args.push("--dry-run");
             }
-            assert_publish_refused(&fx, &bare, &args, "push-failed", 1);
+            assert_publish_refused(&fx, &bare, &args, "push-failed", 2);
         }
         assert_eq!(git(&bare, &["for-each-ref"]), "");
     }
@@ -993,7 +993,7 @@ fn publish_refuses_the_default_and_integration_branches_before_anything_is_sent(
             if dry_run {
                 args.push("--dry-run");
             }
-            let doc = assert_publish_refused(&fx, &bare, &args, "default-branch", 1);
+            let doc = assert_publish_refused(&fx, &bare, &args, "default-branch", 2);
             let message = doc["error"]["message"].as_str().unwrap();
             assert!(message.contains("never writes"), "{doc}");
         }

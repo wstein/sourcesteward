@@ -456,7 +456,7 @@ fn messages_stay_local_and_the_data_commands_go_on_reading_the_store() {
         "{listed}"
     );
     let (code, refused) = data(&fx.path, &["append", "messages", "N1"], r#"{"t":1}"#);
-    assert_eq!(code, 1, "{refused}");
+    assert_eq!(code, 2, "{refused}");
     assert_eq!(refused["error"]["code"], "messages-are-written-by-message");
 }
 

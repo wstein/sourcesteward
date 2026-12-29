@@ -460,7 +460,7 @@ fn a_refused_start_next_command_can_be_executed_without_writing() {
         vec!["start", "--name", "work", "--base", "nope"],
         vec!["start"],
     ] {
-        let doc = json(&fx.path, &args, if args.len() == 1 { 2 } else { 1 });
+        let doc = json(&fx.path, &args, 2);
         let next = text(&doc["error"]["next"]);
         let suffix = next
             .strip_prefix("stw change start --name \"<what the change does>\"")

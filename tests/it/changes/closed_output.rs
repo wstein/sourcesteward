@@ -119,7 +119,7 @@ fn a_write_command_without_a_reader_does_all_its_work() {
 fn a_closed_error_output_leaves_the_exit_code() {
     let fx = fixture();
     for (args, code) in [
-        (&["change", "save", "ZZZZZZZZ"] as &[&str], 1),
+        (&["change", "save", "ZZZZZZZZ"] as &[&str], 2),
         (&["watch", "--changes"], 2),
     ] {
         let out = stw(&fx.path, args).stderr(gone()).output().unwrap();
