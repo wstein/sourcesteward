@@ -57,7 +57,7 @@ pub(super) fn solve(ws: &Path, file: &str, with: &str) {
 }
 
 fn refused(dir: &Path, args: &[&str], code: &str) -> String {
-    let doc = change(dir, args, 1);
+    let doc = change(dir, args, 2);
     assert_eq!(doc["error"]["code"], code, "{args:?}: {doc}");
     doc["error"]["message"].as_str().unwrap().to_string()
 }
@@ -185,7 +185,7 @@ fn rerere_undo_of_the_reuse_opens_the_same_marker_for_manual_editing() {
         .args(["undo", op, "--force", "--json"])
         .output()
         .unwrap();
-    assert_eq!(wrong.status.code(), Some(1), "{wrong:?}");
+    assert_eq!(wrong.status.code(), Some(2), "{wrong:?}");
     let refusal: Value = serde_json::from_slice(&wrong.stdout).unwrap();
     assert_eq!(refusal["error"]["code"], "foreign-operation", "{refusal}");
     let out = Command::new(env!("CARGO_BIN_EXE_stw"))
@@ -621,7 +621,7 @@ fn a_conflict_is_opened_solved_and_taken_back() {
         vec!["rebase", &id],
         vec!["land", &id, "--into", "main"],
     ] {
-        let doc = change(&fx.path, &args, 1);
+        let doc = change(&fx.path, &args, 2);
         assert_eq!(doc["error"]["code"], "resolve-open", "{args:?}: {doc}");
         assert!(
             doc.to_string()
@@ -1048,7 +1048,7 @@ fn a_later_commit_of_ones_own_is_carried_unless_it_touches_the_conflict() {
         &["resolve", &id, "--done"],
         "resolve-later-commit",
     );
-    let doc = change(&fx.path, &["resolve", &id, "--done"], 1);
+    let doc = change(&fx.path, &["resolve", &id, "--done"], 2);
     let abort = format!("stw change resolve {id} --abort");
     assert!(
         doc["error"]["message"].as_str().unwrap().contains(&abort),
@@ -1505,7 +1505,7 @@ fn an_ignored_file_of_ones_own_is_not_overwritten_by_opening() {
     upstream(&fx, "f", &FILE.replace("two", "upstream"));
     change(&fx.path, &["rebase", &id], 0);
     std::fs::write(ws.join("extra"), "ignored own\n").unwrap();
-    change(&fx.path, &["resolve", &id], 1);
+    change(&fx.path, &["resolve", &id], 2);
     assert_eq!(read(&ws, "extra"), "ignored own\n");
 }
 
@@ -2211,7 +2211,7 @@ fn a_file_in_place_of_the_folder_of_a_conflict_file_is_named() {
     let (fx, id, ws) = cell("conflict", "file");
     clear(&ws.join("a"));
     std::fs::write(ws.join("a"), "own\n").unwrap();
-    let doc = change(&fx.path, &["resolve", &id, "--done"], 1);
+    let doc = change(&fx.path, &["resolve", &id, "--done"], 2);
     assert_eq!(doc["error"]["code"], "resolve-in-the-way", "{doc}");
     let message = doc["error"]["message"].as_str().unwrap();
     assert!(message.contains("overwritten: a;"), "{message}");
@@ -2235,8 +2235,8 @@ fn a_folder_that_cannot_be_read_is_named() {
         allow(0o755);
         return;
     }
-    let done = change(&fx.path, &["resolve", &id, "--done"], 1);
-    let abort = change(&fx.path, &["resolve", &id, "--abort"], 1);
+    let done = change(&fx.path, &["resolve", &id, "--done"], 2);
+    let abort = change(&fx.path, &["resolve", &id, "--abort"], 2);
     let backups = backups(&fx, &id);
     allow(0o755);
     for (doc, code) in [
@@ -2293,4 +2293,20 @@ fn abort_refuses_a_file_it_cannot_move_out_of_its_folder_before_it_keeps_anythin
         assert_eq!(read(&ws, path), "own\n");
         change(&fx.path, &["resolve", &id, "--abort"], 0);
     }
+}
+
+#[test]
+fn reopening_with_unreadable_conflict_history_reports_a_read_failure() {
+    let (fx, id, _) = conflicted();
+    change(&fx.path, &["resolve", &id], 0);
+    git(
+        &fx.path,
+        &[
+            "update-ref",
+            &format!("refs/stw/data/conflicts/{id}"),
+            "HEAD",
+        ],
+    );
+    let doc = change(&fx.path, &["resolve", &id], 1);
+    assert_eq!(doc["outcome"], "failed", "{doc}");
 }

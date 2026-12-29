@@ -103,16 +103,16 @@ fn existing_entries(
     previous: Option<ObjectId>,
     change: &str,
 ) -> Result<Vec<Entry>> {
-    let entries = data::entries(repo, previous)?;
+    let entries = data::entries(repo, previous).map_err(Refusal::after_start)?;
     for entry in &entries {
         // Validate that an old event still points at readable JSON. Do not
         // replace it, reinterpret an old schema, or silently repair its shape.
         let blob = repo.find_blob(entry.oid)?;
         let value: Record = serde_json::from_slice(&blob.data)?;
         if value.schema != 1 || value.change != change || canonical(&value)? != blob.data {
-            return Err(invalid("invalid or noncanonical prior conflict event"));
+            return Err(invalid("invalid or noncanonical prior conflict event").after_start());
         }
-        validate(&value)?;
+        validate(&value).map_err(Refusal::after_start)?;
     }
     Ok(entries)
 }
