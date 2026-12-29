@@ -1923,3 +1923,70 @@ fn corrupt_status_reports_the_same_command_for_selected_and_explicit_state() {
             .unwrap();
     }
 }
+#[test]
+fn github_watch_reports_failed_after_replay_has_started() {
+    use std::io::Read;
+    use std::process::Stdio;
+    let (_temp, path) = state_path();
+    let repos = ["o/r".to_string()];
+    let mut out = Vec::new();
+    for (time, head) in [(1_700_000_000, 'a'), (1_700_000_060, 'b')] {
+        stw::watch::command::run_once(
+            &path,
+            &repos,
+            false,
+            time,
+            10,
+            &mut Listed::head(&head.to_string().repeat(40)),
+            &mut out,
+        )
+        .unwrap();
+    }
+    let journal = path.join("journal.jsonl");
+    let data = std::fs::read_to_string(&journal).unwrap();
+    let mut event: serde_json::Value = serde_json::from_str(data.lines().next().unwrap()).unwrap();
+    event["details"]["new"] = "x".repeat(2_000_000).into();
+    std::fs::write(&journal, format!("{}\n", event)).unwrap();
+    let state_path = path.join("state.json");
+    let mut state: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&state_path).unwrap()).unwrap();
+    state["printed_seq"] = 0.into();
+    std::fs::write(&state_path, serde_json::to_vec(&state).unwrap()).unwrap();
+    let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    proxy.set_nonblocking(true).unwrap();
+    let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .env_clear()
+        .env("HOME", _temp.path())
+        .env("PATH", "/usr/bin:/bin")
+        .env("GH_TOKEN", "fixture")
+        .env("HTTPS_PROXY", &proxy_url)
+        .env("HTTP_PROXY", &proxy_url)
+        .env("ALL_PROXY", &proxy_url)
+        .env("STW_GITHUB_API_URL", &proxy_url)
+        .args(["watch", "--repo", "o/r", "--prs", "--once", "--state-dir"])
+        .arg(&path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut first = [0; 1];
+    child
+        .stdout
+        .as_mut()
+        .unwrap()
+        .read_exact(&mut first)
+        .unwrap();
+    std::fs::remove_file(&state_path).unwrap();
+    std::fs::create_dir(&state_path).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        matches!(proxy.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "watch attempted a network request"
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    let last: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert_eq!(last["outcome"], "failed", "{last}");
+    assert_eq!(last["error"]["code"], "io", "{last}");
+}
