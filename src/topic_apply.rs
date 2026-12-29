@@ -467,7 +467,37 @@ fn finish(
                     .expect("checked in target()"),
                 expected: Hex40::parse(&t.head).expect("checked in target()"),
             };
-            if let Err(e) = git_runner::shared().run(&t.dir, op) {
+            let snapshot = || {
+                crate::repo::open(&t.dir)
+                    .map_err(|e| e.to_string())
+                    .and_then(|repo| topic::ref_tips(&repo))
+            };
+            let before = snapshot().map_err(|e| {
+                stop(
+                    "step-failed",
+                    format!("step 5: {e}"),
+                    &holds,
+                    steps,
+                    &writes,
+                )
+            })?;
+            let result = git_runner::shared().run(&t.dir, op);
+            if result.is_ok() && !writes.contains(&"remote") {
+                writes.push("remote");
+            }
+            let after = snapshot().map_err(|e| {
+                stop(
+                    "step-failed",
+                    format!("step 5: {e}"),
+                    &holds,
+                    steps,
+                    &writes,
+                )
+            })?;
+            if before != after && !writes.contains(&"local-ref") {
+                writes.push("local-ref");
+            }
+            if let Err(e) = result {
                 return Err(stop(
                     "step-failed",
                     format!("step 5: remote delete failed: {e}"),
@@ -475,9 +505,6 @@ fn finish(
                     steps,
                     &writes,
                 ));
-            }
-            if !writes.contains(&"remote") {
-                writes.push("remote");
             }
             steps.push(step(5, "ok", format!("remote {} deleted", t.topic)));
         }

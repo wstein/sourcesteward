@@ -1749,3 +1749,62 @@ fn a_failed_push_reports_local_refs_written_during_the_attempt() {
     assert_eq!(w.remote("refs/heads/main"), before);
     assert_eq!(doc["writes"], json!(["local-ref"]), "{doc}");
 }
+
+#[test]
+fn resume_with_checked_out_branch_reports_deleted_tracking_ref() {
+    let w = world(true);
+    w.plan();
+    let wt = w.dir.path().join("wt");
+    git(
+        &w.fx.path,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "topic/x"],
+    );
+    git(
+        &w.fx.path,
+        &[
+            "push",
+            "-q",
+            "origin",
+            &format!("{}:refs/heads/main", w.two),
+        ],
+    );
+    assert_eq!(w.local("refs/remotes/origin/main"), w.two);
+    assert_eq!(w.local("refs/remotes/origin/topic/x"), w.two);
+    let out = w.apply(&["--resume", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(w.remote("refs/heads/topic/x").is_empty());
+    assert!(w.local("refs/remotes/origin/topic/x").is_empty());
+    assert_eq!(w.local("refs/heads/topic/x"), w.two);
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        doc["writes"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("local-ref")),
+        "{doc}"
+    );
+}
+
+#[test]
+fn resume_with_only_local_ref_reports_local_delete() {
+    let w = world(true);
+    w.plan();
+    git(
+        &w.fx.path,
+        &[
+            "push",
+            "-q",
+            "origin",
+            &format!("{}:refs/heads/main", w.two),
+            ":refs/heads/topic/x",
+        ],
+    );
+    assert_eq!(w.local("refs/remotes/origin/main"), w.two);
+    assert!(w.local("refs/remotes/origin/topic/x").is_empty());
+    assert_eq!(w.local("refs/heads/topic/x"), w.two);
+    let out = w.apply(&["--resume", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(w.local("refs/heads/topic/x").is_empty());
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["writes"], json!(["local-ref"]), "{doc}");
+}
