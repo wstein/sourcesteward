@@ -20,6 +20,8 @@ const MAY_SAY_WORKSPACE: &[&str] = &[
     "legacy_workspace_key",
     "doc[\"workspace\"] = ws;",
     "file.get(\"workspace\")",
+    // The nit store uses this legacy root alias in stored records.
+    "LEGACY_NIT_ROOT",
     // formats of data that is already stored: renaming them would orphan checkpoints and saved plans
     "\"stw-workspace-v1\"",
     "\"stw-workspace-plan-v1\"",

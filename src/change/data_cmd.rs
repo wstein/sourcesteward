@@ -293,9 +293,10 @@ fn decision(id: &str, events: &[Value]) -> Option<Decision> {
 }
 
 fn nit(id: &str, events: &[Value], store: Repo) -> Option<Nit> {
-    // A public event opened in a standalone checkout used "workspace" for the
+    // A public event opened in a standalone checkout used the legacy root alias for the
     // checkout itself. Private records and explicit moves name the root instead.
-    let key = |name: &str| Repo(if name == "workspace" { "." } else { name }.into());
+    const LEGACY_NIT_ROOT: &str = "workspace";
+    let key = |name: &str| Repo(if name == LEGACY_NIT_ROOT { "." } else { name }.into());
     let Some(first) = events.first().filter(|e| e["type"] == "opened") else {
         return None;
     };
@@ -309,7 +310,7 @@ fn nit(id: &str, events: &[Value], store: Repo) -> Option<Nit> {
     let private = first["private"].as_bool().unwrap_or(false);
     let mut row = Nit {
         id: NitId(id.into()),
-        repo: if repo == "workspace" && !private {
+        repo: if repo == LEGACY_NIT_ROOT && !private {
             store
         } else {
             key(repo)
