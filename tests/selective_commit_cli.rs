@@ -345,3 +345,41 @@ fn invalid_signing_format_is_refused_before_selective_commit() {
     );
     assert_eq!(out.status.code(), Some(2), "{out:?}");
 }
+
+#[test]
+fn git_dir_override_is_refused_before_a_commit_plan() {
+    let fixture = Fixture::new();
+    let index = fixture.index();
+    for json in [false, true] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_stw"));
+        cmd.current_dir(fixture.root())
+            .env("GIT_DIR", fixture.root().join(".git"))
+            .args([
+                "worktree",
+                "commit-plan",
+                "--source",
+                "worktree",
+                "selected",
+            ]);
+        if json {
+            cmd.arg("--json");
+        }
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        let text = if json { &out.stdout } else { &out.stderr };
+        assert!(String::from_utf8_lossy(text).contains("GIT_DIR"), "{out:?}");
+        if json {
+            let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(doc["outcome"], "refused", "{doc}");
+            assert!(
+                doc["blocker"].as_str().unwrap().contains("GIT_DIR"),
+                "{doc}"
+            );
+        }
+    }
+    assert_eq!(fixture.index(), index);
+    assert_eq!(
+        fixture.git(&["rev-parse", "HEAD"]).trim(),
+        fixture.head.trim()
+    );
+}

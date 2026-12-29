@@ -237,7 +237,7 @@ fn stale_error(error: Error) -> Error {
 
 fn open(path: &Path) -> Result<(gix::Repository, PathBuf)> {
     if let Some(error) = crate::absorb::environment_override() {
-        return Err(Error::repository(error.message));
+        return Err(Error::preflight(error.message));
     }
     let root = path.canonicalize()?;
     let repo = crate::repo::open_for_commit(&root)?;
