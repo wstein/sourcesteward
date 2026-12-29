@@ -117,7 +117,7 @@ fn save_refuses_a_foreign_trailer_and_writes_nothing() {
     let (other, _) = start(&fx.path);
     let foreign = plain(&ws, "b", &format!("one\n\nStw-Id: {other}"));
     let before = reference(&fx, &id, "head");
-    let doc = json(&fx.path, &["save", &id], 1);
+    let doc = json(&fx.path, &["save", &id], 2);
     refused(&doc, "invalid-change-trailer");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), foreign);
     assert_eq!(reference(&fx, &id, "head"), before);
@@ -147,7 +147,7 @@ fn land_refuses_a_foreign_trailer_and_names_the_fix() {
     let (other, _) = start(&fx.path);
     let foreign = plain(&ws, "b", &format!("one\n\nStw-Id: {other}"));
     let main = git(&fx.path, &["rev-parse", "main"]);
-    let doc = json(&fx.path, &["land", &id], 1);
+    let doc = json(&fx.path, &["land", &id], 2);
     refused(&doc, "foreign-change-trailer");
     assert!(
         doc["error"]["next"][0]["command"]
@@ -207,7 +207,7 @@ fn save_base_refuses_a_commit_without_trailer_and_names_save() {
     let (id, ws) = start(&fx.path);
     let base = git(&ws, &["rev-parse", "HEAD"]);
     plain(&ws, "b", "one");
-    let doc = json(&fx.path, &["save", &id, "--base", &base], 1);
+    let doc = json(&fx.path, &["save", &id, "--base", &base], 2);
     refused(&doc, "base-foreign-commit");
     assert_eq!(
         doc["error"]["next"][0]["command"],
@@ -270,6 +270,22 @@ fn land_of_a_clean_worktree_stamps_by_the_auto_save_and_lands() {
     assert_eq!(trailers(&fx.path, &landed, &id), 1);
 }
 
+/// Replace the saved head with an unnumbered legacy record, without a mismatched modern marker.
+fn legacy_saved_head(fx: &Fx, id: &str, head: &str) {
+    let meta_ref = format!("refs/stw/changes/{id}/meta");
+    let mut meta: Value =
+        serde_json::from_str(&git(&fx.path, &["cat-file", "blob", &meta_ref])).unwrap();
+    meta["current"] = Value::Null;
+    let file = fx.path.join(".git/legacy-stamp-fixture.json");
+    fs::write(&file, serde_json::to_vec(&meta).unwrap()).unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(&fx.path, &["update-ref", &meta_ref, &blob]);
+    git(
+        &fx.path,
+        &["update-ref", &format!("refs/stw/changes/{id}/head"), head],
+    );
+}
+
 #[test]
 fn prepare_refuses_a_saved_head_without_trailer_and_names_save() {
     let fx = fixture();
@@ -280,10 +296,7 @@ fn prepare_refuses_a_saved_head_without_trailer_and_names_save() {
     let tree = format!("{head}^{{tree}}");
     let parent = format!("{head}^");
     let bare = git(&ws, &["commit-tree", &tree, "-p", &parent, "-m", "one"]);
-    git(
-        &fx.path,
-        &["update-ref", &format!("refs/stw/changes/{id}/head"), &bare],
-    );
+    legacy_saved_head(&fx, &id, &bare);
     git(&ws, &["checkout", "-q", "--detach", &bare]);
     let target = git(&fx.path, &["rev-parse", "main"]);
     let doc = json(
@@ -298,7 +311,7 @@ fn prepare_refuses_a_saved_head_without_trailer_and_names_save() {
             "--expect-target",
             &target,
         ],
-        1,
+        2,
     );
     refused(&doc, "missing-change-trailer");
     assert_eq!(
@@ -329,10 +342,7 @@ fn prepare_refuses_a_saved_head_with_a_foreign_trailer() {
             &format!("one\n\nStw-Id: {other}"),
         ],
     );
-    git(
-        &fx.path,
-        &["update-ref", &format!("refs/stw/changes/{id}/head"), &bare],
-    );
+    legacy_saved_head(&fx, &id, &bare);
     git(&ws, &["checkout", "-q", "--detach", &bare]);
     let target = git(&fx.path, &["rev-parse", "main"]);
     let doc = json(
@@ -347,7 +357,7 @@ fn prepare_refuses_a_saved_head_with_a_foreign_trailer() {
             "--expect-target",
             &target,
         ],
-        1,
+        2,
     );
     refused(&doc, "foreign-change-trailer");
     assert_eq!(git(&fx.path, &["rev-parse", "main"]), target);
@@ -384,7 +394,7 @@ fn land_and_prepare_refuse_a_commit_without_trailer_that_a_ref_points_at() {
         fs::write(ws.join("stray"), "x\n").unwrap();
         git(&fx.path, &["update-ref", pointer, &one]);
         let main = git(&fx.path, &["rev-parse", "main"]);
-        let doc = json(&fx.path, &["land", &id], 1);
+        let doc = json(&fx.path, &["land", &id], 2);
         refused(&doc, "missing-change-trailer");
         assert_eq!(
             doc["error"]["next"][0]["command"],

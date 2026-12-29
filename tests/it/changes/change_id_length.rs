@@ -79,7 +79,7 @@ fn ids_under_12_and_over_64_characters_are_no_ids() {
         let doc = json(&fx.path, &["show", &typed], 2);
         assert_eq!(doc["error"]["code"], "bad-id", "{doc}");
     }
-    let doc = json(&fx.path, &["show", "K7M39QW2X4T"], 1);
+    let doc = json(&fx.path, &["show", "K7M39QW2X4T"], 2);
     assert_eq!(doc["error"]["code"], "not-found", "{doc}");
 }
 
@@ -93,7 +93,7 @@ fn an_exact_id_goes_before_the_prefix_of_a_longer_id() {
     let doc = json(&fx.path, &["show", THIRTEEN], 0);
     assert_eq!(doc["data"]["change"]["id"], THIRTEEN, "{doc}");
     // a prefix that is no id of its own still must be unique
-    let doc = json(&fx.path, &["show", "k7m39qw2x4t"], 1);
+    let doc = json(&fx.path, &["show", "k7m39qw2x4t"], 2);
     assert_eq!(doc["error"]["code"], "ambiguous-id", "{doc}");
     record(&fx, "P2WQ8F1C0D9E0");
     let doc = json(&fx.path, &["show", "p2wq"], 0);

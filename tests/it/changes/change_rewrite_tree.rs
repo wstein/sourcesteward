@@ -158,7 +158,7 @@ fn a_reset_without_a_new_commit_is_no_replacement() {
     let (fx, id, ws, old) = saved(2);
     git(&ws, &["reset", "-q", "--hard", "HEAD~1"]);
     // the commit that was reset away stays the work head, the worktree is not at it
-    let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
+    let refused = json(&fx.path, &["land", &id, "--dry-run"], 2);
     // the preview answers as the run: its auto-save would leave the commit out
     assert_eq!(refused["error"]["code"], "commits-would-drop", "{refused}");
     assert!(
@@ -175,7 +175,7 @@ fn a_checkout_of_the_base_and_a_new_commit_are_no_replacement() {
     git(&ws, &["add", "-A"]);
     json(&ws, &["commit", "-m", "other"], 0);
     json(&ws, &["save"], 0);
-    let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
+    let refused = json(&fx.path, &["land", &id, "--dry-run"], 2);
     assert_eq!(refused["error"]["code"], "several-work-heads", "{refused}");
 }
 
@@ -216,7 +216,7 @@ fn a_checkout_of_the_base_and_a_commit_that_misses_a_commit_is_no_replacement() 
     git(&ws, &["add", "-A"]);
     json(&ws, &["commit", "-m", "instead of the second"], 0);
     json(&ws, &["save"], 0);
-    let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
+    let refused = json(&fx.path, &["land", &id, "--dry-run"], 2);
     assert_eq!(refused["error"]["code"], "several-work-heads", "{refused}");
 }
 

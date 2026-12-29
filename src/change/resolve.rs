@@ -2074,7 +2074,8 @@ fn done(
     }
     // after the check: `git status` fails on a link where a submodule is, which the check names
     require_staged_fits(&worktree, &written(&ctx.repo, at, &known)?)?;
-    stamp::head_still(ctx, &worktree.admin, head)?;
+    stamp::head_still(ctx, &worktree.admin, head)
+        .map_err(|error| error.after_start_if(signer.on() && !new_commits.is_empty()))?;
 
     let mut continuation = super::restack::continue_above(ctx, &change, new_head)?;
     if let Some(upper) = &mut continuation {

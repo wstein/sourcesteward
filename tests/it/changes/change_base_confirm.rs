@@ -195,7 +195,7 @@ fn a_merge_leaves_the_base_unconfirmed_and_save_base_records_it() {
     assert_eq!(last(&fx, &id), "edge rewrite");
     let tip = git(&ws, &["rev-parse", "HEAD"]);
     let vote = ["post", "--head", &tip, "--vote", "Code-Review=+1"];
-    let refused = review(&fx.path, "sol-1", &vote, 1);
+    let refused = review(&fx.path, "sol-1", &vote, 2);
     assert_eq!(refused["code"], "unknown-base");
     let hint = format!("stw review start {id} --ps 2 --base REV");
     assert_eq!(refused["next"], hint);
@@ -406,7 +406,7 @@ fn current_marker_does_not_confirm_a_new_merge() {
         &fx.path,
         "sol-1",
         &["post", "--head", &tip, "--vote", "Code-Review=+1"],
-        1,
+        2,
     );
     assert_eq!(refused["code"], "unknown-base", "{refused}");
 }

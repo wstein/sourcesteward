@@ -192,7 +192,7 @@ fn work_is_refused_until_the_state_is_ended() {
     let head = git(&ws, &["rev-parse", "HEAD"]);
     let saved = shown(&fx.path, &id)["head"].clone();
     for args in [&["save"][..], &["save", "--dry-run"]] {
-        let refused = change(&ws, args, 1);
+        let refused = change(&ws, args, 2);
         assert_eq!(refused["error"]["code"], "postponed", "{refused}");
         let message = refused["error"]["message"].as_str().unwrap();
         assert!(
@@ -206,11 +206,11 @@ fn work_is_refused_until_the_state_is_ended() {
             "{refused}"
         );
     }
-    let reword = change(&ws, &["rewrite", "reword", "HEAD", "-m", "Other"], 1);
+    let reword = change(&ws, &["rewrite", "reword", "HEAD", "-m", "Other"], 2);
     assert_eq!(reword["error"]["code"], "postponed", "{reword}");
-    let land = change(&fx.path, &["land", &id, "--into", "main"], 1);
+    let land = change(&fx.path, &["land", &id, "--into", "main"], 2);
     assert_eq!(land["error"]["code"], "postponed", "{land}");
-    let review = plain_json(&ws, &["review", "start", "--reviewer", "rev"], 1);
+    let review = plain_json(&ws, &["review", "start", "--reviewer", "rev"], 2);
     assert_eq!(review["code"], "postponed", "{review}");
     assert!(
         review["message"]
@@ -372,13 +372,13 @@ fn a_cleared_postponed_change_is_not_announced_as_ready() {
     let said = String::from_utf8(plain(&fx.path, &["review", "status", &id]).stdout).unwrap();
     assert!(said.contains(" · postponed: later"), "{said}");
 
-    let check = plain_json(&ws, &["review", "check", &id], 1);
+    let check = plain_json(&ws, &["review", "check", &id], 2);
     assert_eq!(check["code"], "postponed", "{check}");
     assert!(check["message"].to_string().contains(&next), "{check}");
     assert!(!inbox_kinds(&fx.path).contains("ready-to-land"));
-    let publish = change(&fx.path, &["publish", &id], 1);
+    let publish = change(&fx.path, &["publish", &id], 2);
     assert_eq!(publish["error"]["code"], "postponed", "{publish}");
-    let land = change(&fx.path, &["land", &id, "--into", "main"], 1);
+    let land = change(&fx.path, &["land", &id, "--into", "main"], 2);
     assert_eq!(land["error"]["code"], "postponed", "{land}");
     drop(other_ws);
 
@@ -405,18 +405,18 @@ fn prepare_a_new_base_and_absorb_are_refused() {
             "--expect-target",
             &target,
         ],
-        1,
+        2,
     );
     assert_eq!(prepare["error"]["code"], "postponed", "{prepare}");
     // no new commit: the new base alone is work too
-    let base = change(&ws, &["save", "--base", &target], 1);
+    let base = change(&ws, &["save", "--base", &target], 2);
     assert_eq!(base["error"]["code"], "postponed", "{base}");
     std::fs::write(ws.join("f"), "g\n").unwrap();
     git(&ws, &["add", "f"]);
     // a plan writes nothing and stays
     change(&ws, &["absorb"], 0);
     let sum = "a".repeat(64);
-    let absorb = change(&ws, &["absorb", "--apply", "--plan-sum", &sum], 1);
+    let absorb = change(&ws, &["absorb", "--apply", "--plan-sum", &sum], 2);
     assert_eq!(absorb["error"]["code"], "postponed", "{absorb}");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
 }

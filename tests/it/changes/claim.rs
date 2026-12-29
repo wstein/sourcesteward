@@ -39,7 +39,7 @@ fn human_claim_blocks_steals_are_leased_and_release_respects_owner() {
     assert_eq!(record["subject"], "branch:main");
     assert_eq!(record["previous"], Value::Null);
 
-    let refused = run(&fx.path, &["--as", "other", "--check", "main"], 1);
+    let refused = run(&fx.path, &["--as", "other", "--check", "main"], 2);
     assert_eq!(refused["error"]["code"], "claimed-by-other");
     let forced = run(
         &fx.path,
@@ -53,7 +53,7 @@ fn human_claim_blocks_steals_are_leased_and_release_respects_owner() {
     assert_eq!(won["claim"]["previous"]["agent"], "human");
     assert_eq!(won["claim"]["previous"]["actor"], "human");
     assert_eq!(
-        run(&fx.path, &["--as", "human", "--release", "main"], 1)["error"]["code"],
+        run(&fx.path, &["--as", "human", "--release", "main"], 2)["error"]["code"],
         "claimed-by-other"
     );
     assert_eq!(
@@ -126,9 +126,20 @@ fn only_one_of_eight_competing_agents_claims_a_branch() {
     });
     let successes = calls.iter().filter(|call| call.status.success()).count();
     assert_eq!(successes, 1, "{calls:?}");
-    assert!(calls
-        .iter()
-        .all(|call| matches!(call.status.code(), Some(0 | 1))));
+    for call in &calls {
+        if call.status.success() {
+            continue;
+        }
+        let doc: Value = serde_json::from_slice(&call.stdout).unwrap();
+        assert_eq!(doc["error"]["code"], "claimed-by-other", "{doc}");
+        let writes = doc["writes"].as_array().unwrap();
+        if writes.is_empty() {
+            assert_eq!(call.status.code(), Some(2), "{doc}");
+        } else {
+            assert_eq!(writes, &vec![serde_json::json!("objects")], "{doc}");
+            assert_eq!(call.status.code(), Some(1), "{doc}");
+        }
+    }
 }
 
 fn put_claim(repo: &Path, name: &str, value: &Value) {
@@ -279,7 +290,7 @@ fn model_is_optional_display_metadata_with_explicit_precedence() {
     let refused = run(
         &fx.path,
         &["--as", "terra-1", "--model", "explicit model", "--check"],
-        1,
+        2,
     );
     assert_eq!(refused["error"]["code"], "claimed-by-other");
     let invalid = run(

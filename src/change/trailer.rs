@@ -311,14 +311,12 @@ pub(super) fn bounds_work(
 }
 
 /// Is `commit` on a default branch, local or remote-tracking, or on what a Change was landed into? A record that cannot
-/// be read proves nothing: then it counts as landed.
+/// be read proves nothing, so the operation stops with the read error.
 pub(super) fn landed(ctx: &Ctx, commit: ObjectId) -> Result<bool> {
     let names = defaults::default_names(ctx)?;
     let mut tips = defaults::default_tips(ctx, &names)?;
     tips.extend(defaults::remote_default_tips(ctx, &names)?);
-    let Ok(recorded) = defaults::Landed::read(ctx) else {
-        return Ok(true);
-    };
+    let recorded = defaults::Landed::read(ctx)?;
     for tip in tips.into_iter().chain(recorded.tips) {
         if crate::repo::is_ancestor(&ctx.repo, commit, tip)? {
             return Ok(true);

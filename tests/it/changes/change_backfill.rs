@@ -785,7 +785,7 @@ fn apply_of_another_plan_than_the_one_named_writes_nothing() {
     let sum = plan(&fx, &[])["plan_sum"].as_str().unwrap().to_string();
     let before = refs(&fx);
     // --into gives the third record a target, so the lists differ
-    let doc = apply(&fx, &["--into", "main", "--plan-sum", &sum], 1);
+    let doc = apply(&fx, &["--into", "main", "--plan-sum", &sum], 2);
     assert_eq!(doc["error"]["code"], "plan-changed", "{doc}");
     assert_eq!(refs(&fx), before);
     assert_eq!(journal_files(&fx), 0);
@@ -802,7 +802,7 @@ fn apply_writes_nothing_while_one_record_is_being_changed() {
     let file = fs::File::create(locks.join(format!("{}.flock", id(2)))).unwrap();
     file.try_lock().unwrap();
     let before = refs(&fx);
-    let doc = apply(&fx, &[], 1);
+    let doc = apply(&fx, &[], 2);
     assert_eq!(doc["error"]["code"], "change-busy", "{doc}");
     assert_eq!(refs(&fx), before);
     assert_eq!(journal_files(&fx), 0);

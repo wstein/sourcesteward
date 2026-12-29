@@ -377,7 +377,7 @@ fn amend_refuses_a_head_with_a_foreign_trailer_and_leaves_it() {
         "imported",
         "imported\n\nStw-Id: NOTTHISID000",
     );
-    let refused = json(&ws, &["commit", "--amend", "-m", "replaced"], 1);
+    let refused = json(&ws, &["commit", "--amend", "-m", "replaced"], 2);
     assert_eq!(refused["error"]["code"], "invalid-change-trailer");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), foreign);
 }

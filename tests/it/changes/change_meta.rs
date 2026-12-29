@@ -272,7 +272,7 @@ fn set_needs_a_field_dry_run_writes_nothing_and_a_closed_change_is_refused() {
     let same = set(&fx.path, &id, &["--wi", "WI-9"], 0);
     assert_eq!(same["outcome"], "ok", "{same}");
     change(&fx.path, &["abandon", &id], 0);
-    let refused = set(&fx.path, &id, &["--topic", "x"], 1);
+    let refused = set(&fx.path, &id, &["--topic", "x"], 2);
     assert!(refused["error"]["code"].is_string(), "{refused}");
 }
 
@@ -652,7 +652,7 @@ fn set_refuses_to_rename_a_closed_change() {
     let fx = fixture();
     let (id, _) = start(&fx.path);
     change(&fx.path, &["abandon", &id], 0);
-    let refused = set(&fx.path, &id, &["--name", "late"], 1);
+    let refused = set(&fx.path, &id, &["--name", "late"], 2);
     assert_eq!(refused["error"]["code"], "change-closed", "{refused}");
     assert_eq!(shown(&fx.path, &id)["title"], "work");
 }

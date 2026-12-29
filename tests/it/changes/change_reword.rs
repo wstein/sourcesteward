@@ -93,7 +93,7 @@ fn apply(dir: &Path, rev: &str, text: &str) -> Value {
 
 fn refused(dir: &Path, fx: &Fx, id: &str, ws: &Path, rev: &str, text: &str, code: &str) {
     let at = (head(ws), reference(fx, id, "head"));
-    let no = run(dir, &["change", "rewrite", "reword", rev, "-m", text], 1);
+    let no = run(dir, &["change", "rewrite", "reword", rev, "-m", text], 2);
     assert_eq!(no["error"]["code"], code, "{no}");
     assert_eq!((head(ws), reference(fx, id, "head")), at, "{code}");
 }
@@ -223,7 +223,7 @@ fn a_closed_change_is_refused_as_closed() {
     let no = run(
         &fx.path,
         &["change", "rewrite", "reword", &second, "-m", "x"],
-        1,
+        2,
     );
     assert_eq!(no["error"]["code"], "change-closed", "{no}");
     assert!(!ws.exists());
@@ -412,7 +412,7 @@ fn refusals() {
     let sum = run(
         &ws,
         &["change", "rewrite", "reword", &second, "-m", "x", "--apply"],
-        1,
+        2,
     );
     assert_eq!(sum["error"]["code"], "plan-sum-required");
     let planned = plan(&ws, &second, "x")["plan_sum"]
@@ -432,7 +432,7 @@ fn refusals() {
             "--plan-sum",
             &planned,
         ],
-        1,
+        2,
     );
     assert_eq!(no["error"]["code"], "plan-sum-mismatch");
     assert_eq!(head(&ws), third);
@@ -787,7 +787,7 @@ fn what_was_merged_after_a_publish_is_not_taken_back() {
     refused(&ws, &fx, &id, &ws, "HEAD", "x", "commit-landed");
     let at = (head(&ws), reference(&fx, &id, "head"));
     for args in [&["undo", "--dry-run"][..], &["undo"][..]] {
-        let no = run(&ws, args, 1);
+        let no = run(&ws, args, 2);
         assert_eq!(no["error"]["code"], "commit-landed", "{no}");
     }
     assert_eq!((head(&ws), reference(&fx, &id, "head")), at);
@@ -801,7 +801,7 @@ fn a_redo_after_the_merge_is_refused() {
     run(&ws, &["undo"], 0);
     merge_into_origin_main(&fx);
     let at = (head(&ws), reference(&fx, &id, "head"));
-    let no = run(&ws, &["redo"], 1);
+    let no = run(&ws, &["redo"], 2);
     assert_eq!(no["error"]["code"], "commit-landed", "{no}");
     assert_eq!((head(&ws), reference(&fx, &id, "head")), at);
 }
@@ -830,7 +830,7 @@ fn a_landed_saved_head_takes_no_stand_back() {
     git(&ws, &["reset", "-q", "--keep", &second]);
     save(&fx, &id);
     git(&fx.path, &["merge", "-q", "--ff-only", &second]);
-    let no = run(&ws, &["undo"], 1);
+    let no = run(&ws, &["undo"], 2);
     assert_eq!(no["error"]["code"], "commit-landed", "{no}");
     assert_eq!(head(&ws), second);
 }
@@ -842,7 +842,7 @@ fn an_undo_to_a_merged_stand_is_refused() {
     apply(&ws, &second, "feat: reworded");
     merge_into_origin_main(&fx);
     let at = (head(&ws), reference(&fx, &id, "head"));
-    let no = run(&ws, &["undo"], 1);
+    let no = run(&ws, &["undo"], 2);
     assert_eq!(no["error"]["code"], "commit-landed", "{no}");
     assert_eq!((head(&ws), reference(&fx, &id, "head")), at);
 }
@@ -860,7 +860,7 @@ fn an_interrupted_undo_is_not_finished_over_a_merge() {
     );
     assert_eq!(out.status.code(), None, "{out:?}");
     merge_into_origin_main(&fx);
-    let no = run(&ws, &["undo"], 1);
+    let no = run(&ws, &["undo"], 2);
     assert_eq!(no["error"]["code"], "commit-landed", "{no}");
     assert_eq!((head(&ws), reference(&fx, &id, "head")), at);
 }
@@ -872,6 +872,7 @@ fn reword_reads_a_canonical_trailer_without_listing_the_changes() {
     let key = fx.path.join(".git/refs/stw/recovery/bad/meta");
     std::fs::create_dir_all(key.parent().unwrap()).unwrap();
     std::fs::write(&key, "not an oid\n").unwrap();
+    let before = (head(&ws), reference(&fx, &id, "head"));
     let no = run(
         &ws,
         &[
@@ -884,7 +885,15 @@ fn reword_reads_a_canonical_trailer_without_listing_the_changes() {
         ],
         1,
     );
-    // The later landed check fails closed on the broken ref. The trailer has already selected the right Change.
-    assert_eq!(no["error"]["code"], "commit-landed", "{no}");
-    assert_eq!(no["error"]["next"], format!("stw change show {id}"));
+    // The trailer selects the Change; the later landed check stops on the broken sibling ref.
+    assert_eq!(no["error"]["code"], "failed", "{no}");
+    assert!(
+        no["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("recovery/bad/meta"),
+        "{no}"
+    );
+    assert_eq!(no["writes"], serde_json::json!([]));
+    assert_eq!((head(&ws), reference(&fx, &id, "head")), before);
 }

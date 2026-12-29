@@ -141,7 +141,7 @@ fn a_commit_that_a_rebase_did_not_replay_stays_a_second_work_head() {
         let kept = predecessors(&fx, &id);
         assert!(kept.contains(&second), "{name}: {kept:?}");
         // refused: the second commit is work that no head has, so the Change does not land as it is
-        let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
+        let refused = json(&fx.path, &["land", &id, "--dry-run"], 2);
         assert_eq!(refused["outcome"], "refused", "{name}: {refused}");
         assert_eq!(
             refused["error"]["code"], "worktree-not-at-work-head",
@@ -184,6 +184,6 @@ fn a_kept_commit_that_the_head_took_over_is_no_second_work_head() {
 fn a_kept_commit_with_other_content_stays_a_second_work_head() {
     let (fx, id, kept) = kept_after_reset(false);
     assert!(predecessors(&fx, &id).contains(&kept));
-    let refused: Value = json(&fx.path, &["land", &id, "--dry-run"], 1);
+    let refused: Value = json(&fx.path, &["land", &id, "--dry-run"], 2);
     assert_eq!(refused["error"]["code"], "several-work-heads", "{refused}");
 }

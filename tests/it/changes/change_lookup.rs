@@ -210,7 +210,7 @@ fn a_commit_that_is_in_no_change_is_refused_with_the_next_command() {
     two_commits(&fx);
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     let before = state(&fx);
-    let doc = json(&fx.path, &["show", &base[..10]], 1);
+    let doc = json(&fx.path, &["show", &base[..10]], 2);
     assert_eq!(doc["outcome"], "refused");
     assert_eq!(doc["error"]["code"], "no-change", "{doc}");
     assert_eq!(doc["error"]["next"][0]["command"], "stw change --all");
@@ -255,7 +255,7 @@ fn a_member_with_a_trailer_of_its_own_change_is_listed_once() {
 fn a_trailer_of_an_unknown_change_is_named_in_the_refusal() {
     let fx = fixture();
     let loose = plain_commit(&fx.path, &format!("fix\n\nStw-Id: {TRAILER_ID}"));
-    let doc = json(&fx.path, &["show", &loose], 1);
+    let doc = json(&fx.path, &["show", &loose], 2);
     assert_eq!(doc["error"]["code"], "no-change", "{doc}");
     assert!(text(&doc["error"]["message"]).contains(TRAILER_ID), "{doc}");
     assert!(
@@ -288,7 +288,7 @@ fn odd_and_forged_trailers_name_nothing() {
     ];
     for (n, message) in odd.iter().enumerate() {
         let hash = plain_commit(&fx.path, message);
-        let doc = json(&fx.path, &["show", &hash], 1);
+        let doc = json(&fx.path, &["show", &hash], 2);
         assert_eq!(doc["error"]["code"], "no-change", "{n} {message:?}: {doc}");
     }
 }
@@ -350,7 +350,7 @@ fn a_commit_in_two_records_is_ambiguous() {
     let fx = fixture();
     let (id, one, _) = two_commits(&fx);
     let twin = twin(&fx, &id);
-    let doc = json(&fx.path, &["show", &one], 1);
+    let doc = json(&fx.path, &["show", &one], 2);
     assert_eq!(doc["error"]["code"], "ambiguous-change", "{doc}");
     let message = text(&doc["error"]["message"]);
     assert!(
@@ -426,14 +426,14 @@ fn an_unknown_hash_a_blob_and_too_few_digits_are_refused() {
 fn an_unknown_id_and_an_ambiguous_prefix_keep_their_errors() {
     let fx = fixture();
     let (id, _, _) = two_commits(&fx);
-    let doc = json(&fx.path, &["show", "ZZZZ"], 1);
+    let doc = json(&fx.path, &["show", "ZZZZ"], 2);
     assert_eq!(doc["error"]["code"], "not-found", "{doc}");
     assert!(
         text(&doc["error"]["message"]).contains("no change ZZZZ"),
         "{doc}"
     );
     let twin = twin(&fx, &id);
-    let doc = json(&fx.path, &["show", &id[..4]], 1);
+    let doc = json(&fx.path, &["show", &id[..4]], 2);
     assert_eq!(doc["error"]["code"], "ambiguous-id", "{doc}");
     assert!(text(&doc["error"]["message"]).contains(&twin), "{doc}");
 }
@@ -481,7 +481,7 @@ fn an_ambiguous_abbreviation_lists_the_commits() {
     let fx = fixture();
     let (prefix, a, b) = commits_with_a_shared_prefix(&fx);
     let before = state(&fx);
-    let doc = json(&fx.path, &["show", &prefix], 1);
+    let doc = json(&fx.path, &["show", &prefix], 2);
     assert_eq!(doc["error"]["code"], "ambiguous-commit", "{doc}");
     let message = text(&doc["error"]["message"]);
     assert!(
@@ -489,7 +489,7 @@ fn an_ambiguous_abbreviation_lists_the_commits() {
         "{message}"
     );
     // a longer abbreviation tells them apart again, and they are in no change
-    let doc = json(&fx.path, &["show", &a[..12]], 1);
+    let doc = json(&fx.path, &["show", &a[..12]], 2);
     assert_eq!(doc["error"]["code"], "no-change", "{doc}");
     assert_eq!(state(&fx), before);
 }
@@ -547,7 +547,7 @@ fn a_rebased_change_does_not_claim_the_history_of_its_old_base() {
         .iter()
         .chain([&git(&fx.path, &["rev-parse", "HEAD~4"])])
     {
-        let doc = json(&fx.path, &["show", hash], 1);
+        let doc = json(&fx.path, &["show", hash], 2);
         assert_eq!(doc["error"]["code"], "no-change", "{hash}: {doc}");
     }
 }
@@ -651,9 +651,9 @@ fn many_rebased_changes_do_not_claim_a_commit_of_main() {
         "{list}"
     );
     let start = std::time::Instant::now();
-    let doc = json(&fx.path, &["show", &probe], 1);
+    let doc = json(&fx.path, &["show", &probe], 2);
     assert_eq!(doc["error"]["code"], "no-change", "{doc}");
-    let doc = json(&fx.path, &["show", &old_base], 1);
+    let doc = json(&fx.path, &["show", &old_base], 2);
     assert_eq!(doc["error"]["code"], "no-change", "{doc}");
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
@@ -694,6 +694,18 @@ fn a_walk_into_main_claims_only_commits_that_name_the_change() {
         if fact == "pred" || fact == "head" {
             let leaf = if fact == "pred" { "pred/1" } else { "head" };
             let name = format!("refs/stw/changes/{id}/{leaf}");
+            if fact == "head" {
+                let mut meta = record(&fx, &id);
+                // This synthetic work head is not a numbered patch set.
+                meta["current"] = Value::Null;
+                let file = fx.path.join(".git/walk-head.json");
+                std::fs::write(&file, meta.to_string()).unwrap();
+                let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+                git(
+                    &fx.path,
+                    &["update-ref", &format!("refs/stw/changes/{id}/meta"), &blob],
+                );
+            }
             git(&fx.path, &["update-ref", &name, &work]);
         } else {
             let mut meta = record(&fx, &id);
@@ -711,7 +723,7 @@ fn a_walk_into_main_claims_only_commits_that_name_the_change() {
         }
         let case = format!("{fact} {main_ref:?}");
         for hash in [&plain, &other] {
-            let doc = json(&fx.path, &["show", hash], 1);
+            let doc = json(&fx.path, &["show", hash], 2);
             assert_eq!(doc["error"]["code"], "no-change", "{case}: {doc}");
         }
         for (hash, via) in [
@@ -773,7 +785,7 @@ fn a_landed_change_keeps_the_commits_down_to_its_last_base() {
             git(&fx.path, &["update-ref", &name, value]);
         }
         for hash in [&one, &two] {
-            let exit = i32::from(case != "landed");
+            let exit = if case == "landed" { 0 } else { 2 };
             let doc = json(&fx.path, &["show", hash], exit);
             if case == "landed" {
                 assert_eq!(doc["data"]["change"]["id"], TRAILER_ID, "{case}: {doc}");
@@ -782,7 +794,7 @@ fn a_landed_change_keeps_the_commits_down_to_its_last_base() {
             }
         }
         for hash in [&base, &below] {
-            let doc = json(&fx.path, &["show", hash], 1);
+            let doc = json(&fx.path, &["show", hash], 2);
             assert_eq!(doc["error"]["code"], "no-change", "{case}: {doc}");
         }
         for hash in [&three, &old] {

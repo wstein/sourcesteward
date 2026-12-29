@@ -270,7 +270,7 @@ fn ids_of_12_13_and_64_characters_mix() {
         assert_eq!(doc["data"]["change"]["id"], full, "{doc}");
     }
     // a prefix of both the 12 and the 13 character id is ambiguous; the open one wins over the closed 64
-    let doc = change(&fx.path, &["show", "K7M39QW2X4T"], 1);
+    let doc = change(&fx.path, &["show", "K7M39QW2X4T"], 2);
     assert_eq!(doc["error"]["code"], "ambiguous-id", "{doc}");
     let doc = change(&fx.path, &["show", "P777"], 0);
     assert_eq!(doc["data"]["change"]["id"], long.as_str(), "{doc}");

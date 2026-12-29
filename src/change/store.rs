@@ -446,7 +446,7 @@ impl Ctx {
         let wait = gix::lock::acquire::Fail::AfterDurationWithBackoff(Duration::from_millis(500));
         let committer = self.repo.committer().transpose()?;
         let failure = move |detail: String| {
-            Refusal::new(
+            let mut error = Refusal::new(
                 "moved-since",
                 format!("the refs of the {operation} were not written: {detail}"),
                 match operation {
@@ -462,7 +462,10 @@ impl Ctx {
                     "change" => "stw change --help",
                     _ => "stw --help",
                 },
-            )
+            );
+            error.failed = true;
+            error.exit = crate::error::exit::FAILED;
+            error
         };
         let locked = self
             .repo

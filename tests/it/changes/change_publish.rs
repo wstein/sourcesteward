@@ -187,16 +187,27 @@ fn publish_never_writes_over_what_it_did_not_push() {
 fn publish_refuses_names_and_remotes_before_anything() {
     let (fx, _dir, bare) = published_repo();
     let (id, ws) = named(&fx, "x");
-    let doc = json(&fx.path, &["publish", &id, "--branch", "x"], 1);
+    let doc = json(&fx.path, &["publish", &id, "--branch", "x"], 2);
     assert_eq!(doc["error"]["code"], "no-commits", "{doc}");
     let one = commit(&ws, "one", "1\n", "one");
-    for branch in ["-f", "+x", "refs/heads/x", "stw/x", "HEAD", "a..b", "x/"] {
+    for (index, branch) in ["-f", "+x", "refs/heads/x", "stw/x", "HEAD", "a..b", "x/"]
+        .iter()
+        .enumerate()
+    {
         let doc = json(
             &fx.path,
             &["publish", &id, &format!("--branch={branch}")],
-            2,
+            if index == 0 { 1 } else { 2 },
         );
         assert_eq!(doc["error"]["code"], "bad-branch", "{branch}: {doc}");
+        assert_eq!(
+            doc["writes"],
+            if index == 0 {
+                j!(["local-ref", "file"])
+            } else {
+                j!([])
+            }
+        );
     }
     for remote in ["elsewhere", "/tmp", "--all"] {
         let doc = json(
@@ -208,12 +219,12 @@ fn publish_refuses_names_and_remotes_before_anything() {
                 "x",
                 &format!("--remote={remote}"),
             ],
-            1,
+            2,
         );
         assert_eq!(doc["error"]["code"], "unknown-remote", "{doc}");
     }
     git(&ws, &["switch", "-qc", "mine"]);
-    let doc = json(&fx.path, &["publish", &id, "--branch", "x"], 1);
+    let doc = json(&fx.path, &["publish", &id, "--branch", "x"], 2);
     assert_eq!(doc["error"]["code"], "worktree-on-branch", "{doc}");
     assert_eq!(git(&bare, &["for-each-ref"]), "");
 
@@ -221,7 +232,7 @@ fn publish_refuses_names_and_remotes_before_anything() {
     git(&ws, &["switch", "-q", "--detach"]);
     cleared(&fx, &id, &ws, &one, true);
     git_config(&fx, "[core]\n\tsshCommand = touch no\n");
-    let doc = json(&fx.path, &["publish", &id, "--branch", "x"], 1);
+    let doc = json(&fx.path, &["publish", &id, "--branch", "x"], 2);
     assert_eq!(doc["error"]["code"], "push-failed", "{doc}");
     assert_eq!(git(&bare, &["for-each-ref"]), "");
 }
@@ -296,7 +307,7 @@ fn a_program_that_the_repository_names_for_any_remote_stops_the_push() {
     let doc = json(
         &fx.path,
         &["publish", &id, "--branch", "x", "--remote", "fork"],
-        1,
+        2,
     );
     assert!(
         doc["error"]["message"]
@@ -792,17 +803,17 @@ fn publish_needs_a_clear_of_the_exact_saved_head_and_sends_nothing_without() {
     let publish = ["publish", id.as_str(), "--branch", "gate"];
     // never saved (a dirty worktree is not saved first), never reviewed
     std::fs::write(ws.join("stray"), "x\n").unwrap();
-    let doc = json(&fx.path, &publish, 1);
+    let doc = json(&fx.path, &publish, 2);
     assert_eq!(doc["error"]["code"], "unsaved-commits", "{doc}");
     std::fs::remove_file(ws.join("stray")).unwrap();
     json(&fx.path, &["save", &id], 0);
-    let doc = json(&fx.path, &publish, 1);
+    let doc = json(&fx.path, &publish, 2);
     assert_eq!(doc["error"]["code"], "review-required", "{doc}");
-    let doc = json(&fx.path, &[publish.as_slice(), &["--dry-run"]].concat(), 1);
+    let doc = json(&fx.path, &[publish.as_slice(), &["--dry-run"]].concat(), 2);
     assert_eq!(doc["error"]["code"], "review-required", "{doc}");
     // a request without a vote
     review(&fx, "author-1", &["start", &id], 0);
-    let doc = json(&fx.path, &publish, 1);
+    let doc = json(&fx.path, &publish, 2);
     assert_eq!(doc["error"]["code"], "review-required", "{doc}");
     // the author's own vote is no independent review
     let why = fx.path.join("why.txt");
@@ -821,7 +832,7 @@ fn publish_needs_a_clear_of_the_exact_saved_head_and_sends_nothing_without() {
         ],
         0,
     );
-    let doc = json(&fx.path, &publish, 1);
+    let doc = json(&fx.path, &publish, 2);
     assert_eq!(doc["error"]["code"], "review-required", "{doc}");
     assert_eq!(git(&bare, &["for-each-ref"]), "");
     let doc = json(&fx.path, &["show", &id], 0);
@@ -835,7 +846,7 @@ fn publish_needs_a_clear_of_the_exact_saved_head_and_sends_nothing_without() {
     cleared(&fx, &id, &ws, &one, false);
     let two = commit(&ws, "two", "2\n", "two");
     json(&fx.path, &["save", &id], 0);
-    let doc = json(&fx.path, &publish, 1);
+    let doc = json(&fx.path, &publish, 2);
     assert_eq!(doc["error"]["code"], "review-required", "{doc}");
     assert_eq!(git(&bare, &["for-each-ref"]), "");
     cleared(&fx, &id, &ws, &two, false);
@@ -923,7 +934,7 @@ fn a_change_rebased_at_land_needs_review_of_the_landed_head() {
         "{landed}"
     );
     assert_ne!(git(&fx.path, &["rev-parse", "main"]), old);
-    let refused = json(&fx.path, &["publish", &id, "--branch", "x"], 1);
+    let refused = json(&fx.path, &["publish", &id, "--branch", "x"], 2);
     assert_eq!(refused["error"]["code"], "review-required", "{refused}");
     assert_eq!(git(&bare, &["for-each-ref"]), "");
     let shown = json(&fx.path, &["show", &id], 0);
@@ -938,7 +949,7 @@ fn a_landed_change_without_an_independent_clear_is_not_published() {
     commit(&ws, "one", "1\n", "one");
     json(&ws, &["save", &id], 0);
     json(&fx.path, &["land", &id], 0);
-    let doc = json(&fx.path, &["publish", &id, "--branch", "x"], 1);
+    let doc = json(&fx.path, &["publish", &id, "--branch", "x"], 2);
     assert_eq!(doc["error"]["code"], "review-required", "{doc}");
     assert_eq!(git(&bare, &["for-each-ref"]), "");
     assert_eq!(
@@ -954,7 +965,7 @@ fn an_abandoned_change_is_not_published() {
     let one = commit(&ws, "one", "1\n", "one");
     cleared(&fx, &id, &ws, &one, true);
     json(&fx.path, &["abandon", &id], 0);
-    let doc = json(&fx.path, &["publish", &id, "--branch", "x"], 1);
+    let doc = json(&fx.path, &["publish", &id, "--branch", "x"], 2);
     assert_eq!(doc["error"]["code"], "change-abandoned", "{doc}");
     assert_eq!(
         doc["error"]["next"],

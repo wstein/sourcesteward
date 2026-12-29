@@ -350,12 +350,15 @@ fn rebase(ctx: &Ctx, change: &Change, ws: &Path, admin: &Path, plan: Rebase) -> 
         .iter()
         .filter_map(|step| step.new)
         .collect();
-    let sealed = super::stamp::signer(ws)?.seal(&mem, &written)?;
+    let signer = super::stamp::signer(ws)?;
+    let started = signer.on() && !written.is_empty();
+    let sealed = signer.seal(&mem, &written)?;
     let new = sealed
         .get(&plan.replay.tip)
         .copied()
         .unwrap_or(plan.replay.tip);
-    super::stamp::head_still(ctx, admin, change.head)?;
+    super::stamp::head_still(ctx, admin, change.head)
+        .map_err(|error| error.after_start_if(started))?;
     if let Some(mut objects) = mem.objects.take_object_memory() {
         for (_, (kind, data)) in objects.drain() {
             ctx.repo
@@ -375,6 +378,7 @@ fn rebase(ctx: &Ctx, change: &Change, ws: &Path, admin: &Path, plan: Rebase) -> 
                 format!("the worktree did not move to the rebased commits: {e}"),
                 format!("stw change show {}", change.id),
             )
+            .after_start()
         })?;
     let mut update = edges::update(ctx, change, new, &edges::reflog(admin))?;
     update.mark_rebased(plan.onto, &plan.replaced);
@@ -392,7 +396,12 @@ fn run_checks(
     commands: &[String],
 ) -> Result<Vec<Value>> {
     let look = format!("stw change show {cid}");
-    let refuse = |code, message: String| Err(Refusal::new(code, message, look.clone()));
+    let refuse = |code, message: String| {
+        let mut error = Refusal::new(code, message, look.clone());
+        error.failed = true;
+        error.exit = crate::error::exit::FAILED;
+        Err(error)
+    };
     let mut done = Vec::new();
     for command in commands {
         eprintln!("stw: check: {command}");
@@ -449,12 +458,23 @@ fn move_target(
             git_runner::shared()
                 .run(dir, Op::LandFastForward { target: hex })
                 .err()
-                .map(|e| e.to_string())
+                .map(|e| {
+                    let started = !matches!(
+                        e,
+                        git_runner::GitError::NotFound
+                            | git_runner::GitError::Version { .. }
+                            | git_runner::GitError::Repo(_)
+                            | git_runner::GitError::Refused { .. }
+                            | git_runner::GitError::Argument(_)
+                            | git_runner::GitError::Transport { .. }
+                    );
+                    (e.to_string(), started)
+                })
         }
         None => ctx
             .update_refs(&[(target.refname.clone(), Some(old), Some(new))])
             .err()
-            .map(|e| e.message),
+            .map(|e| (e.message, true)),
     };
     let current = ctx.reference(&target.refname)?;
     if current == Some(new) {
@@ -469,11 +489,12 @@ fn move_target(
             format!("{name} did not move: its checkout changed branch while landing"),
             "stw change",
         ),
-        Some(why) => Refusal::new(
+        Some((why, started)) => Refusal::new(
             "merge-refused",
             format!("git did not move {name}: {why}; nothing moved"),
             "stw change",
-        ),
+        )
+        .after_start_if(started),
     })
 }
 
@@ -1383,6 +1404,10 @@ fn land_checked(
         }
     })();
     if let Err(mut refusal) = moving {
+        if !checks_run.is_empty() && refusal.exit == crate::error::exit::USAGE {
+            refusal.failed = true;
+            refusal.exit = crate::error::exit::FAILED;
+        }
         if update.changed {
             refusal.writes = vec!["local-ref", "file"];
         }

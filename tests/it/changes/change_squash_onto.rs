@@ -121,7 +121,7 @@ fn a_squash_of_a_part_of_the_saved_commits_leaves_two_work_heads() {
     git(&ws, &["merge", "-q", "--squash", "HEAD@{1}~1"]);
     git(&ws, &["commit", "-q", "-m", "Only one"]);
     json(&ws, &["save"], 0);
-    let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
+    let refused = json(&fx.path, &["land", &id, "--dry-run"], 2);
     assert_eq!(refused["error"]["code"], "several-work-heads", "{refused}");
 }
 
@@ -137,7 +137,7 @@ fn a_squash_with_other_content_after_a_checkout_leaves_two_work_heads() {
     fs::write(ws.join("f"), text).unwrap();
     git(&ws, &["commit", "-q", "-a", "-m", "Both, changed"]);
     json(&ws, &["save"], 0);
-    let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
+    let refused = json(&fx.path, &["land", &id, "--dry-run"], 2);
     assert_eq!(refused["error"]["code"], "several-work-heads", "{refused}");
 }
 
@@ -149,7 +149,7 @@ fn repair_heals_a_squash_that_an_older_build_left_as_two_work_heads() {
         squash(&ws, how, &old);
         json(&ws, &["save"], 0);
         as_the_old_save_left_it(&fx, &id);
-        let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
+        let refused = json(&fx.path, &["land", &id, "--dry-run"], 2);
         assert_eq!(
             refused["error"]["code"], "several-work-heads",
             "{how}: {refused}"
@@ -233,7 +233,7 @@ fn a_part_of_the_saved_commits_next_to_a_binary_conflict_leaves_two_work_heads()
     git(&ws, &["checkout", "-q", "--detach", "main"]);
     git(&ws, &["cherry-pick", &second]);
     json(&ws, &["save"], 0);
-    let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
+    let refused = json(&fx.path, &["land", &id, "--dry-run"], 2);
     assert_eq!(refused["error"]["code"], "several-work-heads", "{refused}");
 }
 
@@ -249,7 +249,7 @@ fn an_empty_commit_does_not_replace_saved_work_without_a_net_change() {
     git(&ws, &["checkout", "-q", "--detach", "main"]);
     git(&ws, &["commit", "-q", "--allow-empty", "-m", "Nothing"]);
     json(&ws, &["save"], 0);
-    let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
+    let refused = json(&fx.path, &["land", &id, "--dry-run"], 2);
     assert_eq!(refused["error"]["code"], "several-work-heads", "{refused}");
 }
 

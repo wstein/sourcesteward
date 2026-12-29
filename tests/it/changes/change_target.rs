@@ -108,7 +108,7 @@ fn an_old_record_without_a_known_default_branch_stays_usable() {
         1,
         "{listed}"
     );
-    let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
+    let refused = json(&fx.path, &["land", &id, "--dry-run"], 2);
     assert_eq!(refused["error"]["code"], "target-missing", "{refused}");
     git(&fx.path, &["config", "stw.durableBranches", "trunk"]);
     json(&fx.path, &["rebase", &id, "--onto", "trunk"], 0);
@@ -235,7 +235,7 @@ fn a_change_above_an_open_one_keeps_its_link_when_nothing_moves() {
     json(&fx.path, &["rebase", &above, "--onto", "main"], 0);
     assert_eq!(show(&fx, &above)["follows"]["value"], below.as_str());
     git(&fx.path, &["branch", "release/1"]);
-    let refused = json(&fx.path, &["rebase", &above, "--onto", "release/1"], 1);
+    let refused = json(&fx.path, &["rebase", &above, "--onto", "release/1"], 2);
     assert_eq!(refused["error"]["code"], "target-differs", "{refused}");
     assert_eq!(show(&fx, &above)["target"]["ref"], "refs/heads/main");
 }
@@ -404,7 +404,7 @@ fn a_remote_copy_of_another_branch_proves_nothing() {
         &fx.path,
         &["update-ref", "refs/remotes/origin/other", &head],
     );
-    let refused = json(&fx.path, &["land", &id, "--into", "origin/other"], 1);
+    let refused = json(&fx.path, &["land", &id, "--into", "origin/other"], 2);
     assert_eq!(refused["error"]["code"], "target-differs", "{refused}");
 }
 

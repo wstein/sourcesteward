@@ -386,13 +386,13 @@ fn a_refused_start_writes_nothing() {
     for (args, exit, code) in [
         (
             vec!["start", "--name", "work", "--base", "nope"],
-            1,
+            2,
             "missing-rev",
         ),
         (vec!["start", "--name", "two\nlines"], 2, "bad-name"),
         (
             vec!["start", "--name", "work", "--dry-run", "--base", "nope"],
-            1,
+            2,
             "missing-rev",
         ),
     ] {
@@ -639,7 +639,7 @@ fn ids_are_read_tolerantly_and_refused_when_short_or_ambiguous() {
         let doc = json(&fx.path, &["show", bad], 2);
         assert_eq!(doc["error"]["code"], "bad-id", "{bad}");
     }
-    let doc = json(&fx.path, &["show", "ZZZZZZZZZZZZ"], 1);
+    let doc = json(&fx.path, &["show", "ZZZZZZZZZZZZ"], 2);
     assert_eq!(doc["error"]["code"], "not-found");
     assert_eq!(doc["error"]["next"][0]["command"], "stw change --all");
     // a second change with the same first four characters
@@ -655,7 +655,7 @@ fn ids_are_read_tolerantly_and_refused_when_short_or_ambiguous() {
             ],
         );
     }
-    let doc = json(&fx.path, &["show", &id[..4]], 1);
+    let doc = json(&fx.path, &["show", &id[..4]], 2);
     assert_eq!(doc["error"]["code"], "ambiguous-id", "{doc}");
     let message = text(&doc["error"]["message"]);
     assert!(
@@ -725,7 +725,7 @@ fn a_change_that_another_command_holds_is_busy() {
         .unwrap();
     lock.lock().unwrap();
     let before = state(&fx);
-    let doc = json(&fx.path, &["save", &id], 1);
+    let doc = json(&fx.path, &["save", &id], 2);
     assert_eq!(doc["error"]["code"], "change-busy", "{doc}");
     assert_eq!(state(&fx), before);
     lock.unlock().unwrap();
@@ -1008,7 +1008,7 @@ fn records_of_the_spike_are_read() {
     assert_eq!(doc["data"]["items"][1]["status"], "abandoned", "{doc}");
     let doc = json(&fx.path, &["show", "p2wq"], 0);
     assert_eq!(doc["data"]["change"]["title"], "from the spike");
-    let doc = json(&fx.path, &["save", closed], 1);
+    let doc = json(&fx.path, &["save", closed], 2);
     assert_eq!(doc["error"]["code"], "change-closed", "{doc}");
 }
 
@@ -1094,7 +1094,7 @@ fn a_record_from_before_the_rename_still_finds_its_worktree_in_a_submodule() {
         let (_inner, _outer, _sub, id, ws, common) = submodule_with_change("sub");
         legacy_record(&common, &id);
         // from inside the worktree: the fallback `.worktrees/<id>` must be found below the work tree of the submodule
-        let exit = if command == "abandon" { 1 } else { 0 };
+        let exit = if command == "abandon" { 2 } else { 0 };
         let doc = json(&ws, &[command, &id], exit);
         if command == "abandon" {
             assert_eq!(doc["error"]["code"], "caller-in-worktree", "{doc}");
@@ -1498,7 +1498,7 @@ fn label_add_is_idempotent_and_ninth_is_refused() {
     }
     let full = reference(&fx, &id, "meta");
     assert_eq!(
-        label(&fx.path, &id, &["add", "i"], "human", 1)["error"]["code"],
+        label(&fx.path, &id, &["add", "i"], "human", 2)["error"]["code"],
         "too-many-labels"
     );
     assert_eq!(reference(&fx, &id, "meta"), full);
@@ -1597,7 +1597,7 @@ fn label_only_needs_owner_can_be_changed_by_a_non_owner() {
     let before = reference(&fx, &id, "meta");
     for action in [["add", "needs-owner2"], ["rm", "needs-owner-now"]] {
         assert_eq!(
-            label(&fx.path, &id, &action, "sol-1", 1)["error"]["code"],
+            label(&fx.path, &id, &action, "sol-1", 2)["error"]["code"],
             "not-allowed"
         );
         assert_eq!(reference(&fx, &id, "meta"), before);
@@ -1627,7 +1627,7 @@ fn label_write_needs_owner_or_human() {
     let before = reference(&fx, &id, "meta");
     for agent in ["sol-1", "opus-rev-1", "other", "unknown"] {
         assert_eq!(
-            label(&fx.path, &id, &["add", "spike"], agent, 1)["error"]["code"],
+            label(&fx.path, &id, &["add", "spike"], agent, 2)["error"]["code"],
             "not-allowed"
         );
         assert_eq!(reference(&fx, &id, "meta"), before);
@@ -1672,7 +1672,7 @@ fn list_label_filter_and_closed_changes() {
     );
     json(&fx.path, &["abandon", &a], 0);
     assert_eq!(
-        label(&fx.path, &a, &["add", "new"], "human", 1)["error"]["code"],
+        label(&fx.path, &a, &["add", "new"], "human", 2)["error"]["code"],
         "change-closed"
     );
     assert_eq!(
@@ -1739,7 +1739,7 @@ fn label_unknown_and_unreadable_change() {
     let fx = fixture();
     let (id, _) = start(&fx.path);
     assert_eq!(
-        label(&fx.path, "ZZZZZZZZZZZZ", &["list"], "human", 1)["error"]["code"],
+        label(&fx.path, "ZZZZZZZZZZZZ", &["list"], "human", 2)["error"]["code"],
         "not-found"
     );
     assert_eq!(
@@ -1778,7 +1778,7 @@ fn label_request_owner_and_review_are_unchanged() {
     label_review(&fx.path, "terra-1", &["start", &id], 0);
     let before_status =
         label_review(&fx.path, "sol-1", &["status", &id], 0)["data"]["items"][0]["review"].clone();
-    let before_check = label_review(&fx.path, "sol-1", &["check", &id], 1);
+    let before_check = label_review(&fx.path, "sol-1", &["check", &id], 2);
     let before_land = json(&fx.path, &["land", &id, "--dry-run"], 0);
     let metadata = format!("refs/stw/changes/{id}/meta");
     let other_refs = |repo: &Path| {
@@ -1790,7 +1790,7 @@ fn label_request_owner_and_review_are_unchanged() {
     };
     let before_refs = other_refs(&fx.path);
     assert_eq!(
-        label(&fx.path, &id, &["add", "spike"], "sol-1", 1)["error"]["code"],
+        label(&fx.path, &id, &["add", "spike"], "sol-1", 2)["error"]["code"],
         "not-allowed"
     );
     label(&fx.path, &id, &["add", "spike"], "terra-1", 0);
@@ -1799,7 +1799,7 @@ fn label_request_owner_and_review_are_unchanged() {
         before_status
     );
     assert_eq!(
-        label_review(&fx.path, "sol-1", &["check", &id], 1),
+        label_review(&fx.path, "sol-1", &["check", &id], 2),
         before_check
     );
     assert_eq!(json(&fx.path, &["land", &id, "--dry-run"], 0), before_land);
@@ -1941,7 +1941,7 @@ fn a_change_keeps_its_named_target_even_at_the_same_commit() {
     let ws = PathBuf::from(doc["change"]["worktree"].as_str().unwrap());
     commit(&ws, "work", "1\n", "work");
     json(&fx.path, &["save", id], 0);
-    let refused = json(&fx.path, &["land", id, "--dry-run"], 1);
+    let refused = json(&fx.path, &["land", id, "--dry-run"], 2);
     assert_eq!(refused["error"]["code"], "target-missing");
     json(&fx.path, &["rebase", id, "--onto", "release/2"], 0);
     let shown = json(&fx.path, &["show", id], 0);
@@ -1949,7 +1949,7 @@ fn a_change_keeps_its_named_target_even_at_the_same_commit() {
         shown["data"]["change"]["target"]["ref"],
         "refs/heads/release/2"
     );
-    let other = json(&fx.path, &["land", id, "--into", "main", "--dry-run"], 1);
+    let other = json(&fx.path, &["land", id, "--into", "main", "--dry-run"], 2);
     assert_eq!(other["error"]["code"], "target-differs");
 }
 
@@ -1961,7 +1961,7 @@ fn a_temporary_checkout_starts_at_the_default_tip() {
     commit(&fx.path, "local", "1\n", "local");
     let (id, _) = start(&fx.path);
     assert_eq!(reference(&fx, &id, "head"), base);
-    let refused = json(&fx.path, &["rebase", &id, "--onto", "temporary"], 1);
+    let refused = json(&fx.path, &["rebase", &id, "--onto", "temporary"], 2);
     assert_eq!(refused["error"]["code"], "target-not-durable");
 }
 

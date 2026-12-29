@@ -18,7 +18,7 @@ fn change_inspect_saved_range() {
     let log = json(&fx.path, &["log", &id], 0);
     assert_eq!(log["commits"][1]["oid"], sha);
     assert_eq!(log["commits"][0]["subject"], "second subject");
-    let refusal = json(&ws, &["diff", "--since-review"], 1);
+    let refusal = json(&ws, &["diff", "--since-review"], 2);
     assert!(refusal.to_string().contains("no-review"));
     assert_eq!(git(&ws, &["show-ref"]), refs);
 }

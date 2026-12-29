@@ -80,7 +80,7 @@ fn refused_as_is(fx: &Fx, ws: &Path, args: &[&str], code: &str) -> Value {
     let before = (snapshot(fx, ws), status(&fx.path));
     let mut all = vec!["land"];
     all.extend(args);
-    let doc = json(&fx.path, &all, 1);
+    let doc = json(&fx.path, &all, if code == "merge-refused" { 1 } else { 2 });
     assert_eq!(doc["error"]["code"], code, "{doc}");
     assert_eq!(
         (snapshot(fx, ws), status(&fx.path)),
@@ -288,7 +288,7 @@ fn the_tree_proof_refuses_a_file_in_place_of_a_parent_directory() {
     json(&ws, &["save"], 0);
     commit(&fx.path, "d", "target", "file in place of directory");
     git(&fx.path, &["update-ref", "refs/remotes/o/main", "main"]);
-    let doc = json(&fx.path, &["land", &id, "--into", "o/main", "--dry-run"], 1);
+    let doc = json(&fx.path, &["land", &id, "--into", "o/main", "--dry-run"], 2);
     assert_eq!(doc["error"]["code"], "not-landed", "{doc}");
 }
 
@@ -1001,9 +1001,9 @@ fn land_works_from_inside_the_worktree_and_its_subfolder() {
         assert_eq!(fs::read_to_string(ws.join("build.log")).unwrap(), "ignored");
         assert!(cwd.is_dir() && !live(&fx, &id));
         assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
-        let again = json(&cwd, &["land", &id], 1);
+        let again = json(&cwd, &["land", &id], 2);
         assert_eq!(again["error"]["code"], "change-closed");
-        let commit = json(&ws, &["commit", "-m", "late"], 1);
+        let commit = json(&ws, &["commit", "-m", "late"], 2);
         assert!(commit.to_string().contains("stw change start"), "{commit}");
         let back = json(&ws, &["reopen", &id], 0);
         assert_eq!(back["data"]["items"][0]["changes"][0]["from"], "in-place");
@@ -1225,11 +1225,11 @@ fn a_rebase_that_was_quit_halfway_replaces_nothing() {
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     git(&ws, &["rebase", "--quit"]);
-    let doc = json(&fx.path, &["land", &id], 1);
+    let doc = json(&fx.path, &["land", &id], 2);
     assert_eq!(doc["error"]["code"], "commits-would-drop", "{doc}");
     // also after an explicit save the quit run replaced nothing
     json(&ws, &["save"], 0);
-    let doc = json(&fx.path, &["land", &id], 1);
+    let doc = json(&fx.path, &["land", &id], 2);
     assert_eq!(doc["error"]["code"], "several-work-heads", "{doc}");
     assert_eq!(main_head(&fx), base);
     assert!(live(&fx, &id));
@@ -1315,10 +1315,10 @@ fn a_commit_that_was_taken_over_counts_for_one_only() {
             assert!(out.status.success(), "{out:?}");
         }
         git(&ws, &["rebase", "--quit"]);
-        let doc = json(&fx.path, &["land", &id], 1);
+        let doc = json(&fx.path, &["land", &id], 2);
         assert_eq!(doc["error"]["code"], "commits-would-drop", "{doc}");
         json(&ws, &["save"], 0);
-        let doc = json(&fx.path, &["land", &id], 1);
+        let doc = json(&fx.path, &["land", &id], 2);
         assert_eq!(doc["error"]["code"], "several-work-heads", "{doc}");
         assert_eq!(main_head(&fx), base);
     }
@@ -1459,7 +1459,7 @@ fn leased_preview_finds_a_blocker_after_a_megabyte_of_unrelated_ignored_names() 
     let clear = json(&fx.path, &args, 0);
     assert_eq!(clear["writes"], j!([]));
     put(&fx.path, "z.log", "local");
-    let blocked = json(&fx.path, &args, 1);
+    let blocked = json(&fx.path, &args, 2);
     assert_eq!(
         blocked["error"]["code"], "target-worktree-dirty",
         "{blocked}"
@@ -1486,7 +1486,7 @@ fn leased_preview_protects_ignored_local_files() {
     let before = snapshot(&fx, &ws);
     let mut args = leased(&id, &head, &base);
     args.push("--dry-run");
-    let doc = json(&fx.path, &args, 1);
+    let doc = json(&fx.path, &args, 2);
     assert_eq!(doc["error"]["code"], "target-worktree-dirty", "{doc}");
     assert!(
         doc["error"]["next"][0]["command"]
@@ -1527,7 +1527,7 @@ fn leased_preview_quotes_blocked_paths_and_counts_omitted_paths() {
     let before = snapshot(&fx, &ws);
     let mut args = leased(&id, &head, &base);
     args.push("--dry-run");
-    let doc = json(&fx.path, &args, 1);
+    let doc = json(&fx.path, &args, 2);
     let error = &doc["error"];
     assert_eq!(error["code"], "target-worktree-dirty", "{doc}");
     let message = error["message"].as_str().unwrap();
@@ -2045,7 +2045,7 @@ fn prepare_reports_conflicts_before_writing_objects_or_moving_any_ref() {
     json(&fx.path, &["save", &id], 0);
     let onto = commit(&fx.path, "work", "conflict\n", "conflict");
     let before = (snapshot(&fx, &ws), git(&fx.path, &["count-objects"]));
-    let report = json(&fx.path, &prepare_args(&id, &head, &onto), 1);
+    let report = json(&fx.path, &prepare_args(&id, &head, &onto), 2);
     assert_eq!(report["error"]["code"], "rebase-conflict");
     assert_eq!(report["writes"], j!([]));
     assert_eq!(
@@ -2239,4 +2239,21 @@ fn the_target_takes_the_upstream_tip_when_upstream_has_more_than_the_work() {
     let doc = json(&fx.path, &["land", &id, "--into", "release"], 0);
     assert_eq!(land_step(&doc)["after"], tip.as_str(), "{doc}");
     assert_eq!(git(&fx.path, &["rev-parse", "release"]), tip);
+}
+
+#[test]
+fn a_failed_rebase_checkout_during_land_is_a_failed_run() {
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "work");
+    json(&fx.path, &["save", &id], 0);
+    let target = commit(&fx.path, "up", "up\n", "upstream");
+    let bin = tempfile::tempdir().unwrap();
+    let path = fake_git(
+        bin.path(),
+        r#"case "$*" in *"reset --keep"*) exit 1;; esac"#,
+    );
+    let doc = json_with_path(&fx.path, &["land", &id], &path, 1);
+    assert_eq!(doc["error"]["code"], "rebase-failed", "{doc}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
+    assert_eq!(main_head(&fx), target);
 }

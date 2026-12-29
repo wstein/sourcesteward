@@ -221,7 +221,7 @@ fn save_base_refuses_a_commit_without_the_trailer_between() {
     gcommit(&ws, "plain", "p\n", "no trailer");
     own(&ws, "two", "2\n", "two");
     let before = state(&fx);
-    let doc = json(&fx.path, &["save", &id, "--base", &base], 1);
+    let doc = json(&fx.path, &["save", &id, "--base", &base], 2);
     assert_eq!(doc["error"]["code"], "base-foreign-commit", "{doc}");
     assert_eq!(state(&fx), before);
 }
@@ -242,7 +242,7 @@ fn save_base_refuses_the_commits_of_another_change() {
     let cws = Path::new(doc["change"]["worktree"].as_str().unwrap()).to_path_buf();
     own(&cws, "c", "c\n", "child");
     let before = state(&fx);
-    let doc = json(&fx.path, &["save", &child, "--base", &base], 1);
+    let doc = json(&fx.path, &["save", &child, "--base", &base], 2);
     assert_eq!(doc["error"]["code"], "base-foreign-commit", "{doc}");
     assert_eq!(state(&fx), before);
     // the head of the parent is a base of the child: only its own commit lies above it
@@ -323,7 +323,7 @@ fn save_base_skips_merges_and_checks_the_commits_of_their_side() {
 
     let (fx, id, base) = merged_side(false);
     let before = state(&fx);
-    let doc = json(&fx.path, &["save", &id, "--base", &base], 1);
+    let doc = json(&fx.path, &["save", &id, "--base", &base], 2);
     assert_eq!(doc["error"]["code"], "base-foreign-commit", "{doc}");
     assert_eq!(state(&fx), before);
 }

@@ -579,7 +579,8 @@ pub fn close(
                 "worktree-move-failed",
                 message,
                 format!("stw change show {cid}"),
-            ));
+            )
+            .after_start());
         }
         trashed = Some((ws.to_path_buf(), to));
     }
@@ -896,7 +897,8 @@ pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool, fresh: bool) -> Result<
                         "worktree-move-failed",
                         format!("git worktree move: {why}"),
                         look,
-                    ));
+                    )
+                    .after_start());
                 }
             }
             None => add_worktree(ctx, cid, &path, change.head)?,

@@ -32,7 +32,7 @@ fn save_reports_the_known_range_and_the_current_patch_set() {
     validate_document(&again);
     assert_eq!(again["outcome"], "ok");
     assert_eq!(again["writes"], json!([]));
-    let refused = json(&fx.path, &["save", "G000000000001"], 1);
+    let refused = json(&fx.path, &["save", "G000000000001"], 2);
     validate_document(&refused);
     assert_eq!(refused["schema_version"], 5);
     assert_eq!(refused["outcome"], "refused");

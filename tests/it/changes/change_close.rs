@@ -588,7 +588,7 @@ fn reopen_says_trash_missing_and_fresh_makes_a_clean_worktree() {
             &moved.display().to_string(),
         ],
     );
-    let doc = json(&fx.path, &["reopen", &id], 1);
+    let doc = json(&fx.path, &["reopen", &id], 2);
     assert_eq!(doc["error"]["code"], "trash-missing", "{doc}");
     assert!(doc["error"]["next"][0]["command"]
         .as_str()
@@ -615,7 +615,7 @@ fn reopen_refuses_a_trash_folder_that_is_not_the_worktree_stw_moved() {
     let (id, ws) = start(&fx.path);
     let moved = trashed_after_abandon(&fx, &id);
     fs::remove_file(moved.join(".git")).unwrap();
-    let doc = json(&fx.path, &["reopen", &id], 1);
+    let doc = json(&fx.path, &["reopen", &id], 2);
     assert_eq!(doc["error"]["code"], "trash-foreign", "{doc}");
     assert!(moved.is_dir() && !ws.exists() && !live(&fx, &id));
 }
@@ -645,11 +645,11 @@ fn a_closing_of_an_older_version_is_restored_from_its_ignored_copy() {
 fn reopen_refuses_an_open_change_and_an_occupied_path() {
     let fx = repo();
     let (id, ws) = start(&fx.path);
-    let doc = json(&fx.path, &["reopen", &id], 1);
+    let doc = json(&fx.path, &["reopen", &id], 2);
     assert_eq!(doc["error"]["code"], "not-closed", "{doc}");
     json(&fx.path, &["abandon", &id], 0);
     put(&ws, "mine", "x");
-    let doc = json(&fx.path, &["reopen", &id], 1);
+    let doc = json(&fx.path, &["reopen", &id], 2);
     assert_eq!(doc["error"]["code"], "worktree-exists", "{doc}");
     assert_eq!(fs::read_to_string(ws.join("mine")).unwrap(), "x");
 }
@@ -752,7 +752,7 @@ fn a_named_entry_that_is_gone_is_trash_missing_and_never_another_one() {
     // the folder that the record names is deleted by hand
     let named = text(&doc["data"]["items"][0]["changes"][0]["trash"]);
     git(&fx.path, &["worktree", "remove", "--force", &named]);
-    let doc = json(&fx.path, &["reopen", &id], 1);
+    let doc = json(&fx.path, &["reopen", &id], 2);
     assert_eq!(doc["error"]["code"], "trash-missing", "{doc}");
     assert!(doc["error"]["next"][0]["command"]
         .as_str()
@@ -1134,7 +1134,7 @@ fn reopen_never_uses_an_older_abandonment_after_landing() {
     let landed = commit(&ws, "new", "saved", "new");
     json(&ws, &["save", &id], 0);
     json(&ws, &["land", &id], 0);
-    let refused = json(&fx.path, &["reopen", &id, "--fresh"], 1);
+    let refused = json(&fx.path, &["reopen", &id, "--fresh"], 2);
     assert_eq!(refused["error"]["code"], "worktree-exists");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), landed);
     fs::remove_dir_all(&ws).unwrap();

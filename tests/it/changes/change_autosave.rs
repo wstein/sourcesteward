@@ -127,7 +127,7 @@ fn a_dirty_worktree_is_not_saved() {
     let fx = fixture();
     let (id, ws, saved, new) = amended(&fx);
     fs::write(ws.join("stray"), "x\n").unwrap();
-    let doc = change(&fx.path, &["publish", &id, "--branch", "x"], 1);
+    let doc = change(&fx.path, &["publish", &id, "--branch", "x"], 2);
     assert_eq!(doc["error"]["code"], "unsaved-commits", "{doc}");
     assert_eq!(saved_head(&fx, &id), saved);
     let doc = review(&fx.path, "terra-1", &["start", &id], 0);
@@ -325,7 +325,7 @@ fn a_publish_refused_before_any_push_step_reports_the_save() {
 fn a_publish_to_main_refuses_before_saving_the_worktree() {
     let fx = fixture();
     let (id, ws, saved, new) = amended(&fx);
-    let doc = change(&fx.path, &["publish", &id, "--branch", "main"], 1);
+    let doc = change(&fx.path, &["publish", &id, "--branch", "main"], 2);
     assert_eq!(doc["error"]["code"], "default-branch", "{doc}");
     no_auto_save(&doc);
     assert_eq!(doc["writes"], serde_json::json!([]), "{doc}");
@@ -469,7 +469,7 @@ fn no_auto_save_leaves_a_saved_commit_out() {
             let fx = fixture();
             let (id, ws, saved) = two_saved(&fx);
             leave_out(&ws, how);
-            let doc = way(&fx, &id, &ws, name, 1);
+            let doc = way(&fx, &id, &ws, name, 2);
             assert_eq!(code(&doc), "commits-would-drop", "{how} {name}: {doc}");
             assert!(doc.to_string().contains("Work two"), "{how} {name}: {doc}");
             assert!(doc.to_string().contains("Other"), "{how} {name}: {doc}");
@@ -617,7 +617,7 @@ fn a_redo_by_hand_does_not_stand_for_the_commit_of_another_author() {
     let fx = fixture();
     let (id, ws, saved) = two_saved(&fx);
     redo_by_hand(&ws, &id);
-    let doc = review(&fx.path, "terra-1", &["start", &id], 1);
+    let doc = review(&fx.path, "terra-1", &["start", &id], 2);
     assert_eq!(code(&doc), "commits-would-drop", "{doc}");
     assert!(doc.to_string().contains("Work two"), "{doc}");
     assert!(!doc.to_string().contains("Work one"), "{doc}");
@@ -642,7 +642,7 @@ fn a_checkout_of_a_stamped_commit_below_the_head_is_refused_like_work() {
     change(&ws, &["save", &id], 0);
     let saved = git(&ws, &["rev-parse", "HEAD"]);
     git(&ws, &["checkout", "-q", "--detach", "HEAD~1"]);
-    let doc = review(&fx.path, "terra-1", &["start", &id], 1);
+    let doc = review(&fx.path, "terra-1", &["start", &id], 2);
     assert_eq!(code(&doc), "commits-would-drop", "{doc}");
     assert_eq!(saved_head(&fx, &id), saved);
     let doc = change(&fx.path, &["save", &id], 0);
@@ -766,7 +766,7 @@ fn a_commit_dropped_by_a_rebase_that_folds_others_is_refused() {
         ],
     );
     rebase_todo(&ws, "2s/^pick/fixup/;3s/^pick/drop/");
-    let doc = review(&fx.path, "terra-1", &["start", &id], 1);
+    let doc = review(&fx.path, "terra-1", &["start", &id], 2);
     assert_eq!(code(&doc), "commits-would-drop", "{doc}");
     assert!(doc.to_string().contains("Work three"), "{doc}");
     assert_eq!(saved_head(&fx, &id), saved);
@@ -839,7 +839,7 @@ fn a_dry_run_refuses_what_the_run_would_refuse() {
             &["land", &id, "--dry-run"],
             &["publish", &id, "--branch", "x", "--dry-run"],
         ] {
-            let doc = change(&fx.path, args, 1);
+            let doc = change(&fx.path, args, 2);
             assert_eq!(code(&doc), "commits-would-drop", "{how} {args:?}: {doc}");
         }
         assert_eq!(saved_head(&fx, &id), saved);
@@ -891,7 +891,7 @@ fn a_commit_of_main_does_not_stand_for_a_left_out_commit() {
     at_that_time(&fx.path, ten("1", "ten"), "Upstream");
     git(&ws, &["checkout", "-q", "--detach", "main"]);
     commit_one(&ws, "g", "g\n", "Other work");
-    let doc = review(&fx.path, "terra-1", &["start", &id], 1);
+    let doc = review(&fx.path, "terra-1", &["start", &id], 2);
     assert_eq!(code(&doc), "commits-would-drop", "{doc}");
     assert_eq!(saved_head(&fx, &id), saved);
 }
@@ -957,7 +957,7 @@ fn a_commit_dropped_by_a_rebase_is_not_redone_by_a_later_commit() {
     let saved = git(&ws, &["rev-parse", "HEAD"]);
     rebase_todo(&ws, "2s/^pick/drop/");
     commit_one(&ws, "f", &ten("three", "10"), "Work three");
-    let doc = review(&fx.path, "terra-1", &["start", &id], 1);
+    let doc = review(&fx.path, "terra-1", &["start", &id], 2);
     assert_eq!(code(&doc), "commits-would-drop", "{doc}");
     assert!(doc.to_string().contains("Work two"), "{doc}");
     assert_eq!(saved_head(&fx, &id), saved);
@@ -988,7 +988,7 @@ fn a_commit_dropped_next_to_a_conflicting_pick_is_refused() {
     let saved = git(&ws, &["rev-parse", "HEAD"]);
     commit(&fx.path, "f", &ten("main", "10"), "Upstream");
     assert_eq!(rebase_through_conflicts(&ws, "2s/^pick/drop/"), 1);
-    let doc = review(&fx.path, "terra-1", &["start", &id], 1);
+    let doc = review(&fx.path, "terra-1", &["start", &id], 2);
     assert_eq!(code(&doc), "commits-would-drop", "{doc}");
     assert!(doc.to_string().contains("Work two"), "{doc}");
     assert_eq!(saved_head(&fx, &id), saved);

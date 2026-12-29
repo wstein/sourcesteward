@@ -83,13 +83,13 @@ fn apply_needs_the_checksum_of_the_plan_and_deletes_only_what_it_names() {
     let doc = json(&fx.path, &["purge", "--apply", "--plan-sum", "XYZ"], 2);
     assert_eq!(doc["error"]["code"], "bad-plan-sum", "{doc}");
     let other = "0".repeat(64);
-    let doc = json(&fx.path, &["purge", "--apply", "--plan-sum", &other], 1);
+    let doc = json(&fx.path, &["purge", "--apply", "--plan-sum", &other], 2);
     assert_eq!(doc["error"]["code"], "plan-sum-mismatch", "{doc}");
     // another option is another plan
     let doc = json(
         &fx.path,
         &["purge", "--older-than", "0d", "--apply", "--plan-sum", &sum],
-        1,
+        2,
     );
     assert_eq!(doc["error"]["code"], "plan-sum-mismatch", "{doc}");
     assert!(old_dir.is_dir() && fresh_dir.is_dir());
@@ -102,7 +102,7 @@ fn apply_needs_the_checksum_of_the_plan_and_deletes_only_what_it_names() {
     assert_eq!(git(&fx.path, &["worktree", "list"]).lines().count(), 2);
     // the plan is empty now, and the checksum of the old plan is stale
     assert_eq!(json(&fx.path, &["purge"], 0)["delete_count"], 0);
-    let doc = json(&fx.path, &["purge", "--apply", "--plan-sum", &sum], 1);
+    let doc = json(&fx.path, &["purge", "--apply", "--plan-sum", &sum], 2);
     assert_eq!(doc["error"]["code"], "plan-sum-mismatch", "{doc}");
 }
 
@@ -341,7 +341,7 @@ fn an_entry_that_appears_after_the_plan_is_not_covered_by_its_checksum() {
     let (_, first) = closed_at(&fx, OLD);
     let sum = text(&json(&fx.path, &["purge"], 0)["plan_sum"]);
     let (_, second) = closed_at(&fx, "20200102T000000Z");
-    let doc = json(&fx.path, &["purge", "--apply", "--plan-sum", &sum], 1);
+    let doc = json(&fx.path, &["purge", "--apply", "--plan-sum", &sum], 2);
     assert_eq!(doc["error"]["code"], "plan-sum-mismatch", "{doc}");
     assert!(first.is_dir() && second.is_dir());
 }

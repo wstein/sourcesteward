@@ -71,7 +71,7 @@ fn repair_marks_the_edge_of_a_rewrite_that_save_did_not_recognise() {
     let (fx, id, _ws) = rebased_and_saved();
     as_the_old_save_left_it(&fx, &id);
     assert!(edge_flags(&fx, &id).contains(&Value::Bool(false)));
-    let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
+    let refused = json(&fx.path, &["land", &id, "--dry-run"], 2);
     assert_eq!(refused["error"]["code"], "several-work-heads", "{refused}");
 
     let before = reference(&fx, &id, "meta");
@@ -182,7 +182,7 @@ fn repair_never_heals_a_real_second_tip() {
     let doc = json(&fx.path, &["repair", &id], 0);
     assert_eq!(doc["outcome"], "ok", "{doc}");
     assert_eq!(state(&fx), before);
-    let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
+    let refused = json(&fx.path, &["land", &id, "--dry-run"], 2);
     assert_eq!(refused["error"]["code"], "several-work-heads", "{refused}");
 }
 
@@ -280,11 +280,11 @@ fn repair_twice_changes_nothing_the_second_time() {
 #[test]
 fn repair_refuses_an_unknown_and_a_closed_change() {
     let fx = fixture();
-    let doc = json(&fx.path, &["repair", "ZZZZ"], 1);
+    let doc = json(&fx.path, &["repair", "ZZZZ"], 2);
     assert_eq!(doc["error"]["code"], "not-found", "{doc}");
     let (id, _ws) = start(&fx.path);
     json(&fx.path, &["abandon", &id], 0);
-    let doc = json(&fx.path, &["repair", &id], 1);
+    let doc = json(&fx.path, &["repair", &id], 2);
     assert_eq!(doc["error"]["code"], "change-closed", "{doc}");
     assert_eq!(
         doc["error"]["next"][0]["command"],
@@ -305,7 +305,7 @@ fn repair_of_a_change_that_another_command_holds_is_busy() {
         .unwrap();
     lock.lock().unwrap();
     let before = state(&fx);
-    let doc = json(&fx.path, &["repair", &id], 1);
+    let doc = json(&fx.path, &["repair", &id], 2);
     assert_eq!(doc["error"]["code"], "change-busy", "{doc}");
     assert_eq!(state(&fx), before);
     lock.unlock().unwrap();
@@ -504,7 +504,7 @@ fn repair_discards_a_stray_work_head_after_a_dry_run_and_keeps_it_in_a_backup() 
 fn repair_discards_the_saved_head_and_moves_the_worktree_to_the_other_one() {
     let (fx, id, ws, saved, other) = stray();
     std::fs::write(ws.join("other"), "edited\n").unwrap();
-    let refused = json(&fx.path, &["repair", &id, "--discard-head", &saved], 1);
+    let refused = json(&fx.path, &["repair", &id, "--discard-head", &saved], 2);
     assert_eq!(refused["error"]["code"], "uncommitted-work", "{refused}");
     git(&ws, &["checkout", "-q", "--", "other"]);
 
@@ -546,13 +546,13 @@ fn only_the_owner_discards_and_only_a_work_head() {
     };
     claim("alpha");
     let before = state(&fx);
-    let refused = run("beta", &other, 1);
+    let refused = run("beta", &other, 2);
     assert_eq!(refused["error"]["code"], "claimed-by-other", "{refused}");
-    let refused = run("alpha", "0000", 1);
+    let refused = run("alpha", "0000", 2);
     assert_eq!(refused["error"]["code"], "not-a-work-head", "{refused}");
     assert_eq!(state(&fx), before);
     assert_eq!(run("alpha", &other, 0)["outcome"], "done");
-    let refused = run("alpha", &reference(&fx, &id, "head"), 1);
+    let refused = run("alpha", &reference(&fx, &id, "head"), 2);
     assert_eq!(refused["error"]["code"], "one-work-head", "{refused}");
 }
 
@@ -739,7 +739,7 @@ fn after_discarding_the_saved_head_the_change_is_reviewed_saved_published_and_la
             exit,
         )
     };
-    let refused = land(&first, 1);
+    let refused = land(&first, 2);
     assert_eq!(refused["outcome"], "refused", "{refused}");
 
     // review start and post on the head that stayed, then a further save, review and both ways out
@@ -774,7 +774,7 @@ fn moving_to_the_other_head_never_writes_over_an_ignored_file() {
     for extra in [&["--dry-run"][..], &[]] {
         let mut args = vec!["repair", &id, "--discard-head", &second];
         args.extend_from_slice(extra);
-        let refused = json(&fx.path, &args, 1);
+        let refused = json(&fx.path, &args, 2);
         assert_eq!(refused["error"]["code"], "ignored-in-the-way", "{refused}");
     }
     assert_eq!(
@@ -790,14 +790,14 @@ fn a_discard_waits_for_a_save_and_for_an_open_operation() {
     let admin = git(&ws, &["rev-parse", "--absolute-git-dir"]);
     let marker = std::path::Path::new(&admin).join("MERGE_HEAD");
     std::fs::write(&marker, format!("{first}\n")).unwrap();
-    let refused = json(&fx.path, &["repair", &id, "--discard-head", &second], 1);
+    let refused = json(&fx.path, &["repair", &id, "--discard-head", &second], 2);
     assert_eq!(
         refused["error"]["code"], "operation-in-progress",
         "{refused}"
     );
     std::fs::remove_file(marker).unwrap();
     own(&ws, "unsaved", "u\n", "not saved");
-    let refused = json(&fx.path, &["repair", &id, "--discard-head", &first], 1);
+    let refused = json(&fx.path, &["repair", &id, "--discard-head", &first], 2);
     assert_eq!(refused["error"]["code"], "unsaved", "{refused}");
 }
 
@@ -1009,7 +1009,7 @@ fn review_outdated_for_two_work_heads_names_the_discard() {
             "--expect-target",
             &base,
         ],
-        1,
+        2,
     );
     assert_eq!(refused["error"]["code"], "review-outdated", "{refused}");
     assert_eq!(refused["error"]["next"].as_array().unwrap().len(), 1);
@@ -1046,7 +1046,7 @@ fn show_marks_the_discarded_head() {
 fn review_check_is_not_clear_while_a_second_work_head_stays() {
     let (fx, id, _ws, _first, second) = two_beside();
     clear(&fx, &id, &second);
-    let refused = by(&fx, "author-1", &["review", "check", &id], 1);
+    let refused = by(&fx, "author-1", &["review", "check", &id], 2);
     assert_eq!(refused["code"], "several-work-heads", "{refused}");
     let message = refused["message"].as_str().unwrap();
     assert!(message.contains("2 work heads"), "{refused}");
@@ -1228,7 +1228,7 @@ fn discard_review_lists_the_discussion_and_reserves_the_number() {
     assert!(marked[0].contains(&second[..12]), "{listing}");
 
     assert_eq!(change["workflow"]["reviewers"], serde_json::json!([]));
-    let refused = by(&fx, "author-1", &["review", "start", &id, "--ps", "2"], 1);
+    let refused = by(&fx, "author-1", &["review", "start", &id, "--ps", "2"], 2);
     assert_eq!(refused["code"], "discarded");
     own(&ws, "third", "3\n", "third");
     json(&fx.path, &["save", &id], 0);
@@ -1395,7 +1395,7 @@ fn discard_review_a_kept_clear_cannot_land_over_an_open_blocker() {
             "--expect-target",
             &base,
         ],
-        1,
+        2,
     );
     assert_eq!(refused["error"]["code"], "review-required", "{refused}");
     assert_eq!(git(&fx.path, &["rev-parse", "main"]), base);

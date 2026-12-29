@@ -84,7 +84,7 @@ fn a_closed_entry_with_a_doubled_head_does_not_block_other_changes() {
     review(&ws, "terra-1", &["start", &other], 0);
     let status = review(&ws, "terra-1", &["status", &other], 0);
     assert_eq!(status["data"]["items"][0]["id"], other);
-    review(&ws, "terra-1", &["check", &other], 1);
+    review(&ws, "terra-1", &["check", &other], 2);
     // carry on the other Change reaches the same uniqueness check
     let (first, second) = {
         let versions = &status["data"]["items"][0]["patch_sets"];
@@ -97,7 +97,7 @@ fn a_closed_entry_with_a_doubled_head_does_not_block_other_changes() {
         &ws,
         "opus-1",
         &["carry", "--from", &first, "--to", &second],
-        1,
+        2,
     );
     assert_ne!(carried["code"], "incomplete", "{carried}");
     // the Change itself is named in the error, with the doubled head and where to look
@@ -162,7 +162,7 @@ fn save_after_a_reset_to_an_earlier_head_writes_no_second_edge_to_it() {
     let saved = git(&ws, &["rev-parse", "HEAD"]);
     let before = record(&fx, &id);
     git(&ws, &["reset", "--hard", &first]);
-    let refused = change(&ws, &["save", &id], 1);
+    let refused = change(&ws, &["save", &id], 2);
     assert_eq!(refused["error"]["code"], "head-seen-before", "{refused}");
     let message = refused["error"]["message"].as_str().unwrap();
     assert!(
@@ -274,7 +274,7 @@ fn a_gate_does_not_skip_an_unreadable_parent_of_the_stack() {
         0,
     );
     assert_eq!(
-        review(&fx.path, "terra-2", &["check", &id], 1)["code"],
+        review(&fx.path, "terra-2", &["check", &id], 2)["code"],
         "stack-blocked"
     );
     // the parent entry breaks: the check cannot say that the stack is free
@@ -332,7 +332,7 @@ fn a_reset_to_the_base_is_saved_once_and_the_chain_stays_readable() {
     review(&ws, "terra-1", &["status", &id], 0);
     // the base is an earlier head now like any other
     git(&ws, &["reset", "--hard", &base]);
-    let refused = change(&ws, &["save", &id], 1);
+    let refused = change(&ws, &["save", &id], 2);
     assert_eq!(refused["error"]["code"], "head-seen-before", "{refused}");
 }
 
@@ -342,9 +342,9 @@ fn abandon_and_land_after_a_reset_to_an_earlier_head_refuse_and_leave_the_entry_
     let (id, ws, first) = two_saved(&fx);
     let before = record(&fx, &id);
     git(&ws, &["reset", "--hard", &first]);
-    let abandon = change(&fx.path, &["abandon", &id], 1);
+    let abandon = change(&fx.path, &["abandon", &id], 2);
     assert_eq!(abandon["error"]["code"], "head-seen-before", "{abandon}");
-    let land = change(&fx.path, &["land", &id], 1);
+    let land = change(&fx.path, &["land", &id], 2);
     assert_eq!(land["error"]["code"], "commits-would-drop", "{land}");
     assert_eq!(record(&fx, &id), before);
     review(&fx.path, "terra-1", &["status", &id], 0);
@@ -443,7 +443,7 @@ fn a_broken_grandparent_blocks_the_check_of_the_child_for_both_kinds_of_breakage
     let (_, parent_head) = stacked(&fx, &grand_head, "parent", "terra-3");
     let (child, _) = stacked(&fx, &parent_head, "child", "terra-4");
     assert_eq!(
-        review(&fx.path, "terra-4", &["check", &child], 1)["code"],
+        review(&fx.path, "terra-4", &["check", &child], 2)["code"],
         "stack-blocked"
     );
     let meta = format!("refs/stw/changes/{grand}/meta");
@@ -558,7 +558,7 @@ fn reviewed_land_agrees_with_the_check_next_to_and_above_a_broken_entry() {
             "--expect-target",
             &main,
         ],
-        1,
+        2,
     );
     assert_eq!(
         refused["error"]["code"], "reviewed-land-needs-fast-forward",
@@ -1486,9 +1486,9 @@ fn patch_address_review_requires_a_saved_patch_and_a_matching_change() {
     let fx = fixture();
     let (id, _, _) = two_saved(&fx);
     let (other, _, _) = two_saved(&fx);
-    let missing = change(&fx.path, &["show", &format!("{id}/reviewed")], 1);
+    let missing = change(&fx.path, &["show", &format!("{id}/reviewed")], 2);
     assert_eq!(missing["error"]["code"], "no-clear");
-    for (selector, code, exit) in [("/1^", "usage", 2), ("/99", "not-a-version", 1)] {
+    for (selector, code, exit) in [("/1^", "usage", 2), ("/99", "not-a-version", 2)] {
         let failure = review(
             &fx.path,
             "sol-9",
@@ -1688,7 +1688,7 @@ fn reviewer_carry_destination_is_sha_only_or_refuses_shared_destination() {
                 &fx.path,
                 "sol",
                 &["carry", "--msg-only", "--from", &old, "--to", &new],
-                1,
+                2,
             );
             assert_eq!(by_sha["code"], "ambiguous-change", "{by_sha}");
             let addressed = review(

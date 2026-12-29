@@ -97,7 +97,7 @@ fn assert_refused(fx: &Fx, ws: &Path, id: &str, head: &str, want: &str) -> Strin
         if args[1] == "land" {
             args.extend(into);
         }
-        let report = run(&fx.path, "terra-1", &args, 1);
+        let report = run(&fx.path, "terra-1", &args, 2);
         // a head that cannot be reviewed has no review to land or to check
         if want == "conflict-markers" && args.contains(&"--reviewed") {
             assert_eq!(code(&report), "review-required", "{args:?} {report}");
@@ -120,12 +120,12 @@ fn assert_refused(fx: &Fx, ws: &Path, id: &str, head: &str, want: &str) -> Strin
             "--expect-target",
             &target,
         ],
-        1,
+        2,
     );
     assert_eq!(code(&report), want, "prepare {report}");
-    let report = review(&fx.path, "terra-1", &["start", id], 1);
+    let report = review(&fx.path, "terra-1", &["start", id], 2);
     assert_eq!(code(&report), want, "review start {report}");
-    let report = review(&fx.path, "terra-1", &["check", id], 1);
+    let report = review(&fx.path, "terra-1", &["check", id], 2);
     let checked = if want == "conflict-markers" {
         "no-review"
     } else {
@@ -196,12 +196,12 @@ fn a_new_marker_line_blocks_without_any_record() {
         "Markers left over",
     );
     change(&ws, &["save", &id], 0);
-    review(&fx.path, "terra-1", &["start", &id], 1);
+    review(&fx.path, "terra-1", &["start", &id], 2);
     let report = run(
         &fx.path,
         "terra-1",
         &["change", "land", &id, "--into", TARGET],
-        1,
+        2,
     );
     assert_eq!(code(&report), "conflict-markers", "{report}");
     let message = report["error"]["message"].as_str().unwrap();
@@ -213,7 +213,7 @@ fn a_new_marker_line_blocks_without_any_record() {
         &fx.path,
         "terra-1",
         &["change", "publish", &id, "--branch", "topic"],
-        1,
+        2,
     );
     assert_eq!(code(&report), "conflict-markers", "{report}");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
@@ -381,13 +381,13 @@ fn a_default_branch_of_another_name_is_known_by_the_head_of_the_remote() {
     // the local branch is gone: only the head of the remote says where work arrives
     git(&fx.path, &["checkout", "-q", "-b", "other", &trunk]);
     git(&fx.path, &["branch", "-q", "-D", "trunk"]);
-    let report = review(&fx.path, "terra-1", &["start", &above], 1);
+    let report = review(&fx.path, "terra-1", &["start", &above], 2);
     assert_eq!(code(&report), "conflicted", "{report}");
     let report = run(
         &fx.path,
         "terra-1",
         &["change", "publish", &above, "--branch", "topic"],
-        1,
+        2,
     );
     assert_eq!(code(&report), "conflicted", "{report}");
 }
@@ -395,7 +395,7 @@ fn a_default_branch_of_another_name_is_known_by_the_head_of_the_remote() {
 #[test]
 fn without_a_known_target_every_commit_of_the_work_is_looked_at() {
     let (fx, above, _ws, _trunk) = stacked_on_trunk();
-    let report = review(&fx.path, "terra-1", &["start", &above], 1);
+    let report = review(&fx.path, "terra-1", &["start", &above], 2);
     assert_eq!(code(&report), "conflicted", "{report}");
 }
 
@@ -536,10 +536,10 @@ fn no_clear_is_carried_over_a_conflict() {
         &fx.path,
         "terra-1",
         &["carry", "--from", &from, "--to", head],
-        1,
+        2,
     );
     assert_eq!(code(&by_hand), "conflicted-rebase", "{by_hand}");
-    review(&fx.path, "terra-1", &["check", &id], 1);
+    review(&fx.path, "terra-1", &["check", &id], 2);
 }
 
 /// A CLEAR that an older `stw` carried over a conflict: the record is made after the carry, and the landing and the
@@ -560,7 +560,7 @@ fn a_carry_already_made_over_a_conflict_does_not_count() {
     solved.resolved_by = Some(oid(&head));
     solved.resolved_at = Some(2);
     put(&fx, &solved);
-    let check = review(&fx.path, "terra-1", &["check", &id], 1);
+    let check = review(&fx.path, "terra-1", &["check", &id], 2);
     assert_eq!(code(&check), "conflicted-rebase", "{check}");
     let landing = run(
         &fx.path,
@@ -577,7 +577,7 @@ fn a_carry_already_made_over_a_conflict_does_not_count() {
             "--expect-target",
             &target,
         ],
-        1,
+        2,
     );
     assert_eq!(code(&landing), "conflicted-rebase", "{landing}");
     assert_eq!(git(&fx.path, &["rev-parse", TARGET]), target);
@@ -598,7 +598,7 @@ fn a_marker_line_without_a_default_branch_names_the_way_to_set_it() {
     let (id, ws) = start(&fx.path);
     commit(&ws, "work.txt", "work\n", "Work");
     change(&ws, &["save", &id], 0);
-    let report = review(&fx.path, "terra-1", &["start", &id], 1);
+    let report = review(&fx.path, "terra-1", &["start", &id], 2);
     assert_eq!(code(&report), "conflict-markers", "{report}");
     assert!(
         report.to_string().contains("git remote set-head"),
