@@ -1246,3 +1246,31 @@ fn astra_historical_read_keeps_actual_clean_state() {
     );
     assert!(!body.contains("unsaved_head"), "{body}");
 }
+
+#[test]
+fn reviewer_saved_parent_uses_consistent_merge_base() {
+    let fx = fixture();
+    let (id, ws, _) = two_saved(&fx);
+    let saved = git(&ws, &["rev-parse", "HEAD"]);
+    let upstream = commit(&fx.path, "upstream", "foreign upstream\n", "Upstream");
+    git(
+        &ws,
+        &["merge", "--no-ff", "-m", "merge upstream", &upstream],
+    );
+    change(&ws, &["save", &id, "--base", &upstream], 0);
+    let raw = format!("{id}/3^");
+    let shown = change(&fx.path, &["show", &raw], 0);
+    let text = super::change::stw(&fx.path, &["show", &raw]);
+    let body = String::from_utf8(text.stdout).unwrap();
+    let diff = super::change::stw(&fx.path, &["diff", &raw]);
+    assert!(diff.status.success(), "{diff:?}");
+    let patch = String::from_utf8(diff.stdout).unwrap();
+    assert_eq!(shown["data"]["change"]["head"], saved, "{shown}");
+    let json_base = shown["data"]["change"]["base"].as_str().unwrap();
+    assert!(
+        body.lines()
+            .any(|line| line.trim_start().starts_with("base ") && line.ends_with(json_base)),
+        "json base={json_base}, text={body}, patch={patch}"
+    );
+    assert_eq!(patch.contains("upstream"), json_base == upstream);
+}

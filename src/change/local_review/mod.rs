@@ -212,6 +212,8 @@ pub(super) fn addressed(
     let subject = versions::Subject::load(ctx, change)
         .map_err(|why| super::Refusal::new(why.code, why.message, "stw change list"))?;
     let (ps, head) = resolve_patch(ctx, &subject, address)?;
+    // A saved ancestor has its own range; an unsaved ancestor uses the selected range.
+    let ps = subject.patch(head).unwrap_or(ps);
     let mut view = subject.change;
     view.head = ps.head;
     view.meta["current"] = json!(ps.number);
