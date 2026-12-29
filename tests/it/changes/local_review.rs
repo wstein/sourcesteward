@@ -1298,6 +1298,22 @@ fn explicit_vote_target_never_defaults_to_the_current_patch_set() {
             );
         }
     }
+    for target in [
+        format!("{id}/latest"),
+        format!("{id}/-1"),
+        format!("{id}~0"),
+        "refs/heads/main".to_string(),
+    ] {
+        for named in [false, true] {
+            let mut args = vec!["post"];
+            if named {
+                args.push(&id);
+            }
+            args.extend(["--head", &target, "--vote", vote]);
+            let refused = review(&fx.path, "sol", &args, 2);
+            assert_eq!(refused["code"], "usage", "{refused}");
+        }
+    }
     let ps = format!("{id}/2");
     review(
         &fx.path,

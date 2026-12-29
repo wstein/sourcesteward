@@ -64,16 +64,15 @@ fn a_head_that_is_not_in_the_named_change_is_refused_with_exit_2() {
 }
 
 #[test]
-fn the_id_also_decides_a_branch_whose_head_two_changes_record() {
+fn a_branch_head_is_refused_even_when_a_change_is_named() {
     let fx = fixture();
     let (a, _, head, _) = shared_head(&fx.path);
     let branch = format!("refs/heads/{a}/1");
     git(&fx.path, &["update-ref", &branch, &head]);
-    let ambiguous = post(&fx.path, None, &branch, &[], 1);
-    assert_eq!(ambiguous["code"], "ambiguous-change");
-    let posted = post(&fx.path, Some(&a), &branch, &[], 0);
-    assert_eq!(posted["entry"]["subject"], format!("change:{a}"));
-    assert_eq!(posted["entry"]["head"], head);
+    let refused = post(&fx.path, None, &branch, &[], 2);
+    assert_eq!(refused["code"], "usage");
+    let refused = post(&fx.path, Some(&a), &branch, &[], 2);
+    assert_eq!(refused["code"], "usage");
 }
 
 #[test]

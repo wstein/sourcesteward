@@ -1338,6 +1338,17 @@ fn resolving_change(ctx: &Ctx, target: &str, raw_head: &str) -> Result<(String, 
 fn vote_target(ctx: &Ctx, change: Option<&str>, head: Option<&str>) -> Result<(Subject, PatchSet)> {
     use crate::change::address::{parse, Selector};
     let missing = "name a numbered patch set (ID/2) or use --head with its full SHA";
+    if let Some(raw) = head {
+        match parse(raw)? {
+            Some(address)
+                if matches!(address.selector, Selector::Number(_))
+                    && address.ancestry.is_empty() => {}
+            Some(_) => return Err(Issue::new(2, "usage", missing)),
+            None => {
+                exact(raw)?;
+            }
+        }
+    }
     let Some(typed) = change else {
         return for_head(ctx, head.ok_or_else(|| Issue::new(2, "usage", missing))?);
     };
