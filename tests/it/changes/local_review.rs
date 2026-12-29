@@ -3953,8 +3953,6 @@ fn repository_status_ignores_unrelated_closed_ranges_but_checks_competing_record
         let mut record = template.clone();
         record["id"] = json!(other);
         if stale {
-            // This recovered record is at its base and has no current saved patch set.
-            record["current"] = Value::Null;
             for fact in record["facts"].as_array_mut().unwrap() {
                 if fact["k"] == "base" {
                     fact["v"] = json!(head);
