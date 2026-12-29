@@ -1263,3 +1263,40 @@ fn the_rules_preview_escapes_remote_names_paths_and_commit_text() {
     assert!(text.contains("sub\\u{202e} has a new commit"), "{text}");
     assert!(!text.contains('\u{202e}'), "{text:?}");
 }
+
+#[test]
+fn status_agent_rules_last_fetch_reports_the_fetch_time() {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    let r = setup();
+    let root = r.fx.path.parent().unwrap().to_path_buf();
+    std::fs::rename(&r.fx.path, root.join(".agents")).unwrap();
+    gix::init(&root).unwrap();
+    let fetch = std::fs::File::create(root.join(".agents/.git/FETCH_HEAD")).unwrap();
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        - 3600;
+    fetch
+        .set_times(
+            std::fs::FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(seconds)),
+        )
+        .unwrap();
+    let o = stw(&[
+        "status",
+        "--root",
+        root.to_str().unwrap(),
+        "--offline",
+        "--json",
+    ]);
+    assert_eq!(o.status.code(), Some(0));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    let actual = &v["data"]["agent_rules"]["last_fetch"];
+    let acceptable = (seconds..=seconds + 1)
+        .map(|s| serde_json::to_value(stw_model::Time::from_seconds(s as i64).unwrap()).unwrap())
+        .collect::<Vec<_>>();
+    assert!(
+        acceptable.contains(actual),
+        "{actual}, expected {acceptable:?}"
+    );
+}

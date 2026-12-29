@@ -591,6 +591,7 @@ fn fetch_updates_the_remote_tracking_refs_and_nothing_else() {
     let v = json_of(&o);
     let r = &v["data"]["repos"][0];
     assert_eq!(v["data"]["options"]["fetch"], true);
+    assert_eq!(v["writes"], serde_json::json!(["local-ref"]));
     assert_eq!(r["fetch"]["state"], "ok", "{r}");
     assert_eq!(
         r["fetch"]["via"], "git",
