@@ -269,7 +269,7 @@ When the root and a submodule share a displayed name, select by checkout path wi
 | 130 | A handled interrupt stopped the operation. |
 | 143 | `message wait` stopped after SIGTERM. |
 
-For `undo --autostash` and `redo --autostash`, `writes` lists confirmed effects. If an operation fails
+For `undo --autostash`, `writes` lists confirmed effects. If an operation fails
 after `git stash create` may have started, the `object-writes-unknown` notice means Git may have written
 objects; an empty `writes` list alone does not establish that it wrote nothing. A successful capture can
 also reuse existing objects, so a later failure cannot establish whether that capture wrote any. The command
