@@ -1279,6 +1279,73 @@ fn push_all_refuses_an_unsafe_gitlink_before_writes() {
 }
 
 #[test]
+#[cfg(unix)]
+fn unreadable_local_copy_of_the_remote_head_is_a_read_failure() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_keep, bare, one, _other) = pair();
+    let base = git(&bare, &["rev-parse", "refs/heads/main"]);
+    git(
+        &one.path,
+        &["commit", "--allow-empty", "-qm", "local ahead"],
+    );
+    let path = one
+        .path
+        .join(".git/objects")
+        .join(&base[..2])
+        .join(&base[2..]);
+    let perm = std::fs::metadata(&path).unwrap().permissions();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0)).unwrap();
+    let (rc, doc) = data(&one.path, &["push", "--dry-run"], "");
+    std::fs::set_permissions(&path, perm).unwrap();
+    assert_eq!(git(&bare, &["rev-parse", "refs/heads/main"]), base);
+    assert_eq!(doc["writes"], json!([]), "{doc}");
+    assert_eq!(rc, 1, "{doc}");
+    assert_eq!(doc["outcome"], "failed", "{doc}");
+    assert!(
+        !doc["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("fetch origin before checking"),
+        "{doc}"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn corrupt_local_copy_of_remote_head_is_a_read_failure() {
+    let (_keep, bare, one, _other) = pair();
+    let base = git(&bare, &["rev-parse", "refs/heads/main"]);
+    git(
+        &one.path,
+        &["commit", "--allow-empty", "-qm", "local ahead"],
+    );
+    let object = one
+        .path
+        .join(".git/objects")
+        .join(&base[..2])
+        .join(&base[2..]);
+    use std::os::unix::fs::PermissionsExt;
+    let bytes = std::fs::read(&object).unwrap();
+    let permissions = std::fs::metadata(&object).unwrap().permissions();
+    std::fs::set_permissions(&object, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::write(&object, b"not a git object").unwrap();
+    let (rc, doc) = data(&one.path, &["push", "--dry-run"], "");
+    std::fs::write(&object, bytes).unwrap();
+    std::fs::set_permissions(&object, permissions).unwrap();
+    assert_eq!(rc, 1, "{doc}");
+    assert_eq!(doc["outcome"], "failed", "{doc}");
+    assert_eq!(doc["writes"], json!([]), "{doc}");
+    assert!(
+        !doc["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("fetch origin before checking"),
+        "{doc}"
+    );
+    assert_eq!(git(&bare, &["rev-parse", "refs/heads/main"]), base);
+}
+
+#[test]
 fn no_root_retry_preserves_data_settings_and_quotes_the_path() {
     let dir = crate::common::tempdir();
     let (_keep, bare, one, _) = pair();

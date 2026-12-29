@@ -220,16 +220,34 @@ pub(crate) fn run(
                 .ok_or_else(|| Refusal::failed(format!("{}: missing {branch}", r.name)))?;
             let mut commits = Vec::new();
             let behind = if let Some(base) = old {
-                if ctx.repo.find_commit(base).is_err() {
-                    return Err(Refusal::new(
-                        "failed",
-                        format!(
-                            "{} ({}): fetch origin before checking {branch} at {base}",
-                            r.name,
-                            ctx.top.display()
-                        ),
-                        "stw change",
-                    ));
+                let found = ctx.repo.try_find_object(base).map_err(|error| {
+                    Refusal::failed(format!(
+                        "{} ({}): cannot read {branch} at {base}: {error}",
+                        r.name,
+                        ctx.top.display()
+                    ))
+                })?;
+                match found {
+                    None => {
+                        return Err(Refusal::new(
+                            "failed",
+                            format!(
+                                "{} ({}): fetch origin before checking {branch} at {base}",
+                                r.name,
+                                ctx.top.display()
+                            ),
+                            "stw change",
+                        ));
+                    }
+                    Some(object) => {
+                        object.try_into_commit().map_err(|error| {
+                            Refusal::failed(format!(
+                                "{} ({}): cannot read {branch} at {base}: {error}",
+                                r.name,
+                                ctx.top.display()
+                            ))
+                        })?;
+                    }
                 }
                 repo::is_ancestor(&ctx.repo, tip, base)?
             } else {
