@@ -481,7 +481,8 @@ pub(super) fn fetch(ctx: &Ctx, remote: &str) -> Result<Fetched> {
         .run(&ctx.top, Op::DataFetch { remote, run })
         .map_err(|error| Refusal::failed(format!("fetch of the data store: {error}")));
     let staged = ctx.refs_below(&incoming)?;
-    let applied = transport.and_then(|_| apply_incoming(ctx, &incoming, &staged));
+    let applied = transport
+        .and_then(|_| apply_incoming(ctx, &incoming, &staged).map_err(Refusal::after_start));
     let cleanup: Vec<RefUpdate> = staged
         .iter()
         .map(|(name, oid)| (name.clone(), Some(*oid), None))

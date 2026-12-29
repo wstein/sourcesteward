@@ -409,6 +409,9 @@ pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         } else {
             Refusal::new("push-failed", format!("git push: {text}"), look.clone())
         };
+        if refusal.exit != crate::error::exit::INTERRUPTED {
+            refusal = refusal.after_start();
+        }
         if update.changed {
             refusal.writes = vec!["local-ref", "file"];
         }

@@ -578,16 +578,19 @@ pub(super) fn append(
     let head_ref = format!("{}{change}/", crate::change::store::LIVE);
     let saved_head = format!("{head_ref}head");
     let saved_meta = format!("{head_ref}meta");
+    let mut attempted = false;
     for _ in 0..8 {
         if let Some((head, meta)) = saved {
             if ctx.reference(&saved_head)? != Some(head)
                 || ctx.reference(&saved_meta)? != Some(meta)
             {
-                return Err(Issue::new(
+                let mut error = Issue::new(
                     1,
                     "review-head-moved",
                     "the saved Change head or metadata changed before posting",
-                ));
+                );
+                error.failed = attempted;
+                return Err(error);
             }
         }
         let previous = tip(ctx, change)?;
@@ -660,6 +663,7 @@ pub(super) fn append(
             return Err(Issue::incomplete("invalid review action"));
         }
         let next = write(&ctx.repo, parent, &entry)?;
+        attempted = true;
         let mut updates = vec![(name.clone(), previous, Some(next))];
         if let Some((head, meta)) = saved {
             updates.push((saved_head.clone(), Some(head), Some(head)));

@@ -15,9 +15,8 @@ locally. A plan has no expiry; a plan that is blocked is never applied.
 
 Exit codes:
   0  plan written and not blocked; apply took every step (or --dry-run listed them)
-  1  plan blocked or a read failed; apply stopped after a step (push refused, PR not MERGED after the push, a delete
-     failed); `apply FILE --resume` takes the steps after the push
-  2  usage error, or apply refused (no push, no delete; the fetch may have updated remote-tracking refs)";
+  1  plan blocked, a read failed, or apply stopped after fetching or another step; `apply FILE --resume` takes the steps after the push
+  2  usage error or apply refused before fetching";
 
 #[derive(Subcommand)]
 pub(super) enum TopicCommand {
@@ -208,7 +207,7 @@ pub(super) fn run_topic(command: TopicCommand) -> Result<u8> {
 }
 
 fn run_plan(a: TopicPlanArgs) -> u8 {
-    let result = (|| -> std::result::Result<(Value, PathBuf), Stop> {
+    let result = (|| -> std::result::Result<(Value, PathBuf, bool), Stop> {
         let dir = std::fs::canonicalize(&a.dir).map_err(|e| {
             Stop::refused(
                 "usage",
@@ -258,11 +257,13 @@ fn run_plan(a: TopicPlanArgs) -> u8 {
             github: &github,
             pr: a.pr,
         };
-        topic::plan(client, &q, &a.out).map(|p| (p, a.out.clone()))
+        let mut refs_changed = false;
+        topic::plan_tracking_fetch(client, &q, &a.out, &mut refs_changed)
+            .map(|p| (p, a.out.clone(), refs_changed))
     })();
     match result {
         Err(stop) => render_stop("topic plan", a.json, stop),
-        Ok((plan, file)) => {
+        Ok((plan, file, refs_changed)) => {
             let blocked = plan["blocked"] == true;
             let next = if blocked {
                 (
@@ -281,10 +282,15 @@ fn run_plan(a: TopicPlanArgs) -> u8 {
                 )
             };
             if a.json {
+                let writes: &[&str] = if refs_changed {
+                    &["local-ref", "file"]
+                } else {
+                    &["file"]
+                };
                 let mut d = doc(
                     "topic plan",
                     if blocked { "blocked" } else { "planned" },
-                    &["local-ref", "file"],
+                    writes,
                     &[next],
                 );
                 d["plan_file"] = json!(file.display().to_string());

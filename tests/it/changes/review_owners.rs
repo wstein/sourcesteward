@@ -119,8 +119,8 @@ fn labels_are_allowed_to_the_request_owner_and_the_claim_owner_only() {
     let label = |agent: &str, exit: i32| {
         stw_as(&fx.path, agent, &["change", "label", &id, "add", "x"], exit)
     };
-    label("rev-r", 1);
-    label("coord", 1);
+    label("rev-r", 2);
+    label("coord", 2);
     label("auth-a", 0);
     label("thief", 0);
 }

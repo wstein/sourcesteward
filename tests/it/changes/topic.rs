@@ -482,18 +482,31 @@ fn plan_blocks_a_commit_without_stw_id() {
     assert_eq!(p["state"]["commits"][2]["stw_id"], "missing");
 }
 
-#[test]
-fn plan_takes_the_change_of_a_commit_without_a_line_from_its_record() {
-    let w = world(true);
-    let plain = w.push_topic("c", "feat: plain", &[]);
+fn set_fixture_head(w: &W, head: &str) {
+    let meta_ref = format!("refs/stw/changes/{}/meta", w.id);
+    let mut meta: Value =
+        serde_json::from_str(&git(&w.fx.path, &["cat-file", "blob", &meta_ref])).unwrap();
+    // The synthetic head has no numbered patch set; model a legacy unnumbered record.
+    meta["current"] = Value::Null;
+    let file = w.fx.path.join(".git/topic-fixture-meta.json");
+    std::fs::write(&file, serde_json::to_vec(&meta).unwrap()).unwrap();
+    let blob = git(&w.fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(&w.fx.path, &["update-ref", &meta_ref, &blob]);
     git(
         &w.fx.path,
         &[
             "update-ref",
             &format!("refs/stw/changes/{}/head", w.id),
-            &plain,
+            head,
         ],
     );
+}
+
+#[test]
+fn plan_takes_the_change_of_a_commit_without_a_line_from_its_record() {
+    let w = world(true);
+    let plain = w.push_topic("c", "feat: plain", &[]);
+    set_fixture_head(&w, &plain);
     // blocked for the review of the new head only, not for a missing id
     let p = w.blocked("review of change");
     assert_eq!(p["state"]["commits"][2]["stw_id"], w.id.as_str(), "{p}");
@@ -503,8 +516,7 @@ fn plan_takes_the_change_of_a_commit_without_a_line_from_its_record() {
 fn plan_keeps_the_line_of_a_saved_commit_that_names_another_change() {
     let w = world(true);
     let plain = w.push_topic("c", "feat: c\n\nStw-Id: ZZZZZZZZZZZZ", &[]);
-    let head = format!("refs/stw/changes/{}/head", w.id);
-    git(&w.fx.path, &["update-ref", &head, &plain]);
+    set_fixture_head(&w, &plain);
     let p = w.blocked("review of change");
     assert_eq!(p["state"]["commits"][2]["stw_id"], "ZZZZZZZZZZZZ", "{p}");
 }
@@ -829,7 +841,7 @@ fn deviation(name: &str, field: &str, change: impl FnOnce(&W)) {
     change(&w);
     let refs = w.remote_refs();
     let o = w.apply(&[]);
-    assert_eq!(o.status.code(), Some(2), "{name}: {o:?}");
+    assert_eq!(o.status.code(), Some(1), "{name}: {o:?}");
     assert!(
         s(&o).contains("state-deviates") && s(&o).contains(field),
         "{name}: {o:?}"
@@ -883,7 +895,7 @@ fn apply_aborts_when_the_fetch_fails() {
     w.fx.set_origin_url(w.dir.path().join("nowhere.git").to_str().unwrap());
     let refs = w.remote_refs();
     let o = w.apply(&[]);
-    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
     assert!(s(&o).contains("read-failed"), "{o:?}");
     assert_eq!(refs, w.remote_refs());
 }
@@ -947,7 +959,7 @@ fn apply_refuses_blockers_that_the_plan_did_not_have_and_pushes_nothing() {
         green(&w);
         let refs = w.remote_refs();
         let o = w.apply(&[]);
-        assert_eq!(o.status.code(), Some(2), "{what}: {o:?}");
+        assert_eq!(o.status.code(), Some(1), "{what}: {o:?}");
         let t = s(&o);
         assert!(
             t.contains("state-deviates") && t.contains(needle),
@@ -962,7 +974,7 @@ fn apply_refuses_blockers_that_the_plan_did_not_have_and_pushes_nothing() {
     w.plan_for("topic/x", 1);
     green(&w);
     let o = w.apply(&[]);
-    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
     assert!(s(&o).contains("check ci/status: FAILURE"), "{o:?}");
     assert!(w.remote("refs/heads/main") != w.two);
 }
@@ -1443,7 +1455,7 @@ fn a_topic_with_a_conflict_commit_is_neither_planned_nor_applied() {
     )
     .unwrap();
     let refused = w.apply(&[]);
-    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
     assert!(s(&refused).contains("blocker: conflicted:"), "{refused:?}");
     assert_eq!(w.remote("refs/heads/main"), main);
     w.blocked("conflicted");
@@ -1562,4 +1574,101 @@ fn resume_recovery_treats_leading_dash_plan_names_as_paths() {
             serde_json::from_slice(&follow.stdout).unwrap_or_else(|_| panic!("{hint}: {follow:?}"));
         assert_eq!(result["error"]["code"], "resume-refused", "{result}");
     }
+}
+
+#[test]
+fn a_state_deviation_after_fetch_reports_the_tracking_write() {
+    let w = world(true);
+    w.plan();
+    let tracking = "refs/remotes/origin/main";
+    let old = git(&w.fx.path, &["rev-parse", tracking]);
+    git(
+        &w.fx.path,
+        &["commit", "-q", "--allow-empty", "-m", "upstream moved"],
+    );
+    let new = git(&w.fx.path, &["rev-parse", "HEAD"]);
+    git(&w.fx.path, &["push", "-q", "origin", "main"]);
+    for json in [true, false] {
+        git(&w.fx.path, &["update-ref", tracking, &old]);
+        let out = if json {
+            w.apply(&["--json"])
+        } else {
+            w.apply(&[])
+        };
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        if json {
+            let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(doc["error"]["code"], "state-deviates", "{doc}");
+            assert_eq!(doc["writes"], serde_json::json!(["local-ref"]));
+        }
+        assert_eq!(git(&w.fx.path, &["rev-parse", tracking]), new);
+        assert_eq!(w.remote("refs/heads/main"), new);
+    }
+}
+
+#[test]
+fn resume_reports_remote_main_read_failure() {
+    let w = world(true);
+    w.plan();
+    let api = FakeRoutes::start(|_, _| (403, vec![], "{}".to_owned()));
+    let out = w.apply_with(
+        &["--resume", "--dry-run", "--json"],
+        None,
+        &[("STW_GITHUB_API_URL", &api.url)],
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+}
+
+#[test]
+fn idle_fetch_does_not_report_ref_write() {
+    let w = world(true);
+    w.plan();
+    let before = git(&w.fx.path, &["for-each-ref"]);
+    let out = w.apply(&["--dry-run", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(before, git(&w.fx.path, &["for-each-ref"]));
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["writes"], json!([]), "{doc}");
+}
+
+#[test]
+fn resume_reports_pr_read_failure() {
+    let w = world(true);
+    w.plan();
+    let head = w.two.clone();
+    let api = FakeRoutes::start(move |path, _| {
+        if path.contains("git/ref/heads/main") {
+            (
+                200,
+                vec![],
+                json!({"ref":"refs/heads/main","object":{"sha":head}}).to_string(),
+            )
+        } else {
+            (403, vec![], "{}".to_owned())
+        }
+    });
+    let out = w.apply_with(
+        &["--resume", "--dry-run", "--json"],
+        None,
+        &[("STW_GITHUB_API_URL", &api.url)],
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+}
+
+#[test]
+fn idle_plan_reports_only_the_plan_file() {
+    let w = world(true);
+    w.plan();
+    let before = git(&w.fx.path, &["for-each-ref"]);
+    let mut args = w.plan_args("topic/x");
+    args.push("--json".into());
+    let out = w.cmd(
+        &args.iter().map(String::as_str).collect::<Vec<_>>(),
+        None,
+        &[],
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(before, git(&w.fx.path, &["for-each-ref"]));
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["writes"], json!(["file"]), "{doc}");
 }

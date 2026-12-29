@@ -352,18 +352,18 @@ fn a_missing_sender_a_bad_text_recipient_change_or_reply_is_refused() {
         assert_eq!(code(v), "bad-recipient", "{bad:?}");
     }
     assert_eq!(
-        with(&["--change", "K7M39QW2X4TB", "-m", "x"], 1),
+        with(&["--change", "K7M39QW2X4TB", "-m", "x"], 2),
         "not-found"
     );
     assert_eq!(
-        with(&["--reply-to", "K7M39QW2X4TB", "-m", "x"], 1),
+        with(&["--reply-to", "K7M39QW2X4TB", "-m", "x"], 2),
         "no-message"
     );
     assert_eq!(
         code(message(
             &fx.path,
             &["read", "K7M39QW2X4TB", "--as", "codex-1"],
-            1
+            2
         )),
         "no-message"
     );
@@ -971,7 +971,7 @@ fn wait_times_out_after_the_given_duration_without_creating_a_watch_state() {
             "--timeout",
             "0",
         ],
-        1,
+        2,
     );
     assert_eq!(refused["error"]["code"], "no-message", "{refused}");
 }

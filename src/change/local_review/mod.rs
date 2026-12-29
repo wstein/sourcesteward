@@ -82,6 +82,15 @@ impl Issue {
     fn incomplete(message: impl Into<String>) -> Self {
         Self::new(3, "incomplete", message)
     }
+    /// Internal status 1 marks a review refusal for carry calculations. Only
+    /// the command boundary maps it to the process exit code.
+    fn process_exit(&self) -> u8 {
+        match (self.exit, self.auto_save.is_some() || self.failed) {
+            (1 | 2, true) => crate::error::exit::FAILED,
+            (1, false) => crate::error::exit::USAGE,
+            (other, _) => other,
+        }
+    }
     fn json(&self) -> Value {
         if self.exit == 3 {
             json!({"v":1, "code": self.code, "message": self.message, "next": self.next, "state":"unknown", "incomplete":true})
@@ -102,7 +111,7 @@ impl<E: std::error::Error> From<E> for Issue {
 
 impl From<super::Refusal> for Issue {
     fn from(error: super::Refusal) -> Self {
-        let mut issue = if error.failed {
+        let mut issue = if error.failed && error.code == "failed" {
             Self::incomplete(error.message)
         } else {
             match error.code {
@@ -113,6 +122,7 @@ impl From<super::Refusal> for Issue {
             }
         };
         issue.next = error.next;
+        issue.failed = error.failed;
         issue
     }
 }

@@ -81,7 +81,7 @@ fn the_id_decides_a_head_that_two_changes_record() {
     let (a, b, head, _) = shared_head(&fx.path);
     let meta = format!("refs/stw/review/{a}/meta");
     let before = git(&fx.path, &["rev-parse", &meta]);
-    let refused = post(&fx.path, None, &head, &[], 1);
+    let refused = post(&fx.path, None, &head, &[], 2);
     assert_eq!(refused["code"], "ambiguous-change");
     let text = refused["message"].as_str().unwrap();
     assert!(text.contains(&a) && text.contains(&b), "{text}");
@@ -96,7 +96,7 @@ fn an_abandoned_change_on_the_same_head_still_needs_the_id() {
     let fx = fixture();
     let (a, b, head, _) = shared_head(&fx.path);
     change(&fx.path, &["abandon", &b], 0);
-    let refused = post(&fx.path, None, &head, &[], 1);
+    let refused = post(&fx.path, None, &head, &[], 2);
     assert_eq!(refused["code"], "ambiguous-change");
     let text = refused["message"].as_str().unwrap();
     assert!(text.contains(&a) && text.contains(&b), "{text}");
@@ -138,7 +138,7 @@ fn closed_changes_do_not_use_the_open_limit_but_still_compete_for_a_head() {
     git(&fx.path, &["update-ref", competing, &head]);
     let meta = format!("refs/stw/review/{id}/meta");
     let before = git(&fx.path, &["rev-parse", &meta]);
-    let refused = review(&fx.path, &as_agent("terra", &["start", &id]), 1);
+    let refused = review(&fx.path, &as_agent("terra", &["start", &id]), 2);
     assert_eq!(refused["code"], "ambiguous", "{refused}");
     assert_eq!(git(&fx.path, &["rev-parse", &meta]), before);
 }
@@ -223,7 +223,7 @@ fn a_numbered_record_still_refuses_a_discarded_patch_set() {
     let refused = review(
         &fx.path,
         &as_agent("terra", &["start", &id, "--ps", &number]),
-        1,
+        2,
     );
     assert_eq!(refused["code"], "discarded", "{refused}");
     let current = versions.iter().find(|ps| ps["discarded"] == false).unwrap()["number"]
@@ -256,7 +256,7 @@ fn id_spellings_match_review_check_and_historical_needs_the_flag() {
         post(&fx.path, Some(spelling), &new, &[], 0);
     }
     assert_eq!(
-        post(&fx.path, Some(&id), &old, &[], 1)["code"],
+        post(&fx.path, Some(&id), &old, &[], 2)["code"],
         "review-head-moved"
     );
     post(&fx.path, Some(&id), &old, &["--historical"], 0);
@@ -268,7 +268,7 @@ fn id_spellings_match_review_check_and_historical_needs_the_flag() {
         "head-not-in-change"
     );
     assert_eq!(
-        post(&fx.path, Some("zzzzzzzz"), &new, &[], 1)["code"],
+        post(&fx.path, Some("zzzzzzzz"), &new, &[], 2)["code"],
         "not-a-change"
     );
 }

@@ -193,27 +193,39 @@ pub fn apply(
         github: &t.github,
         pr: t.pr,
     };
-    let (now, blockers) = topic::read_state(client, &q).map_err(|e| {
-        Stop::refused(
-            "read-failed",
-            format!("cannot read the state: {e}"),
-            again.clone(),
-        )
-    })?;
+    let mut fetched = false;
+    let (now, blockers) =
+        topic::read_state_tracking_fetch(client, &q, &mut fetched).map_err(|e| {
+            let mut stop = Stop::new(
+                "read-failed",
+                format!("cannot read the state: {e}"),
+                again.clone(),
+                exit::FAILED,
+            );
+            if fetched {
+                stop.writes.push("local-ref");
+            }
+            stop
+        })?;
     let mut found: Vec<String> = topic::deviations(&plan["state"], &now)
         .into_iter()
         .map(|(path, was, is)| format!("  {path}: plan={was} now={is}"))
         .collect();
     found.extend(blockers.iter().map(|b| format!("  blocker: {b}")));
     if !found.is_empty() {
-        return Err(Stop::refused(
+        let mut stop = Stop::new(
             "state-deviates",
             format!(
                 "the state deviates from the plan; nothing was pushed or deleted (the fetch updated remote-tracking refs):\n{}",
                 found.join("\n")
             ),
             again,
-        ));
+            exit::FAILED,
+        );
+        if fetched {
+            stop.writes.push("local-ref");
+        }
+        return Err(stop);
     }
     let equal = step(1, "ok", "state equals the plan");
     if mode == Mode::DryRun {
@@ -229,7 +241,11 @@ pub fn apply(
         return Ok(Done {
             plan,
             steps: all,
-            writes: Vec::new(),
+            writes: if fetched {
+                vec!["local-ref"]
+            } else {
+                Vec::new()
+            },
             dry_run: true,
         });
     }
@@ -247,15 +263,19 @@ pub fn apply(
         new: head,
     };
     if let Err(e) = git_runner::shared().run(&t.dir, push) {
-        return Err(Stop::new(
+        let mut stop = Stop::new(
             "push-failed",
             format!("step 2: the push was refused or failed; nothing was deleted: {e}"),
             again,
             exit::FAILED,
-        ));
+        );
+        if fetched {
+            stop.writes.push("local-ref");
+        }
+        return Err(stop);
     }
     let mut steps = vec![equal, step(2, "ok", format!("origin main = {}", t.head))];
-    finish(client, plan, &t, &mut steps, &resume_cmd)
+    finish(client, plan, &t, &mut steps, &resume_cmd, fetched)
 }
 
 /// Steps 3 to 6: shared by a run and by `--resume`.
@@ -265,8 +285,12 @@ fn finish(
     t: &Target,
     steps: &mut Vec<Value>,
     resume_cmd: &str,
+    refs_changed: bool,
 ) -> Result<Done, Stop> {
     let mut writes = vec!["remote"];
+    if refs_changed {
+        writes.push("local-ref");
+    }
     let mut holds = vec![format!("origin/main on the remote is {}", t.head)];
     let stop = |code: &'static str,
                 message: String,
@@ -283,9 +307,16 @@ fn finish(
         s.writes = writes.to_vec();
         s
     };
-    let fetched = crate::repo::open(&t.dir)
-        .map_err(|e| e.to_string())
-        .map(|repo| crate::sync::fetch::fetch_origin(&repo, Some(client)));
+    let fetched = (|| {
+        let repo = crate::repo::open(&t.dir).map_err(|e| e.to_string())?;
+        let before = topic::ref_tips(&repo)?;
+        let fetched = crate::sync::fetch::fetch_origin(&repo, Some(client));
+        let after = crate::repo::open(&t.dir).map_err(|e| e.to_string())?;
+        if topic::ref_tips(&after)? != before && !writes.contains(&"local-ref") {
+            writes.push("local-ref");
+        }
+        Ok::<_, String>(fetched)
+    })();
     match fetched {
         Ok(f) if matches!(f.fetch, crate::sync::fetch::Fetch::Done) => {}
         Ok(f) => {
@@ -308,7 +339,6 @@ fn finish(
             ))
         }
     }
-    writes.push("local-ref");
     let local = crate::repo::open(&t.dir)
         .ok()
         .and_then(|r| crate::repo::resolve(&r, "refs/remotes/origin/main"))
@@ -496,9 +526,17 @@ fn resume(
             format!("stw topic apply {}", crate::topic::plan_path_word(file)),
         )
     };
+    let read_failed = |m: String| {
+        Stop::new(
+            "resume-refused",
+            m,
+            format!("stw topic apply {}", file.display()),
+            exit::FAILED,
+        )
+    };
     let main = client
         .remote_branch_sha(&t.github, topic::TARGET_BRANCH)
-        .map_err(|e| refuse(format!("cannot read the remote main: {e}")))?
+        .map_err(|e| read_failed(format!("cannot read the remote main: {e}")))?
         .unwrap_or_default();
     if main != t.head {
         return Err(refuse(format!(
@@ -511,7 +549,7 @@ fn resume(
         .lint_pull(&t.github, t.pr)
         .map_err(|e| e.to_string())
         .and_then(|p| crate::ready_check::decode_pull(&p.body))
-        .map_err(|e| refuse(format!("cannot read PR #{}: {e}", t.pr)))?;
+        .map_err(|e| read_failed(format!("cannot read PR #{}: {e}", t.pr)))?;
     if pr.head != t.head {
         return Err(refuse(format!(
             "pr.head: plan={} now={}; nothing was done",
@@ -551,5 +589,5 @@ fn resume(
         "stw topic apply {} --resume",
         crate::topic::plan_path_word(file)
     );
-    finish(client, plan, t, &mut steps, &resume_cmd)
+    finish(client, plan, t, &mut steps, &resume_cmd, false)
 }

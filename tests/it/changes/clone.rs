@@ -244,7 +244,7 @@ fn a_failed_data_fetch_keeps_the_clone_and_names_the_way_to_catch_up() {
     );
     let work = tempfile::tempdir().unwrap();
     let (code, doc) = clone_json(work.path(), &[bare.to_str().unwrap(), "kept"]);
-    assert_ne!(code, 0, "{doc}");
+    assert_eq!(code, 1, "{doc}");
     assert_eq!(doc["outcome"], "failed");
     assert_eq!(doc["writes"], json!(["clone"]));
     assert_eq!(doc["data"]["items"][0]["dir"]["path"], "kept");
@@ -314,4 +314,24 @@ fn a_clone_reports_a_skipped_legacy_record_and_keeps_other_records() {
         ),
         "refs/stw/data/backlog/SMALL"
     );
+}
+
+#[test]
+fn invalid_directory_is_refused_and_a_failed_git_clone_is_a_failure() {
+    let work = tempfile::tempdir().unwrap();
+    let missing = work.path().join("missing");
+    let src = missing.to_str().unwrap();
+    for json in [false, true] {
+        let mut bad_directory = vec!["-C", src, src, "out"];
+        let mut failed_clone = vec![src, "out"];
+        if json {
+            bad_directory.push("--json");
+            failed_clone.push("--json");
+        }
+        let (code, out, err) = clone(work.path(), &bad_directory);
+        assert_eq!(code, 2, "{out} {err}");
+        let (code, out, err) = clone(work.path(), &failed_clone);
+        assert_eq!(code, 1, "{out} {err}");
+        assert!(!work.path().join("out").exists());
+    }
 }

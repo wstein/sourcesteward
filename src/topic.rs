@@ -203,7 +203,23 @@ pub fn read_state(client: &Client, q: &Query) -> Result<(Value, Vec<String>), St
     read_state_tracking_fetch(client, q, &mut false)
 }
 
-fn read_state_tracking_fetch(
+/// Direct and symbolic ref targets before and after a fetch; FETCH_HEAD is not a ref.
+pub(crate) fn ref_tips(
+    repo: &gix::Repository,
+) -> Result<std::collections::BTreeMap<Vec<u8>, String>, String> {
+    let mut tips = std::collections::BTreeMap::new();
+    let platform = repo.references().map_err(|e| e.to_string())?;
+    for found in platform.all().map_err(|e| e.to_string())? {
+        let reference = found.map_err(|e| e.to_string())?;
+        tips.insert(
+            reference.name().as_bstr().to_vec(),
+            format!("{:?}", reference.target()),
+        );
+    }
+    Ok(tips)
+}
+
+pub(crate) fn read_state_tracking_fetch(
     client: &Client,
     q: &Query,
     fetch_done: &mut bool,
@@ -213,16 +229,19 @@ fn read_state_tracking_fetch(
         return Err(format!("{} is not a usable branch name", q.branch));
     }
     let open = || crate::repo::open(q.dir).map_err(|e| format!("cannot open the repository: {e}"));
-    let fetched = crate::sync::fetch::fetch_origin(&open()?, Some(client));
+    let repo = open()?;
+    let before = ref_tips(&repo)?;
+    let fetched = crate::sync::fetch::fetch_origin(&repo, Some(client));
+    // Open again after fetch so packed and loose refs are read from disk.
+    let repo = open()?;
+    *fetch_done = ref_tips(&repo)? != before;
     if !matches!(fetched.fetch, Fetch::Done) {
         return Err(format!(
             "git fetch origin failed: {}",
             fetched.message().unwrap_or_else(|| fetched.label())
         ));
     }
-    *fetch_done = true;
-    // a fresh handle: it reads the refs the fetch wrote
-    let repo = open()?;
+
     let mut blockers = Vec::new();
     let head = crate::repo::resolve(&repo, &full);
     let remote_sha = |branch: &str| -> Result<String, String> {
@@ -518,6 +537,15 @@ pub fn path_inside(out: &Path, top: &Path) -> bool {
 
 /// `stw topic plan`: the plan document and whether it is blocked. Writes the plan file.
 pub fn plan(client: &Client, q: &Query, out: &Path) -> Result<Value, Stop> {
+    plan_tracking_fetch(client, q, out, &mut false)
+}
+
+pub(crate) fn plan_tracking_fetch(
+    client: &Client,
+    q: &Query,
+    out: &Path,
+    fetch_done: &mut bool,
+) -> Result<Value, Stop> {
     if let Some(top) = crate::repo::top_level(q.dir) {
         if path_inside(out, &top) {
             return Err(Stop::refused(
@@ -527,15 +555,14 @@ pub fn plan(client: &Client, q: &Query, out: &Path) -> Result<Value, Stop> {
             ));
         }
     }
-    let mut fetch_done = false;
-    let (state, blockers) = read_state_tracking_fetch(client, q, &mut fetch_done).map_err(|e| {
+    let (state, blockers) = read_state_tracking_fetch(client, q, fetch_done).map_err(|e| {
         let mut stop = Stop::new(
             "read-failed",
             e,
             "stw topic plan BRANCH --pr N --out FILE",
             exit::FAILED,
         );
-        if fetch_done {
+        if *fetch_done {
             stop.writes.push("local-ref");
         }
         stop
@@ -550,7 +577,9 @@ pub fn plan(client: &Client, q: &Query, out: &Path) -> Result<Value, Stop> {
             "stw topic plan BRANCH --pr N --out FILE",
             exit::FAILED,
         );
-        stop.writes.push("local-ref");
+        if *fetch_done {
+            stop.writes.push("local-ref");
+        }
         stop
     })?;
     Ok(plan)

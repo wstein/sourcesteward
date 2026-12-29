@@ -263,17 +263,24 @@ impl Command {
                     report
                 })
                 .map_err(|error| {
+                    let exit = error.process_exit();
+                    let auto_save = error.auto_save.map(|row| (row, String::new()));
                     let mut refusal =
                         crate::change::Refusal::new(error.code, error.message, error.next);
-                    refusal.exit = error.exit;
-                    refusal.failed = error.exit == 3;
+                    refusal.exit = exit;
+                    refusal.failed =
+                        exit == 3 || (exit == 1 && (error.failed || auto_save.is_some()));
+                    if auto_save.is_some() {
+                        refusal.writes = vec!["local-ref", "file"];
+                    }
+                    refusal.auto_save = auto_save;
                     refusal
                 });
             return crate::change::report::render_report(command, true, report);
         }
         let (status, mut doc) = match result {
             Ok(doc) => (0, doc),
-            Err(error) => (error.exit, error.json()),
+            Err(error) => (error.process_exit(), error.json()),
         };
         // a prefix that named an open change although closed ones fit as well (D-31)
         let notes = crate::change::shortid::take_notes();

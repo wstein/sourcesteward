@@ -84,6 +84,7 @@ pub(crate) fn run(args: CloneArgs) -> u8 {
             crate::error::exit::OK
         }
         Err(r) => {
+            let status = r.exit_code();
             doc.outcome = if doc.data.is_some() || r.failed {
                 Outcome::Failed
             } else {
@@ -104,7 +105,7 @@ pub(crate) fn run(args: CloneArgs) -> u8 {
                 }],
                 repo: doc.data.as_ref().map(|d| d.items[0].repo.clone()),
             });
-            r.exit
+            status
         }
     };
     crate::output::print_report(&doc);
@@ -201,6 +202,7 @@ fn execute(args: CloneArgs, cloned: &mut Option<Cloned>) -> Result<Report> {
                 format!("git clone: {error}"),
                 "stw clone --help",
             )
+            .after_start()
         })?;
     let mut report = Report::new("done");
     report.writes = vec!["clone"];

@@ -82,7 +82,7 @@ of the conflict series. Review the resolved head before voting. For an older pat
 set without a recorded base, check the range and run
 `stw review start CHANGE --base REV` with its exact base before posting the vote.
 
-`review post` requires an explicit numbered patch set (`ID/2`) or a full commit SHA supplied with `--head`. A bare Change ID alone is refused with `usage` (exit 2). With a Change ID and `--head`, the head must be a patch set of that Change, otherwise the command exits 2 with `head-not-in-change`. Without it, a head that several Changes record is refused with `ambiguous-change` (exit 1, naming the Changes); passing `CHANGE` decides it. Appending a vote leases that head and the saved Change metadata in the same ref transaction as the review history. A moved head or metadata refuses the vote. To post deliberately to an earlier requested patch set, specify `--historical`; the action records `historical: true`. Reading historical reviews and commenting on their recorded trees remain available. A current-head vote still uses the lease when the historical option is supplied.
+`review post` requires an explicit numbered patch set (`ID/2`) or a full commit SHA supplied with `--head`. A bare Change ID alone is refused with `usage` (exit 2). With a Change ID and `--head`, the head must be a patch set of that Change, otherwise the command exits 2 with `head-not-in-change`. Without it, a head that several Changes record is refused with `ambiguous-change` (exit 2, naming the Changes); passing `CHANGE` decides it. Appending a vote leases that head and the saved Change metadata in the same ref transaction as the review history. A moved head or metadata refuses the vote. To post deliberately to an earlier requested patch set, specify `--historical`; the action records `historical: true`. Reading historical reviews and commenting on their recorded trees remain available. A current-head vote still uses the lease when the historical option is supplied.
 
 After saving a vote or an inline finding, `stw review post` and `stw review comment` send
 a local message to the owner recorded in the request. When the request has no owner,
@@ -212,7 +212,7 @@ including a recorded publication branch, are refused. Repository-local
 mirror or push refspec configuration is refused before saving or sending
 anything.
 
-`publish` never writes a default or integration branch (`default-branch`, exit 1), with or without `--expect`
+`publish` never writes a default or integration branch (`default-branch`, exit 2), with or without `--expect`
 and also as a preview: `main`, `master`, and the branch that `refs/remotes/origin/HEAD` or the `HEAD` of the
 chosen remote names, compared without regard to case. Only what this repository records is read; a default
 branch with another name is unknown while `<remote>/HEAD` is not set (`git remote set-head <remote> --auto`).
@@ -237,7 +237,7 @@ that head requires its own independent CLEAR and is refused with
 save the rebased head and obtain the review before landing, or publish the
 reviewed head before landing.
 
-A refused resolution exits 1 and names the reason in the JSON `code` and `message`.
+A refused resolution before writing exits 2 and names the reason in the JSON `code` and `message`.
 The owner of the review request, the work owner of the Change or a human can resolve or skip a finding directly.
 A follow-up Change can resolve an earlier finding with
 `stw review resolve --head SOURCE_HEAD c1 --resolved --by-head TARGET_HEAD --by-change TARGET_ID`.

@@ -130,7 +130,7 @@ fn assert_not_carried(fx: &Fx, id: &str, report: &Value, index: usize, verdict: 
         .unwrap()
         .iter()
         .all(|row| row["carried_from"].is_null()));
-    review(&fx.path, "terra-1", &["check", id], 1);
+    review(&fx.path, "terra-1", &["check", id], 2);
 }
 
 #[test]
@@ -195,7 +195,7 @@ fn a_rebase_that_changed_the_content_records_the_base_and_carries_nothing() {
     let ps = version(&fx, &id, 1);
     assert_ne!(ps["head"], old.as_str());
     assert_eq!(ps["verdict"], "no-review", "{ps}");
-    review(&fx.path, "terra-1", &["check", &id], 1);
+    review(&fx.path, "terra-1", &["check", &id], 2);
 }
 
 #[test]
@@ -219,7 +219,7 @@ fn land_reviewed_refuses_what_carried_nothing() {
     let report = prepare(&fx, "terra-1", &id, &old, &tip);
     let new = report["head"].as_str().unwrap().to_owned();
     assert_not_carried(&fx, &id, &report, 1, "no-review");
-    let refused = land_reviewed(&fx, &id, &new, &tip, 1);
+    let refused = land_reviewed(&fx, &id, &new, &tip, 2);
     assert_eq!(refused["error"]["code"], "review-required");
     assert_eq!(git(&fx.path, &["rev-parse", TARGET]), tip);
 
@@ -230,7 +230,7 @@ fn land_reviewed_refuses_what_carried_nothing() {
     change(&ws, &["save", &id], 0);
     let tip = git(&fx.path, &["rev-parse", "HEAD"]);
     git(&fx.path, &["branch", "-f", "staging", &tip]);
-    let refused = land_reviewed(&fx, &id, &head, &tip, 1);
+    let refused = land_reviewed(&fx, &id, &head, &tip, 2);
     assert_eq!(refused["error"]["code"], "review-required");
 }
 
@@ -244,7 +244,7 @@ fn a_carry_does_not_cover_a_head_that_came_after_it() {
     commit(&ws, "more.txt", "more\n", "More work");
     run(&ws, "terra-1", &["change", "save", &id], 0);
     let added = git(&ws, &["rev-parse", "HEAD"]);
-    let refused = land_reviewed(&fx, &id, &added, &tip, 1);
+    let refused = land_reviewed(&fx, &id, &added, &tip, 2);
     assert_eq!(refused["error"]["code"], "review-required");
     assert_eq!(git(&fx.path, &["rev-parse", TARGET]), tip);
 }
@@ -264,7 +264,7 @@ fn findings_after_a_carry_stop_land_reviewed() {
         0,
     );
     assert_eq!(version(&fx, &id, 1)["verdict"], "findings");
-    let refused = land_reviewed(&fx, &id, &new, &tip, 1);
+    let refused = land_reviewed(&fx, &id, &new, &tip, 2);
     assert_eq!(refused["error"]["code"], "review-required");
     assert_eq!(git(&fx.path, &["rev-parse", TARGET]), tip);
 }
@@ -288,7 +288,7 @@ fn a_chain_with_findings_in_between_does_not_reach_land_reviewed() {
     let report = prepare(&fx, "terra-1", &id, &middle, &second);
     let new = report["head"].as_str().unwrap().to_owned();
     assert_eq!(report["carry"]["carried"], false, "{report}");
-    let refused = land_reviewed(&fx, &id, &new, &second, 1);
+    let refused = land_reviewed(&fx, &id, &new, &second, 2);
     assert_eq!(refused["error"]["code"], "review-required");
     assert_eq!(git(&fx.path, &["rev-parse", TARGET]), second);
 }
@@ -306,7 +306,7 @@ fn a_carry_by_the_author_or_of_the_authors_own_clear_does_not_land() {
     let report = prepare(&fx, "terra-1", &id, &old, &tip);
     let new = report["head"].as_str().unwrap().to_owned();
     assert_eq!(report["carry"]["reason"], "reviewer-not-independent");
-    let refused = land_reviewed(&fx, &id, &new, &tip, 1);
+    let refused = land_reviewed(&fx, &id, &new, &tip, 2);
     assert_eq!(refused["error"]["code"], "review-required");
 
     // the reviewer carries their own CLEAR: nothing is carried
@@ -316,7 +316,7 @@ fn a_carry_by_the_author_or_of_the_authors_own_clear_does_not_land() {
     let report = prepare(&fx, "sol-1", &id, &old, &tip);
     let new = report["head"].as_str().unwrap().to_owned();
     assert_eq!(report["carry"]["reason"], "reviewer-not-independent");
-    let refused = land_reviewed(&fx, &id, &new, &tip, 1);
+    let refused = land_reviewed(&fx, &id, &new, &tip, 2);
     assert_eq!(refused["error"]["code"], "review-required");
     assert_eq!(git(&fx.path, &["rev-parse", TARGET]), tip);
 }
@@ -390,7 +390,7 @@ fn findings_and_a_clear_of_an_older_head_are_not_carried() {
     assert!(report.get("carry").is_none(), "{report}");
     assert_eq!(version(&fx, &id, 2)["verdict"], "no-review");
     assert_eq!(version(&fx, &id, 0)["verdict"], "clear");
-    review(&fx.path, "terra-1", &["check", &id], 1);
+    review(&fx.path, "terra-1", &["check", &id], 2);
 }
 
 #[test]
@@ -420,7 +420,7 @@ fn work_added_after_a_carry_is_not_carried_by_the_next_rebase() {
     // the patch set before this rebase has no review action: nothing to carry from
     assert!(report.get("carry").is_none(), "{report}");
     assert_eq!(version(&fx, &id, 3)["verdict"], "no-review");
-    review(&fx.path, "terra-1", &["check", &id], 1);
+    review(&fx.path, "terra-1", &["check", &id], 2);
     assert_eq!(version(&fx, &id, 1)["head"], carried);
     assert_eq!(version(&fx, &id, 1)["verdict"], "clear-carried");
 }
@@ -662,7 +662,7 @@ fn reordered_or_squashed_commits_with_the_same_total_diff_are_not_carried() {
         "range-diff-not-equal"
     );
     assert_eq!(version(&fx, &id, 1)["verdict"], "no-review");
-    review(&fx.path, "terra-1", &["check", &id], 1);
+    review(&fx.path, "terra-1", &["check", &id], 2);
 
     let (fx, id, saved) = rewritten(&|ws, one, two, id| {
         git(ws, &["cherry-pick", "--no-commit", one, two]);
@@ -683,7 +683,7 @@ fn reordered_or_squashed_commits_with_the_same_total_diff_are_not_carried() {
         saved["data"]["items"][0]["changes"][0]["carry"]["reason"],
         "range-diff-not-equal"
     );
-    review(&fx.path, "terra-1", &["check", &id], 1);
+    review(&fx.path, "terra-1", &["check", &id], 2);
 }
 
 #[test]
@@ -699,7 +699,7 @@ fn a_rewrite_with_a_changed_diff_is_not_carried() {
         "{saved}"
     );
     assert_eq!(version(&fx, &id, 1)["verdict"], "no-review");
-    review(&fx.path, "terra-1", &["check", &id], 1);
+    review(&fx.path, "terra-1", &["check", &id], 2);
 }
 
 /// ps1 has a CLEAR of `sol-1`, ps2 (a pure rebase) carries it and gets FINDINGS of `sol-2`, ps3 is the next pure
@@ -731,11 +731,11 @@ fn a_manual_carry_over_a_patch_set_with_findings_is_refused() {
         &fx.path,
         "terra-1",
         &["carry", "--from", &first, "--to", &last],
-        1,
+        2,
     );
     assert_eq!(refused["code"], "carry-not-adjacent", "{refused}");
     assert_eq!(version(&fx, &id, 2)["verdict"], "no-review");
-    let refused = land_reviewed(&fx, &id, &last, &tip, 1);
+    let refused = land_reviewed(&fx, &id, &last, &tip, 2);
     assert_eq!(refused["error"]["code"], "review-required");
     assert_eq!(git(&fx.path, &["rev-parse", TARGET]), tip);
 }
@@ -753,10 +753,10 @@ fn a_manual_carry_has_the_conditions_of_the_automatic_one() {
         &fx.path,
         "sol-1",
         &["carry", "--from", &old, "--to", &new],
-        1,
+        2,
     );
     assert_eq!(refused["code"], "reviewer-not-independent", "{refused}");
-    let refused = land_reviewed(&fx, &id, &new, &tip, 1);
+    let refused = land_reviewed(&fx, &id, &new, &tip, 2);
     assert_eq!(refused["error"]["code"], "review-required");
 }
 
@@ -829,7 +829,7 @@ fn land_reviewed_follows_the_whole_chain_of_a_carried_clear() {
     forge_skipping_carry(&fx, &id, &first, &last, &tip);
     // the record says clear-carried for ps3 and check passes: the chain is what refuses
     assert_eq!(version(&fx, &id, 2)["verdict"], "clear-carried");
-    let refused = land_reviewed(&fx, &id, &last, &tip, 1);
+    let refused = land_reviewed(&fx, &id, &last, &tip, 2);
     assert_eq!(refused["error"]["code"], "review-required");
     assert!(
         refused["error"]["message"]
@@ -931,7 +931,7 @@ fn save_does_not_carry_a_clear_over_another_change_of_the_message() {
     );
     let ps = version(&fx, &id, 1);
     assert_ne!(ps["verdict"], "clear-carried");
-    review(&fx.path, "terra-1", &["check", &id], 1);
+    review(&fx.path, "terra-1", &["check", &id], 2);
 }
 
 #[test]
@@ -953,7 +953,7 @@ fn save_does_not_carry_a_clear_over_a_changed_tree() {
     );
     let ps = version(&fx, &id, 1);
     assert_ne!(ps["verdict"], "clear-carried");
-    review(&fx.path, "terra-1", &["check", &id], 1);
+    review(&fx.path, "terra-1", &["check", &id], 2);
 }
 
 /// `review check` and `change publish` refuse the carried CLEAR of `id` as `land --reviewed` does, and nothing is
@@ -962,7 +962,7 @@ fn assert_check_and_publish_refuse_the_chain(fx: &Fx, id: &str) {
     let bare = fx.path.join(".git/remote.git");
     git(&fx.path, &["init", "-q", "--bare", bare.to_str().unwrap()]);
     fx.set_origin_url(bare.to_str().unwrap());
-    let refused = review(&fx.path, "terra-1", &["check", id], 1);
+    let refused = review(&fx.path, "terra-1", &["check", id], 2);
     assert_eq!(refused["code"], "review-required", "{refused}");
     let message = refused["message"].as_str().unwrap();
     assert!(message.contains("FINDINGS"), "{refused}");
@@ -970,7 +970,7 @@ fn assert_check_and_publish_refuse_the_chain(fx: &Fx, id: &str) {
         &fx.path,
         "terra-1",
         &["change", "publish", id, "--branch", "topic"],
-        1,
+        2,
     );
     assert_eq!(refused["error"]["code"], "review-required", "{refused}");
     let message = refused["error"]["message"].as_str().unwrap();
@@ -1077,7 +1077,7 @@ fn assert_no_carry(fx: &Fx, id: &str, saved: &Value) {
         "{saved}"
     );
     assert_eq!(version(fx, id, 1)["verdict"], "no-review");
-    review(&fx.path, "terra-1", &["check", id], 1);
+    review(&fx.path, "terra-1", &["check", id], 2);
 }
 
 fn one_code_commit(ws: &Path, id: &str) -> Vec<String> {

@@ -55,6 +55,7 @@ fn a_long_data_push_reports_the_refused_ref_and_the_error_from_git_first() {
         .output()
         .unwrap();
     let doc: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(result.status.code(), Some(1), "{doc}");
     assert_eq!(doc["error"]["code"], "failed", "{doc}");
     let message = doc["error"]["message"].as_str().unwrap();
     assert!(
@@ -179,8 +180,19 @@ fn two_events_at_the_same_place_are_refused_on_both_ways_and_nothing_moves() {
         git(&bare, &["rev-parse", "refs/stw/data/decisions/D-9"]),
         remote_before
     );
+    let has_remote_object = || {
+        std::process::Command::new("git")
+            .current_dir(&two)
+            .args(["cat-file", "-e", &remote_before])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(!has_remote_object());
     let (code, doc) = data(&two, &["fetch"], "");
-    assert_ne!(code, 0, "{doc}");
+    assert!(has_remote_object());
+    assert_eq!(code, 1, "{doc}");
     assert_eq!(doc["error"]["code"], "divergent-record", "{doc}");
     assert_eq!(doc["error"]["next"][0]["command"], "stw data list", "{doc}");
     assert_eq!(
@@ -574,7 +586,7 @@ fn push_refuses_a_second_destination_and_a_rewritten_push_url() {
         ],
     );
     let (code, doc) = data(&one.path, &["push"], "");
-    assert_ne!(code, 0, "{doc}");
+    assert_eq!(code, 2, "{doc}");
     assert!(doc.to_string().contains("push URL"), "{doc}");
     assert_eq!(git(&bare, &["rev-parse", "main"]), before);
     assert_eq!(git(&destination, &["rev-parse", "main"]), second);
@@ -678,7 +690,7 @@ fn private_events_are_not_sent_and_a_failed_record_send_reports_the_branch() {
         json!(["decisions/X"])
     );
     let (code, doc) = data(&one.path, &["push", "--data"], "");
-    assert_ne!(code, 0, "{doc}");
+    assert_eq!(code, 1, "{doc}");
     assert_eq!(doc["writes"], json!(["remote-refs"]), "{doc}");
     assert_eq!(doc["repositories"][0]["branch_sent"], true, "{doc}");
     assert_eq!(
@@ -1091,4 +1103,67 @@ fn push_identifies_the_selected_settings_file_in_diagnostics_and_withheld_report
         std::fs::write(&default, r#"{"repositories":[]}"#).unwrap();
     }
     assert_eq!(remote_refs(&bare), "");
+}
+
+#[test]
+fn push_refuses_unsent_gitlink_before_writes() {
+    let (_keep, bare, one, _) = pair();
+    let (_child, child_remote, _child_checkout, _other) = pair();
+    let parent_before = git(&bare, &["rev-parse", "main"]);
+    add_local_child(&one, &child_remote);
+    let (code, doc) = data(&one.path, &["push", "--dry-run"], "");
+    assert_eq!(git(&bare, &["rev-parse", "main"]), parent_before);
+    assert!(doc.to_string().contains("gitlink"), "{doc}");
+    assert_eq!(code, 2, "{doc}");
+}
+
+#[test]
+fn push_refuses_divergent_branch_before_writes() {
+    let (_keep, bare, one, other) = pair();
+    git(&other, &["commit", "--allow-empty", "-qm", "diverged"]);
+    git(&other, &["push", "-q", "origin", "main"]);
+    git(&one.path, &["fetch", "-q", "origin"]);
+    git(&one.path, &["commit", "--allow-empty", "-qm", "own"]);
+    let parent_before = git(&bare, &["rev-parse", "main"]);
+    let (code, doc) = data(&one.path, &["push", "--dry-run"], "");
+    assert_eq!(git(&bare, &["rev-parse", "main"]), parent_before);
+    assert!(doc.to_string().contains("sync before pushing"), "{doc}");
+    assert_eq!(code, 2, "{doc}");
+}
+
+#[test]
+fn push_rejects_invalid_settings_before_fetch_but_reports_read_failures() {
+    let (keep, bare, one, _) = pair();
+    let local = one.path.join("settings.json");
+    let invalid = keep.path().join("invalid.json");
+    let missing = keep.path().join("missing.json");
+    std::fs::write(&local, r#"{"repositories":[]}"#).unwrap();
+    std::fs::write(
+        &invalid,
+        r#"{"repositories":[{"path":"relative","origin":"demo","visibility":"public"}]}"#,
+    )
+    .unwrap();
+    for (file, expected) in [
+        (local.as_path(), 2),
+        (keep.path(), 2),
+        (invalid.as_path(), 2),
+        (missing.as_path(), 1),
+    ] {
+        for json in [false, true] {
+            let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_stw"));
+            cmd.current_dir(&one.path)
+                .args(["push", "--dry-run", "--data", "--workspace-settings"])
+                .arg(file);
+            if json {
+                cmd.arg("--json");
+            }
+            let out = cmd.output().unwrap();
+            assert_eq!(out.status.code(), Some(expected), "{file:?} {out:?}");
+            if json {
+                let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+                assert_eq!(doc["writes"], json!([]), "{doc}");
+            }
+            assert_eq!(remote_refs(&bare), "");
+        }
+    }
 }

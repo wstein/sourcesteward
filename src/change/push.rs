@@ -93,8 +93,10 @@ impl WorkspaceSettings {
     fn read_file(file: &Path, repos: &[RepoRef]) -> Result<Self> {
         let file = file.canonicalize()?;
         if !file.is_file() || file.metadata()?.len() > 1024 * 1024 {
-            return Err(Refusal::failed(
+            return Err(Refusal::usage(
+                "failed",
                 "workspace settings must be a regular file of at most 1 MiB",
+                "stw change",
             ));
         }
         // A linked checkout can be anywhere. Its .git file still identifies the
@@ -112,13 +114,16 @@ impl WorkspaceSettings {
                     .iter()
                     .any(|dir| file.starts_with(dir))
             {
-                return Err(Refusal::failed(
+                return Err(Refusal::usage(
+                    "failed",
                     "workspace settings must be outside the repositories being sent",
+                    "stw change",
                 ));
             }
         }
-        let settings: Self = serde_json::from_slice(&std::fs::read(file)?)
-            .map_err(|_| Refusal::failed("invalid workspace settings JSON"))?;
+        let settings: Self = serde_json::from_slice(&std::fs::read(file)?).map_err(|_| {
+            Refusal::usage("failed", "invalid workspace settings JSON", "stw change")
+        })?;
         let mut seen = std::collections::BTreeSet::new();
         for dest in &settings.repositories {
             if !dest.path.is_absolute()
@@ -126,7 +131,7 @@ impl WorkspaceSettings {
                 || dest.origin.contains(['\n', '\r'])
                 || !seen.insert((&dest.path, &dest.origin))
             {
-                return Err(Refusal::failed("workspace settings need a unique absolute checkout path and origin URL per destination"));
+                return Err(Refusal::usage("failed", "workspace settings need a unique absolute checkout path and origin URL per destination", "stw change"));
             }
         }
         Ok(settings)
@@ -203,10 +208,11 @@ pub(crate) fn run(
                 let mut walk = ctx.repo.rev_walk([tip]);
                 if let Some(base) = old {
                     if !repo::is_ancestor(&ctx.repo, base, tip)? {
-                        return Err(Refusal::failed(format!(
-                            "{}: sync before pushing {branch}",
-                            r.name
-                        )));
+                        return Err(Refusal::new(
+                            "failed",
+                            format!("{}: sync before pushing {branch}", r.name),
+                            "stw change",
+                        ));
                     }
                     walk = walk.with_hidden([base]);
                 }
@@ -398,7 +404,7 @@ pub(crate) fn run(
             doc["dry_run"] = json!(args.dry_run);
             doc["pushed"] = json!(sent);
             super::print_json(&doc);
-            return refusal.exit;
+            return refusal.exit_code();
         }
         return render_report("push", false, Err(refusal));
     }
@@ -455,10 +461,14 @@ fn origin_refs(path: &Path) -> Result<(Refs, String)> {
             != 1
         || urls(true)?.stdout != fetch
     {
-        return Err(Refusal::failed(format!(
-            "{}: origin must have one matching fetch and push URL",
-            path.display()
-        )));
+        return Err(Refusal::new(
+            "refused",
+            format!(
+                "{}: origin must have one matching fetch and push URL",
+                path.display()
+            ),
+            "git remote -v",
+        ));
     }
     let out = git_runner::shared()
         .run(path, Op::OriginRefs)
@@ -620,12 +630,16 @@ fn check_links(ctx: &Ctx, tree: &gix::Tree<'_>, available: &BTreeMap<PathBuf, Re
             if unknown {
                 return Err(missing());
             }
-            return Err(Refusal::failed(format!(
-                "{}: unsent gitlink {} in {}. Push the child first",
-                ctx.main.display(),
-                entry.oid,
-                path.display()
-            )));
+            return Err(Refusal::new(
+                "failed",
+                format!(
+                    "{}: unsent gitlink {} in {}. Push the child first",
+                    ctx.main.display(),
+                    entry.oid,
+                    path.display()
+                ),
+                "stw change",
+            ));
         }
     }
     Ok(())

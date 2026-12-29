@@ -173,7 +173,7 @@ fn two_work_heads_with_a_clear_are_blocked_and_the_counts_say_why() {
     change(&ws, &["save", &id], 0);
     let item = row(&fx, &id);
     // a clear of the new head does not exist, but the old one has it: the blocker must not depend on the review
-    assert_eq!(dry_run(&fx, &id, 1)["error"]["code"], "several-work-heads");
+    assert_eq!(dry_run(&fx, &id, 2)["error"]["code"], "several-work-heads");
     assert_ne!(item["phase"], "ready-to-land", "{item}");
     assert!(item["size"]["value"]["commits"].is_null(), "{item}");
     assert_eq!(item["size"]["reason"], "work-heads-unknown", "{item}");
@@ -258,7 +258,7 @@ fn two_unsaved_heads_have_the_same_blocker_as_a_dry_landing() {
         owned(&ws, &id, "unsaved-one");
         git(&ws, &["checkout", "-q", "--detach", "main"]);
         owned(&ws, &id, "unsaved-two");
-        let landing = dry_run(&fx, &id, 1);
+        let landing = dry_run(&fx, &id, 2);
         let reason = if saved {
             "commits-would-drop"
         } else {
@@ -305,7 +305,7 @@ fn two_saved_work_heads_take_precedence_over_the_unsaved_head() {
     owned(&ws, &id, "unsaved");
     let item = row(&fx, &id);
     assert!(item["unsaved"]["head"].is_string(), "{item}");
-    assert_eq!(dry_run(&fx, &id, 1)["error"]["code"], "several-work-heads");
+    assert_eq!(dry_run(&fx, &id, 2)["error"]["code"], "several-work-heads");
     assert_eq!(item["blocker"]["code"], "several-work-heads", "{item}");
 }
 
