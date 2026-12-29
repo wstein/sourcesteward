@@ -502,9 +502,18 @@ fn assert_ambiguous_repo_selector(args: &[&str], hint: &str) {
         let output = command.output().unwrap();
         let error = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(2), "{args:?}: {error}");
-        if json && args[0] == "status" {
+        let json_command = match args {
+            ["status", ..] => Some("status"),
+            ["oplog", "timeline", ..] => Some("oplog timeline"),
+            _ => None,
+        };
+        if let Some(expected_command) = json_command.filter(|_| json) {
             let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(doc["schema_version"], 5, "{doc}");
+            assert_eq!(doc["command"], expected_command, "{doc}");
             assert_eq!(doc["outcome"], "refused");
+            assert_eq!(doc.get("data"), Some(&Value::Null), "{doc}");
+            assert_eq!(doc["writes"], serde_json::json!([]), "{doc}");
             assert_eq!(doc["error"]["code"], "usage");
             let message = doc["error"]["message"].as_str().unwrap();
             assert!(
