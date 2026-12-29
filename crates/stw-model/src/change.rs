@@ -264,16 +264,16 @@ record!(PatchSet {
 // hide fields from the closed producer validation.
 macro_rules! change_shape {
     ($($field:ident : $ty:ty),* $(,)?)=>{
-        record!(ChangeItem {$($field:$ty),*});
-        record!(Change {$($field:$ty,)*patch_sets:Vec<PatchSet>,history:Vec<History>,orphaned:Vec<CommitId>});
+        record!(ChangeItem {#[serde(skip_serializing_if="Option::is_none")] repo_bytes:Option<String>, $($field:$ty),*});
+        record!(Change {#[serde(skip_serializing_if="Option::is_none")] repo_bytes:Option<String>, $($field:$ty,)*patch_sets:Vec<PatchSet>,history:Vec<History>,orphaned:Vec<CommitId>});
         impl ChangeItem {
             pub fn with_details(self,patch_sets:Vec<PatchSet>,history:Vec<History>,orphaned:Vec<CommitId>)->Change {
-                Change{$($field:self.$field,)*patch_sets,history,orphaned}
+                Change{repo_bytes:self.repo_bytes,$($field:self.$field,)*patch_sets,history,orphaned}
             }
         }
         impl Change {
             pub fn into_item(self)->ChangeItem {
-                ChangeItem{$($field:self.$field),*}
+                ChangeItem{repo_bytes:self.repo_bytes,$($field:self.$field),*}
             }
         }
     };

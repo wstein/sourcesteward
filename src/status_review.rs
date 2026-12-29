@@ -690,6 +690,7 @@ pub fn rate_limit_notice(list: &[RepoStatus]) -> Option<Notice> {
         code: "rate-limited",
         source: "reviews",
         repos: Vec::new(),
+        repo_path: None,
         message: format!(
             "rate limit reached, {n} read{} skipped (review state ?)",
             if n == 1 { "" } else { "s" }
@@ -711,6 +712,7 @@ pub fn notices(s: &RepoStatus) -> Vec<Notice> {
             code: "retarget-not-read",
             source: "reviews",
             repos: vec![name.clone()],
+            repo_path: Some(s.checkout_path().to_path_buf()),
             message: format!(
                 "{name}: merged stack parents not fully read ({})",
                 esc_cut(why, 200)
@@ -731,6 +733,7 @@ pub fn notices(s: &RepoStatus) -> Vec<Notice> {
             code: "review-not-read",
             source: "reviews",
             repos: vec![name.clone()],
+            repo_path: Some(s.checkout_path().to_path_buf()),
             message: format!(
                 "{name}: review state not read for {} pull request{} (#{}: {})",
                 bad.len(),
@@ -747,6 +750,7 @@ pub fn notices(s: &RepoStatus) -> Vec<Notice> {
             code: "review-limit",
             source: "reviews",
             repos: vec![name.clone()],
+            repo_path: Some(s.checkout_path().to_path_buf()),
             message: format!(
                 "{name}: review state not read for {} pull request{} beyond the limit of {REVIEW_LIMIT} per run",
                 t.not_read,

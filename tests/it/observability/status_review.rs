@@ -805,6 +805,7 @@ fn at_most_the_review_limit_of_pull_requests_is_read_and_the_rest_is_not_read() 
             code: "review-limit",
             source: "reviews",
             repos: vec!["fixture".to_string()],
+            repo_path: Some(list[0].checkout_path().to_path_buf()),
             message:
                 "fixture: review state not read for 5 pull requests beyond the limit of 200 per run"
                     .to_string(),
@@ -1681,6 +1682,7 @@ fn the_rate_limit_stop_covers_every_repository_of_the_run() {
             code: "rate-limited",
             source: "reviews",
             repos: vec![],
+            repo_path: None,
             message: format!("rate limit reached, {n} reads skipped (review state ?)"),
             count: n,
         })

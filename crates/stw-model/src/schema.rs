@@ -16,7 +16,7 @@ fn visit(value: &mut Value, closed: bool) {
                         let optional_evidence = fields.contains_key("comment_id")
                             && fields.contains_key("review_id")
                             && matches!(k.as_str(), "comment_id" | "review_id");
-                        *k != "path_bytes"
+                        !matches!(k.as_str(), "path_bytes" | "repo_bytes")
                             && !optional_scan
                             && !optional_stack
                             && !optional_evidence

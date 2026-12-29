@@ -6,9 +6,9 @@ use std::path::Path;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 macro_rules! record {
-    ($name:ident { $($field:ident: $ty:ty),* $(,)? }) => {
+    ($name:ident { $($(#[$attr:meta])* $field:ident: $ty:ty),* $(,)? }) => {
         #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-        pub struct $name { $(pub $field: $ty),* }
+        pub struct $name { $($(#[$attr])* pub $field: $ty),* }
     };
 }
 

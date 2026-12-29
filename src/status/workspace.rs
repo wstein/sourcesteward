@@ -228,7 +228,8 @@ fn repo_row(
 ) -> crate::error::Result<wire::Repository> {
     let opened = repo::open(&s.checkout_path).ok();
     let main = main_path(opened.as_ref(), &s.checkout_path);
-    let name = FilePath::new(root, &main).path;
+    let identity = FilePath::new(root, &main);
+    let name = &identity.path;
     let branch = s.facts.branch.as_deref().map(|b| format!("refs/heads/{b}"));
     let default = opened.as_ref().and_then(|r| {
         s.facts.head?;
@@ -266,9 +267,7 @@ fn repo_row(
             });
         }
     }
-    for change in &mut items {
-        change.repo = Repo(name.clone());
-    }
+    set_change_repos(&mut items, &identity);
     let landed = if let Some(cause) = open["landed_unpushed_reason"].as_str() {
         unavailable(cause)
     } else if let Some(n) = open["landed_unpushed"].as_u64() {
@@ -288,6 +287,9 @@ fn repo_row(
         "broken_refs":s.broken_refs.iter().map(ref_health::Broken::json).collect::<Vec<_>>(),"cleared_refs":s.cleared_refs,
         "ci":ci,"issues":issues,"pull_requests":prs,"attention":attention(s),"edits":s.edits
     });
+    if let Some(bytes) = &identity.path_bytes {
+        row["repo_bytes"] = json!(bytes);
+    }
     if let Some(stack) = &s.stack {
         row["stack"] = json!({"chain":stack.chain,"links":stack.links,"cycle_at":stack.cycle_at});
     }
@@ -326,16 +328,11 @@ pub fn report(
         repos.push(row);
     }
     for n in notes {
-        let keys = n
-            .repos
-            .iter()
-            .map(|name| {
-                list.iter()
-                    .zip(&repos)
-                    .find(|(s, _)| escape_for_text(s.label()) == *name)
-                    .map_or_else(|| Repo(name.clone()), |(_, row)| row.repo.clone())
-            })
-            .collect();
+        let keys = if let Some(path) = &n.repo_path {
+            vec![Repo(FilePath::new(base, &checkout_key(path)).path)]
+        } else {
+            n.repos.iter().cloned().map(Repo).collect()
+        };
         notices.push(stw_model::Notice {
             code: n.code.into(),
             message: n.message.clone(),
@@ -401,4 +398,29 @@ pub fn report(
         notices,
         error: None,
     })
+}
+
+fn set_change_repos(items: &mut [stw_model::change::ChangeItem], path: &FilePath) {
+    for item in items {
+        item.repo = Repo(path.path.clone());
+        item.repo_bytes = path.path_bytes.clone();
+    }
+}
+
+#[cfg(test)]
+mod repo_identity_tests {
+    use super::*;
+
+    #[test]
+    fn status_change_items_include_original_repository_bytes() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../crates/stw-model/tests/change.json")).unwrap();
+        let item: stw_model::change::ChangeItem =
+            serde_json::from_value(fixture["data"]["change"].clone()).unwrap();
+        let mut items = [item];
+        set_change_repos(&mut items, &FilePath::from_bytes(b"repo-\xff"));
+        let item = serde_json::to_value(&items[0]).unwrap();
+        assert_eq!(item["repo"], "repo-�");
+        assert_eq!(item["repo_bytes"], "cmVwby3/");
+    }
 }

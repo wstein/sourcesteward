@@ -324,6 +324,7 @@ pub fn extra_notices(
                 code: "stack-cycle",
                 source: "stack",
                 repos: vec![name.clone()],
+                repo_path: Some(s.checkout_path().to_path_buf()),
                 message: format!("{name}: stack cycle at {}", status::escape_for_text(at)),
                 count: 1,
             });
@@ -335,6 +336,7 @@ pub fn extra_notices(
             code: "depth-limit",
             source: "submodules",
             repos: vec![name.clone()],
+            repo_path: None,
             message: format!("{name}: submodules below depth {depth} not listed"),
             count: 1,
         });
@@ -350,6 +352,7 @@ pub fn extra_notices(
             code: "no-repositories",
             source: "scan",
             repos: vec![name.clone()],
+            repo_path: None,
             message: format!("{name}: no repository found{why}"),
             count: 1,
         });
@@ -360,6 +363,7 @@ pub fn extra_notices(
             code: "depth-limit",
             source: "scan",
             repos: vec![name.clone()],
+            repo_path: None,
             message: format!("{name}: repositories below depth {depth} not listed"),
             count: 1,
         });

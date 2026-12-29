@@ -1601,3 +1601,149 @@ fn upstream_ref_preserves_tracking_namespace_when_local_name_collides() {
     assert_eq!(upstream["ref"], "refs/remotes/origin/main", "{upstream}");
     assert_eq!(upstream["ahead"], 1, "{upstream}");
 }
+
+#[cfg(unix)]
+#[test]
+fn repository_keys_include_original_bytes_only_for_invalid_utf8() {
+    use std::collections::BTreeMap;
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    let t = tempfile::Builder::new()
+        .prefix("stw-repo-key-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let root = t.path();
+    for name in [
+        b"repo-\xff".as_slice(),
+        b"repo-\xfe",
+        "repo-�".as_bytes(),
+        b"repo-\\xff",
+    ] {
+        let path = root.join(OsString::from_vec(name.to_vec()));
+        std::fs::create_dir(&path).unwrap();
+        let o = Command::new("git")
+            .fixture_env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", root)
+            .current_dir(&path)
+            .args(["init", "-q", "-b", "main"])
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    }
+    let o = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .fixture_env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", root)
+        .current_dir(root)
+        .args(["status", "--root"])
+        .arg(root)
+        .args([".", "--offline", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    let rows = v["data"]["repos"].as_array().unwrap();
+    assert_eq!(rows.len(), 4, "{v}");
+    let mut keys = BTreeMap::new();
+    for row in rows {
+        let pair = (
+            row["repo"].as_str().unwrap(),
+            row.get("repo_bytes").and_then(|b| b.as_str()),
+        );
+        assert!(
+            keys.insert(pair, ()).is_none(),
+            "duplicate repository identity: {row}"
+        );
+    }
+    assert!(keys.contains_key(&("repo-�", Some("cmVwby3/"))), "{v}");
+    assert!(keys.contains_key(&("repo-�", Some("cmVwby3+"))), "{v}");
+    assert!(keys.contains_key(&("repo-�", None)), "{v}");
+    assert!(keys.contains_key(&("repo-\\xff", None)), "{v}");
+}
+
+#[test]
+fn notices_keep_repository_identity_when_display_labels_are_truncated() {
+    let w = World::new();
+    let prefix = w.base.join("a".repeat(160)).join("b".repeat(145));
+    for leaf in ["one", "two"] {
+        let path = prefix.join(leaf);
+        std::fs::create_dir_all(&path).unwrap();
+        w.git(&path, &["init", "-q"]);
+        w.git(
+            &path,
+            &["remote", "add", "origin", "/no-such-origin-for-stw"],
+        );
+    }
+    let o = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .fixture_env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", &w.home)
+        .current_dir(&w.base)
+        .args(["status", "--root"])
+        .arg(&w.base)
+        .args([".", "--offline", "--fetch", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}{}", out(&o), err(&o));
+    let v = json_of(&o);
+    let expected = v["data"]["repos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["repo"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    let actual = v["notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["code"] == "fetch-failed")
+        .map(|n| n["repos"][0].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(expected.len(), 2, "{v}");
+    assert_eq!(actual, expected, "{v}");
+}
+
+#[cfg(unix)]
+#[test]
+fn status_change_items_from_non_utf8_repository_keep_original_repo_identity() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    let t = tempfile::Builder::new()
+        .prefix("stw-change-repo-bytes-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let root = t.path();
+    let repo = root.join("repo-before-move");
+    std::fs::create_dir(&repo).unwrap();
+    crate::changes::change::git(&repo, &["init", "-q", "-b", "main"]);
+    crate::changes::change::git(&repo, &["commit", "--allow-empty", "-qm", "base"]);
+    let (id, _) = crate::changes::change::start(&repo);
+    std::fs::rename(&repo, root.join(OsString::from_vec(b"repo-\xff".to_vec()))).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .fixture_env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", root)
+        .current_dir(root)
+        .args(["status", "--root"])
+        .arg(root)
+        .args([".", "--offline", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}{}", out(&o), err(&o));
+    let v = json_of(&o);
+    let row = &v["data"]["repos"][0];
+    let changes = row["changes"]["items"].as_array().unwrap();
+    let change = changes
+        .iter()
+        .find(|c| c["id"] == id)
+        .unwrap_or_else(|| panic!("{v}"));
+    assert_eq!(change["repo_bytes"], "cmVwby3/");
+    assert_eq!(change["repo"], row["repo"]);
+    assert_eq!(change["repo_bytes"], row["repo_bytes"]);
+}

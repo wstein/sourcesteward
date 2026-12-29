@@ -466,6 +466,12 @@
         "repo": {
           "$ref": "#/$defs/Repo"
         },
+        "repo_bytes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "review": {
           "$ref": "#/$defs/Review"
         },
@@ -2919,6 +2925,12 @@
         },
         "repo": {
           "$ref": "#/$defs/Repo"
+        },
+        "repo_bytes": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "stack": {
           "anyOf": [

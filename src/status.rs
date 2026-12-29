@@ -829,6 +829,11 @@ impl RepoStatus {
         self.broken_refs.iter().any(|b| b.head)
     }
 
+    /// The checkout from which this row was read.
+    pub fn checkout_path(&self) -> &Path {
+        &self.checkout_path
+    }
+
     /// What text and notices call the repository: the key with a PATH, else the name.
     pub fn label(&self) -> &str {
         if self.key.is_empty() {
@@ -913,6 +918,7 @@ pub fn collect_local(
     gh: Option<&Client>,
 ) -> RepoStatus {
     let mut s = blank(r.name.clone(), p2s(&r.path));
+    s.checkout_path = r.path.clone();
     if opts.fetch {
         s.fetch = fetch_first(&r.path, gh);
     }
@@ -1528,6 +1534,8 @@ pub struct Notice {
     pub source: &'static str,
     /// The repositories named, escaped like in the text.
     pub repos: Vec<String>,
+    /// The originating checkout, when this notice names one repository.
+    pub repo_path: Option<PathBuf>,
     /// The line of the text block, escaped.
     pub message: String,
     /// How many items the notice names (pull requests, skipped reads; 1 otherwise).
@@ -1546,6 +1554,7 @@ pub fn collect_notices(gh: &GithubState, extra: &[Notice], list: &[RepoStatus]) 
             code,
             source: "github",
             repos: Vec::new(),
+            repo_path: None,
             message: note.clone(),
             count: 1,
         })
@@ -1556,6 +1565,7 @@ pub fn collect_notices(gh: &GithubState, extra: &[Notice], list: &[RepoStatus]) 
             code,
             source,
             repos: vec![name.clone()],
+            repo_path: Some(s.checkout_path.clone()),
             message,
             count: 1,
         };
@@ -1616,6 +1626,7 @@ pub fn collect_notices(gh: &GithubState, extra: &[Notice], list: &[RepoStatus]) 
             code: "submodule-unreadable",
             source: "submodules",
             repos: Vec::new(),
+            repo_path: None,
             message: format!(
                 "{}: submodule status unreadable; inspect with stw status {}",
                 esc(&name),

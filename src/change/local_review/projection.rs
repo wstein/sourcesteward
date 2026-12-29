@@ -674,6 +674,7 @@ fn project<T>(
         id: ChangeId(change.id.clone()),
         short_id: snapshot.index.short(&change.id).to_owned(),
         repo: snapshot.repo.clone(),
+        repo_bytes: None,
         title: change.name().into(),
         status: if !change.closed {
             wire::Status::Open

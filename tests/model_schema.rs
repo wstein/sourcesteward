@@ -44,3 +44,32 @@ fn shared_change_paper_and_reports_have_closed_contracts() {
     report["command"] = json!("change path");
     assert!(!public.is_valid(&report));
 }
+
+#[test]
+fn status_repository_bytes_are_optional_on_rows_and_change_items() {
+    let source = include_str!("snapshots/snapshots_cli__status_json_of_a_fixture_workspace.snap");
+    let mut output: serde_json::Value =
+        serde_json::from_str(source.splitn(3, "---\n").nth(2).unwrap()).unwrap();
+    let change: serde_json::Value =
+        serde_json::from_str(include_str!("../crates/stw-model/tests/change.json")).unwrap();
+    let mut item = change["data"]["change"].clone();
+    for key in ["patch_sets", "history", "orphaned"] {
+        item.as_object_mut().unwrap().remove(key);
+    }
+    output["data"]["repos"][0]["changes"]["items"] = json!([item]);
+    let validator = jsonschema::validator_for(&schema::status(true)).unwrap();
+    assert!(
+        validator.is_valid(&output),
+        "{:?}",
+        validator.validate(&output)
+    );
+    output["data"]["repos"][0]["repo_bytes"] = json!("cmVwby3/");
+    output["data"]["repos"][0]["changes"]["items"][0]["repo_bytes"] = json!("cmVwby3/");
+    assert!(
+        validator.is_valid(&output),
+        "{:?}",
+        validator.validate(&output)
+    );
+    output["data"]["repos"][0]["repo_bytes"] = json!(false);
+    assert!(!validator.is_valid(&output));
+}

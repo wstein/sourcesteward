@@ -124,6 +124,7 @@ pub(super) fn rejected_status_notices(rejected: &[(String, String)]) -> Vec<stat
             code: "rejected-path",
             source: "submodules",
             repos: Vec::new(),
+            repo_path: None,
             message: rejected_message(p, why),
             count: 1,
         })

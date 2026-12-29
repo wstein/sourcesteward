@@ -233,6 +233,8 @@ pub struct Repository {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stack: Option<Stack>,
     pub repo: Repo,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repo_bytes: Option<String>,
     pub name: String,
     pub default_branch: Option<RefName>,
     pub state: State,
