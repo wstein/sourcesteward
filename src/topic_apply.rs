@@ -213,10 +213,15 @@ pub fn apply(
         .collect();
     found.extend(blockers.iter().map(|b| format!("  blocker: {b}")));
     if !found.is_empty() {
+        let fetch_note = if fetched {
+            "; the fetch updated local refs"
+        } else {
+            ""
+        };
         let mut stop = Stop::new(
             "state-deviates",
             format!(
-                "the state deviates from the plan; nothing was pushed or deleted (the fetch updated remote-tracking refs):\n{}",
+                "the state deviates from the plan; nothing was pushed or deleted{fetch_note}:\n{}",
                 found.join("\n")
             ),
             again,
@@ -262,7 +267,31 @@ pub fn apply(
         branch: BranchRef::parse(TARGET_REF).expect("a branch ref"),
         new: head,
     };
-    if let Err(e) = git_runner::shared().run(&t.dir, push) {
+    let ref_snapshot = || {
+        crate::repo::open(&t.dir)
+            .map_err(|e| e.to_string())
+            .and_then(|repo| topic::ref_tips(&repo))
+    };
+    let before_push = ref_snapshot().map_err(|e| {
+        let mut stop = Stop::new("read-failed", e, again.clone(), exit::FAILED);
+        if fetched {
+            stop.writes.push("local-ref");
+        }
+        stop
+    })?;
+    let pushed = git_runner::shared().run(&t.dir, push);
+    let after_push = ref_snapshot().map_err(|e| {
+        let mut stop = Stop::new("read-failed", e, again.clone(), exit::FAILED);
+        if fetched {
+            stop.writes.push("local-ref");
+        }
+        if pushed.is_ok() {
+            stop.writes.push("remote");
+        }
+        stop
+    })?;
+    let fetched = fetched || before_push != after_push;
+    if let Err(e) = pushed {
         let mut stop = Stop::new(
             "push-failed",
             format!("step 2: the push was refused or failed; nothing was deleted: {e}"),
@@ -275,7 +304,7 @@ pub fn apply(
         return Err(stop);
     }
     let mut steps = vec![equal, step(2, "ok", format!("origin main = {}", t.head))];
-    finish(client, plan, &t, &mut steps, &resume_cmd, fetched)
+    finish(client, plan, &t, &mut steps, &resume_cmd, fetched, true)
 }
 
 /// Steps 3 to 6: shared by a run and by `--resume`.
@@ -286,8 +315,13 @@ fn finish(
     steps: &mut Vec<Value>,
     resume_cmd: &str,
     refs_changed: bool,
+    pushed_here: bool,
 ) -> Result<Done, Stop> {
-    let mut writes = vec!["remote"];
+    let mut writes = if pushed_here {
+        vec!["remote"]
+    } else {
+        Vec::new()
+    };
     if refs_changed {
         writes.push("local-ref");
     }
@@ -442,13 +476,19 @@ fn finish(
                     &writes,
                 ));
             }
+            if !writes.contains(&"remote") {
+                writes.push("remote");
+            }
             steps.push(step(5, "ok", format!("remote {} deleted", t.topic)));
         }
     }
     holds.push("remote topic branch gone".into());
-    local_delete(t, steps, |m, st| {
+    let deleted = local_delete(t, steps, |m, st| {
         stop("step-failed", m, &holds, st, &writes)
     })?;
+    if deleted && !writes.contains(&"local-ref") {
+        writes.push("local-ref");
+    }
     Ok(Done {
         plan,
         steps: steps.clone(),
@@ -462,12 +502,12 @@ fn local_delete(
     t: &Target,
     steps: &mut Vec<Value>,
     fail: impl Fn(String, &[Value]) -> Stop,
-) -> Result<(), Stop> {
+) -> Result<bool, Stop> {
     let repo = crate::repo::open(&t.dir).map_err(|e| fail(format!("step 6: {e}"), steps))?;
     let full = format!("refs/heads/{}", t.topic);
     let Some(local) = crate::repo::resolve(&repo, &full) else {
         steps.push(step(6, "ok", "local branch already gone"));
-        return Ok(());
+        return Ok(false);
     };
     let local = local.to_string();
     if local != t.head {
@@ -497,7 +537,7 @@ fn local_delete(
                 t.topic
             ),
         ));
-        return Ok(());
+        return Ok(false);
     }
     let op = Op::DeleteBranchCas {
         branch: BranchRef::parse(&full).expect("checked in target()"),
@@ -507,7 +547,7 @@ fn local_delete(
         .run(&t.dir, op)
         .map_err(|e| fail(format!("step 6: local delete failed: {e}"), steps))?;
     steps.push(step(6, "ok", format!("local {} deleted", t.topic)));
-    Ok(())
+    Ok(true)
 }
 
 /// `--resume`: the push is done (remote `main` is the plan head); take steps 3 to 6.
@@ -589,5 +629,5 @@ fn resume(
         "stw topic apply {} --resume",
         crate::topic::plan_path_word(file)
     );
-    finish(client, plan, t, &mut steps, &resume_cmd, false)
+    finish(client, plan, t, &mut steps, &resume_cmd, false, false)
 }

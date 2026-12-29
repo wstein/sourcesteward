@@ -396,6 +396,7 @@ fn plan_is_repeatable_and_writes_nothing_remote() {
 #[test]
 fn plan_json_names_file_hash_and_next() {
     let w = world(true);
+    let before = git(&w.fx.path, &["for-each-ref"]);
     let mut args = w.plan_args("topic/x");
     args.push("--json".into());
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -404,7 +405,8 @@ fn plan_json_names_file_hash_and_next() {
     let d: Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(d["command"], "topic plan");
     assert_eq!(d["outcome"], "planned");
-    assert_eq!(d["writes"], json!(["local-ref", "file"]));
+    assert_eq!(git(&w.fx.path, &["for-each-ref"]), before);
+    assert_eq!(d["writes"], json!(["file"]));
     assert_eq!(d["plan_sha256"], w.plan_doc()["plan_sha256"]);
     assert!(d["next"][0]["command"]
         .as_str()
@@ -1671,4 +1673,79 @@ fn idle_plan_reports_only_the_plan_file() {
     assert_eq!(before, git(&w.fx.path, &["for-each-ref"]));
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["writes"], json!(["file"]), "{doc}");
+}
+
+#[test]
+fn apply_reports_a_deleted_local_branch() {
+    let w = world(true);
+    w.plan();
+    assert_eq!(w.local("refs/heads/topic/x"), w.two);
+    let out = w.apply(&["--json"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(w.local("refs/heads/topic/x").is_empty());
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        doc["writes"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("local-ref")),
+        "{doc}"
+    );
+}
+#[test]
+fn a_second_resume_reports_no_new_writes() {
+    let w = world(true);
+    w.plan();
+    assert!(w.apply(&[]).status.success());
+    let before = (w.remote_refs(), git(&w.fx.path, &["for-each-ref"]));
+    let out = w.apply(&["--resume", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        before,
+        (w.remote_refs(), git(&w.fx.path, &["for-each-ref"]))
+    );
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["writes"], json!([]), "{doc}");
+}
+#[test]
+fn a_deviation_after_idle_fetch_does_not_claim_a_ref_write() {
+    let w = world(true);
+    w.plan();
+    w.pr.lock().unwrap().checks.clear();
+    let before = git(&w.fx.path, &["for-each-ref"]);
+    let out = w.apply(&["--json"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(before, git(&w.fx.path, &["for-each-ref"]));
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["writes"], json!([]), "{doc}");
+    assert!(
+        !doc["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("fetch updated"),
+        "{doc}"
+    );
+}
+
+#[test]
+fn a_failed_push_reports_local_refs_written_during_the_attempt() {
+    let w = world(true);
+    w.plan();
+    let before = w.remote("refs/heads/main");
+    let bin = w.dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let log = w.dir.path().join("git.log");
+    let real_git = super::change::real_git();
+    let intercept = format!(
+        "case \"$*\" in *push*refs/heads/main*) '{}' update-ref refs/stw/push-fixture '{}'; exit 1;; esac",
+        real_git.display(), w.two
+    );
+    let path = logging_git(&bin, &log, &intercept);
+    let out = w.apply_with(&["--json"], Some(&path), &[]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["error"]["code"], "push-failed", "{doc}");
+    assert_eq!(w.local("refs/stw/push-fixture"), w.two);
+    assert_eq!(w.remote("refs/heads/main"), before);
+    assert_eq!(doc["writes"], json!(["local-ref"]), "{doc}");
 }

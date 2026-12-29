@@ -420,7 +420,7 @@ pub fn steps(state: &Value) -> Vec<String> {
     let head = state["topic_head_local"].as_str().unwrap_or_default();
     let pr = state["pr"]["number"].as_u64().unwrap_or(0);
     vec![
-        "1. Re-read the state and compare it with this plan; any deviation aborts; only the fetch has written remote-tracking refs.".into(),
+        "1. Re-read the state and compare it with this plan; any deviation aborts; the fetch may update local refs.".into(),
         format!("2. git push origin {head}:{TARGET_REF} (fast-forward only, no force, no tags)."),
         format!("3. git fetch origin; origin/main must equal {head}."),
         format!("4. Read PR #{pr}; expected MERGED. If not MERGED: exit 1, steps 5 and 6 are skipped."),

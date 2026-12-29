@@ -1536,7 +1536,7 @@ ran `--done` in the main checkout. For a solution that moved higher Changes, run
 `stw topic plan BRANCH --pr N --out FILE [--github OWNER/NAME] [-C PATH]` reads and writes one plan file outside the
 repository: branch heads (local and remote), the commits with author, committer and `Stw-Id`, the review verdict of
 every Change, the pull request (state, draft, head, base) and its checks, and the steps. The read starts with
-`git fetch origin`, which writes the remote-tracking refs; nothing else is written. The plan is blocked (exit 1) unless
+`git fetch origin`, which may update local refs; nothing else is written. The plan is blocked (exit 1) unless
 the topic is a linear fast-forward of `origin/main` with at least one commit, local and remote topic are equal, every
 commit has one `Stw-Id` and the identity of the Git configuration, every Change has a CLEAR on the last topic commit
 of that Change, the pull request is open, targets `main` and has the topic head, and every check is `SUCCESS` (skipped
