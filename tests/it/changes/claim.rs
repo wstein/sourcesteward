@@ -76,7 +76,7 @@ fn detached_change_and_base_branch_are_independently_claimed() {
     let branch = run(&fx.path, &["--as", "branch-agent", "main"], 0);
     assert_eq!(branch["claim"]["subject"], "branch:main");
     assert_eq!(
-        run(&fx.path, &["--as", "branch-agent", "--check", &id], 1)["error"]["code"],
+        run(&fx.path, &["--as", "branch-agent", "--check", &id], 2)["error"]["code"],
         "claimed-by-other"
     );
     let marker_path = git(
@@ -99,7 +99,7 @@ fn legacy_owner_marker_is_preserved_and_protects_the_worktree() {
     let marker = fx.path.join(".git/owner-agent");
     fs::write(&marker, "task=separate work\nauthor=other-agent\n").unwrap();
     assert_eq!(
-        run(&fx.path, &["--as", "current-agent", "main"], 1)["error"]["code"],
+        run(&fx.path, &["--as", "current-agent", "main"], 2)["error"]["code"],
         "claimed-by-other"
     );
     assert_eq!(
@@ -107,7 +107,7 @@ fn legacy_owner_marker_is_preserved_and_protects_the_worktree() {
         "task=separate work\nauthor=other-agent\n"
     );
     assert_eq!(
-        run(&fx.path, &["--as", "current-agent", "--check", "main"], 1)["error"]["code"],
+        run(&fx.path, &["--as", "current-agent", "--check", "main"], 2)["error"]["code"],
         "claimed-by-other"
     );
 }

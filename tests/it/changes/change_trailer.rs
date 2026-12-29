@@ -174,7 +174,7 @@ fn authored_commits_amend_and_check_a_multi_commit_range() {
     git(&ws, &["restore", "--", "one"]);
     let upstream = commit(&fx.path, "upstream", "upstream\n", "upstream");
     assert_eq!(
-        json(&ws, &["check", "--base", &upstream], 1)["error"]["code"],
+        json(&ws, &["check", "--base", &upstream], 2)["error"]["code"],
         "invalid-review-range"
     );
     git(&ws, &["rebase", "--onto", &upstream, &base]);
@@ -210,7 +210,7 @@ fn refuses_foreign_worktree_imports_and_noncanonical_trailers() {
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     let (id, ws) = start(&fx.path);
     assert_eq!(
-        json(&fx.path, &["commit", &id, "-m", "wrong place"], 1)["error"]["code"],
+        json(&fx.path, &["commit", &id, "-m", "wrong place"], 2)["error"]["code"],
         "change-worktree-required"
     );
     stage(&ws, "one");
@@ -221,14 +221,14 @@ fn refuses_foreign_worktree_imports_and_noncanonical_trailers() {
         "subject\n\nStw-Id: NOTTHISID000".into(),
     ] {
         assert_eq!(
-            json(&ws, &["commit", "-m", &message], 1)["error"]["code"],
+            json(&ws, &["commit", "-m", &message], 2)["error"]["code"],
             "invalid-change-trailer"
         );
     }
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), base);
     let imported = gcommit(&ws, "import", "imported", "imported without trailer");
     assert_eq!(
-        json(&ws, &["check", "--base", &base], 1)["error"]["code"],
+        json(&ws, &["check", "--base", &base], 2)["error"]["code"],
         "invalid-change-trailer"
     );
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), imported);
@@ -244,7 +244,7 @@ fn refuses_foreign_worktree_imports_and_noncanonical_trailers() {
     );
     fs::write(marker, format!("{base}\n")).unwrap();
     assert_eq!(
-        json(&ws, &["commit", "-m", "operation active"], 1)["error"]["code"],
+        json(&ws, &["commit", "-m", "operation active"], 2)["error"]["code"],
         "operation-in-progress"
     );
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), imported);
@@ -297,7 +297,7 @@ fn rejects_a_head_that_moves_during_review() {
             base
         ),
     );
-    let report = json_with_path(&ws, &["check", "--base", &base], &path, 1);
+    let report = json_with_path(&ws, &["check", "--base", &base], &path, 2);
     assert_eq!(report["error"]["code"], "worktree-head-moved");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), base);
 }
@@ -336,7 +336,7 @@ fn amend_adds_a_missing_trailer_to_the_head_and_keeps_other_trailers() {
     let (id, ws) = start(&fx.path);
     gcommit(&ws, "import", "imported", "imported without trailer");
     assert_eq!(
-        json(&ws, &["check", "--base", &base], 1)["error"]["code"],
+        json(&ws, &["check", "--base", &base], 2)["error"]["code"],
         "invalid-change-trailer"
     );
     let message = "fixed\n\nGoal.\n\nCo-Authored-By: A <a@example.org>\nUser-visible: one sentence";
@@ -387,14 +387,14 @@ fn amend_refuses_a_head_that_is_the_base_or_not_above_it() {
     let fx = fixture();
     let (_id, ws) = start(&fx.path);
     let base = git(&ws, &["rev-parse", "HEAD"]);
-    let refused = json(&ws, &["commit", "--amend", "-m", "rewrites the base"], 1);
+    let refused = json(&ws, &["commit", "--amend", "-m", "rewrites the base"], 2);
     assert_eq!(refused["error"]["code"], "amend-outside-change");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), base);
 
     let tree = git(&ws, &["rev-parse", "HEAD^{tree}"]);
     let other = git(&ws, &["commit-tree", &tree, "-m", "unrelated root"]);
     git(&ws, &["checkout", "--quiet", "--detach", &other]);
-    let refused = json(&ws, &["commit", "--amend", "-m", "not mine"], 1);
+    let refused = json(&ws, &["commit", "--amend", "-m", "not mine"], 2);
     assert_eq!(refused["error"]["code"], "amend-outside-change");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), other);
 }
@@ -489,7 +489,7 @@ fn the_commit_msg_hook_chains_only_by_consent_and_restores_the_original() {
         "foreign"
     );
     assert_eq!(
-        json(&fx.path, &["hook", "install"], 1)["error"]["code"],
+        json(&fx.path, &["hook", "install"], 2)["error"]["code"],
         "foreign-hook"
     );
     assert_eq!(fs::read_to_string(&file).unwrap(), original);
@@ -523,14 +523,14 @@ fn the_commit_msg_hook_leaves_a_symlink_and_an_edited_installation_alone() {
     let other = fx.path.join("other");
     fs::write(&other, "keep").unwrap();
     std::os::unix::fs::symlink(&other, &file).unwrap();
-    json(&fx.path, &["hook", "install", "--chain"], 1);
-    json(&fx.path, &["hook", "remove"], 1);
+    json(&fx.path, &["hook", "install", "--chain"], 2);
+    json(&fx.path, &["hook", "remove"], 2);
     assert!(file.is_symlink());
     assert_eq!(fs::read_to_string(other).unwrap(), "keep");
     fs::remove_file(&file).unwrap();
     json(&fx.path, &["hook", "install"], 0);
     fs::write(&file, "edited").unwrap();
-    json(&fx.path, &["hook", "remove"], 1);
+    json(&fx.path, &["hook", "remove"], 2);
     assert_eq!(fs::read_to_string(&file).unwrap(), "edited");
 }
 
@@ -563,7 +563,7 @@ fn the_commit_msg_hook_refuses_a_reserved_backup_and_a_linked_directory() {
     let dir = fx.path.join(".git/hooks");
     let backup = dir.join("commit-msg.stw-original");
     fs::write(&backup, "keep").unwrap();
-    json(&fx.path, &["hook", "install"], 1);
+    json(&fx.path, &["hook", "install"], 2);
     assert_eq!(fs::read_to_string(&backup).unwrap(), "keep");
     let elsewhere = fx.path.join("other hooks");
     fs::rename(&dir, &elsewhere).unwrap();
@@ -573,7 +573,7 @@ fn the_commit_msg_hook_refuses_a_reserved_backup_and_a_linked_directory() {
         json(&fx.path, &["hook", "status"], 0)["data"]["items"][0]["state"],
         "blocked"
     );
-    json(&fx.path, &["hook", "install"], 1);
+    json(&fx.path, &["hook", "install"], 2);
     assert!(!elsewhere.join("commit-msg").exists());
 }
 
@@ -802,7 +802,7 @@ fn blocked_original(missing: bool) {
         .unwrap();
     assert!(!out.status.success(), "{out:?}");
     for action in ["install", "remove"] {
-        json(&fx.path, &["hook", action], 1);
+        json(&fx.path, &["hook", action], 2);
         assert_eq!(fs::read(&file).unwrap(), installed);
     }
 }
@@ -822,7 +822,7 @@ fn the_commit_msg_hook_does_not_enable_a_disabled_existing_hook() {
         &["hook", "install", "--chain"],
         &["hook", "remove"],
     ] {
-        json(&fx.path, args, 1);
+        json(&fx.path, args, 2);
         assert_eq!(fs::read_to_string(&file).unwrap(), "#!/bin/sh\nexit 42\n");
     }
     assert_eq!(fs::metadata(file).unwrap().permissions().mode() & 0o111, 0);
@@ -943,8 +943,8 @@ fn the_commit_msg_hook_rejects_an_edited_v1_even_with_the_original_header() {
         json(&fx.path, &["hook", "status"], 0)["data"]["items"][0]["state"],
         "blocked"
     );
-    json(&fx.path, &["hook", "install", "--chain"], 1);
-    json(&fx.path, &["hook", "remove"], 1);
+    json(&fx.path, &["hook", "install", "--chain"], 2);
+    json(&fx.path, &["hook", "remove"], 2);
     assert_eq!(fs::read_to_string(&file).unwrap(), edited);
     assert!(!dir.join("commit-msg.stw-original").exists());
 }
