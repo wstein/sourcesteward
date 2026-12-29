@@ -27,7 +27,7 @@ fn ok(o: &Out) {
 }
 
 fn refused(o: &Out, code: &str) {
-    assert_eq!(o.rc, 1, "{}\n{}", o.out, o.err);
+    assert_eq!(o.rc, 2, "{}\n{}", o.out, o.err);
     assert!(
         o.err.contains(&format!("error: {code}:")),
         "wanted {code}: {}",
@@ -493,7 +493,7 @@ fn a_kill_at_any_step_of_a_redo_leaves_a_state_that_the_next_redo_finishes() {
             .collect();
         assert_eq!(redos.len(), 1, "{step}: one redo record, not a second one");
         assert_eq!(redos[0]["state"], "completed", "{step}");
-        assert_eq!(redo(&fx, &[]).rc, 1, "{step}");
+        assert_eq!(redo(&fx, &[]).rc, 2, "{step}");
         // the operation is undoable again after a finished redo
         ok(&undo(&fx, &[]));
         assert_eq!(rev(&fx, "HEAD"), before, "{step}");
@@ -567,7 +567,8 @@ fn a_ref_that_moved_after_an_interrupted_redo_is_refused_and_nothing_is_lost() {
     let head = rev(&fx, "HEAD");
     // nothing of the redo was done and the ref moved: the redo is closed, the journal is free again
     let o = redo(&fx, &[]);
-    refused(&o, "moved-since");
+    assert_eq!(o.rc, 1, "{}\n{}", o.out, o.err);
+    assert!(o.err.contains("error: moved-since:"), "{}", o.err);
     assert!(o.err.contains("closed as failed"), "{}", o.err);
     assert_eq!(rev(&fx, "HEAD"), head);
     assert_eq!(record(&fx, &u)["undone_by"], "");
@@ -694,7 +695,7 @@ fn a_parallel_undo_and_redo_never_run_at_the_same_time() {
             fx.stw_spawn(&fx.r, &["redo"]),
         ]);
         for o in &outs {
-            assert!(o.rc == 0 || o.rc == 1, "{}\n{}", o.out, o.err);
+            assert!(o.rc == 0 || o.rc == 2, "{}\n{}", o.out, o.err);
         }
         let head = rev(&fx, "HEAD");
         assert!(head == before || head == after, "{head}");

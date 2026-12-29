@@ -59,7 +59,7 @@ timeline  A reflog row and the log line of the same change are one entry (flag `
           refs/remotes only with --remotes, other refs than refs/heads, refs/stash, refs/stw only with --all.
 evolog    REV is a branch, a revision or a 40-digit commit id; the chain follows the recorded pairs back (--limit N commits).
 undo-plan REF is a branch name, a full ref name or HEAD. --to OLD (lower-case hex prefix of an old reflog value) or
-          --steps N (default 1) picks the target; --keep plans the undo of the checked-out branch (see undo). Exit 1 when a
+          --steps N (default 1) picks the target; --keep plans the undo of the checked-out branch (see undo). Exit 2 when a
           check is refused. It prints the `undo` command to apply.
 undo      REF --to OLD --expect NEW [--keep] --yes: the same checks as undo-plan, then a backup ref refs/stw/backup/<run>/1
           on the current value, then the branch is set to OLD only if it still holds NEW (compare-and-swap). Local branches
@@ -75,8 +75,8 @@ undo      REF --to OLD --expect NEW [--keep] --yes: the same checks as undo-plan
 
 Exit codes:
   0  done (undo-plan: no check refused)
-  1  undo-plan or undo: a check is refused; the update failed; the repository could not be read
-  2  usage error";
+  1  the update failed or the repository could not be read
+  2  usage error or a check is refused";
 
 pub(super) const OPLOG_HOOKS_HELP: &str = "\
 New in stw (no Go counterpart); rules: docs/oplog-format.md, 11. The hooks `post-rewrite` (-> rewrites.log) and
@@ -85,15 +85,15 @@ installs them, `stw add`, `tidy` and `status` never do. No git program runs, no 
 install    Both hooks into <git-common-dir>/hooks (shared by all linked worktrees), mode 755, plus one `install` line
            in events.log / events-refhook.log. Refused, with nothing written, when core.hooksPath is set (any source,
            also empty), when the hooks directory is a symbolic link, or when a hook of that name exists that is not ours
-           (never overwritten or chained; the output gives a chain proposal). Without --yes: the plan, exit 1.
+           (never overwritten or chained; the output gives a chain proposal). Without --yes: the plan, exit 2.
 uninstall  Removes a hook file only if it is a regular file whose line 2 is our header; other files are not touched.
-           Without --yes: the plan, exit 1. Logs are not deleted.
+           Without --yes: the plan, exit 2. Logs are not deleted.
 status     Read-only. A submodule has its own hooks directory: use `--repo NAME`.
 
 Exit codes:
   0  done, already installed, nothing to remove, or status
-  1  refused, or the plan without --yes, or a write failed
-  2  usage error";
+  1  a write failed
+  2  usage error or a refusal";
 
 #[derive(Args)]
 pub(super) struct OplogHooksArgs {
@@ -333,7 +333,7 @@ pub(super) fn run_oplog_undo_plan(a: OplogUndoPlanArgs) -> Result<u8> {
     Ok(if plan.refused == 0 {
         exit::OK
     } else {
-        exit::FAILED
+        exit::USAGE
     })
 }
 
@@ -424,7 +424,7 @@ pub(super) fn run_oplog_undo(a: OplogUndoArgs) -> Result<u8> {
                     plan.render_human_as("undo", "refused, nothing was written")
                 );
             }
-            Ok(exit::FAILED)
+            Ok(exit::USAGE)
         }
     }
 }

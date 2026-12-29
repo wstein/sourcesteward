@@ -230,7 +230,14 @@ pub(super) fn journaled(
         eprintln!("warning: the journal record of this save stays unfinished: {e}");
     }
     journal::retain(&ctx.repo, journal::now_secs());
-    Ok((written?, Some(operation)))
+    let written = written.map_err(|error| {
+        if error.exit == crate::error::exit::USAGE {
+            error.after_start()
+        } else {
+            error
+        }
+    })?;
+    Ok((written, Some(operation)))
 }
 
 /// What `stw undo` or `stw redo` does to a saved stand, checked and with the change locked.
@@ -545,11 +552,8 @@ impl StandReturn {
     }
 
     /// The new commit that holds the content of `wanted`: one that was never a head of the change.
-    pub(crate) fn copy(
-        &self,
-        parent: Option<(&str, ObjectId, ObjectId)>,
-    ) -> std::result::Result<ObjectId, Failure> {
-        self.write_copy(parent).map_err(failure)
+    pub(crate) fn copy(&self, parent: Option<(&str, ObjectId, ObjectId)>) -> Result<ObjectId> {
+        self.write_copy(parent)
     }
 
     /// Reconnect only a linear suffix whose base is a stand of the preceding

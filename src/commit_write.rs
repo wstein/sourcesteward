@@ -21,6 +21,7 @@ const HEADER: &str = "gpgsig";
 #[derive(Debug)]
 pub(crate) struct SignError {
     pub code: &'static str,
+    pub started: bool,
     pub message: String,
     pub next: String,
 }
@@ -104,9 +105,16 @@ pub(crate) struct Signer(Option<Setup>);
 fn failed(message: impl Into<String>, next: &str) -> SignError {
     SignError {
         code: "signing-failed",
+        started: true,
         message: message.into(),
         next: next.to_string(),
     }
+}
+
+fn preflight(message: impl Into<String>, next: &str) -> SignError {
+    let mut error = failed(message, next);
+    error.started = false;
+    error
 }
 
 /// The last value of `section.<sub>.key` for any of the subsections `subs`, and whether the repository itself (its local
@@ -199,6 +207,7 @@ fn refuse_environment_settings() -> Result<(), SignError> {
         None => Ok(()),
         Some((variable, key)) => Err(SignError {
             code: "refused",
+            started: false,
             message: format!(
                 "the signing setting {key} comes from {variable}, which stw does not pass on to Git; write it into \
                  your Git config, or into a file named by GIT_CONFIG_GLOBAL; nothing was changed"
@@ -225,7 +234,7 @@ impl Signer {
             .config_snapshot()
             .try_boolean("commit.gpgsign")
             .map_err(|_| {
-                failed(
+                preflight(
                     "commit.gpgsign is no boolean; nothing was changed",
                     "git config --show-origin --get commit.gpgsign",
                 )
@@ -239,7 +248,7 @@ impl Signer {
             Some("x509") => Format::X509,
             Some("ssh") => Format::Ssh,
             Some(other) => {
-                return Err(failed(
+                return Err(preflight(
                     format!(
                         "gpg.format {other:?} is not openpgp, x509 or ssh; nothing was changed"
                     ),
@@ -261,6 +270,7 @@ impl Signer {
         if own_program || own_command {
             return Err(SignError {
                 code: "refused",
+                started: false,
                 message: "the repository's own config names a signing program (gpg.program, gpg.<format>.program or \
                           gpg.ssh.defaultKeyCommand); stw starts only one of your global or system config; nothing was \
                           changed"

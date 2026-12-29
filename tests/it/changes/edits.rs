@@ -53,7 +53,7 @@ fn edits_report_the_conflicting_layer_and_restore_both_on_a_compatible_head() {
         .contains(&format!("stw edits restore {pin} --dry-run")));
     let plan = run(&fx.path, &["edits", "restore", pin, "--dry-run"], 0);
     assert_eq!(plan["conflicts"], serde_json::json!(["f"]), "{plan}");
-    let failed = run(&fx.path, &["edits", "restore", pin], 1);
+    let failed = run(&fx.path, &["edits", "restore", pin], 2);
     assert_eq!(failed["error"]["code"], "edits-conflict");
     assert!(
         failed["error"]["message"]
@@ -71,7 +71,7 @@ fn edits_report_the_conflicting_layer_and_restore_both_on_a_compatible_head() {
     change(&fx.path, &["rebase", &id], 0);
     let head = git(&ws, &["rev-parse", "HEAD"]);
     std::fs::write(ws.join("keep"), "later edit\n").unwrap();
-    let dirty = run(&fx.path, &["edits", "restore", pin], 1);
+    let dirty = run(&fx.path, &["edits", "restore", pin], 2);
     assert_eq!(dirty["error"]["code"], "uncommitted-work", "{dirty}");
     assert_eq!(read(&ws, "keep"), "later edit\n");
     git(&ws, &["restore", "keep"]);
@@ -90,7 +90,7 @@ fn edits_report_the_conflicting_layer_and_restore_both_on_a_compatible_head() {
         serde_json::json!([])
     );
     assert_eq!(read(&ws, "keep"), "worktree\n");
-    run(&ws, &["edits", "drop", "refs/heads/main"], 1);
+    run(&ws, &["edits", "drop", "refs/heads/main"], 2);
     assert!(!git(&ws, &["rev-parse", "refs/heads/main"]).is_empty());
 }
 
@@ -109,13 +109,13 @@ fn edits_guard_the_owner_and_ignored_files_even_when_added_only_to_the_index() {
     let claim = super::local_review_autocarry::run;
     claim(&ws, "alice", &["claim", &id], 0);
     for action in ["restore", "drop"] {
-        let no = claim(&ws, "bob", &["edits", action, &pin], 1);
+        let no = claim(&ws, "bob", &["edits", action, &pin], 2);
         assert_eq!(no["error"]["code"], "claimed-by-other", "{no}");
         assert_eq!(git(&ws, &["rev-parse", &pin]), oid);
     }
     std::fs::write(fx.path.join(".git/info/exclude"), "hidden\n").unwrap();
     std::fs::write(ws.join("hidden"), "private\n").unwrap();
-    let no = claim(&ws, "alice", &["edits", "restore", &pin], 1);
+    let no = claim(&ws, "alice", &["edits", "restore", &pin], 2);
     assert_eq!(no["error"]["code"], "untracked-in-the-way", "{no}");
     assert_eq!(read(&ws, "hidden"), "private\n");
     assert_eq!(git(&ws, &["status", "--porcelain"]), "");

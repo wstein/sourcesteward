@@ -103,7 +103,7 @@ fn the_first_saved_stand_is_refused_and_nothing_moves() {
     fold(&ws);
     json(&fx.path, &["save", &id], 0);
     let at = head(&ws);
-    let no = run(&ws, &["undo"], 1);
+    let no = run(&ws, &["undo"], 2);
     assert_eq!(no["error"]["code"], "saved-since", "{no}");
     assert_eq!(
         no["error"]["next"][0]["command"],
@@ -123,25 +123,25 @@ fn another_worktree_a_moved_head_a_branch_and_an_operation_are_refused() {
         &["undo", op.as_str()][..],
         &["undo", op.as_str(), "--force"][..],
     ] {
-        let no = run(&fx.path, args, 1);
+        let no = run(&fx.path, args, 2);
         assert_eq!(no["error"]["code"], "foreign-operation", "{no}");
     }
     assert_eq!(head(&ws), at);
 
     let marker = PathBuf::from(git(&ws, &["rev-parse", "--git-dir"])).join("MERGE_HEAD");
     fs::write(&marker, format!("{at}\n")).unwrap();
-    let no = run(&ws, &["undo"], 1);
+    let no = run(&ws, &["undo"], 2);
     assert_eq!(no["error"]["code"], "operation-in-progress", "{no}");
     fs::remove_file(&marker).unwrap();
 
     git(&ws, &["switch", "-qc", "side"]);
-    let no = run(&ws, &["undo"], 1);
+    let no = run(&ws, &["undo"], 2);
     assert_eq!(no["error"]["code"], "worktree-on-branch", "{no}");
     git(&ws, &["switch", "-q", "--detach"]);
 
     gcommit(&ws, "h", "h\n", "plain git");
     let moved = head(&ws);
-    let no = run(&ws, &["undo"], 1);
+    let no = run(&ws, &["undo"], 2);
     assert_eq!(no["error"]["code"], "moved-since", "{no}");
     assert_eq!(head(&ws), moved);
 }
@@ -338,7 +338,7 @@ fn an_older_saved_stand_is_refused_too() {
     commit(&ws, "g", "g\n", "feat: g");
     json(&fx.path, &["save", &id], 0);
     git(&ws, &["reset", "-q", "--hard", &folded]);
-    let no = run(&ws, &["undo", &op], 1);
+    let no = run(&ws, &["undo", &op], 2);
     assert_eq!(no["error"]["code"], "saved-since", "{no}");
     assert_eq!(head(&ws), folded);
 }
@@ -360,7 +360,7 @@ fn a_head_that_save_kept_is_not_taken_back() {
     let predecessors = super::change::predecessors(&fx, &id);
     assert!(predecessors.contains(&kept), "{shown}");
     git(&ws, &["checkout", "-q", "--detach", &kept]);
-    let no = run(&ws, &["undo", &op], 1);
+    let no = run(&ws, &["undo", &op], 2);
     assert_eq!(no["error"]["code"], "saved-since", "{no}");
     assert_eq!(head(&ws), kept);
 }

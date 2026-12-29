@@ -117,8 +117,8 @@ undone operation back.
 
 Exit codes:
   0  done, also when there was nothing to do; a --dry-run that would go through
-  1  refused or failed; the output names a code and the next command
-  2  wrong call or no repository; nothing was done
+  1  a started operation or required read failed; the output names a code and next command
+  2  a usage error or precondition was refused before writing
 
 --json prints one JSON object with \"schema_version\", \"command\", \"outcome\", \"writes\" and \"next\".";
 
@@ -178,8 +178,8 @@ undo and its operation as long as the undo is kept (30 days and at least 50 oper
 
 Exit codes:
   0  done, also when there was nothing to do; a --dry-run that would go through
-  1  refused or failed; the output names a code and the next command
-  2  wrong call or no repository; nothing was done
+  1  a started operation or required read failed; the output names a code and next command
+  2  a usage error or precondition was refused before writing
 
 --json prints one JSON object with \"schema_version\", \"command\", \"outcome\", \"writes\" and \"next\".";
 
@@ -234,7 +234,11 @@ fn refuse(code: &'static str, message: impl Into<String>, next: impl Into<String
         code,
         message: message.into(),
         next: next.into(),
-        exit: exit::FAILED,
+        exit: if matches!(code, "signing-failed" | "damaged-record") {
+            exit::FAILED
+        } else {
+            exit::USAGE
+        },
         ..Default::default()
     }
 }
@@ -242,16 +246,19 @@ fn refuse(code: &'static str, message: impl Into<String>, next: impl Into<String
 impl From<crate::error::Error> for Refusal {
     fn from(e: crate::error::Error) -> Refusal {
         let mut r = refuse("failed", e.to_string(), "stw oplog operations");
+        r.exit = e.exit_code();
         if e.kind() == crate::error::Kind::Usage {
             r.code = "usage";
-            r.exit = exit::USAGE;
         }
         r
     }
 }
 
 fn failed(what: impl std::fmt::Display) -> Refusal {
-    refuse("failed", what.to_string(), "stw oplog operations")
+    Refusal {
+        exit: exit::FAILED,
+        ..refuse("failed", what.to_string(), "stw oplog operations")
+    }
 }
 
 /// How one ref goes back.
@@ -1364,12 +1371,31 @@ fn carry_and_execute(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Resul
     let (mut done, edits) = crate::change::autostash::around_undo(my, &moves, &target, || {
         execute_plan(repo, &mut plan, my, true).map_err(|r| {
             partial = r.partial;
-            (r.code, r.message, r.next)
+            crate::error::Refusal {
+                code: r.code,
+                message: r.message,
+                next: r.next,
+                exit: r.exit,
+                failed: r.exit == exit::FAILED,
+                ..Default::default()
+            }
         })
     })
-    .map_err(|(code, message, next)| Refusal {
-        partial,
-        ..refuse(code, message, next)
+    .map_err(|error| {
+        if partial.is_none() && !error.writes.is_empty() {
+            let mut report = report("failed", None, &plan, String::new());
+            report.writes = error.writes.clone();
+            partial = Some(Box::new(report));
+        }
+        Refusal {
+            exit: if error.failed || !error.writes.is_empty() || partial.is_some() {
+                exit::FAILED
+            } else {
+                error.exit
+            },
+            partial,
+            ..refuse(error.code, error.message, error.next)
+        }
     })?;
     done.fields.extend(edits.fields);
     done.text.push_str(&edits.text);
@@ -1427,9 +1453,13 @@ fn execute_plan(
                                 .get(&back.cid)
                                 .and_then(|id| restored.get(id))
                                 .copied();
-                            let made = back
-                                .copy(parent)
-                                .map_err(|(code, message, next)| refuse(code, message, next))?;
+                            let made = back.copy(parent).map_err(|error| {
+                                let exit = error.exit_code();
+                                Refusal {
+                                    exit,
+                                    ..refuse(error.code, error.message, error.next)
+                                }
+                            })?;
                             if target.is_run() {
                                 restored.insert(
                                     back.cid.clone(),
@@ -1448,8 +1478,9 @@ fn execute_plan(
                 });
             }
             // all entries in one write: a record with a part of them never exists
-            j.prepare_refs(repo, &entries).map_err(|e| {
-                refuse("journal-failed", format!("{e}; nothing was changed"), retry)
+            j.prepare_refs(repo, &entries).map_err(|e| Refusal {
+                exit: exit::FAILED,
+                ..refuse("journal-failed", format!("{e}; nothing was changed"), retry)
             })?;
             j
         }
@@ -1457,6 +1488,7 @@ fn execute_plan(
     let mut progress = report::Progress::new(plan, &undo.rec);
     apply_prepared(repo, plan, my, retry, undo, &mut progress).map_err(|mut err| {
         err.partial = progress.failure(plan);
+        err.exit = exit::FAILED;
         err
     })
 }
@@ -2166,7 +2198,20 @@ fn decide(
                         "a ref moved since and nothing of it was done"
                     }
                 );
-                return decide(repo, &top, args, cmd);
+                return decide(repo, &top, args, cmd).map_err(|mut error| {
+                    error.exit = exit::FAILED;
+                    if error.partial.is_none() {
+                        let mut partial = report(
+                            "failed",
+                            Some(u.id.clone()),
+                            &Plan::bare(cmd, target),
+                            String::new(),
+                        );
+                        partial.writes.push("file");
+                        error.partial = Some(Box::new(partial));
+                    }
+                    error
+                });
             }
             Err(r) => return Err(r),
         };

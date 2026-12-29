@@ -251,7 +251,7 @@ fn a_wrong_expect_changes_nothing() {
     let before = tree_snapshot(&fx.path);
     // a full value that is not the current one
     let r = run(&fx, &undo_args(&c2.to_string(), &c2.to_string()));
-    assert_eq!(r.code, 1, "{}{}", r.text, r.err);
+    assert_eq!(r.code, 2, "{}{}", r.text, r.err);
     assert!(r.text.contains("--expect"), "{}", r.text);
     assert!(before == tree_snapshot(&fx.path), "the repository changed");
     assert_eq!(fx.tip("work"), c3);
@@ -278,7 +278,7 @@ fn recovery_ref_moved_after_preview_is_refused_in_json() {
     let mut args = undo_args(&target, &observed);
     args.push("--json");
     let result = run(&fx, &args);
-    assert_eq!(result.code, 1, "{}{}", result.text, result.err);
+    assert_eq!(result.code, 2, "{}{}", result.text, result.err);
     let refusal: Value = serde_json::from_str(&result.text).unwrap();
     assert_eq!(refusal["command"], "oplog undo");
     assert_eq!(refusal["executed"], false);
@@ -341,7 +341,7 @@ fn a_checked_out_branch_is_refused_with_the_reset_keep_hint() {
     fx.set_head("work");
     let before = tree_snapshot(&fx.path);
     let r = run(&fx, &undo_args(&c2.to_string(), &c3.to_string()));
-    assert_eq!(r.code, 1, "{}{}", r.text, r.err);
+    assert_eq!(r.code, 2, "{}{}", r.text, r.err);
     assert!(
         r.text.contains("checked out") && r.text.contains("git reset --keep"),
         "{}",

@@ -135,7 +135,7 @@ impl Signing {
     /// `save` refuses with `code` and changes nothing.
     fn refused(&self, code: &str) -> String {
         let before = self.state();
-        let doc = self.save(1);
+        let doc = self.save(if code == "signing-failed" { 1 } else { 2 });
         assert_eq!(doc["error"]["code"], code, "{doc}");
         assert_eq!(self.state(), before);
         doc["error"]["message"].as_str().unwrap().to_string()
@@ -219,7 +219,15 @@ fn a_signature_that_fails_changes_nothing() {
         s.ssh("ed25519");
         s.global(global);
         s.config(config);
-        let message = s.refused("signing-failed");
+        let message = if says == "gpg.format" {
+            let before = s.state();
+            let doc = s.save(2);
+            assert_eq!(doc["error"]["code"], "signing-failed", "{doc}");
+            assert_eq!(s.state(), before);
+            doc["error"]["message"].as_str().unwrap().to_string()
+        } else {
+            s.refused("signing-failed")
+        };
         assert!(
             message.contains(says) && message.contains("nothing was changed"),
             "{message}"
@@ -639,6 +647,7 @@ fn the_copy_undo_makes_of_a_saved_stand_is_signed() {
     let before = s.state();
     let doc = undo(1);
     assert_eq!(doc["error"]["code"], "signing-failed", "{doc}");
+    assert_eq!(doc["outcome"], "failed", "{doc}");
     assert_eq!(s.state(), before);
     fs::write(s.home.path().join(".gitconfig"), "").unwrap();
     undo(0);
@@ -1182,7 +1191,7 @@ fn change_commit_starts_no_signing_program_of_the_repository() {
             fs::write(s.ws.join("c"), format!("{amend}\n")).unwrap();
             git(&s.ws, &["add", "c"]);
             let before = s.state();
-            let (doc, said) = commit_with(&s, amend, 1, &[]);
+            let (doc, said) = commit_with(&s, amend, 2, &[]);
             assert_eq!(doc["error"]["code"], "refused", "{doc} {said}");
             assert_eq!(s.state(), before, "{key} {amend}");
             assert!(!mark.exists(), "{key} {amend}");
@@ -1337,7 +1346,7 @@ fn commit_and_reword(s: &Signing, env: &[(&str, &str)]) -> [Option<Value>; 2] {
         let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
         match out.status.code() {
             Some(0) => Ok(doc),
-            Some(1) => Err(doc),
+            Some(2) => Err(doc),
             _ => panic!("{args:?}: {out:?}"),
         }
     };
@@ -1626,7 +1635,7 @@ fn a_replay_refuses_a_signing_setting_of_the_environment() {
                 ("GIT_CONFIG_VALUE_0", "true"),
             ],
         );
-        assert_eq!(code, 1, "{verb}: {doc}");
+        assert_eq!(code, 2, "{verb}: {doc}");
         assert_eq!(doc["error"]["code"], "refused", "{verb}: {doc}");
         assert_eq!(s.landing_state(), before, "{verb}");
     }
@@ -1791,4 +1800,32 @@ fn a_commit_made_while_a_resolve_is_signed_stops_it() {
     assert_eq!(doc["error"]["code"], "worktree-head-moved", "{doc}");
     assert_eq!(git(&s.ws, &["log", "-1", "--format=%s"]), "meanwhile");
     assert_eq!(git(&s.fx.path, &["for-each-ref", "refs/stw"]), saved);
+}
+
+#[test]
+fn review_auto_save_reports_signing_failure() {
+    let s = signing();
+    s.ssh("ed25519");
+    s.global("[gpg \"ssh\"]\n\tprogram = /bin/false\n");
+    let out = s
+        .command(&s.fx.path)
+        .args(["review", "start", &s.id, "--json", "--changelog-skip"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+}
+
+#[test]
+fn undo_refuses_invalid_signer_before_start() {
+    let s = signing();
+    s.save(0);
+    fs::write(s.ws.join("c"), "c\n").unwrap();
+    git(&s.ws, &["add", "-A"]);
+    git(&s.ws, &["commit", "-qm", "two"]);
+    s.save(0);
+    let initial = s.state();
+    s.global("[commit]\n gpgsign = true\n[gpg]\n format = invalid\n");
+    let out = s.command(&s.ws).args(["undo", "--json"]).output().unwrap();
+    assert_eq!(initial, s.state());
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
 }

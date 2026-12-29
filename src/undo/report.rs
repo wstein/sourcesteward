@@ -170,7 +170,7 @@ pub(super) fn emit(
                         *partial,
                     )],
                 });
-            } else if r.code == "failed" {
+            } else if r.exit == crate::error::exit::FAILED {
                 doc.outcome = Outcome::Failed;
             }
             doc.error = Some(Error {

@@ -77,7 +77,7 @@ fn assert_stand(fx: &Fx, id: &str, ws: &Path, of: &str, never: &[&str]) {
 
 fn refused(dir: &Path, args: &[&str], code: &str, fx: &Fx, id: &str, ws: &Path) {
     let (at, saved) = (head(ws), reference(fx, id, "head"));
-    let no = run(dir, args, 1);
+    let no = run(dir, args, if code == "failed" { 1 } else { 2 });
     assert_eq!(no["error"]["code"], code, "{no}");
     assert_eq!((head(ws), reference(fx, id, "head")), (at, saved), "{code}");
 }
@@ -221,7 +221,7 @@ fn a_clear_stays_with_its_head_and_an_open_request_refuses_the_undo() {
             &target,
             "--dry-run",
         ],
-        1,
+        2,
     );
     assert_eq!(no["outcome"], "refused", "{no}");
     assert!(
@@ -265,7 +265,7 @@ fn undo_autostash_names_a_staged_addition_that_would_be_overwritten() {
     save(&fx, &id);
     fs::write(ws.join("f"), "replacement\n").unwrap();
     git(&ws, &["add", "f"]);
-    let failed = run(&ws, &["undo", "--autostash"], 1);
+    let failed = run(&ws, &["undo", "--autostash"], 2);
     let message = failed["error"]["message"].as_str().unwrap();
     assert!(
         message.contains("staged") && message.contains("unstage") && message.contains("move"),
@@ -341,6 +341,48 @@ fn undo_autostash_keeps_the_pin_across_a_kill_before_moving_the_head() {
         ),
         pin
     );
+}
+
+#[test]
+fn undo_autostash_failure_after_parking_exits_one() {
+    use crate::absorption::absorb_fx::{wait_bounded, wait_for_file};
+    let (fx, id, ws, _, _) = two_stands();
+    git(&ws, &["rm", "f"]);
+    git(&ws, &["commit", "-qm", "Remove f"]);
+    save(&fx, &id);
+    let before = head(&ws);
+    fs::write(ws.join("g"), "local edits\n").unwrap();
+    let release = fx.path.join("release-undo");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&ws)
+        .env("STW_ACTOR", "author-1")
+        .env("STW_UNDO_PAUSE_AT", "autostash-before-publish")
+        .env("STW_UNDO_PAUSE_FILE", &release)
+        .args(["undo", "--autostash", "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_for_file(
+        &release.with_extension("reached"),
+        &mut child,
+        "parked undo",
+    );
+    assert!(!git(&ws, &["for-each-ref", "refs/stw/autostash/"]).is_empty());
+    fs::write(ws.join("f"), "untracked obstruction\n").unwrap();
+    fs::write(&release, "").unwrap();
+    let output = wait_bounded(child, "parked undo");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(doc["error"]["code"], "untracked-in-the-way", "{doc}");
+    assert_eq!(doc["outcome"], "failed", "{doc}");
+    assert_eq!(doc["writes"], json!(["local-ref"]), "{doc}");
+    assert_eq!(head(&ws), before);
+    assert_eq!(
+        fs::read_to_string(ws.join("f")).unwrap(),
+        "untracked obstruction\n"
+    );
+    assert_eq!(fs::read_to_string(ws.join("g")).unwrap(), "local edits\n");
 }
 
 #[test]
@@ -466,7 +508,7 @@ fn undo_autostash_conflict_recovers_the_original_index_and_file_from_the_printed
 fn local_work_another_agent_and_a_closed_change_refuse_the_undo() {
     let (fx, id, ws, _, second) = two_stands();
     run(&fx.path, &["claim", &id], 0);
-    let other = run_as(&ws, "author-2", &["undo"], &[], 1);
+    let other = run_as(&ws, "author-2", &["undo"], &[], 2);
     assert_eq!(other["error"]["code"], "claimed-by-other", "{other}");
 
     fs::write(ws.join("f"), "changed\n").unwrap();
@@ -512,7 +554,7 @@ fn local_work_another_agent_and_a_closed_change_refuse_the_undo() {
     );
 
     run(&fx.path, &["change", "abandon", &id], 0);
-    let gone = run(&fx.path, &["undo", &save_op, "--force"], 1);
+    let gone = run(&fx.path, &["undo", &save_op, "--force"], 2);
     assert_ne!(gone["outcome"], "done", "{gone}");
 }
 
@@ -562,7 +604,7 @@ fn an_interrupted_undo_survives_a_save_and_is_finished() {
     assert_ne!(chosen, second);
     assert_eq!(head(&ws), second);
     // the save of another command does not write the old stand back
-    let no = run(&fx.path, &["change", "save", &id], 1);
+    let no = run(&fx.path, &["change", "save", &id], 2);
     assert_eq!(no["error"]["code"], "head-seen-before", "{no}");
     assert_eq!(reference(&fx, &id, "head"), chosen);
     run(&ws, &["undo"], 0);
@@ -686,7 +728,7 @@ fn a_kill_at_every_write_point_is_finished_or_aborted_and_save_works() {
                 killed(&ws, &[cmd], at);
                 // a run that wrote its record is closed by the owner only
                 if i > 1 && *at != "after-undone-by" {
-                    let other = run_as(&ws, "author-2", &[cmd, "--abort"], &[], 1);
+                    let other = run_as(&ws, "author-2", &[cmd, "--abort"], &[], 2);
                     assert_eq!(
                         other["error"]["code"], "claimed-by-other",
                         "{case}: {other}"
@@ -694,7 +736,7 @@ fn a_kill_at_every_write_point_is_finished_or_aborted_and_save_works() {
                 }
                 let content = if abort {
                     let recorded = i > 1 && *at != "after-undone-by";
-                    let out = run(&ws, &[cmd, "--abort"], i32::from(!recorded));
+                    let out = run(&ws, &[cmd, "--abort"], if recorded { 0 } else { 2 });
                     if !recorded {
                         assert_eq!(out["error"]["code"], "nothing-to-abort", "{case}: {out}");
                     }
@@ -737,7 +779,7 @@ fn an_interrupted_redo_overwrites_no_ignored_file() {
             if at == "after-prepare" && args.len() > 1 {
                 continue;
             }
-            let no = run(&ws, args, 1);
+            let no = run(&ws, args, 2);
             assert_eq!(no["error"]["code"], "file-in-the-way", "{at}: {no}");
             assert_eq!(fs::read_to_string(ws.join("g")).unwrap(), "mine\n", "{at}");
         }
@@ -884,7 +926,7 @@ fn a_rerun_with_a_changed_tracked_file_is_dirty_and_stash_leads_out() {
         fs::write(fx.path.join(".git/info/exclude"), "h\n").unwrap();
         fs::write(ws.join("g"), "untracked\n").unwrap();
         fs::write(ws.join("h"), "ignored\n").unwrap();
-        let no = run(&ws, args, 1);
+        let no = run(&ws, args, 2);
         assert_eq!(no["error"]["code"], "dirty-worktree", "{no}");
         let message = no["error"]["message"].as_str().unwrap();
         assert!(message.contains("`git stash push -m <label>`"), "{message}");
@@ -902,7 +944,7 @@ fn a_rerun_with_a_changed_tracked_file_is_dirty_and_stash_leads_out() {
             "{message}"
         );
         git(&ws, &["stash", "-q"]);
-        let no = run(&ws, args, 1);
+        let no = run(&ws, args, 2);
         assert_eq!(no["error"]["code"], "file-in-the-way", "{no}");
         let message = no["error"]["message"].as_str().unwrap();
         assert!(message.contains("g, h"), "{message}");

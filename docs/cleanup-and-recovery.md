@@ -614,7 +614,7 @@ after), no hook is installed and no `git` program runs. `--root PATH` and `--rep
   no registration without a readable git dir, no running operation (`rebase-merge`, `rebase-apply`, `MERGE_HEAD`,
   `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `BISECT_LOG`, `sequencer` in the git dirs), the ref still equals the newest reflog
   value, the target is not the creation entry and is a commit; notes: ancestry and the commits that only the reflog would
-  keep. Exit 1 when a check is refused. When all pass it prints the `stw oplog undo` command that applies it
+  keep. Exit 2 when a check is refused before writing; a failed read exits 1. When all pass it prints the `stw oplog undo` command that applies it
   (`--json`: `apply` is null unless executable and otherwise holds the command with the raw ref name. The `result`
   string is the human-readable result, including the POSIX-shell-quoted command when executable).
 
@@ -664,7 +664,7 @@ the branch to OLD only if it still holds NEW (`MustExistAndMatch`, no-deref); a 
 branch as the other writer left it. Reflog entries for the backup ref and the branch (message `stw oplog undo`) are written
 also with `core.logAllRefUpdates=false`. `refs.log` lines (context `stw`) are written for the counter, the backup ref, each
 pruned ref and the branch update; a failed append is a notice and a `write-failed` gap, the undo stands.
-Refused with exit 1 and nothing written: a failed check of `undo-plan` (a branch checked out in a worktree gets the hint
+Refused with exit 2 and nothing written: a failed check of `undo-plan` (a branch checked out in a worktree gets the hint
 `--keep`), `--expect` not equal to the current value.
 Usage errors (exit 2): no `--yes`, `--expect` not a full lower-case hash, a ref that is no local branch.
 Only the ref moves: index, working tree, other worktrees and pushes are not covered.
@@ -672,7 +672,7 @@ Only the ref moves: index, working tree, other worktrees and pushes are not cove
 `--keep` (package 5; recipe: [tracked acceptance recipe](../acceptance/oplog-recipes.md#undo-in-the-checked-out-worktree); rules and differences: `docs/oplog-format.md`, 8a):
 `stw oplog undo REF --to OLD --expect NEW --keep --yes` (and `undo-plan ... --keep`) undoes the branch that the current worktree has
 checked out. stw runs `git reset --keep OLD` through the runner (hooks off, no `--hard`), after the usual backup ref, and writes the
-`refs.log` line. Refused (exit 1, nothing written): the branch is not the `HEAD` branch of this worktree (detached, or another branch),
+`refs.log` line. Refused (exit 2, nothing written): the branch is not the `HEAD` branch of this worktree (detached, or another branch),
 another worktree holds it, a staged or unstaged change or an unmerged path (untracked files stay and do not count), a running merge or
 other operation, a gitlink that differs between the two values, `core.sparseCheckout`, no usable git or git older than 2.36, a target
 that is not 40 hex digits. A git failure after the backup (an untracked file in the way, a `filter.*` driver) is exit 1; the branch is
@@ -692,7 +692,7 @@ Rules and deviations: `docs/oplog-format.md`, section 11.
 `stw oplog hooks install --yes` writes the two hooks of the spikes (`post-rewrite` -> `rewrites.log`, `reference-transaction` ->
 `refs.log`; the script texts are the spike texts, `src/oplog/hooks/*.sh`) into the hooks directory of one repository, `uninstall --yes` removes
 them, `status` shows where they are, `print NAME` prints a script (for a chain by hand). Opt-in per repository: nothing else installs a hook.
-Without `--yes` the plan is printed, nothing is written, exit 1.
+Without `--yes` the plan is printed, nothing is written, exit 2.
 - `core.hooksPath` (any config source, `GIT_CONFIG_COUNT`, `GIT_CONFIG_PARAMETERS`, also empty) is read, never written: when it is
   set, `install` refuses and names the place the hooks would belong. No git config is written.
 - A hook of the same name that is not ours is never overwritten or rebuilt: refusal with a chain proposal. One refusal refuses both.

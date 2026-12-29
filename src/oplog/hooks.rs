@@ -9,7 +9,7 @@
 //! - An existing hook of the same name is never overwritten, chained or rebuilt: refusal with a chain proposal as text.
 //! - A refusal for one hook refuses the install of both (nothing is written): the two logs belong together.
 //! - The hooks directory is `<git-common-dir>/hooks`, which all linked worktrees share; a symbolic link there is refused.
-//! - Without `--yes` the plan is printed and nothing is written (exit 1, as the spikes).
+//! - Without `--yes` the plan is printed and nothing is written (exit 2).
 //! - `uninstall` removes only a regular file whose line 2 is our header; the logs stay.
 //!
 //! No git program runs; no git config is written.
@@ -707,7 +707,7 @@ fn chain_proposal(def: &HookDef) -> String {
     s
 }
 
-/// Install both hooks. Without `yes`: the plan, nothing written, exit 1.
+/// Install both hooks. Without `yes`: the plan, nothing written, exit 2.
 pub fn install(ctx: &Ctx, yes: bool) -> Result<Outcome> {
     install_with(ctx, yes, &mut |_| {}).map(|result| result.schema5(Some(!yes)))
 }
@@ -788,7 +788,7 @@ fn install_with(ctx: &Ctx, yes: bool, before_write: &mut dyn FnMut(usize)) -> Re
         return Ok(Outcome {
             text: t,
             json: j,
-            exit: exit::FAILED,
+            exit: exit::USAGE,
         });
     }
     let todo: Vec<usize> = (0..2).filter(|&n| i.states[n] == State::Absent).collect();
@@ -848,7 +848,7 @@ fn install_with(ctx: &Ctx, yes: bool, before_write: &mut dyn FnMut(usize)) -> Re
         return Ok(Outcome {
             text: t,
             json: j,
-            exit: exit::FAILED,
+            exit: exit::USAGE,
         });
     }
     let mut done = Vec::new();
@@ -929,7 +929,7 @@ fn refused(t: String, mut j: Value, i: &Inspect, action: &str) -> Outcome {
     Outcome {
         text: t,
         json: j,
-        exit: exit::FAILED,
+        exit: exit::USAGE,
     }
 }
 
@@ -1051,7 +1051,7 @@ fn append_event(dir: &Path, file: &str, word: &str) -> std::result::Result<(), S
 // ---- uninstall -------------------------------------------------------------------------------------------------------
 
 /// Remove our own hook files. A file that is not ours stays (reported, no refusal: there is nothing of ours to remove).
-/// Without `yes`: the plan, nothing removed, exit 1 when something would be removed.
+/// Without `yes`: the plan, nothing removed, exit 2 when something would be removed.
 pub fn uninstall(ctx: &Ctx, yes: bool) -> Result<Outcome> {
     uninstall_inner(ctx, yes).map(|result| result.schema5(Some(!yes)))
 }
@@ -1117,7 +1117,7 @@ fn uninstall_inner(ctx: &Ctx, yes: bool) -> Result<Outcome> {
         return Ok(Outcome {
             text: t,
             json: j,
-            exit: exit::FAILED,
+            exit: exit::USAGE,
         });
     }
     let dir = oplog_dir(&i.common);
@@ -1208,7 +1208,7 @@ mod tests {
         assert!(status.json["error"].is_null());
         let plan = install(&ctx, false).unwrap();
         assert_hooks_schema(&plan);
-        assert_eq!(plan.exit, exit::FAILED);
+        assert_eq!(plan.exit, exit::USAGE);
         assert_eq!(plan.json["outcome"], "planned");
         assert_eq!(plan.json["data"]["items"][0]["executed"], false);
         assert_eq!(plan.json["writes"], json!([]));
@@ -1258,7 +1258,7 @@ mod tests {
         };
         let outcome = install(&ctx, true).unwrap();
         assert_hooks_schema(&outcome);
-        assert_eq!(outcome.exit, exit::FAILED);
+        assert_eq!(outcome.exit, exit::USAGE);
         assert_eq!(outcome.json["outcome"], "refused");
         assert!(outcome.json["data"].is_null());
         assert_eq!(outcome.json["error"]["code"], "hooks-refused");

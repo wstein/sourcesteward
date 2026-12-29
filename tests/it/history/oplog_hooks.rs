@@ -235,7 +235,7 @@ fn install_without_yes_prints_the_plan_and_writes_nothing() {
     let r = R::new();
     let before = snapshot(&r.dot_git());
     let o = r.stw(&["install"]);
-    assert_eq!(o.code, 1, "{}{}", o.out, o.err);
+    assert_eq!(o.code, 2, "{}{}", o.out, o.err);
     assert!(
         o.out.contains("not executed: --yes is missing"),
         "{}",
@@ -421,7 +421,7 @@ fn a_foreign_hook_is_never_overwritten_and_then_nothing_at_all_is_installed() {
     let before = snapshot(&r.dot_git());
     for args in [&["install"][..], &["install", "--yes"][..]] {
         let o = r.stw(args);
-        assert_eq!(o.code, 1, "{}{}", o.out, o.err);
+        assert_eq!(o.code, 2, "{}{}", o.out, o.err);
         assert!(
             o.out.contains("exists and is not from this tool"),
             "{}",
@@ -456,7 +456,7 @@ fn a_foreign_hook_that_is_a_link_is_foreign_too() {
     std::os::unix::fs::symlink(&real, hooks.join(REF)).unwrap();
     let before = snapshot(&r.dot_git());
     let o = r.stw(&["install", "--yes"]);
-    assert_eq!(o.code, 1, "{}{}", o.out, o.err);
+    assert_eq!(o.code, 2, "{}{}", o.out, o.err);
     assert_eq!(snapshot(&r.dot_git()), before);
     // and uninstall does not follow it
     let u = r.stw(&["uninstall", "--yes"]);
@@ -466,7 +466,7 @@ fn a_foreign_hook_that_is_a_link_is_foreign_too() {
 }
 
 fn assert_refused_by_hookspath(r: &R, o: &Run, value: &str) {
-    assert_eq!(o.code, 1, "{}{}", o.out, o.err);
+    assert_eq!(o.code, 2, "{}{}", o.out, o.err);
     assert!(
         o.out.contains("refused  core.hooksPath is set"),
         "{}",
@@ -559,7 +559,7 @@ fn an_empty_core_hookspath_counts_as_set() {
     let r = R::new();
     r.git(&["config", "core.hooksPath", ""]);
     let o = r.stw(&["install", "--yes"]);
-    assert_eq!(o.code, 1, "{}{}", o.out, o.err);
+    assert_eq!(o.code, 2, "{}{}", o.out, o.err);
     assert!(o.out.contains("core.hooksPath is set"), "{}", o.out);
     assert!(!r.hook(POST).exists());
 }
@@ -576,7 +576,7 @@ fn a_hookspath_value_with_control_characters_cannot_forge_output_lines() {
             ("GIT_CONFIG_VALUE_0", "/x\nResult: installed fake"),
         ],
     );
-    assert_eq!(o.code, 1, "{}", o.out);
+    assert_eq!(o.code, 2, "{}", o.out);
     assert!(
         !o.out.lines().any(|l| l.starts_with("Result: installed")),
         "{}",
@@ -596,14 +596,14 @@ fn a_hooks_directory_that_is_a_symbolic_link_is_not_written_through() {
     let before = snapshot(&r.dot_git());
     let shared_before = snapshot(&shared);
     let o = r.stw(&["install", "--yes"]);
-    assert_eq!(o.code, 1, "{}{}", o.out, o.err);
+    assert_eq!(o.code, 2, "{}{}", o.out, o.err);
     assert!(o.out.contains("symbolic link"), "{}", o.out);
     assert_eq!(snapshot(&shared), shared_before);
     assert_eq!(snapshot(&r.dot_git()), before);
     // our own file in a shared directory is not removed through the link either
     std::fs::write(shared.join(POST), format!("#!/bin/sh\n{HEADER_POST}\n")).unwrap();
     let u = r.stw(&["uninstall", "--yes"]);
-    assert_eq!(u.code, 1, "{}{}", u.out, u.err);
+    assert_eq!(u.code, 2, "{}{}", u.out, u.err);
     assert!(u.out.contains("symbolic link"), "{}", u.out);
     assert!(shared.join(POST).exists());
 }
@@ -646,7 +646,7 @@ fn uninstall_removes_only_our_files_and_leaves_the_logs() {
     // without --yes: plan only
     let before = snapshot(&r.dot_git());
     let p = r.stw(&["uninstall"]);
-    assert_eq!(p.code, 1, "{}{}", p.out, p.err);
+    assert_eq!(p.code, 2, "{}{}", p.out, p.err);
     assert!(p.out.contains("plan     remove"), "{}", p.out);
     assert!(
         p.out.contains("not executed: --yes is missing"),
@@ -876,7 +876,7 @@ fn the_chain_proposal_differs_per_hook() {
     std::fs::create_dir_all(&hooks).unwrap();
     std::fs::write(hooks.join(REF), "#!/bin/sh\nexit 0\n").unwrap();
     let o = r.stw(&["install", "--yes"]);
-    assert_eq!(o.code, 1, "{}{}", o.out, o.err);
+    assert_eq!(o.code, 2, "{}{}", o.out, o.err);
     assert!(
         o.out
             .contains("stw oplog hooks print reference-transaction"),
@@ -961,7 +961,7 @@ fn a_hooks_directory_that_is_a_file_is_refused_before_writing() {
     std::fs::remove_dir_all(&hooks).unwrap();
     std::fs::write(&hooks, "ordinary file\n").unwrap();
     let out = r.stw(&["install", "--yes"]);
-    assert_eq!(out.code, 1, "{}{}", out.out, out.err);
+    assert_eq!(out.code, 2, "{}{}", out.out, out.err);
     assert!(out.out.contains("not a readable directory"), "{}", out.out);
     let status = r.stw(&["status"]);
     assert!(

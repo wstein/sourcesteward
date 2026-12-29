@@ -156,7 +156,7 @@ fn a_bare_undo_goes_one_operation_further_back_each_time() {
     assert_eq!(rev(&fx, "HEAD"), c2);
     // the older absorb cannot be undone any more: the branch moved on with a commit of git
     let o = undo(&fx, &[]);
-    assert_eq!(o.rc, 1, "{}\n{}", o.out, o.err);
+    assert_eq!(o.rc, 2, "{}\n{}", o.out, o.err);
     assert!(o.err.contains("moved-since"), "{}", o.err);
     assert_eq!(rev(&fx, "HEAD"), c2);
     let _ = (c0, c1);
@@ -174,7 +174,7 @@ fn a_ref_that_moved_since_is_refused_before_anything_is_written() {
     let holds_before = holds(&fx);
     for args in [vec![], vec![id.as_str()]] {
         let o = undo(&fx, &args);
-        assert_eq!(o.rc, 1, "{}\n{}", o.out, o.err);
+        assert_eq!(o.rc, 2, "{}\n{}", o.out, o.err);
         assert!(o.err.contains("error: moved-since"), "{}", o.err);
         assert!(o.err.contains("next:  stw oplog operations"), "{}", o.err);
         assert_eq!(rev(&fx, "HEAD"), head);
@@ -182,6 +182,7 @@ fn a_ref_that_moved_since_is_refused_before_anything_is_written() {
         assert_eq!(holds(&fx), holds_before);
     }
     let o = undo(&fx, &["--json"]);
+    assert_eq!(o.rc, 2, "{}\n{}", o.out, o.err);
     let j = json(&o);
     assert_eq!(j["outcome"], "refused");
     assert_eq!(j["error"]["code"], "moved-since");
@@ -197,13 +198,13 @@ fn an_operation_is_undone_once() {
     assert_eq!(undo(&fx, &[&id]).rc, 0);
     assert_eq!(rev(&fx, "HEAD"), before);
     let o = undo(&fx, &[&id]);
-    assert_eq!(o.rc, 1);
+    assert_eq!(o.rc, 2);
     assert!(o.err.contains("already-undone"), "{}", o.err);
     let o = undo(&fx, &[]);
-    assert_eq!(o.rc, 1);
+    assert_eq!(o.rc, 2);
     assert!(o.err.contains("nothing-to-undo"), "{}", o.err);
     let o = undo(&fx, &["nosuch"]);
-    assert_eq!(o.rc, 1);
+    assert_eq!(o.rc, 2);
     assert!(o.err.contains("not-found"), "{}", o.err);
 }
 
@@ -215,7 +216,7 @@ fn a_unique_prefix_names_the_operation_and_an_ambiguous_one_is_refused() {
         .unwrap()
         .to_string();
     let o = undo(&fx, &["abs"]);
-    assert_eq!(o.rc, 1);
+    assert_eq!(o.rc, 2);
     assert!(
         o.err.contains("not-found"),
         "fewer than 4 characters: {}",
@@ -241,7 +242,7 @@ four
     );
     absorb(&fx, &fx.r);
     let o = undo(&fx, &["absorb-", "--dry-run"]);
-    assert_eq!(o.rc, 1);
+    assert_eq!(o.rc, 2);
     assert!(o.err.contains("ambiguous-id"), "{}", o.err);
 }
 
@@ -318,7 +319,7 @@ fn an_operation_of_another_worktree_is_foreign_and_only_force_overrides_that() {
     assert_ne!(moved, before);
     // from the main worktree: the operation is not yours; the bare form does not even see it
     let o = undo_in(&fx, &fx.r, &[&id]);
-    assert_eq!(o.rc, 1, "{}\n{}", o.out, o.err);
+    assert_eq!(o.rc, 2, "{}\n{}", o.out, o.err);
     assert!(o.err.contains("error: foreign-operation"), "{}", o.err);
     assert!(o.err.contains("next:  stw oplog operations"), "{}", o.err);
     assert!(
@@ -327,7 +328,7 @@ fn an_operation_of_another_worktree_is_foreign_and_only_force_overrides_that() {
         o.err
     );
     let o = undo_in(&fx, &fx.r, &[]);
-    assert_eq!(o.rc, 1);
+    assert_eq!(o.rc, 2);
     assert!(
         o.err.contains("nothing-to-undo") && o.err.contains("other worktrees"),
         "{}",
@@ -336,7 +337,7 @@ fn an_operation_of_another_worktree_is_foreign_and_only_force_overrides_that() {
     assert_eq!(rev(&fx, "other"), moved);
     // --force overrides the foreign check only: the branch is checked out in wt, the other refusal stays
     let o = undo_in(&fx, &fx.r, &[&id, "--force"]);
-    assert_eq!(o.rc, 1, "{}\n{}", o.out, o.err);
+    assert_eq!(o.rc, 2, "{}\n{}", o.out, o.err);
     assert!(o.err.contains("checked-out-elsewhere"), "{}", o.err);
     assert_eq!(rev(&fx, "other"), moved);
     // the branch is checked out nowhere: --force goes through, the ref only
@@ -474,7 +475,7 @@ fn tidy_is_undone_and_the_branches_come_back_where_they_were() {
     assert_eq!(rev(&fx, "merged-b"), c0);
     // a branch that exists again is not overwritten: the second operation is refused whole
     let o = fx.stw(&["undo", &id]);
-    assert_eq!(o.rc, 1);
+    assert_eq!(o.rc, 2);
     assert!(o.err.contains("already-undone"), "{}", o.err);
 }
 
@@ -495,7 +496,7 @@ fn a_branch_recreated_by_hand_with_another_value_stops_the_undo_of_tidy() {
     let other = fx.commit1("b.txt", "b\n", "other");
     fx.g(&["branch", "merged-a", &other]);
     let o = fx.stw(&["undo"]);
-    assert_eq!(o.rc, 1, "{}\n{}", o.out, o.err);
+    assert_eq!(o.rc, 2, "{}\n{}", o.out, o.err);
     assert!(
         o.err.contains("moved-since") && o.err.contains("merged-a"),
         "{}",
@@ -622,7 +623,7 @@ fn a_changed_tracked_file_stops_the_undo_of_a_sync() {
     sync(&fx);
     std::fs::write(fx.r.join("b.txt"), "edited\n").unwrap();
     let o = undo(&fx, &[]);
-    assert_eq!(o.rc, 1, "{}\n{}", o.out, o.err);
+    assert_eq!(o.rc, 2, "{}\n{}", o.out, o.err);
     assert!(o.err.contains("error: dirty-worktree"), "{}", o.err);
     assert_eq!(rev(&fx, "HEAD"), new);
     assert_eq!(fs_read(&fx, "b.txt"), "edited\n");
@@ -666,7 +667,7 @@ fn recover_drop_waits_for_the_branch_undo_and_hides_the_copy_from_status() {
     ]);
     std::fs::write(&mark, "").unwrap();
     let done = wait_bounded(child, "undo with parked edits");
-    assert_eq!(call.rc, 1, "{}/{}", call.out, call.err);
+    assert_eq!(call.rc, 2, "{}/{}", call.out, call.err);
     assert_eq!(json(&call)["error"]["code"], "busy");
     assert_eq!(after, oid);
     assert!(done.status.success(), "{done:?}");
@@ -756,7 +757,7 @@ fn a_kill_at_any_step_of_an_undo_leaves_a_state_that_the_next_undo_finishes() {
         let o = undo(&fx, &[]);
         let finished_before = step == "after-undone-by";
         if finished_before {
-            assert_eq!(o.rc, 1, "{step}: {}\n{}", o.out, o.err);
+            assert_eq!(o.rc, 2, "{step}: {}\n{}", o.out, o.err);
             assert!(o.err.contains("nothing-to-undo"), "{step}: {}", o.err);
         } else {
             assert_eq!(o.rc, 0, "{step}: {}\n{}", o.out, o.err);
@@ -772,7 +773,7 @@ fn a_kill_at_any_step_of_an_undo_leaves_a_state_that_the_next_undo_finishes() {
         assert_eq!(undos.len(), 1, "{step}: one undo record, not a second one");
         assert_eq!(undos[0]["state"], "completed", "{step}");
         // and nothing more to undo
-        assert_eq!(undo(&fx, &[]).rc, 1, "{step}");
+        assert_eq!(undo(&fx, &[]).rc, 2, "{step}");
     }
 }
 
@@ -848,7 +849,7 @@ fn another_operation_waits_for_the_interrupted_undo() {
     );
     killed(&fx, "after-prepare", &[]);
     let o = undo(&fx, &[ida]);
-    assert_eq!(o.rc, 1, "{}\n{}", o.out, o.err);
+    assert_eq!(o.rc, 2, "{}\n{}", o.out, o.err);
     assert!(o.err.contains("unfinished-undo"), "{}", o.err);
     // finishing it first, then the other one
     assert_eq!(undo(&fx, &[]).rc, 0);
@@ -1131,7 +1132,7 @@ fn abort_closes_an_interrupted_undo_and_changes_no_ref() {
     assert!(o.out.contains("closed the interrupted undo"), "{}", o.out);
     assert!(o.out.contains(&format!("stw undo {id}")), "{}", o.out);
     let o = undo(&fx, &["--abort"]);
-    assert_eq!(o.rc, 1);
+    assert_eq!(o.rc, 2);
     assert!(o.err.contains("nothing-to-abort"), "{}", o.err);
     let o = undo(&fx, &[]);
     assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
@@ -1173,7 +1174,7 @@ fn a_changed_file_stops_the_undo_of_a_restack_branch_checked_out_here() {
     fx.g(&["checkout", "-q", "topic"]);
     std::fs::write(fx.r.join("upstream"), "edited\n").unwrap();
     let o = undo(&fx, &[]);
-    assert_eq!(o.rc, 1, "{}\n{}", o.out, o.err);
+    assert_eq!(o.rc, 2, "{}\n{}", o.out, o.err);
     assert!(o.err.contains("dirty-worktree"), "{}", o.err);
 }
 
@@ -1244,7 +1245,7 @@ fn an_operation_that_was_undone_outside_the_journal_is_not_offered_again() {
     assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
     assert!(o.out.contains("needs no undo"), "{}", o.out);
     let o = undo(&fx, &[]);
-    assert_eq!(o.rc, 1, "{}\n{}", o.out, o.err);
+    assert_eq!(o.rc, 2, "{}\n{}", o.out, o.err);
     assert!(o.err.contains("nothing-to-undo"), "{}", o.err);
 }
 
@@ -1256,11 +1257,11 @@ fn an_interrupted_undo_of_another_worktree_is_not_finished_without_force() {
     assert_eq!(o.rc, -1);
     // from the main worktree the interrupted undo is not ours: it is not finished, not even looked at
     let o = undo_in(&fx, &fx.r, &[]);
-    assert_eq!(o.rc, 1, "{}\n{}", o.out, o.err);
+    assert_eq!(o.rc, 2, "{}\n{}", o.out, o.err);
     assert!(o.err.contains("nothing-to-undo"), "{}", o.err);
     // with --force it is looked at: the branch is checked out in wt, which stays refused
     let o = undo_in(&fx, &fx.r, &["--force"]);
-    assert_eq!(o.rc, 1, "{}\n{}", o.out, o.err);
+    assert_eq!(o.rc, 2, "{}\n{}", o.out, o.err);
     assert!(o.err.contains("checked-out-elsewhere"), "{}", o.err);
     // the worktree itself finishes it
     let o = undo_in(&fx, &wt, &[]);
@@ -1443,7 +1444,7 @@ fn a_damaged_newest_record_stops_a_bare_undo_instead_of_undoing_an_older_operati
     )
     .unwrap();
     let o = undo(&fx, &[]);
-    assert_eq!(o.rc, 1, "{}\n{}", o.out, o.err);
+    assert_eq!(o.rc, 2, "{}\n{}", o.out, o.err);
     assert!(
         o.err.contains("damaged-record") && o.err.contains("dead"),
         "{}",

@@ -1298,7 +1298,7 @@ fn the_plan_refuses_what_undo_would_refuse() {
         "{v}"
     );
     assert_eq!(v["executable"], false);
-    assert_eq!(run(&fx, &["undo-plan", "work"]).code, 1);
+    assert_eq!(run(&fx, &["undo-plan", "work"]).code, 2);
     fx.set_head("main");
     // the creation entry: --steps 3 selects the entry whose old value is zero
     let v = json(&fx, &["undo-plan", "work", "--steps", "3"]);
@@ -1355,7 +1355,7 @@ fn a_running_operation_and_an_unknown_ref_and_a_symbolic_ref_are_refused() {
             .any(|t| t.contains("does not exist")),
         "{v}"
     );
-    assert_eq!(run(&fx, &["undo-plan", "nobranch"]).code, 1);
+    assert_eq!(run(&fx, &["undo-plan", "nobranch"]).code, 2);
 
     fx.write(".git/refs/heads/alias", "ref: refs/heads/work\n");
     reflog(&fx, "refs/heads/alias", &[(Z, &h('1'), 1_700_000_000, "x")]);

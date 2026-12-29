@@ -219,14 +219,14 @@ fn without_keep_a_checked_out_branch_is_still_refused_and_the_text_names_keep() 
             "--yes",
         ],
     );
-    assert_eq!(r.code, 1, "{}{}", r.text, r.err);
+    assert_eq!(r.code, 2, "{}{}", r.text, r.err);
     assert!(r.text.contains("checked out"), "{}", r.text);
     assert!(r.text.contains("add --keep"), "{}", r.text);
     assert!(before == tree_snapshot(&fx.path));
 }
 
 fn refused_and_untouched(fx: &Fx, r: &Run, words: &[&str], before: &Before) {
-    assert_eq!(r.code, 1, "{}{}", r.text, r.err);
+    assert_eq!(r.code, 2, "{}{}", r.text, r.err);
     for w in words {
         assert!(r.text.contains(w), "{w}: {}", r.text);
     }
@@ -506,7 +506,7 @@ fn an_untracked_file_in_the_way_refuses_before_the_backup() {
         &fx,
         &["undo-plan", "work", "--to", &b.to_string(), "--keep"],
     );
-    assert_eq!(p.code, 1, "{}", p.text);
+    assert_eq!(p.code, 2, "{}", p.text);
 }
 
 #[test]
@@ -572,7 +572,7 @@ fn assert_added_path_in_the_way(target_is_link: bool) {
         std::os::unix::fs::symlink("missing-untracked", fx.path.join("blocked")).unwrap();
     }
     let result = run(&fx, &keep_args(&target.to_string(), &current.to_string()));
-    assert_eq!(result.code, 1, "{}{}", result.text, result.err);
+    assert_eq!(result.code, 2, "{}{}", result.text, result.err);
     assert!(
         result.text.contains("untracked or ignored"),
         "{}{}",
@@ -756,7 +756,7 @@ fn undo_plan_keep_checks_the_git_version_like_undo() {
         &old.path().to_string_lossy(),
         &["undo-plan", "work", "--keep"],
     );
-    assert_eq!(p.code, 1, "{}{}", p.text, p.err);
+    assert_eq!(p.code, 2, "{}{}", p.text, p.err);
     assert!(
         p.text.lines().any(|line| {
             line.contains("2.36") && line.contains("2.30.0.windows.1") && line.contains("--keep")
@@ -783,7 +783,7 @@ fn git_2_36_0_is_enough_and_2_35_9_is_not() {
         &no.path().to_string_lossy(),
         &["undo-plan", "work", "--keep"],
     );
-    assert_eq!(p.code, 1, "{}{}", p.text, p.err);
+    assert_eq!(p.code, 2, "{}{}", p.text, p.err);
 }
 
 #[test]
@@ -1060,7 +1060,7 @@ fn keep_refuses_with(fx: &Fx, ids: [ObjectId; 2], kept: &[(&str, &str)]) {
         fx,
         &["undo-plan", "work", "--to", &ids[0].to_string(), "--keep"],
     );
-    assert_eq!(p.code, 1, "{}", p.text);
+    assert_eq!(p.code, 2, "{}", p.text);
 }
 
 #[test]

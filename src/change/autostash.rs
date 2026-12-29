@@ -474,9 +474,9 @@ pub(crate) fn around_undo<T>(
     top: &Path,
     moves: &[UndoMove],
     target: &str,
-    publish: impl FnOnce() -> std::result::Result<T, super::stand::Failure>,
-) -> std::result::Result<(T, Report), super::stand::Failure> {
-    let ctx = Ctx::open(top).map_err(super::stand::failure)?;
+    publish: impl FnOnce() -> Result<T>,
+) -> Result<(T, Report)> {
+    let ctx = Ctx::open(top)?;
     let mut report = Report::new("done");
     let done = park_and_publish(
         &ctx,
@@ -484,9 +484,8 @@ pub(crate) fn around_undo<T>(
         Some(target),
         moves.iter().map(UndoMove::item),
         &mut report,
-        || publish().map_err(|(code, message, next)| Refusal::new(code, message, next)),
-    )
-    .map_err(super::stand::failure)?;
+        publish,
+    )?;
     Ok((done, report))
 }
 
@@ -650,6 +649,10 @@ fn park_and_publish<'a, T>(
         publish()
     })()
     .map_err(|mut error| {
+        error.failed = true;
+        if !error.writes.contains(&"local-ref") {
+            error.writes.push("local-ref");
+        }
         for backup in &backups {
             if let Err(failure) = backup.rollback(ctx) {
                 error.message.push_str(&format!(
