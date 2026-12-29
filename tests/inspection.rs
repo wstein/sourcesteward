@@ -306,3 +306,59 @@ fn unreadable_hunk_text_is_never_replaced_in_a_complete_diff() {
     let commit = value(inspection::commit(&repo, stw_model::Repo(".".into()), middle).unwrap());
     assert_eq!(file(&report, "broken"), file(&commit, "broken"));
 }
+
+#[test]
+fn nearby_edits_merge_only_when_context_overlaps() {
+    for gap in [4usize, 5, 6, 7] {
+        let fx = Fx::new();
+        let old = (0..15).map(|i| format!("line {i}\n")).collect::<String>();
+        let mut lines = (0..15).map(|i| format!("line {i}\n")).collect::<Vec<_>>();
+        lines[2] = "changed first\n".into();
+        lines[3 + gap] = "changed second\n".into();
+        let base = fx.commit(None, &[("file", Some(&old))], "base");
+        let tip = fx.commit(Some(base), &[("file", Some(&lines.concat()))], "tip");
+        let diff = value(inspection::diff(&fx.repo(), Some(base), tip, 10).unwrap());
+        assert_eq!(
+            diff["hunks"].as_array().unwrap().len(),
+            if gap <= 6 { 1 } else { 2 },
+            "gap {gap}"
+        );
+    }
+}
+
+#[test]
+fn binary_on_old_side_is_retained_for_deletion_and_text_replacement() {
+    let fx = Fx::new();
+    let base = fx.commit(
+        None,
+        &[("gone", Some("a\0b")), ("text", Some("c\0d"))],
+        "base",
+    );
+    let tip = fx.commit(
+        Some(base),
+        &[("gone", None), ("text", Some("plain\n"))],
+        "tip",
+    );
+    let diff = value(inspection::diff(&fx.repo(), Some(base), tip, 10).unwrap());
+    for path in ["gone", "text"] {
+        let row = file(&diff, path);
+        assert_eq!(row["binary"], true, "{path}");
+        assert_eq!(row["added"], Value::Null, "{path}");
+        assert_eq!(row["removed"], Value::Null, "{path}");
+    }
+}
+
+#[test]
+fn multiple_change_trailers_in_the_last_block_are_ambiguous() {
+    let fx = Fx::new();
+    let tip = fx.commit(
+        None,
+        &[],
+        "subject\n\nStw-Id: P2WQ8F1C0D9E\nStw-Id: K7M39QW2X4TB\n",
+    );
+    let brief = serde_json::to_value(
+        inspection::brief(&fx.repo(), stw_model::Repo(".".into()), tip).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(brief["trailer_change"], Value::Null);
+}
