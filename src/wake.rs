@@ -134,7 +134,7 @@ fn pass(
         .duration_since(UNIX_EPOCH)
         .map_err(|_| "invalid local clock")?
         .as_secs_f64();
-    let changed = state.reconcile(&stores, &scanned);
+    let (changed, pruned) = state.reconcile(&stores, &scanned);
     let batch = state.plan(&found, now, opts);
     let mut report = envelope();
     let mut action = batch.action;
@@ -168,7 +168,8 @@ fn pass(
             }
         };
     }
-    if !opts.dry_run && action != "called" && batch.action != "planned" && changed {
+    if !opts.dry_run && batch.action != "planned" && changed && (batch.action != "capped" || pruned)
+    {
         state.save(dir)?;
         report.writes.push("file".into());
     }

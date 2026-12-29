@@ -84,7 +84,7 @@ impl State {
         &mut self,
         stores: &BTreeMap<String, BTreeSet<String>>,
         scanned: &BTreeSet<String>,
-    ) -> bool {
+    ) -> (bool, bool) {
         let before = (self.second.clone(), self.second_stores.clone());
         for (id, owners) in &mut self.second_stores {
             owners.retain(|store| {
@@ -110,7 +110,11 @@ impl State {
                     .extend(owners.iter().cloned());
             }
         }
-        before != (self.second.clone(), self.second_stores.clone())
+        let pruned = before.0 != self.second;
+        (
+            before != (self.second.clone(), self.second_stores.clone()),
+            pruned,
+        )
     }
 
     pub fn reserve(

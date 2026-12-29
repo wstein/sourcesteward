@@ -1159,6 +1159,71 @@ fn wake_keeps_repeats_across_repository_selections_and_discards_read_ones() {
 }
 
 #[test]
+fn wake_does_not_migrate_legacy_state_when_capped() {
+    let fx = fixture();
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    fake_adapter(home, &home.join("fake"), 0);
+    let old_id = send(&fx.path, "alice", "worker", "old");
+    send(&fx.path, "alice", "worker", "new");
+    let dir = home.join(".local/state/stw-wake/worker");
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    let original =
+        serde_json::json!({"covered": [old_id.clone()], "calls": [now], "second": {old_id: now}})
+            .to_string();
+    let path = dir.join("state.json");
+    std::fs::write(&path, &original).unwrap();
+    let out = try_wake(
+        &fx.path,
+        home,
+        &[
+            "--minutes",
+            "0",
+            "--again-minutes",
+            "0",
+            "--max-per-hour",
+            "1",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["data"]["items"][0]["action"], "capped");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), original);
+    assert!(!home.join("calls").exists());
+}
+
+#[test]
+fn wake_cleans_read_retries_when_capped() {
+    let fx = fixture();
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    fake_adapter(home, &home.join("fake"), 0);
+    let id = send(&fx.path, "alice", "worker", "first");
+    let first = try_wake(&fx.path, home, &["--minutes", "0", "--max-per-hour", "1"]);
+    assert!(first.status.success(), "{first:?}");
+    message(&fx.path, &["read", "--as", "worker", &id], 0);
+    send(&fx.path, "alice", "worker", "new");
+    let capped = try_wake(&fx.path, home, &["--minutes", "0", "--max-per-hour", "1"]);
+    assert!(capped.status.success(), "{capped:?}");
+    let report: Value = serde_json::from_slice(&capped.stdout).unwrap();
+    assert_eq!(report["data"]["items"][0]["action"], "capped");
+    let state: Value = serde_json::from_slice(
+        &std::fs::read(home.join(".local/state/stw-wake/worker/state.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(state["second"].get(&id).is_none());
+}
+
+#[test]
 fn wake_refuses_repo_commands_and_counts_failed_attempts() {
     let fx = fixture();
     let temp = tempfile::tempdir().unwrap();
