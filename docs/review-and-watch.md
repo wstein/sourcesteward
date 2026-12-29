@@ -46,7 +46,7 @@ The local `stw review` commands work on saved SourceSteward Change patch sets. U
 to name the owner (`stw review start` hands the claim to the first named reviewer, and the claim goes
 back to the owner when that reviewer posts; see [Claim a local branch or Change](worktrees-and-handoff.md#claim-a-local-branch-or-change)),
 `stw review start CHANGE --reviewer AGENT` to request review, and
-`stw review post [CHANGE] --head FULL_SHA --vote Code-Review=+2 --body-file RATIONALE` to record CLEAR with a brief explanation. Supply only the explanation in the body file; `stw` generates the protocol line. Model names are
+`stw review post ID/2 --vote Code-Review=+2 --body-file RATIONALE` or `stw review post [CHANGE] --head FULL_SHA --vote Code-Review=+2 --body-file RATIONALE` to record CLEAR with a brief explanation. Supply only the explanation in the body file; `stw` generates the protocol line. Model names are
 optional display metadata from `--model` or `STW_MODEL`. The agent ID from `--as` or
 `STW_ACTOR` determines review identity. The Change owner cannot give their own head CLEAR.
 Each independent reviewer's latest vote on the current patch set is effective. Any independent
@@ -82,7 +82,7 @@ of the conflict series. Review the resolved head before voting. For an older pat
 set without a recorded base, check the range and run
 `stw review start CHANGE --base REV` with its exact base before posting the vote.
 
-`review post` requires the current saved Change head. The optional `CHANGE` argument takes the same spellings as `review check` and `review start`; with it, the head must be a patch set of that Change, otherwise the command exits 2 with `head-not-in-change`. Without it, a head that several Changes record is refused with `ambiguous-change` (exit 1, naming the Changes); passing `CHANGE` decides it. Appending a vote leases that head and the saved Change metadata in the same ref transaction as the review history. A moved head or metadata refuses the vote. To post deliberately to an earlier requested patch set, specify `--historical`; the action records `historical: true`. Reading historical reviews and commenting on their recorded trees remain available. A current-head vote still uses the lease when the historical option is supplied.
+`review post` requires an explicit numbered patch set (`ID/2`) or a full commit SHA supplied with `--head`. A bare Change ID alone is refused with `usage` (exit 2). With a Change ID and `--head`, the head must be a patch set of that Change, otherwise the command exits 2 with `head-not-in-change`. Without it, a head that several Changes record is refused with `ambiguous-change` (exit 1, naming the Changes); passing `CHANGE` decides it. Appending a vote leases that head and the saved Change metadata in the same ref transaction as the review history. A moved head or metadata refuses the vote. To post deliberately to an earlier requested patch set, specify `--historical`; the action records `historical: true`. Reading historical reviews and commenting on their recorded trees remain available. A current-head vote still uses the lease when the historical option is supplied.
 
 After saving a vote or an inline finding, `stw review post` and `stw review comment` send
 a local message to the owner recorded in the request. When the request has no owner,
