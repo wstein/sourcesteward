@@ -1513,3 +1513,94 @@ fn wake_does_not_follow_links_to_a_repository_command_or_profile() {
         std::fs::rename(checkout, path).unwrap();
     }
 }
+
+#[test]
+fn wake_expires_hourly_limit() {
+    let fx = fixture();
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    fake_adapter(home, &home.join("fake"), 0);
+    send(&fx.path, "alice", "worker", "new");
+    let dir = home.join(".local/state/stw-wake/worker");
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    std::fs::write(
+        dir.join("state.json"),
+        serde_json::json!({"covered": [], "calls": [now - 3601.], "second": {}}).to_string(),
+    )
+    .unwrap();
+    let out = try_wake(&fx.path, home, &["--minutes", "0", "--max-per-hour", "1"]);
+    assert!(out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["data"]["items"][0]["action"], "called");
+}
+
+#[test]
+fn wake_reports_a_damaged_message_store() {
+    let fx = fixture();
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    fake_adapter(home, &home.join("fake"), 0);
+    seed_message(&fx.path, "K7M39QW2X4TB0", None);
+    let out = try_wake(&fx.path, home, &["--minutes", "0"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["code"], "wake-incomplete");
+    assert!(!home.join("calls").exists());
+}
+
+#[test]
+fn wake_does_not_pass_unlisted_environment() {
+    let fx = fixture();
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let adapter = home.join("fake");
+    fake_adapter(home, &adapter, 0);
+    std::fs::write(
+        &adapter,
+        "#!/bin/sh\nprintf '%s' \"${WAKE_SENTINEL-unset}\" > \"$HOME/env-result\"\n",
+    )
+    .unwrap();
+    send(&fx.path, "alice", "worker", "new");
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("WAKE_SENTINEL", "secret")
+        .args([
+            "message",
+            "wake",
+            "--as",
+            "worker",
+            "--once",
+            "--json",
+            "--minutes",
+            "0",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        std::fs::read_to_string(home.join("env-result")).unwrap(),
+        "unset"
+    );
+}
+
+#[test]
+fn message_repo_help_explains_the_name() {
+    let fx = fixture();
+    let out = stw(&fx.path, &["message", "--help"]);
+    assert!(out.status.success(), "{out:?}");
+    let help = String::from_utf8(out.stdout).unwrap();
+    assert!(help.contains("name as printed by stw"), "{help}");
+}
