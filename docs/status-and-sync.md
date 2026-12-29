@@ -2,8 +2,8 @@
 
 [SourceSteward 101](../README.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/) · [Review state in `stw status --review`](review-and-watch.md#review-state-in-stw-status---review) · [Local rebase proof](worktrees-and-handoff.md#local-rebase-proof-stw-prove-new)
 
-Without a flag `sync` only fast-forwards: it never merges, rebases, stashes, resets or pushes. It refuses (exit 1,
-nothing changed) when a tracked local change overlaps a file the update touches, when untracked files are in the way,
+Without a flag `sync` only fast-forwards: it never merges, rebases, stashes, resets or pushes. After starting its
+per-repository fetch, it reports a failed result (exit 1, checkout unchanged) when a tracked local change overlaps a file the update touches, when untracked files are in the way,
 or when a merge, rebase or similar operation is running; a diverged branch is reported (`skip`) and left alone. Local
 changes elsewhere are kept. For paths the fast-forward updates or deletes, `sync` checks existing files
 marked `assume-unchanged` or `skip-worktree` against the index even when Git status hides an edit.
@@ -259,7 +259,7 @@ When the root and a submodule share a displayed name, select by checkout path wi
 | Code | Meaning |
 | --- | --- |
 | 0 | The requested operation succeeded; status may include notices or repositories needing attention. |
-| 1 | An operation failed after starting, a read failed, or a run reports a partial result. Inspect the result for completed writes. |
+| 1 | An operation failed after starting, a read failed, or a run reports a partial result. Failed GitHub reads in `status` are notices and do not by themselves cause exit 1. Inspect the result for completed writes. |
 | 2 | Arguments or prerequisites were refused before the operation wrote anything. |
 | 3 | A lint error finding, an incomplete review or claim result, or a locked watch state directory. |
 | 4 | A watch or message wait timed out. |
@@ -267,6 +267,13 @@ When the root and a submodule share a displayed name, select by checkout path wi
 | 129 | `message wait` stopped after SIGHUP. |
 | 130 | A handled interrupt stopped the operation. |
 | 143 | `message wait` stopped after SIGTERM. |
+
+For `undo --autostash` and `redo --autostash`, `writes` lists confirmed effects. If an operation fails
+after `git stash create` may have started, the `object-writes-unknown` notice means Git may have written
+objects; an empty `writes` list alone does not establish that it wrote nothing. A successful capture can
+also reuse existing objects, so a later failure cannot establish whether that capture wrote any. The command
+exits 1. Text output prints the notice; JSON puts its code and message in `notices`. Earlier confirmed writes
+remain in `writes`.
 
 `lint review` and `lint pr-text` read nothing from the network: 0 no error finding, 3 an error finding, 2 usage error (also an unreadable or non-UTF-8 FILE, a revision that does not resolve, no merge base).
 
