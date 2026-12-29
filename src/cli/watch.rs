@@ -529,7 +529,7 @@ fn run_watch_inner(a: WatchArgs, json: bool) -> Result<u8> {
     match code {
         Ok(code) => Ok(code),
         Err(err) => Ok(crate::watch::output::refused(
-            "watch",
+            if a.status { "watch status" } else { "watch" },
             err,
             json,
             watch_started,

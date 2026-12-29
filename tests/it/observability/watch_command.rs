@@ -1889,3 +1889,37 @@ fn a_stream_of_github_tells_its_output_why_it_ended() {
         );
     }
 }
+
+#[test]
+fn corrupt_status_reports_the_same_command_for_selected_and_explicit_state() {
+    let home = crate::common::tempdir();
+    let status = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+            .env_clear()
+            .env("HOME", home.path())
+            .env("XDG_STATE_HOME", home.path())
+            .env("PATH", "/usr/bin:/bin")
+            .args(["watch", "--status"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let first = status(&["--repo", "o/n"]);
+    let report: serde_json::Value = serde_json::from_slice(&first.stdout).unwrap();
+    let dir = std::path::PathBuf::from(report["data"]["state_dir"].as_str().unwrap());
+    assert!(dir.starts_with(home.path()), "{dir:?}");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("state.json"), b"{").unwrap();
+    let dir = dir.to_str().unwrap();
+    for args in [&["--repo", "o/n"][..], &["--state-dir", dir][..]] {
+        let output = status(args);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(doc["command"], "watch status", "{doc}");
+        assert_eq!(doc["error"]["code"], "corrupt-state", "{doc}");
+        jsonschema::validator_for(&stw_model::schema::watch_output("watch status", true))
+            .unwrap()
+            .validate(&doc)
+            .unwrap();
+    }
+}
