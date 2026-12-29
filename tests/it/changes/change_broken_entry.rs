@@ -1200,8 +1200,14 @@ fn astra_unsaved_parent_uses_rebased_range() {
     assert!(diff.status.success(), "{diff:?}");
     let patch = String::from_utf8(diff.stdout).unwrap();
     assert_eq!(shown["data"]["change"]["head"], parent);
-    assert_eq!(shown["data"]["change"]["base"], target, "old={base}, patch={patch}");
-    assert!(patch.contains("one.txt") && !patch.contains("upstream"), "{patch}");
+    assert_eq!(
+        shown["data"]["change"]["base"], target,
+        "old={base}, patch={patch}"
+    );
+    assert!(
+        patch.contains("one.txt") && !patch.contains("upstream"),
+        "{patch}"
+    );
 }
 
 #[test]
@@ -1217,6 +1223,26 @@ fn astra_historical_branch_uses_original_range() {
     let diff = super::change::stw(&fx.path, &["diff", &branch]);
     assert!(diff.status.success(), "{diff:?}");
     let patch = String::from_utf8(diff.stdout).unwrap();
-    assert!(patch.contains("one.txt") && !patch.contains("upstream"), "{patch}");
+    assert!(
+        patch.contains("one.txt") && !patch.contains("upstream"),
+        "{patch}"
+    );
 }
 
+#[test]
+fn astra_historical_read_keeps_actual_clean_state() {
+    let fx = fixture();
+    let (id, _, _) = two_saved(&fx);
+    let actual = change(&fx.path, &["show", &id], 0);
+    assert!(actual["data"]["change"]["unsaved"].is_null());
+    let selected = format!("{id}/1");
+    let older = change(&fx.path, &["show", &selected], 0);
+    let text = super::change::stw(&fx.path, &["show", &selected]);
+    let body = String::from_utf8(text.stdout).unwrap();
+    assert!(
+        older["data"]["change"]["unsaved"].is_null(),
+        "json={} text={body}",
+        older["data"]["change"]["unsaved"]
+    );
+    assert!(!body.contains("unsaved_head"), "{body}");
+}

@@ -416,11 +416,14 @@ pub(super) fn show(ctx: &Ctx, typed: &str, json: bool) -> Result<Report> {
         Some(found) => found.change.clone(),
         None => ctx.resolve(address.as_ref().map_or(typed, |a| a.id))?,
     };
+    let actual = ctx.load(&cid)?;
+    let unsaved = describe(ctx, &actual)?["unsaved_head"].clone();
     let change = match &address {
-        Some(a) => local_review::addressed(ctx, ctx.load(&cid)?, a)?,
-        None => ctx.load(&cid)?,
+        Some(a) => local_review::addressed(ctx, actual, a)?,
+        None => actual,
     };
     let mut doc = describe(ctx, &change)?;
+    doc["unsaved_head"] = unsaved;
     doc["behind"] = follows::behind(ctx, &change, &doc["follows"]);
     let short_id = shortid::Index::load(ctx)?.short(&change.id).to_string();
     doc["short_id"] = json!(short_id);

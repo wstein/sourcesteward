@@ -829,6 +829,7 @@ fn read_change(ctx: &Ctx, id: &str, address: Option<&Value>) -> Result<wire::Cha
         } else {
             Subject::load(ctx, change)?
         };
+    let actual = address.map(|_| subject.change.clone());
     if let Some(view) = address {
         // Load the saved sequence first: an ancestor need not have been
         // saved as a patch set. All projected fields use the same head.
@@ -843,15 +844,13 @@ fn read_change(ctx: &Ctx, id: &str, address: Option<&Value>) -> Result<wire::Cha
         }
     }
     let (peers, warnings) = versions::load_all(ctx, false)?;
-    project(
-        ctx,
-        &subject,
-        &peers,
-        !warnings.is_empty(),
-        &Snapshot::new(ctx)?,
-        None,
-        details,
-    )
+    let snapshot = Snapshot::new(ctx)?;
+    let mut result = project(ctx, &subject, &peers, !warnings.is_empty(), &snapshot, None, details)?;
+    if let Some(actual) = actual {
+        subject.change = actual;
+        result.unsaved = project(ctx, &subject, &peers, !warnings.is_empty(), &snapshot, None, details)?.unsaved;
+    }
+    Ok(result)
 }
 
 /// Keep the same phase, patch set and review calculation as Change list.
