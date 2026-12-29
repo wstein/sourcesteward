@@ -20,9 +20,8 @@ a change and in the worktree of a closed change.
 
 Exit codes:
   0  a plan was produced (also when every hunk is skipped), or --apply folded the plan
-  1  refused with a typed error code (default-branch, landing-target, operation-in-progress, detached-head,
-     change-closed, nothing-staged, plan-sum-mismatch, nothing-to-apply, not-owned, published, environment-override, ...)
-  2  usage error";
+  1  a started operation or required read failed
+  2  a usage error or precondition was refused before writing";
 
 #[derive(Args)]
 pub(crate) struct ChangeArgs {

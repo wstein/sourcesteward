@@ -8,21 +8,44 @@ pub(crate) type Refusal = crate::error::Refusal<Value, (Value, String)>;
 pub(super) type Result<T> = std::result::Result<T, Refusal>;
 
 impl Refusal {
+    pub(crate) fn exit_code(&self) -> u8 {
+        if self.exit == exit::USAGE && (!self.writes.is_empty() || self.failed) {
+            exit::FAILED
+        } else {
+            self.exit
+        }
+    }
+
     pub(super) fn new(
         code: &'static str,
         message: impl Into<String>,
         next: impl Into<String>,
     ) -> Refusal {
+        let failed = matches!(code, "unreadable-record" | "ref-unreadable");
         Refusal {
             code,
             message: message.into(),
             next: next.into(),
-            exit: exit::FAILED,
-            failed: false,
+            exit: if failed { exit::FAILED } else { exit::USAGE },
+            failed,
             writes: Vec::new(),
             auto_save: None,
             partial: None,
             suggestion: None,
+        }
+    }
+
+    pub(super) fn after_start(mut self) -> Refusal {
+        self.exit = exit::FAILED;
+        self.failed = true;
+        self
+    }
+
+    pub(super) fn after_start_if(self, started: bool) -> Refusal {
+        if started && self.exit == exit::USAGE {
+            self.after_start()
+        } else {
+            self
         }
     }
 
@@ -51,6 +74,7 @@ impl Refusal {
     pub(super) fn failed(message: impl Into<String>) -> Refusal {
         Refusal {
             failed: true,
+            exit: exit::FAILED,
             ..Refusal::new("failed", message, "stw change")
         }
     }
@@ -68,6 +92,7 @@ impl From<crate::error::Error> for Refusal {
         if e.kind() == crate::error::Kind::Usage {
             out.code = "usage";
             out.exit = exit::USAGE;
+            out.failed = false;
         }
         out
     }
@@ -75,7 +100,13 @@ impl From<crate::error::Error> for Refusal {
 
 impl From<crate::commit_write::SignError> for Refusal {
     fn from(e: crate::commit_write::SignError) -> Refusal {
-        Refusal::new(e.code, e.message, e.next)
+        let failed = e.started;
+        let mut error = Refusal::new(e.code, e.message, e.next);
+        if failed {
+            error.failed = true;
+            error.exit = exit::FAILED;
+        }
+        error
     }
 }
 
@@ -217,7 +248,7 @@ pub(super) fn render_report(command: &str, json: bool, result: Result<Report>) -
                     refusal.code, refusal.message, refusal.next
                 );
             }
-            refusal.exit
+            refusal.exit_code()
         }
     }
 }
@@ -388,6 +419,7 @@ pub(super) fn change_document(
             exit::OK
         }
         Err(error) => {
+            let code = error.exit_code();
             report.data = error.partial.map(|value| *value);
             report.writes = error.writes.into_iter().map(String::from).collect();
             report.outcome = if error.failed {
@@ -405,7 +437,7 @@ pub(super) fn change_document(
                 next: vec![next],
                 repo: None,
             });
-            error.exit
+            code
         }
     };
     (report, code)
@@ -413,6 +445,12 @@ pub(super) fn change_document(
 
 #[cfg(test)]
 mod shared_refusal_tests {
+    #[test]
+    fn usage_error_before_writes_exits_two() {
+        let error = super::Refusal::from(crate::error::Error::usage("bad arguments"));
+        assert_eq!(super::render_change("change save", Err(error), vec![]), 2);
+    }
+
     #[test]
     fn change_uses_the_shared_refusal_type() {
         fn shared(_: &crate::error::Refusal<serde_json::Value, (serde_json::Value, String)>) {}

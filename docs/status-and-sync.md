@@ -258,10 +258,15 @@ When the root and a submodule share a displayed name, select by checkout path wi
 
 | Code | Meaning |
 | --- | --- |
-| 0 | everything asked for worked (also when repositories need attention, and in `status` also when a GitHub read failed: that is a notice, Go exits 1 there) |
-| 1 | the command ran, but a repository could not be read; `sync` failed in one; `sync restore` found no run or left an entry `changed-since`, `journal-incomplete` or `failed`; `tidy apply` failed a step (a branch, worktree, registration or the `info/exclude` file; the manifest could not be written); `tidy restore` left an entry not restored (`not-overwritten`, `missing-object`) |
-| 2 | usage error or unusable workspace; nothing was done |
-| 3 | `lint pr`, `lint review`, `lint pr-text`: an error finding (`lint pr` also: a list cut at its bound); the result is printed and is not a pass |
+| 0 | The requested operation succeeded; status may include notices or repositories needing attention. |
+| 1 | An operation failed after starting, a read failed, or a run reports a partial result. Inspect the result for completed writes. |
+| 2 | Arguments or prerequisites were refused before the operation wrote anything. |
+| 3 | A lint error finding, an incomplete review or claim result, or a locked watch state directory. |
+| 4 | A watch or message wait timed out. |
+| 5 | A watch result is stale. |
+| 129 | `message wait` stopped after SIGHUP. |
+| 130 | A handled interrupt stopped the operation. |
+| 143 | `message wait` stopped after SIGTERM. |
 
 `lint review` and `lint pr-text` read nothing from the network: 0 no error finding, 3 an error finding, 2 usage error (also an unreadable or non-UTF-8 FILE, a revision that does not resolve, no merge base).
 
@@ -800,7 +805,7 @@ repository (a workspace without `.gitmodules` is fine), and only without any rep
    author and committer from the git config; without `user.name` and `user.email` the run stops with exit 2 before it
    touches anything.
 
-Refused with exit 1 and the workspace unchanged: a workspace config that sets a key of the list in
+Checks include a workspace config that sets a key of the list in
 `git_runner::refused_by_add` (filter, gpg, signing, diff/merge/tool commands, program-starting `core` keys, aliases,
 pagers, trailers, per-remote programs, `submodule.*.update`, plus the runner's own list), a workspace for which
 `git check-attr filter diff merge -- .gitmodules` (work tree with index fallback, and `--cached`; through the runner)
@@ -812,7 +817,7 @@ entry, a symlink in `PATH` or `.git/modules/PATH`, an existing `.git/modules/PAT
 `[submodule "PATH"]` section, a `.gitmodules` that is a symlink or has uncommitted changes, an empty repository. Names
 and paths: `[A-Za-z0-9._-]` for names (not `.`, `..`, `-x`); `PATH` relative, `[A-Za-z0-9._/-]`, no empty, `.`, `..`
 or `-x` component, none of `.git`, `.git.*`, `.gitmodules`, `.gitattributes`, `.gitignore`, `.mailmap` in any case
-(exit 2). A failure before the commit restores `.gitmodules`, the index and the workspace config (saved right before
+(exit 2). A refusal before writing exits 2; a failed read or started Git command exits 1. See [Exit codes](#exit-codes). A failure before the commit restores `.gitmodules`, the index and the workspace config (saved right before
 the first git step, so a change another process made during the clone stays), `.git/modules/PATH` (only when this
 run's absorb created it; `.git/modules` is checked for symlinks and for an existing `PATH` again right before the
 absorb) and the directories this run created. After the commit nothing is rolled back. `--dry-run` runs every check and
@@ -879,7 +884,7 @@ Output: text `sync restore of run <id>`, one line per entry (`name`, `branch`, r
 result, old_oid, new_oid, reason, via}]` (`old_oid`: where the branch stood before the restore, `new_oid`: where it stands after a
 `restored`/`already-restored`, null otherwise; `via` only when a git step ran), `summary{total, restored, already_restored,
 changed_since, journal_incomplete, failed}`, `error` (null, or `{code, message}`: `sync-restore-no-run`),
-`rejected_paths`. Exit 1 when `error` is set or an entry is `changed-since`, `journal-incomplete` or `failed`; a refusal in text mode prints
+`rejected_paths`. Exit 2 when no run is found; exit 1 when an entry is `changed-since`, `journal-incomplete` or `failed`; a refusal in text mode prints
 `stw: sync: <code>: <message>` to stderr. `restore` together with any sync option (`--plan`, `--dry-run`, `--apply`, `--prune`,
 `--no-prune`, `--submodules`, `--rules`, `--rules-path`, `--offline`, `--repo`) is a usage error (exit 2, nothing done).
 

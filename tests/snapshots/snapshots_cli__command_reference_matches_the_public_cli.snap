@@ -1,5 +1,6 @@
 ---
 source: tests/snapshots_cli.rs
+assertion_line: 53
 expression: reference
 ---
 # SourceSteward command reference
@@ -53,8 +54,8 @@ Exit codes:
   0  everything asked for worked
   1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
      failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` found no run or left an entry unrestored
-  2  usage error or unusable workspace (nothing was done)
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -177,8 +178,8 @@ Exit codes:
   0  everything asked for worked
   1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
      failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` found no run or left an entry unrestored
-  2  usage error or unusable workspace (nothing was done)
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -207,8 +208,8 @@ Exit codes:
   0  everything asked for worked
   1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
      failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` found no run or left an entry unrestored
-  2  usage error or unusable workspace (nothing was done)
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -269,8 +270,8 @@ Exit codes:
   0  everything asked for worked
   1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
      failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` found no run or left an entry unrestored
-  2  usage error or unusable workspace (nothing was done)
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -316,8 +317,8 @@ Exit codes:
   0  everything asked for worked
   1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
      failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` found no run or left an entry unrestored
-  2  usage error or unusable workspace (nothing was done)
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -351,8 +352,8 @@ Exit codes:
   0  everything asked for worked
   1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
      failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` found no run or left an entry unrestored
-  2  usage error or unusable workspace (nothing was done)
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -385,8 +386,8 @@ Exit codes:
   0  everything asked for worked
   1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
      failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` found no run or left an entry unrestored
-  2  usage error or unusable workspace (nothing was done)
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -460,8 +461,8 @@ Exit codes:
   0  everything asked for worked
   1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
      failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` found no run or left an entry unrestored
-  2  usage error or unusable workspace (nothing was done)
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -496,8 +497,8 @@ Exit codes:
   0  everything asked for worked
   1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
      failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` found no run or left an entry unrestored
-  2  usage error or unusable workspace (nothing was done)
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -535,8 +536,8 @@ Exit codes:
   0  everything asked for worked
   1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
      failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` found no run or left an entry unrestored
-  2  usage error or unusable workspace (nothing was done)
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -1179,8 +1180,8 @@ Exit codes:
   0  everything asked for worked
   1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
      failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` found no run or left an entry unrestored
-  2  usage error or unusable workspace (nothing was done)
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -1231,8 +1232,8 @@ network, no `git` process.
 
 Exit codes:
   0  plan: clean
-  1  conflicts, refused or unknown (the plan is printed)
-  2  usage error (also: no --onto and no default branch, a branch that does not exist)
+  1  conflicts or unknown (the plan is printed)
+  2  refused or usage error (also: no --onto and no default branch, a branch that does not exist)
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -1279,8 +1280,8 @@ Demonstration with the values of one run: docs/restack-apply.md.
 
 Exit codes:
   0  the plan file was written
-  1  refused (the reason is printed; an existing PLAN is refused before anything is written; a failed write of PLAN leaves the prepared ref)
-  2  usage error
+  1  a started operation failed; a failed write of PLAN can leave the prepared ref
+  2  a usage error or precondition was refused before writing
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -1320,8 +1321,8 @@ that the counter, the backup refs and retention may remain, and that the transac
 
 Exit codes:
   0  the branch was moved
-  1  refused, or the outcome of the transaction is unknown
-  2  usage error (also: --yes missing)
+  1  a started operation failed or the transaction outcome is unknown
+  2  a usage error or precondition was refused before writing (also: --yes missing)
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -1359,8 +1360,8 @@ including the old tip, and then moves the branch. A branch that moved since appl
 
 Exit codes:
   0  the branch was moved back
-  1  refused, or the outcome of the transaction is unknown
-  2  usage error (also: --yes missing)
+  1  a started operation failed or the transaction outcome is unknown
+  2  a usage error or precondition was refused before writing (also: --yes missing)
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -1450,7 +1451,7 @@ timeline  A reflog row and the log line of the same change are one entry (flag `
           refs/remotes only with --remotes, other refs than refs/heads, refs/stash, refs/stw only with --all.
 evolog    REV is a branch, a revision or a 40-digit commit id; the chain follows the recorded pairs back (--limit N commits).
 undo-plan REF is a branch name, a full ref name or HEAD. --to OLD (lower-case hex prefix of an old reflog value) or
-          --steps N (default 1) picks the target; --keep plans the undo of the checked-out branch (see undo). Exit 1 when a
+          --steps N (default 1) picks the target; --keep plans the undo of the checked-out branch (see undo). Exit 2 when a
           check is refused. It prints the `undo` command to apply.
 undo      REF --to OLD --expect NEW [--keep] --yes: the same checks as undo-plan, then a backup ref refs/stw/backup/<run>/1
           on the current value, then the branch is set to OLD only if it still holds NEW (compare-and-swap). Local branches
@@ -1466,8 +1467,8 @@ undo      REF --to OLD --expect NEW [--keep] --yes: the same checks as undo-plan
 
 Exit codes:
   0  done (undo-plan: no check refused)
-  1  undo-plan or undo: a check is refused; the update failed; the repository could not be read
-  2  usage error
+  1  the update failed or the repository could not be read
+  2  usage error or a check is refused
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -1511,7 +1512,7 @@ timeline  A reflog row and the log line of the same change are one entry (flag `
           refs/remotes only with --remotes, other refs than refs/heads, refs/stash, refs/stw only with --all.
 evolog    REV is a branch, a revision or a 40-digit commit id; the chain follows the recorded pairs back (--limit N commits).
 undo-plan REF is a branch name, a full ref name or HEAD. --to OLD (lower-case hex prefix of an old reflog value) or
-          --steps N (default 1) picks the target; --keep plans the undo of the checked-out branch (see undo). Exit 1 when a
+          --steps N (default 1) picks the target; --keep plans the undo of the checked-out branch (see undo). Exit 2 when a
           check is refused. It prints the `undo` command to apply.
 undo      REF --to OLD --expect NEW [--keep] --yes: the same checks as undo-plan, then a backup ref refs/stw/backup/<run>/1
           on the current value, then the branch is set to OLD only if it still holds NEW (compare-and-swap). Local branches
@@ -1527,8 +1528,8 @@ undo      REF --to OLD --expect NEW [--keep] --yes: the same checks as undo-plan
 
 Exit codes:
   0  done (undo-plan: no check refused)
-  1  undo-plan or undo: a check is refused; the update failed; the repository could not be read
-  2  usage error
+  1  the update failed or the repository could not be read
+  2  usage error or a check is refused
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -1570,7 +1571,7 @@ timeline  A reflog row and the log line of the same change are one entry (flag `
           refs/remotes only with --remotes, other refs than refs/heads, refs/stash, refs/stw only with --all.
 evolog    REV is a branch, a revision or a 40-digit commit id; the chain follows the recorded pairs back (--limit N commits).
 undo-plan REF is a branch name, a full ref name or HEAD. --to OLD (lower-case hex prefix of an old reflog value) or
-          --steps N (default 1) picks the target; --keep plans the undo of the checked-out branch (see undo). Exit 1 when a
+          --steps N (default 1) picks the target; --keep plans the undo of the checked-out branch (see undo). Exit 2 when a
           check is refused. It prints the `undo` command to apply.
 undo      REF --to OLD --expect NEW [--keep] --yes: the same checks as undo-plan, then a backup ref refs/stw/backup/<run>/1
           on the current value, then the branch is set to OLD only if it still holds NEW (compare-and-swap). Local branches
@@ -1586,8 +1587,8 @@ undo      REF --to OLD --expect NEW [--keep] --yes: the same checks as undo-plan
 
 Exit codes:
   0  done (undo-plan: no check refused)
-  1  undo-plan or undo: a check is refused; the update failed; the repository could not be read
-  2  usage error
+  1  the update failed or the repository could not be read
+  2  usage error or a check is refused
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -1635,7 +1636,7 @@ timeline  A reflog row and the log line of the same change are one entry (flag `
           refs/remotes only with --remotes, other refs than refs/heads, refs/stash, refs/stw only with --all.
 evolog    REV is a branch, a revision or a 40-digit commit id; the chain follows the recorded pairs back (--limit N commits).
 undo-plan REF is a branch name, a full ref name or HEAD. --to OLD (lower-case hex prefix of an old reflog value) or
-          --steps N (default 1) picks the target; --keep plans the undo of the checked-out branch (see undo). Exit 1 when a
+          --steps N (default 1) picks the target; --keep plans the undo of the checked-out branch (see undo). Exit 2 when a
           check is refused. It prints the `undo` command to apply.
 undo      REF --to OLD --expect NEW [--keep] --yes: the same checks as undo-plan, then a backup ref refs/stw/backup/<run>/1
           on the current value, then the branch is set to OLD only if it still holds NEW (compare-and-swap). Local branches
@@ -1651,8 +1652,8 @@ undo      REF --to OLD --expect NEW [--keep] --yes: the same checks as undo-plan
 
 Exit codes:
   0  done (undo-plan: no check refused)
-  1  undo-plan or undo: a check is refused; the update failed; the repository could not be read
-  2  usage error
+  1  the update failed or the repository could not be read
+  2  usage error or a check is refused
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -1703,7 +1704,7 @@ timeline  A reflog row and the log line of the same change are one entry (flag `
           refs/remotes only with --remotes, other refs than refs/heads, refs/stash, refs/stw only with --all.
 evolog    REV is a branch, a revision or a 40-digit commit id; the chain follows the recorded pairs back (--limit N commits).
 undo-plan REF is a branch name, a full ref name or HEAD. --to OLD (lower-case hex prefix of an old reflog value) or
-          --steps N (default 1) picks the target; --keep plans the undo of the checked-out branch (see undo). Exit 1 when a
+          --steps N (default 1) picks the target; --keep plans the undo of the checked-out branch (see undo). Exit 2 when a
           check is refused. It prints the `undo` command to apply.
 undo      REF --to OLD --expect NEW [--keep] --yes: the same checks as undo-plan, then a backup ref refs/stw/backup/<run>/1
           on the current value, then the branch is set to OLD only if it still holds NEW (compare-and-swap). Local branches
@@ -1719,8 +1720,8 @@ undo      REF --to OLD --expect NEW [--keep] --yes: the same checks as undo-plan
 
 Exit codes:
   0  done (undo-plan: no check refused)
-  1  undo-plan or undo: a check is refused; the update failed; the repository could not be read
-  2  usage error
+  1  the update failed or the repository could not be read
+  2  usage error or a check is refused
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -1776,15 +1777,15 @@ installs them, `stw add`, `tidy` and `status` never do. No git program runs, no 
 install    Both hooks into <git-common-dir>/hooks (shared by all linked worktrees), mode 755, plus one `install` line
            in events.log / events-refhook.log. Refused, with nothing written, when core.hooksPath is set (any source,
            also empty), when the hooks directory is a symbolic link, or when a hook of that name exists that is not ours
-           (never overwritten or chained; the output gives a chain proposal). Without --yes: the plan, exit 1.
+           (never overwritten or chained; the output gives a chain proposal). Without --yes: the plan, exit 2.
 uninstall  Removes a hook file only if it is a regular file whose line 2 is our header; other files are not touched.
-           Without --yes: the plan, exit 1. Logs are not deleted.
+           Without --yes: the plan, exit 2. Logs are not deleted.
 status     Read-only. A submodule has its own hooks directory: use `--repo NAME`.
 
 Exit codes:
   0  done, already installed, nothing to remove, or status
-  1  refused, or the plan without --yes, or a write failed
-  2  usage error
+  1  a write failed
+  2  usage error or a refusal
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -1815,15 +1816,15 @@ installs them, `stw add`, `tidy` and `status` never do. No git program runs, no 
 install    Both hooks into <git-common-dir>/hooks (shared by all linked worktrees), mode 755, plus one `install` line
            in events.log / events-refhook.log. Refused, with nothing written, when core.hooksPath is set (any source,
            also empty), when the hooks directory is a symbolic link, or when a hook of that name exists that is not ours
-           (never overwritten or chained; the output gives a chain proposal). Without --yes: the plan, exit 1.
+           (never overwritten or chained; the output gives a chain proposal). Without --yes: the plan, exit 2.
 uninstall  Removes a hook file only if it is a regular file whose line 2 is our header; other files are not touched.
-           Without --yes: the plan, exit 1. Logs are not deleted.
+           Without --yes: the plan, exit 2. Logs are not deleted.
 status     Read-only. A submodule has its own hooks directory: use `--repo NAME`.
 
 Exit codes:
   0  done, already installed, nothing to remove, or status
-  1  refused, or the plan without --yes, or a write failed
-  2  usage error
+  1  a write failed
+  2  usage error or a refusal
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -1857,15 +1858,15 @@ installs them, `stw add`, `tidy` and `status` never do. No git program runs, no 
 install    Both hooks into <git-common-dir>/hooks (shared by all linked worktrees), mode 755, plus one `install` line
            in events.log / events-refhook.log. Refused, with nothing written, when core.hooksPath is set (any source,
            also empty), when the hooks directory is a symbolic link, or when a hook of that name exists that is not ours
-           (never overwritten or chained; the output gives a chain proposal). Without --yes: the plan, exit 1.
+           (never overwritten or chained; the output gives a chain proposal). Without --yes: the plan, exit 2.
 uninstall  Removes a hook file only if it is a regular file whose line 2 is our header; other files are not touched.
-           Without --yes: the plan, exit 1. Logs are not deleted.
+           Without --yes: the plan, exit 2. Logs are not deleted.
 status     Read-only. A submodule has its own hooks directory: use `--repo NAME`.
 
 Exit codes:
   0  done, already installed, nothing to remove, or status
-  1  refused, or the plan without --yes, or a write failed
-  2  usage error
+  1  a write failed
+  2  usage error or a refusal
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -1899,15 +1900,15 @@ installs them, `stw add`, `tidy` and `status` never do. No git program runs, no 
 install    Both hooks into <git-common-dir>/hooks (shared by all linked worktrees), mode 755, plus one `install` line
            in events.log / events-refhook.log. Refused, with nothing written, when core.hooksPath is set (any source,
            also empty), when the hooks directory is a symbolic link, or when a hook of that name exists that is not ours
-           (never overwritten or chained; the output gives a chain proposal). Without --yes: the plan, exit 1.
+           (never overwritten or chained; the output gives a chain proposal). Without --yes: the plan, exit 2.
 uninstall  Removes a hook file only if it is a regular file whose line 2 is our header; other files are not touched.
-           Without --yes: the plan, exit 1. Logs are not deleted.
+           Without --yes: the plan, exit 2. Logs are not deleted.
 status     Read-only. A submodule has its own hooks directory: use `--repo NAME`.
 
 Exit codes:
   0  done, already installed, nothing to remove, or status
-  1  refused, or the plan without --yes, or a write failed
-  2  usage error
+  1  a write failed
+  2  usage error or a refusal
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -1933,15 +1934,15 @@ installs them, `stw add`, `tidy` and `status` never do. No git program runs, no 
 install    Both hooks into <git-common-dir>/hooks (shared by all linked worktrees), mode 755, plus one `install` line
            in events.log / events-refhook.log. Refused, with nothing written, when core.hooksPath is set (any source,
            also empty), when the hooks directory is a symbolic link, or when a hook of that name exists that is not ours
-           (never overwritten or chained; the output gives a chain proposal). Without --yes: the plan, exit 1.
+           (never overwritten or chained; the output gives a chain proposal). Without --yes: the plan, exit 2.
 uninstall  Removes a hook file only if it is a regular file whose line 2 is our header; other files are not touched.
-           Without --yes: the plan, exit 1. Logs are not deleted.
+           Without --yes: the plan, exit 2. Logs are not deleted.
 status     Read-only. A submodule has its own hooks directory: use `--repo NAME`.
 
 Exit codes:
   0  done, already installed, nothing to remove, or status
-  1  refused, or the plan without --yes, or a write failed
-  2  usage error
+  1  a write failed
+  2  usage error or a refusal
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -1984,8 +1985,8 @@ undone operation back.
 
 Exit codes:
   0  done, also when there was nothing to do; a --dry-run that would go through
-  1  refused or failed; the output names a code and the next command
-  2  wrong call or no repository; nothing was done
+  1  a started operation or required read failed; the output names a code and next command
+  2  a usage error or precondition was refused before writing
 
 --json prints one JSON object with "schema_version", "command", "outcome", "writes" and "next".
 
@@ -2058,8 +2059,8 @@ undo and its operation as long as the undo is kept (30 days and at least 50 oper
 
 Exit codes:
   0  done, also when there was nothing to do; a --dry-run that would go through
-  1  refused or failed; the output names a code and the next command
-  2  wrong call or no repository; nothing was done
+  1  a started operation or required read failed; the output names a code and next command
+  2  a usage error or precondition was refused before writing
 
 --json prints one JSON object with "schema_version", "command", "outcome", "writes" and "next".
 
@@ -2228,8 +2229,8 @@ and `reopen` moves it back. `purge` shows which trash entries are older than 30 
 
 Exit codes:
   0  done, also when there was nothing to do; a --dry-run that would go through
-  1  refused or failed; the output names a code and the next command
-  2  wrong call or no repository; nothing was done
+  1  a started operation or required read failed; the output names a code and next command
+  2  a usage error or precondition was refused before writing
   130  interrupted
 
 --json prints one JSON object with "schema_version", "command", "outcome", "writes" and "next".
@@ -2614,9 +2615,8 @@ a change and in the worktree of a closed change.
 
 Exit codes:
   0  a plan was produced (also when every hunk is skipped), or --apply folded the plan
-  1  refused with a typed error code (default-branch, landing-target, operation-in-progress, detached-head,
-     change-closed, nothing-staged, plan-sum-mismatch, nothing-to-apply, not-owned, published, environment-override, ...)
-  2  usage error
+  1  a started operation or required read failed
+  2  a usage error or precondition was refused before writing
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -4855,9 +4855,8 @@ locally. A plan has no expiry; a plan that is blocked is never applied.
 
 Exit codes:
   0  plan written and not blocked; apply took every step (or --dry-run listed them)
-  1  plan blocked or a read failed; apply stopped after a step (push refused, PR not MERGED after the push, a delete
-     failed); `apply FILE --resume` takes the steps after the push
-  2  usage error, or apply refused (no push, no delete; the fetch may have updated remote-tracking refs)
+  1  plan blocked, a read failed, or apply stopped after fetching or another step; `apply FILE --resume` takes the steps after the push
+  2  usage error or apply refused before fetching
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -4945,8 +4944,8 @@ Exit codes:
   0  everything asked for worked
   1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
      failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` found no run or left an entry unrestored
-  2  usage error or unusable workspace (nothing was done)
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
 
 --json prints one JSON object with "schema_version" (see README.md).
 

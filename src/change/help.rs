@@ -74,8 +74,8 @@ and `reopen` moves it back. `purge` shows which trash entries are older than 30 
 
 Exit codes:
   0  done, also when there was nothing to do; a --dry-run that would go through
-  1  refused or failed; the output names a code and the next command
-  2  wrong call or no repository; nothing was done
+  1  a started operation or required read failed; the output names a code and next command
+  2  a usage error or precondition was refused before writing
   130  interrupted
 
 --json prints one JSON object with \"schema_version\", \"command\", \"outcome\", \"writes\" and \"next\".";

@@ -50,6 +50,7 @@ pub struct Error {
     message: String,
     /// The code and next step of a refusal that has them (`signing-failed`, `refused`).
     refusal: Option<Box<Refusal<(), ()>>>,
+    preflight: bool,
 }
 
 /// A stable code, what happened and what to do next.
@@ -91,6 +92,7 @@ impl Error {
             class: Class::Other,
             message: message.into(),
             refusal: None,
+            preflight: false,
         }
     }
     pub fn repository(message: impl Into<String>) -> Error {
@@ -109,6 +111,19 @@ impl Error {
     pub fn usage(message: impl Into<String>) -> Error {
         Error::new(Kind::Usage, message)
     }
+    /// A valid request refused before the operation starts.
+    pub(crate) fn preflight(message: impl Into<String>) -> Error {
+        let mut error = Error::repository(message);
+        error.preflight = true;
+        error
+    }
+    pub(crate) fn exit_code(&self) -> u8 {
+        if self.preflight || self.kind == Kind::Usage {
+            exit::USAGE
+        } else {
+            exit::FAILED
+        }
+    }
     pub fn kind(&self) -> Kind {
         self.kind
     }
@@ -123,6 +138,12 @@ impl Error {
         self.message = format!("{}; {note}", self.message);
         self
     }
+    /// Mark an error from a run that has already started writing.
+    pub(crate) fn after_start(mut self) -> Error {
+        self.kind = Kind::Repository;
+        self.preflight = false;
+        self
+    }
 }
 
 impl fmt::Display for Error {
@@ -133,7 +154,12 @@ impl fmt::Display for Error {
 
 impl From<crate::commit_write::SignError> for Error {
     fn from(e: crate::commit_write::SignError) -> Error {
-        let mut error = Error::repository(format!("{}: {}; try `{}`", e.code, e.message, e.next));
+        let message = format!("{}: {}; try `{}`", e.code, e.message, e.next);
+        let mut error = if e.started {
+            Error::repository(message)
+        } else {
+            Error::preflight(message)
+        };
         error.refusal = Some(Box::new(Refusal {
             code: e.code,
             message: e.message,
@@ -156,9 +182,9 @@ impl<E: std::error::Error + Send + Sync + 'static> From<E> for Error {
 pub mod exit {
     /// Everything that was asked for worked.
     pub const OK: u8 = 0;
-    /// The command ran, but at least one repository could not be read or a `sync` run failed on one.
+    /// A started operation failed, a read failed, or a run returned a partial result.
     pub const FAILED: u8 = 1;
-    /// Usage error or unusable workspace; nothing was done.
+    /// Invalid arguments or a refusal before an operation wrote anything.
     pub const USAGE: u8 = 2;
     /// SIGINT or SIGTERM stopped a command that handles it (`stw change`).
     pub const INTERRUPTED: u8 = 130;

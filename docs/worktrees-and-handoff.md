@@ -95,7 +95,7 @@ stw claim --check --as sol-1 CHANGE_ID
 stw claim --release --as terra-1 CHANGE_ID
 ```
 
-A different owner, including `human`, causes the check to exit 1. A planned
+A different owner, including `human`, causes the check to exit 2. A planned
 override can use `--check --force` to report the override without changing
 ownership. `--steal TARGET` takes ownership and records the previous owner.
 Claims older than seven days are marked stale and remain in effect until
@@ -568,7 +568,7 @@ again`, with `--dry-run` too.
 ### Back to an earlier head
 
 `git reset --hard` to a head that the Change already recorded (an earlier `new` of an edge) and then `stw change save` is refused
-with `head-seen-before` (exit 1, nothing written; `next`: `stw change show ID`). `abandon` refuses the same way: closing would write the edge. `land` already refuses a worktree that is not at the work head (`worktree-not-at-work-head`); a checkout back to saved work that is the work head still lands. The alternative was an edge of its own kind for the way back; that edge would repeat a patch set in the
+with `head-seen-before` (exit 2, nothing written; `next`: `stw change show ID`). `abandon` refuses the same way: closing would write the edge. `land` already refuses a worktree that is not at the work head (`worktree-not-at-work-head`); a checkout back to saved work that is the work head still lands. The alternative was an edge of its own kind for the way back; that edge would repeat a patch set in the
 sequence of the Change, and the reviews, `supersedes` and the patch-set numbers of that head would need a second meaning. The refusal
 changes none of them. Way on: `git reset --hard` to the recorded head of the Change (named in the message), then commit the new work
 on top, or start a new Change from the earlier head. A first reset to the base of the Change is saved like any other new head; the second one is refused.
@@ -900,15 +900,15 @@ resolve), `input[]` and `checks[]` (each `{id,state,via,reasons[],detail,items[]
 `stw change absorb` computes the PLAN of that: for every staged hunk the commit that owns it (or why none does), the `fixup!`
 commits that would fold the hunks in (one per target commit, hunks named) and how many commits would get new SHAs. It folds
 nothing: no add, commit, rebase, ref, file, object or index refresh, no network, no hook, no editor. `--apply --plan-sum SUM`
-folds that plan: the checksum is recomputed and a mismatch writes nothing (exit 1, `plan-sum-mismatch`). A match rewrites the commits in memory. Before the branch ref moves, the new tip tree must equal the
+folds that plan: the checksum is recomputed and a mismatch writes nothing (exit 2, `plan-sum-mismatch`). A match rewrites the commits in memory. Before the branch ref moves, the new tip tree must equal the
 old HEAD tree plus exactly the absorbed hunks, and the index must already be the index of that tree
 (absorbed paths no longer staged, every other staged path still staged). Apply does not write the
 work tree, so an unstaged edit stays byte for byte. Then HEAD is copied to `refs/stw/backup/<run>/1`
 and that update is appended to the op log, and the branch ref moves. The output names
 `stw undo <id>` (the operation of the journal). `--apply` without `--plan-sum` is
-`plan-sum-required` (exit 1), not an unknown flag. New behavior without a Go counterpart; the specification, the 64 counter-proofs
+`plan-sum-required` (exit 2), not an unknown flag. New behavior without a Go counterpart; the specification, the 64 counter-proofs
 of the Python spike and the comparison with git-absorb are in `spikes/stw/absorb/README.md` (continuation of Spec 018,
-"Fix up"); decisions D-20261119-07 to D-20261119-11 and D-20261119-12 to D-20261119-20 (`dayboard/DECISIONS.md`): git-absorb is parked (-12); the later apply is native in Rust, fixups written with gix, rewrite by `git rebase --autosquash` with `GIT_SEQUENCE_EDITOR=true`, an op log snapshot first, git-absorb is never called, the BSD-3 notice stays (-13); no flag is the read-only plan, writing only with `--apply` and the plan checksum (Q1, -14); nothing staged is exit 1 `nothing-staged` (Q2, -15); an ambiguous hunk is skipped, `--ambiguous-newest` takes the newest (Q4, -16); one fixup per target commit (Q8, -17); a partial clone with missing objects is `partial-clone-unsupported`, no lazy fetch (Q11, -18); Q3, Q5, Q6, Q7, Q9, Q10, Q12 and Q13 follow the recommendations of the spike README (-19); order: live acceptance of the spike first, this read-only port in parallel, the apply only after the owner accepted the spike and the answers (-20).
+"Fix up"); decisions D-20261119-07 to D-20261119-11 and D-20261119-12 to D-20261119-20 (`dayboard/DECISIONS.md`): git-absorb is parked (-12); the later apply is native in Rust, fixups written with gix, rewrite by `git rebase --autosquash` with `GIT_SEQUENCE_EDITOR=true`, an op log snapshot first, git-absorb is never called, the BSD-3 notice stays (-13); no flag is the read-only plan, writing only with `--apply` and the plan checksum (Q1, -14); nothing staged is exit 2 `nothing-staged` (Q2, -15); an ambiguous hunk is skipped, `--ambiguous-newest` takes the newest (Q4, -16); one fixup per target commit (Q8, -17); a partial clone with missing objects is `partial-clone-unsupported`, no lazy fetch (Q11, -18); Q3, Q5, Q6, Q7, Q9, Q10, Q12 and Q13 follow the recommendations of the spike README (-19); order: live acceptance of the spike first, this read-only port in parallel, the apply only after the owner accepted the spike and the answers (-20).
 
 **Where it works.** In the detached worktree of an open Change (see "Fold into a Change" above), and on your own branch
 without a Change. On a branch it refuses the default branches with `default-branch` (`main`, `master`,
@@ -970,10 +970,7 @@ separators and every byte of an invalid UTF-8 sequence become `?`. The text list
 skipped: reason`, `fixup! subject <- h1, h3`, `rewrite: n commit(s) get new SHAs (oldest sha7); nothing was written`), then,
 when a hunk can be folded, the `next` command with the checksum. The same state gives the same bytes (no time, no random, `LC_ALL=C` for blame).
 
-**Exit codes and error codes.** 0: a plan was produced, also when every hunk is skipped. 1: a refusal with a typed code (on stderr
-as `error: <code>: <message>`; with `--json` instead the document with `outcome` and `error` `{"code","message","next"}`
-on stdout). 2: usage error (unknown flag, `--plan-sum` without `--apply`, `--max-stack 0`, `--base` or `--max-stack` in a
-Change, no repository). `--apply` without `--plan-sum` is exit 1 `plan-sum-required`.
+**Exit codes and error codes.** 0: a plan was produced, also when every hunk is skipped. 1: a required read or a started operation failed. 2: a usage error or refusal before writing, including `plan-sum-required` without `--plan-sum`. Errors name a typed code on stderr; `--json` returns `outcome` and `error` with `code`, `message` and `next`. See the common [exit code table](status-and-sync.md#exit-codes).
 
 | Code | Meaning |
 | --- | --- |
@@ -1010,7 +1007,7 @@ ref contains is computed in full for every plan (cost grows with the history).
 
 **Deviations**, one by one. From git-absorb 0.9.0 (inherited from the spike): (1) a hunk whose removed lines come from several
 commits is skipped as `ambiguous`, `--ambiguous-newest` restores git-absorb (the worst silent error is half a hunk in one commit);
-(2) a modified symlink is skipped, git-absorb treats it as text; (3) nothing staged is exit 1 `nothing-staged`, git-absorb exits 0;
+(2) a modified symlink is skipped, git-absorb treats it as text; (3) nothing staged is exit 2 `nothing-staged`, git-absorb exits 0;
 (4) commits a remote-tracking branch contains are never targets (`published`), git-absorb does not read them; (5) `absorb.maxStack`
 and `--no-limit` are not read; (6) per hunk reasons instead of one warning; (7) one fixup per target commit in the plan, git-absorb
 one per hunk unless `oneFixupPerCommit`; (8) the diff is gix's Myers without indent heuristic, git-absorb uses libgit2: no
@@ -1548,7 +1545,7 @@ The plan does not know which checks are expected: a check that was never started
 enough. The owner checks that every expected check has run.
 
 `stw topic apply FILE [--dry-run] [--resume]` is for the owner and refuses when `STW_ACTOR` is set (also empty). It reads
-the whole state again and compares it field by field with the plan; any deviation refuses (exit 2; no push, no delete; the fetch updates remote-tracking refs).
+the whole state again and compares it field by field with the plan; a deviation after the fetch exits 1 (no push, no delete; the fetch may update remote-tracking refs).
 The plan has no expiry. When equal it prints the summary, pushes `topic:main` (fast-forward, no force, no tags),
 fetches, waits for the pull request to be `MERGED` (`STW_TOPIC_PR_WAIT` seconds, 0 to 600, default 30), deletes the
 remote topic branch (lease on the planned head, full name) and the local one (only at the planned head, not checked out

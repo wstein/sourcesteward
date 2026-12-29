@@ -100,8 +100,8 @@ Exit codes:
   0  everything asked for worked
   1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
      failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` found no run or left an entry unrestored
-  2  usage error or unusable workspace (nothing was done)
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
 
 --json prints one JSON object with \"schema_version\" (see README.md).";
 
@@ -276,11 +276,7 @@ pub fn main() -> ExitCode {
         Ok(code) => ExitCode::from(code),
         Err(e) => {
             eprintln!("stw: {e}");
-            ExitCode::from(if e.kind() == Kind::Usage {
-                exit::USAGE
-            } else {
-                exit::FAILED
-            })
+            ExitCode::from(e.exit_code())
         }
     }
 }
