@@ -1157,10 +1157,20 @@ fn auto_carry(ctx: &Ctx, cid: &str, mode: Msg) -> Result<Option<Value>> {
 }
 
 fn unknown_base(subject: &Subject, ps: PatchSet, cause: &str) -> Issue {
-    Issue::new(1, "unknown-base",format!(
-        "{cause}; check the range of {} and run `stw review start {} --ps {} --base REV` with its exact base",
-        ps.head,subject.change.id,ps.number
-    ))
+    let next = format!(
+        "stw review start {} --ps {} --base REV",
+        subject.change.id, ps.number
+    );
+    let mut issue = Issue::new(
+        1,
+        "unknown-base",
+        format!(
+            "{cause}; check the range of {} and run `{next}` with its exact base",
+            ps.head
+        ),
+    );
+    issue.next = next;
+    issue
 }
 
 fn necessary_base(subject: &Subject, ps: PatchSet, value: Option<ObjectId>) -> Result<ObjectId> {
@@ -2812,5 +2822,18 @@ mod gate_next_tests {
         );
         let issue = super::gate_issue(error);
         assert_eq!(issue.json()["next"], "stw change resolve ABC");
+    }
+}
+
+#[cfg(test)]
+mod refusal_output_tests {
+    #[test]
+    fn text_output_retains_next_step() {
+        let doc =
+            serde_json::json!({"code":"no-change", "message":"missing", "next":"stw change list"});
+        assert_eq!(
+            super::render_body(&doc),
+            "no-change: missing; next: stw change list"
+        );
     }
 }

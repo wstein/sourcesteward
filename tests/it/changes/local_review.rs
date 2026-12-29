@@ -6564,3 +6564,13 @@ fn an_older_carry_offer_uses_its_own_predecessor() {
     assert_eq!(sets[1]["carry"]["possible"], true, "{status}");
     assert!(sets[2]["carry"].is_null(), "{status}");
 }
+
+#[test]
+fn review_status_schema_preserves_refusal_next() {
+    let fx = fixture();
+    let refused = review(&fx.path, "reviewer", &["status", "NOPE"], 1);
+    assert_eq!(
+        refused["error"]["next"][0]["command"], "stw review --help",
+        "{refused}"
+    );
+}

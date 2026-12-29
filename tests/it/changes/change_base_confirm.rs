@@ -198,6 +198,7 @@ fn a_merge_leaves_the_base_unconfirmed_and_save_base_records_it() {
     let refused = review(&fx.path, "sol-1", &vote, 1);
     assert_eq!(refused["code"], "unknown-base");
     let hint = format!("stw review start {id} --ps 2 --base REV");
+    assert_eq!(refused["next"], hint);
     assert!(
         refused["message"].as_str().unwrap().contains(&hint),
         "{refused}"
