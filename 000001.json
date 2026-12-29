@@ -1,0 +1,38 @@
+{
+  "changelog": {
+    "text": "The JSON of stw status now uses schema 5. Read the workspace under data, each repository by its workspace-relative repo key and unavailable counts by their stated reason."
+  },
+  "commits": [
+    "80c3ae13a99b7db81a60f298235f1f99116fea84",
+    "6e0a342e381c1fce2cd471e458e52800e471cfd5",
+    "7e78e0358393ba8821a17598835ec36210a460da",
+    "846a7625b1b9379ed53d08278d38dcebd28620aa",
+    "7ab15e7caef94185dc6780e11a67e9dfef9a052c",
+    "9d281058bbc12a47d49de206b8d42e630c53ba09",
+    "0fcb689983ad76e83c547fcb437387310f05298f",
+    "c36404a9bfd4545315b1775bc8f72927561b49f9",
+    "4671c539b71ead444d86450d6e34a856af50e133",
+    "6e48afc48056f2925a983990a89b2d2605b5efe2",
+    "d5fc116f2740a2eef502cda6c78d56c6ab7650b8",
+    "5a734d8bd70e560c477266295b35076c2f34e5e7",
+    "2b54428db12a156f021c9c2780eeee7534e264a5",
+    "aa2e6c89999fe1972a0368d8e7ecfd40e4a9f791",
+    "1bf8ceccafbc1e553bd3692aec0a223c2355c832",
+    "0425c10f16ccf87dbdfeb8da751eccfc1e7ddf08",
+    "23346de154b224cb99e65c0c2b32cbf5120c3ebc",
+    "d1dddc0a7242695d555454ec716aeae39a064c4c",
+    "3c684b723148d5a986674f2df721c5f6a37f4076",
+    "61e4c71f1961d9cd8a9b38307660d9248b07fdf1",
+    "220b2c182541349d2f15f011478573187d751bf6",
+    "3428bbb05d35f86855264e2d2b6b6dcbf9035164",
+    "ce26176fcb3e8a5c01c3c99f8674491e36874fa8"
+  ],
+  "head": "80c3ae13a99b7db81a60f298235f1f99116fea84",
+  "id": "PY608DP2H74XP",
+  "review": {
+    "head": "80c3ae13a99b7db81a60f298235f1f99116fea84",
+    "reviewer": "claude-rev-p1",
+    "verdict": "clear"
+  },
+  "v": 1
+}
