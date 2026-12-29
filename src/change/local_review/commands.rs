@@ -450,8 +450,7 @@ impl Command {
                 ..
             } => {
                 let (subject, ps) = vote_target(ctx, change.as_deref(), head.as_deref())?;
-                // The review protocol and persistent record bind to a commit,
-                // even when the caller supplied a movable address.
+                // Resolve the supplied address or SHA to the commit bound to the record.
                 let unique = change.is_none()
                     && head
                         .as_deref()
