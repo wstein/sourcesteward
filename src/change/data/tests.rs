@@ -268,3 +268,34 @@ fn the_read_only_check_refuses_over_the_record_size_limit_like_an_append() {
     assert_eq!(checked.code, "invalid-data-record");
     assert_eq!(checked.message, staged.message);
 }
+
+#[test]
+fn moved_refs_name_the_callers_recovery_command() {
+    let fx = Fixture::new();
+    ok(append(&fx.ctx, "logbook", "2026-12", &json!({"n": 0})));
+    let stale = ok(stage_append(
+        &fx.ctx,
+        "logbook",
+        "2026-12",
+        &json!({"n": 1}),
+    ));
+    ok(append(&fx.ctx, "logbook", "2026-12", &json!({"n": 2})));
+    for (operation, next) in [
+        ("claim", "stw claim --help"),
+        ("message", "stw message --help"),
+        ("data", "stw data --help"),
+        ("resolve", "stw change resolve --help"),
+        ("restack", "stw change restack --help"),
+        ("change recover", "stw change recover --help"),
+        ("change", "stw change --help"),
+        ("undo", "stw undo"),
+        ("redo", "stw redo"),
+        ("change repair", "stw change repair --help"),
+    ] {
+        let error = fx
+            .ctx
+            .update_refs_for(std::slice::from_ref(&stale), operation)
+            .unwrap_err();
+        assert_eq!(error.next, next, "{operation}");
+    }
+}

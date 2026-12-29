@@ -450,6 +450,9 @@ impl Ctx {
                 "moved-since",
                 format!("the refs of the {operation} were not written: {detail}"),
                 match operation {
+                    "undo" => "stw undo",
+                    "redo" => "stw redo",
+                    "change repair" => "stw change repair --help",
                     "claim" => "stw claim --help",
                     "message" => "stw message --help",
                     "data" => "stw data --help",
