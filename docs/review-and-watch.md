@@ -620,7 +620,8 @@ lines. A reader of the output that has gone ends the run without them, and nothi
 Stdout emits one schema 5 envelope per event in JSON Lines mode. The command is
 `watch`, the outcome is `listed` and `data` holds the event. The sequence and event
 ID are the journal's, including on replay. A rejected setup has `data: null`
-and an `error` instead. A run without events emits no event line. `--human`
+and an `error` instead. An error after the run starts ends the output with an
+`outcome: failed` envelope. A run without events emits no event line. `--human`
 prints one escaped, bounded line per event with short SHAs and keeps the
 Go `git rebase --onto` hint for actionable `restack-needed` events
 (D-20261119-03). Rust uses its shared terminal escaping routine. The
@@ -903,8 +904,9 @@ not include it; the GitHub category flags, `--repo`, `--workspace` and
 It uses the event layer of `stw watch`: the event under `data` (
 `seq`, `id`, `time`, `repo`, `pr`, `kind`, `details`), `journal.jsonl`,
 `state.json`, the lock, the heartbeat, `--once`, `--stream`, `--until-event`,
-`--timeout`, `--max-idle`, `--human`, `--baseline` and the templates. `repo`
-and `pr` are `null`; the `details` of every kind are
+`--timeout`, `--max-idle`, `--human`, `--baseline` and the templates. The event
+under `data` names the repository in `repo`, while `pr` is `null`. The stored
+journal event keeps both fields `null`; the `details` of every kind are
 `{"change", "head", "actor", "phase", "detail"}`.
 
 ```sh
