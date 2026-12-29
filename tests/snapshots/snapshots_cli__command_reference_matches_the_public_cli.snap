@@ -1429,7 +1429,7 @@ Commands:
   evolog      The recorded rewrites (amend, rebase) of a commit, from the hook log `rewrites.log`
   undo-plan   What undoing one local branch to an older reflog value would check; changes nothing
   undo        Move one local branch back to an older reflog value: backup ref, compare-and-swap update; writes
-  operations  The journal of operations that `stw undo` takes back, newest last; read-only
+  operations  The journal of operations that `stw undo` takes back; read-only
   hooks       Install, check or remove the two git hooks that write the op log (post-rewrite, reference-transaction); opt-in per repository
   help        Print this message or the help of the given subcommand(s)
 
@@ -1725,7 +1725,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw oplog operations`
 
 ```text
-The journal of operations that `stw undo` takes back, newest last; read-only
+The journal of operations that `stw undo` takes back; read-only
 
 Readers accept 4- and 12-digit ID suffixes. Before using 12-digit IDs in a shared journal, upgrade all readers to 0.7.0 or later. A 0.7.0-dev reader must include f020b2b or later.
 

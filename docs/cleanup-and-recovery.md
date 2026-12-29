@@ -86,7 +86,7 @@ Earlier dev builds can miss newer operations when choosing what to undo.
 lists them. Records older than 30 days go, but the newest 50 stay.
 
 With `--json`, these commands and `stw redo` use schema 5. Operations are in `data.items` by ID after
-selecting the newest records. Unreadable records count toward `data.total` and appear in `notices`.
+selecting the newest records. Text lists them oldest first. JSON `at` includes recorded microseconds when the two stored timestamps agree on the second. Unreadable records count toward `data.total` and appear in `notices`.
 A recorded undo reason describes journal evidence. Undo checks the live refs again before writing.
 Undo and redo report their target and ref changes in `data.items`. Check `writes` and `operation`
 even on failure, since journal preparation can precede a failed ref update.

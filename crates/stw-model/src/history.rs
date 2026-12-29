@@ -89,7 +89,22 @@ pub type Operations = super::Page<Operation>;
 
 /// Normalize a recorded RFC 3339 time to UTC, or recover it from microseconds.
 pub fn operation_time(started: &str, started_us: u64) -> Option<Time> {
-    operation_clock(started, started_us).map(|(at, _)| at)
+    use time::{format_description::well_known::Rfc3339, OffsetDateTime, UtcOffset};
+    let (fallback, seconds) = operation_clock(started, started_us)?;
+    if started_us != 0 {
+        if let Ok(precise) =
+            OffsetDateTime::from_unix_timestamp_nanos(i128::from(started_us) * 1_000)
+        {
+            if precise.unix_timestamp() == seconds {
+                return precise
+                    .to_offset(UtcOffset::UTC)
+                    .format(&Rfc3339)
+                    .ok()
+                    .map(Time);
+            }
+        }
+    }
+    Some(fallback)
 }
 
 /// Order and correlate on exactly the instant displayed, including UTC offsets.

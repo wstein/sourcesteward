@@ -235,11 +235,13 @@ fn a_commit_killed_in_the_middle_leaves_a_readable_record_and_changes_nothing_el
     assert!(!out.status.success(), "{out:?}");
     let at = head(&ws);
     let ops = run(&ws, &["oplog", "operations"], 0);
-    assert_eq!(
-        ops["data"]["items"].as_array().unwrap().last().unwrap()["state"],
-        "prepared",
-        "{ops}"
-    );
+    let prepared: Vec<_> = ops["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["state"] == "prepared" && item["command"] == "commit")
+        .collect();
+    assert_eq!(prepared.len(), 1, "{ops}");
     run(&ws, &["undo"], 1);
     assert_eq!(head(&ws), at);
 }

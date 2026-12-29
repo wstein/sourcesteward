@@ -15,7 +15,7 @@ pub(super) enum OplogCommand {
     /// Move one local branch back to an older reflog value: backup ref, compare-and-swap update; writes
     #[command(after_help = OPLOG_HELP)]
     Undo(OplogUndoArgs),
-    /// The journal of operations that `stw undo` takes back, newest last; read-only
+    /// The journal of operations that `stw undo` takes back; read-only
     ///
     /// Readers accept 4- and 12-digit ID suffixes. Before using 12-digit IDs in a shared journal,
     /// upgrade all readers to 0.7.0 or later. A 0.7.0-dev reader must include f020b2b or later.
