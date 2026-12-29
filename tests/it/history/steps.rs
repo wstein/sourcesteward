@@ -418,3 +418,74 @@ fn head_and_branch_reflogs_are_separate_steps_for_the_same_event() {
         "{items:?}"
     );
 }
+
+#[test]
+fn operations_keep_id_order_and_preserve_microsecond_order() {
+    let fx = Fx::new();
+    let repo = fx.repo();
+    let old = fx.commit(None, &[], "old");
+    let new = fx.commit(Some(old), &[], "new");
+    let earlier = "amend-20231114T221320Z-ffffffffffff";
+    let later = "amend-20231114T221320Z-000000000000";
+    for (id, us) in [
+        (earlier, 1_700_000_000_123_456),
+        (later, 1_700_000_000_987_654),
+    ] {
+        let mut op = stw::journal::Journal::begin(&repo, id.into(), "amend", &fx.path, "");
+        op.rec.started = "2023-11-14T22:13:20Z".into();
+        op.rec.started_us = us;
+        op.prepare_ref(&repo, "refs/heads/topic", Some(old), Some(new), false, "")
+            .unwrap();
+        op.finish_ref(&repo, 0, stw::journal::STATE_COMPLETED, Some(new))
+            .unwrap();
+        op.finish().unwrap();
+    }
+    let doc = run(&fx, &["operations"]);
+    let items = doc["data"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["id"], later);
+    assert_eq!(items[1]["id"], earlier);
+    assert_eq!(items[0]["at"], "2023-11-14T22:13:20.987654Z");
+    assert_eq!(items[1]["at"], "2023-11-14T22:13:20.123456Z");
+    assert!(items[0]["at"].as_str().unwrap() > items[1]["at"].as_str().unwrap());
+}
+
+#[test]
+fn one_reflog_move_does_not_merge_with_two_journal_operations() {
+    let fx = Fx::new();
+    let repo = fx.repo();
+    let old = fx.commit(None, &[], "old");
+    let new = fx.commit(Some(old), &[], "new");
+    for suffix in ["000000000000", "ffffffffffff"] {
+        let id = format!("amend-20231114T221320Z-{suffix}");
+        let mut op = stw::journal::Journal::begin(&repo, id, "amend", &fx.path, "");
+        op.rec.started = "2023-11-14T22:13:20Z".into();
+        op.rec.started_us = 1_700_000_000_000_000;
+        op.prepare_ref(&repo, "refs/heads/topic", Some(old), Some(new), false, "")
+            .unwrap();
+        op.finish_ref(&repo, 0, stw::journal::STATE_COMPLETED, Some(new))
+            .unwrap();
+        op.finish().unwrap();
+    }
+    fx.write(
+        ".git/logs/refs/heads/topic",
+        &format!("{old} {new} A <a@b> 1700000000 +0000\tamend: test\n"),
+    );
+    let doc = run(&fx, &["timeline", "--ref", "refs/heads/topic"]);
+    let items = doc["data"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3, "{items:?}");
+    assert_eq!(
+        items
+            .iter()
+            .filter(|s| s["sources"] == json!(["reflog"]))
+            .count(),
+        1
+    );
+    assert_eq!(
+        items
+            .iter()
+            .filter(|s| s["sources"] == json!(["stw"]))
+            .count(),
+        2
+    );
+}
