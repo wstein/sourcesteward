@@ -1812,3 +1812,59 @@ fn resume_with_only_local_ref_reports_local_delete() {
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["writes"], json!(["local-ref"]), "{doc}");
 }
+
+#[test]
+fn a_read_failure_after_a_successful_push_suggests_resume() {
+    let w = world(true);
+    w.plan();
+    let dir = crate::common::tempdir();
+    let bad = w.fx.path.join(".git/refs/heads/invalid-test-ref");
+    let after = format!("printf invalid > '{}'", bad.display());
+    let path = fake_git_wrapping(dir.path(), "push", "", &after);
+    let out = w.apply_with(&["--json"], Some(&path), &[]);
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{doc}");
+    assert_eq!(doc["error"]["code"], "read-failed", "{doc}");
+    assert!(
+        doc["writes"].as_array().unwrap().contains(&json!("remote")),
+        "{doc}"
+    );
+    assert!(
+        doc["error"]["next"]
+            .as_str()
+            .unwrap()
+            .ends_with(" --resume"),
+        "{doc}"
+    );
+    assert_eq!(w.remote("refs/heads/main"), w.two);
+}
+
+#[test]
+fn a_read_failure_after_a_failed_push_suggests_retry() {
+    let w = world(true);
+    w.plan();
+    let before = w.remote("refs/heads/main");
+    let dir = crate::common::tempdir();
+    let bad = w.fx.path.join(".git/refs/heads/invalid-test-ref");
+    let body = format!(
+        "case \"$*\" in *push*) printf invalid > '{}'; exit 1;; esac",
+        bad.display()
+    );
+    let path = fake_git(dir.path(), &body);
+    let out = w.apply_with(&["--json"], Some(&path), &[]);
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{doc}");
+    assert_eq!(doc["error"]["code"], "read-failed", "{doc}");
+    assert!(
+        !doc["writes"].as_array().unwrap().contains(&json!("remote")),
+        "{doc}"
+    );
+    assert!(
+        !doc["error"]["next"]
+            .as_str()
+            .unwrap()
+            .ends_with(" --resume"),
+        "{doc}"
+    );
+    assert_eq!(w.remote("refs/heads/main"), before);
+}

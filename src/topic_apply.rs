@@ -281,7 +281,12 @@ pub fn apply(
     })?;
     let pushed = git_runner::shared().run(&t.dir, push);
     let after_push = ref_snapshot().map_err(|e| {
-        let mut stop = Stop::new("read-failed", e, again.clone(), exit::FAILED);
+        let next = if pushed.is_ok() {
+            resume_cmd.clone()
+        } else {
+            again.clone()
+        };
+        let mut stop = Stop::new("read-failed", e, next, exit::FAILED);
         if fetched {
             stop.writes.push("local-ref");
         }
