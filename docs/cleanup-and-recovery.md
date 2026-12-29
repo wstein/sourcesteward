@@ -597,7 +597,7 @@ after), no hook is installed and no `git` program runs. `--root PATH` and `--rep
   `refs/worktree/*`, `refs/rewritten/*`). A `HEAD` row is covered by a line of any `refs/heads/*` ref with the same new
   value. Groups are `suspected` only (same text stem, within one second). The gaps list is always printed: `backend`,
   `config`, `truncated`, `empty-reflog`, `unreadable`, `bad`, `capture-gap`, `rotated`, `uncovered`, `pre-install`,
-  `hook-absent`, `no-install-record`, `still-open`, `suspected`. JSON: schema 5, with the following fields under `data`:
+  `hook-absent`, `no-install-record`, `still-open`, `suspected`, `invalid-utf8`, `damaged-journal`. JSON: schema 5, with the following fields under `data`:
   `entries[]`, `other_lines[]` (a well-formed line with an unknown context: kept, not in the timeline), `gaps[]`.
 - `stw oplog evolog REV [--limit N]`: the chain of recorded rewrites (`rewrites.log`, both generations) from a commit
   back, with the semantics of the spike: first of equal pairs wins, self pairs ignored, `merge=N`, `split=N`, `cycle`,
@@ -607,7 +607,8 @@ after), no hook is installed and no `git` program runs. `--root PATH` and `--rep
   Timeline and evolog expose clone-local steps in `data.items`, newest first, with `total` and
   `next_cursor`. A timeline step can combine journal, hook and reflog evidence. A step ID belongs
   to the observed history in this clone. Expiration can remove evidence. Check `gap` on each
-  step and `data.gaps` on the timeline before relying on coverage.
+  step and `data.gaps` on the timeline before relying on coverage. HEAD and branch reflogs can describe the same Git event in
+  separate steps; do not add their counts. With `--ref`, `left_behind.count` is unknown because other refs are excluded.
 - `stw oplog undo-plan REF [--to OLD | --steps N] [--keep]`: the checks of the spike: the ref exists and is no symbolic ref, a local
   branch (other refs are previewed and marked not undoable), not checked out in any worktree (hint `--keep` or `git reset --keep`; with `--keep` see the section on `stw oplog undo`),
   no registration without a readable git dir, no running operation (`rebase-merge`, `rebase-apply`, `MERGE_HEAD`,

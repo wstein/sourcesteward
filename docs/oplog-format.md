@@ -103,7 +103,7 @@ The line formats have no per-line version. Version lives in:
 
 1. the hook header line 2 (`# stw-oplog-refhook v1`, `# stw-oplog-hook v1`), which is how install/uninstall recognise their own file;
 2. the file name: a change of the field count or meaning of a field means new file names (`refs2.log`, `rewrites2.log`), never a silent change of the old files;
-3. JSON output of the readers: `schema_version` (the product starts at 1 for the oplog JSON, independent of other stw schemas).
+3. JSON output of timeline, evolog, operations and hook readers uses the shared `schema_version` 5.
 
 Adding a new `context` word or `rewrites.log` kind is not a format change (readers ignore unknown words). Old hooks keep writing the old files after a product upgrade. Reading two generations is not built for v1 (Q6).
 
@@ -119,12 +119,12 @@ Adding a new `context` word or `rewrites.log` kind is not a format change (reade
 
 ## 7. Timeline model
 
-The timeline merges reflog rows (gix reflog iterator, origin `reflog`) with `refs.log` rows (origin `hook` or `stw`; the sync journal refs `refs/stw/recovery/sync/**` are written by gix and get origin `stw` once stw logs its own writes, see section 8 item 7), sorted by time, then by file order. Rows with `time=unknown` follow dated rows in file order. The JSON `epoch` remains 0 for such rows. Row fields: `time`, `ref`, `old`, `new`, `origin`, `text`, `flag`.
+The timeline merges reflog rows (gix reflog iterator, origin `reflog`) with `refs.log` rows (origin `hook` or `stw`; the sync journal refs `refs/stw/recovery/sync/**` are written by gix and get origin `stw` once stw logs its own writes, see section 8 item 7), sorted by time, then by file order. Rows with `time=unknown` follow dated rows in file order. Entry fields include `time`, `ref`, `old`, `new`, `origin`, `message` and `flag`.
 
 - A ref change is `covered` when a log line exists for the same (ref, new value) within the hook window (after `install`, before `uninstall`); a reflog row without it inside the window is `uncovered`. Comparison by (ref, new value); the same value twice counts as covered once (known nit of the spike).
-- Grouping is always labelled `suspected` (`"group_basis":"suspected"`): same text stem and time proximity. It is a display aid and never proof of one operation. Undo plans refer to one explicitly named ref change, never to a group.
-- Gaps section always printed: `capture-gap`, `uncovered`, `pre-install`, `truncated` (older lines rotated away), `rotated` (a rotation happened), `still open` (clone, `-c core.hooksPath`, other tools), as in the spikes.
-- JSON: `schema_version`, `entries[]`, `gaps{}`. Output goes through `escape_untrusted`; no log text is trusted.
+- Grouping is suspected: same text stem and time proximity. It is a display aid and never proof of one operation. Undo plans refer to one explicitly named ref change, never to a group.
+- Gaps section always printed: `capture-gap`, `uncovered`, `pre-install`, `truncated` (older lines rotated away), `rotated` (a rotation happened), `still open` (clone, `-c core.hooksPath`, other tools), `invalid-utf8` and `damaged-journal`.
+- JSON uses the shared envelope with `entries`, `items`, `gaps`, `total` and `next_cursor` under `data`. JSON preserves readable log text; terminal output escapes it. A HEAD reflog row and a branch reflog row can describe the same Git event as separate steps, so do not add their counts. With `--ref`, `left_behind.count` is unknown because other refs are excluded. Invalid UTF-8 messages are empty and the timeline reports `invalid-utf8`; the ref movement and timestamp remain available when readable.
 
 ## 8. Undo, compare-and-swap and backup namespace
 
