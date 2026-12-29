@@ -170,17 +170,19 @@ Use `stw change path ID` to print the verified local worktree path, for example
 `cd "$(stw change path "$id")"`. In that worktree, omit the ID for either command below.
 
 - `stw change log [ID]` lists commits reachable from the saved head excluding those reachable from the base.
+
+
+- `stw change diff [ID] [-- PATH...]` prints the saved patch. Paths are literal and relative to the repository root.
+  Add `--since-review` to compare with the last nonzero Code-Review vote, including a negative vote.
+  A carried CLEAR supplies the reviewed head on the new base, also after further commits.
+  A request alone has no reviewed head. If the base changed, use the full patch to avoid including upstream edits.
+
 In `change show`, `change diff` and `review --head`, use `ID/2` for saved patch set 2,
 `ID/latest` for the newest one and `ID/-1` for the preceding one, even when an older
 patch set is current. `ID/reviewed` selects the last CLEAR and `ID/landed` selects the landed work.
 `ID~3`, `ID^` and `ID/2~3` follow commit parents as in Git. For review, the commit must
 belong to a saved patch set of the named Change. To name a branch with the same spelling,
 use its full name, for example `refs/heads/ID/2`. `@` and `%` after an ID are reserved.
-
-- `stw change diff [ID] [-- PATH...]` prints the saved patch. Paths are literal and relative to the repository root.
-  Add `--since-review` to compare with the last nonzero Code-Review vote, including a negative vote.
-  A carried CLEAR supplies the reviewed head on the new base, also after further commits.
-  A request alone has no reviewed head. If the base changed, use the full patch to avoid including upstream edits.
 
 Each command accepts `--json` and reads the Change without saving worktree edits.
 Diff needs Git 2.41 or later. It ignores worktree attributes and produces binary patches.
