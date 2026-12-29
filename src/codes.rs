@@ -169,6 +169,7 @@ pub const ALL: &[(&str, &str)] = &[
     ("read-failed", "A required read failed."),
     ("rebase-conflict", "rebasing onto … conflicts in …; nothing changed"),
     ("rebase-failed", "the worktree did not move to the rebased commits: …"),
+    ("record-migration-required", "the older Change record requires the WI-0341 migration"),
     ("recovery-exists", "… already exists; the pin is kept. Inspect both layers and save any edits. If this is a clean recovery worktree, use git worktree remove on it, then retry stw change recover … …"),
     ("recovery-failed", "…; …; … is still pinned"),
     ("ref-unreadable", "A required Git ref could not be read."),
