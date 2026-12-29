@@ -619,3 +619,30 @@ fn sync_protects_a_hidden_executable_bit_change() {
         0
     );
 }
+
+#[test]
+fn offline_sync_reports_overlapping_edits_without_fetching() {
+    let d = setup();
+    let seed = d.w.p("seed");
+    d.w.commit(&seed, "a.txt", "remote edit\n");
+    d.w.git(
+        &seed,
+        &["push", "-q", d.origin.to_str().unwrap(), "HEAD:main"],
+    );
+    d.w.git(&d.ws, &["fetch", "-q", "origin"]);
+    let unavailable = d.w.p("unavailable.git");
+    d.w.git(
+        &d.ws,
+        &["remote", "set-url", "origin", unavailable.to_str().unwrap()],
+    );
+    std::fs::write(d.ws.join("a.txt"), "local edit\n").unwrap();
+    let (code, v, err) = d.run(&["--offline"]);
+    assert_eq!(code, 1, "{v} {err}");
+    assert_eq!(entry(&v, "ws")["result"], "error", "{v}");
+    assert_eq!(entry(&v, "ws")["fetch"], "skipped-offline", "{v}");
+    assert_eq!(d.tip(), d.old);
+    assert_eq!(
+        std::fs::read_to_string(d.ws.join("a.txt")).unwrap(),
+        "local edit\n"
+    );
+}

@@ -2,9 +2,10 @@
 
 [SourceSteward 101](../README.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/) · [Review state in `stw status --review`](review-and-watch.md#review-state-in-stw-status---review) · [Local rebase proof](worktrees-and-handoff.md#local-rebase-proof-stw-prove-new)
 
-Without a flag `sync` only fast-forwards: it never merges, rebases, stashes, resets or pushes. After starting its
-per-repository fetch, it reports a failed result (exit 1, checkout unchanged) when a tracked local change overlaps a file the update touches, when untracked files are in the way,
-or when a merge, rebase or similar operation is running; a diverged branch is reported (`skip`) and left alone. Local
+Without a flag `sync` only fast-forwards: it never merges, rebases, stashes, resets or pushes. It reports one result
+per repository. A repository that cannot be updated is a failed result (exit 1, checkout unchanged) when a tracked
+local change overlaps a file the update touches, when untracked files are in the way, or when a merge, rebase or
+similar operation is running; a diverged branch is reported (`skip`) and left alone. Local
 changes elsewhere are kept. For paths the fast-forward updates or deletes, `sync` checks existing files
 marked `assume-unchanged` or `skip-worktree` against the index even when Git status hides an edit.
 A mismatch or read error stops the update. A missing file marked `skip-worktree` stays absent when
