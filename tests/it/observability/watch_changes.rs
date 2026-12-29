@@ -196,6 +196,7 @@ fn the_first_run_prints_one_snapshot_and_no_flood() {
     let (code, events, _) = once(&fx.path, &dir, &[]);
     assert_eq!(code, 0);
     assert_eq!(kinds(&events), ["snapshot"], "{events:?}");
+    assert_eq!(events[0]["repo"], ".", "{events:?}");
     let listed = &events[0]["details"]["detail"]["changes"];
     assert_eq!(listed[0]["id"], id.as_str());
     assert_eq!(events[0]["details"]["detail"]["count"], 1);
@@ -1355,4 +1356,22 @@ fn the_watch_event_names_the_saved_number_after_a_gap() {
         3,
         "{events:?}"
     );
+}
+#[test]
+fn a_state_write_failure_after_start_is_failed_not_refused() {
+    let (fx, _, _, _) = saved();
+    let dir = state_dir("late-write-failure", &fx);
+    let child = streaming(&fx.path, &dir, &[]);
+    let state = dir.join("state.json");
+    // The next cycle must fail when saving state, after the snapshot was emitted.
+    if state.exists() {
+        fs::remove_file(&state).unwrap();
+    }
+    fs::create_dir(&state).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    let last: Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert_eq!(last["outcome"], "failed", "{text}");
+    assert_eq!(last["error"]["code"], "io", "{text}");
 }

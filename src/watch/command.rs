@@ -40,6 +40,8 @@ pub struct Lines<'a, W> {
     templates: Option<super::templates::Templates<'a>>,
     diagnostics: Option<(u8, Box<dyn Write + Send + Sync>)>,
     printed: u64,
+    started: bool,
+    change_repo: Option<stw_model::Repo>,
     stop: Option<Stop>,
 }
 
@@ -51,6 +53,8 @@ impl<'a, W: Write> Lines<'a, W> {
             diagnostics: None,
             templates: None,
             printed: 0,
+            started: false,
+            change_repo: None,
             stop: None,
         }
     }
@@ -58,6 +62,15 @@ impl<'a, W: Write> Lines<'a, W> {
     /// How many events were written, and why the stream ended when it ended without an error.
     pub fn end(&self) -> (u64, Option<Stop>) {
         (self.printed, self.stop)
+    }
+
+    pub fn has_started(&self) -> bool {
+        self.started
+    }
+
+    pub fn with_change_repo(mut self, repo: stw_model::Repo) -> Self {
+        self.change_repo = Some(repo);
+        self
     }
 
     pub fn with_templates(mut self, templates: super::templates::Templates<'a>) -> Self {
@@ -76,6 +89,10 @@ impl<'a, W: Write> Lines<'a, W> {
 }
 
 impl<W: Write> Output for Lines<'_, W> {
+    fn started(&mut self) {
+        self.started = true;
+    }
+
     fn diagnostics(&mut self, level: u8) -> Option<&mut dyn Write> {
         let (verbosity, writer) = self.diagnostics.as_mut()?;
         (*verbosity >= level).then_some(writer.as_mut())
@@ -96,7 +113,7 @@ impl<W: Write> Output for Lines<'_, W> {
         let line = if self.human {
             super::human::render(ev)
         } else {
-            super::output::line(ev)?
+            super::output::line(ev, self.change_repo.as_ref())?
         };
         writeln!(self.out, "{line}").map_err(unsent)?;
         self.printed += 1;

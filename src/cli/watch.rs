@@ -308,7 +308,12 @@ fn run_watch_inner(a: WatchArgs, json: bool) -> Result<u8> {
             let now = crate::tidy::now_secs();
             return match command::run_status(dir, now, &mut std::io::stdout()) {
                 Ok(code) => Ok(code),
-                Err(err) => Ok(crate::watch::output::refused("watch status", err, json)),
+                Err(err) => Ok(crate::watch::output::refused(
+                    "watch status",
+                    err,
+                    json,
+                    false,
+                )),
             };
         }
     }
@@ -408,6 +413,7 @@ fn run_watch_inner(a: WatchArgs, json: bool) -> Result<u8> {
         Some(templates)
     };
     let now = crate::tidy::now_secs();
+    let mut watch_started = false;
     let code = if a.status {
         command::run_status(&dir, now, &mut std::io::stdout())
     } else {
@@ -464,7 +470,7 @@ fn run_watch_inner(a: WatchArgs, json: bool) -> Result<u8> {
         if let Some(templates) = templates {
             output = output.with_templates(templates);
         }
-        if a.stream || until {
+        let result = if a.stream || until {
             let max_idle = match a.max_idle.as_deref() {
                 Some(text) => command::parse_duration_secs(text).map_err(Error::usage)?,
                 None => 0,
@@ -516,10 +522,17 @@ fn run_watch_inner(a: WatchArgs, json: bool) -> Result<u8> {
                 &mut source,
                 &mut output,
             )
-        }
+        };
+        watch_started = output.has_started();
+        result
     };
     match code {
         Ok(code) => Ok(code),
-        Err(err) => Ok(crate::watch::output::refused("watch", err, json)),
+        Err(err) => Ok(crate::watch::output::refused(
+            "watch",
+            err,
+            json,
+            watch_started,
+        )),
     }
 }

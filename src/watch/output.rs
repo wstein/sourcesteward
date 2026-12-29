@@ -17,7 +17,7 @@ fn report<T>(command: &str, outcome: Outcome, data: T) -> Envelope<T> {
     }
 }
 
-pub(crate) fn refused(command: &str, error: WatchError, json: bool) -> u8 {
+pub(crate) fn refused(command: &str, error: WatchError, json: bool, started: bool) -> u8 {
     if !json || error == WatchError::OutputClosed {
         return super::command::report_watch_error(error);
     }
@@ -31,7 +31,11 @@ pub(crate) fn refused(command: &str, error: WatchError, json: bool) -> u8 {
     let envelope = Envelope::<()> {
         schema_version: 5,
         command: command.into(),
-        outcome: Outcome::Refused,
+        outcome: if started {
+            Outcome::Failed
+        } else {
+            Outcome::Refused
+        },
         data: None,
         writes: vec![],
         operation: None,
@@ -52,7 +56,7 @@ pub(crate) fn refused(command: &str, error: WatchError, json: bool) -> u8 {
     super::command::watch_error_exit(error)
 }
 
-pub(super) fn line(event: &Event) -> Result<String, WatchError> {
+pub(super) fn line(event: &Event, change_repo: Option<&Repo>) -> Result<String, WatchError> {
     let invalid = |e: serde_json::Error| WatchError::Io(e.to_string());
     let mut details: std::collections::BTreeMap<String, serde_json::Value> =
         serde_json::from_value(serde_json::to_value(&event.details).map_err(invalid)?)
@@ -69,7 +73,13 @@ pub(super) fn line(event: &Event) -> Result<String, WatchError> {
         seq: event.seq,
         id: event.id.clone(),
         time: event.time.clone(),
-        repo: event.repo.clone().map(Repo),
+        repo: event.repo.clone().map(Repo).or_else(|| {
+            event
+                .kind()
+                .is_change()
+                .then(|| change_repo.cloned())
+                .flatten()
+        }),
         pr: event.pr,
         kind: event.kind().as_str().into(),
         details,

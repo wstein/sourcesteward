@@ -98,6 +98,7 @@ pub(super) fn run(a: WatchArgs, json: bool) -> Result<u8> {
             command::state_dir_for_changes(&git_dir.to_string_lossy(), &selection)
         }
     };
+    let model_repo = crate::output::model_repo(&repo)?;
     let config = changes::Config {
         repo: cwd,
         agent: a.for_agent.clone(),
@@ -125,7 +126,8 @@ pub(super) fn run(a: WatchArgs, json: bool) -> Result<u8> {
         Some(crate::watch::templates::Templates::compile(&sources).map_err(Error::usage)?)
     };
     let mut output = command::Lines::new(std::io::stdout(), a.human)
-        .with_diagnostics(a.verbose, std::io::stderr());
+        .with_diagnostics(a.verbose, std::io::stderr())
+        .with_change_repo(model_repo);
     if let Some(templates) = compiled {
         output = output.with_templates(templates);
     }
@@ -142,7 +144,12 @@ pub(super) fn run(a: WatchArgs, json: bool) -> Result<u8> {
             say_why_stopped(&output, started, crate::watch::stop::MISSED_CHANGES);
             Ok(code)
         }
-        Err(err) => Ok(crate::watch::output::refused("watch", err, json)),
+        Err(err) => Ok(crate::watch::output::refused(
+            "watch",
+            err,
+            json,
+            output.has_started(),
+        )),
     }
 }
 

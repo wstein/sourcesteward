@@ -126,6 +126,8 @@ pub enum Step {
 /// Where events are printed (stdout) and the hook after every durable step. An error from either stops the session as a
 /// crash would: it is unusable until the directory is opened again.
 pub trait Output {
+    /// Setup succeeded and replay or polling can now change state.
+    fn started(&mut self) {}
     fn print(&mut self, ev: &Event) -> Result<(), WatchError>;
     /// Optional best-effort diagnostics, separate from the durable event stream.
     fn diagnostics(&mut self, _level: u8) -> Option<&mut dyn std::io::Write> {
@@ -215,6 +217,7 @@ impl Core {
             state = State::new();
             lost = true;
         }
+        out.started();
         let events = journal.after(state.applied_seq)?;
         for ev in &events {
             state.apply(ev); // the replay: counters and observed effects, idempotent
