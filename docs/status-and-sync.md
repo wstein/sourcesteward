@@ -285,8 +285,7 @@ Use `attention` for the codes that need action. A pull request in `pull_requests
 `github.auth` and `github.note`, `agent_rules` with `last_fetch` in UTC, `summary` and `totals`.
 
 - `notices` lists warnings in reading order. An entry has `code`, `source`, `repos`, `changes`,
-  `count` and `message`. `repos` contains the keys used by `data.repos[].repo`, empty for a
-  run-wide notice. `changes` lists Change IDs, for example when a record could not be read.
+  `count` and `message`. `repos` contains repository display keys, empty for a run-wide notice; scan notices can name a directory. Since these are strings without `repo_bytes`, colliding display keys are ambiguous. `changes` lists Change IDs, for example when a record could not be read.
   `message` contains the text with terminal controls escaped.
 
   | `code` | `source` | `repos` | `count` | meaning (Go: same meaning) |
@@ -401,8 +400,8 @@ and canonical ID. CR is the effective independent vote from the same
 policy as `stw review status`; a dash means no effective vote, and `~`
 marks carried evidence. Votes by the owner remain informational.
 
-Schema 5 uses `data.repos[].changes` with `total`, `phases`, `items` and `landed_unpushed`.
-Each item shares its fields with `change list`. Worktree files are under `worktree.files` and
+Schema 5 uses `data.repos[].changes` with `total`, `phases`, `items` and `landed_unpushed`. A repository row carries `repo_bytes` as Base64 of its workspace-relative path (or absolute path outside the workspace) only when that path is not UTF-8. Use the pair `repo` and `repo_bytes` to distinguish replacement-character display strings.
+Each item shares its fields with `change list`. In status, a Change item also carries `repo_bytes` when its repository key is not UTF-8. Worktree files are under `worktree.files` and
 the saved range is under `size`. Both carry their own state and reason when unknown.
 An unreadable record is named in `notices[].changes` and still counts towards `total`.
 
@@ -686,7 +685,7 @@ Exit codes as `status`: 1 when a repository cannot be read, 0 otherwise (a faile
 PATH, a flag that does not fit or more than `--limit` repositories is exit 2.
 
 JSON (`status PATH.. --json`) uses the same workspace under `data`. The key `repo` names the main
-checkout relative to `data.root`, or by its absolute path outside the workspace. Each key occurs once.
+checkout relative to `data.root`, or by its absolute path outside the workspace. When that path is not UTF-8, `repo` contains a replacement-character display string and `repo_bytes` contains the original path bytes as Base64; the pair identifies the repository. `repo_bytes` is absent for valid UTF-8, including a real replacement character. Each repository occurs once. `notices[].repos` contains strings only, so a notice cannot distinguish repositories whose display strings collide; use the repository rows and their `repo_bytes` for identity.
 When several paths name different worktrees of one repository, the first path selects the checkout
 whose branch and file counts appear in the row. The terminal keeps its current-directory keys.
 `data.options.paths` lists the requested paths relative to the workspace root when inside it. A directory scan adds
