@@ -845,10 +845,27 @@ fn read_change(ctx: &Ctx, id: &str, address: Option<&Value>) -> Result<wire::Cha
     }
     let (peers, warnings) = versions::load_all(ctx, false)?;
     let snapshot = Snapshot::new(ctx)?;
-    let mut result = project(ctx, &subject, &peers, !warnings.is_empty(), &snapshot, None, details)?;
+    let mut result = project(
+        ctx,
+        &subject,
+        &peers,
+        !warnings.is_empty(),
+        &snapshot,
+        None,
+        details,
+    )?;
     if let Some(actual) = actual {
         subject.change = actual;
-        result.unsaved = project(ctx, &subject, &peers, !warnings.is_empty(), &snapshot, None, details)?.unsaved;
+        result.unsaved = project(
+            ctx,
+            &subject,
+            &peers,
+            !warnings.is_empty(),
+            &snapshot,
+            None,
+            details,
+        )?
+        .unsaved;
     }
     Ok(result)
 }

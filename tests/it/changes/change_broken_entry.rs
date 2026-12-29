@@ -2,7 +2,7 @@
 //! operations on that Change and is a warning line elsewhere. And `save` does not write such an edge.
 use std::{fs, path::Path, process::Command};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::change::{commit, fixture, git, json as change, record, start};
 use crate::common::Fx;
@@ -940,6 +940,37 @@ fn review_start_refuses_an_externally_moved_saved_head() {
     assert_eq!(refusal["code"], "moved-since", "{refusal}");
     let result = super::change::stw(&fx.path, &["diff", &id]);
     assert!(!result.status.success(), "{result:?}");
+}
+
+#[test]
+fn historical_diff_refuses_a_moved_ref_before_selecting_a_head() {
+    let fx = fixture();
+    let (id, ws, first) = two_saved(&fx);
+    let latest = git(&ws, &["rev-parse", "HEAD"]);
+    let branch = "refs/heads/addressed-test";
+    git(&fx.path, &["update-ref", branch, &latest]);
+    let address = format!("{id}/1");
+    for selected in [address.as_str(), branch] {
+        let output = super::change::stw(&fx.path, &["diff", selected]);
+        assert!(output.status.success(), "{selected}: {output:?}");
+    }
+    git(
+        &fx.path,
+        &[
+            "update-ref",
+            &format!("refs/stw/changes/{id}/head"),
+            &first,
+            &latest,
+        ],
+    );
+    for selected in [address.as_str(), branch] {
+        let output = super::change::stw(&fx.path, &["diff", selected]);
+        assert!(!output.status.success(), "{selected}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("moved"),
+            "{selected}: {output:?}"
+        );
+    }
 }
 
 #[test]
