@@ -149,7 +149,7 @@ fn the_review_read_limit_accepts_2000_open_changes_and_refuses_one_more() {
 }
 
 #[test]
-fn an_old_record_without_stored_numbers_still_marks_and_refuses_a_discarded_head() {
+fn an_old_record_without_stored_numbers_names_the_migration() {
     let fx = fixture();
     let (id, ws) = start(&fx.path);
     commit(&ws, "first", "one\n", "First");
@@ -162,6 +162,7 @@ fn an_old_record_without_stored_numbers_still_marks_and_refuses_a_discarded_head
 
     // An older writer recorded the discard before numbering patch sets.
     let mut record = super::change::record(&fx, &id);
+    record.as_object_mut().unwrap().remove("current");
     for fact in record["facts"].as_array_mut().unwrap() {
         let fields = fact.as_object_mut().unwrap();
         fields.remove("number");
@@ -177,20 +178,46 @@ fn an_old_record_without_stored_numbers_still_marks_and_refuses_a_discarded_head
             &meta.to_string(),
         ],
     );
+    let refused = review(&fx.path, &as_agent("terra", &["status", &id]), 1);
+    assert_eq!(
+        refused["error"]["code"], "record-migration-required",
+        "{refused}"
+    );
+    assert!(
+        refused["error"].to_string().contains("WI-0341"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_numbered_record_still_refuses_a_discarded_patch_set() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "first", "one\n", "First");
+    change(&ws, &["save", &id], 0);
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    commit(&ws, "second", "two\n", "Second");
+    change(&ws, &["save", &id], 0);
+    let other = git(&ws, &["rev-parse", "HEAD"]);
+    change(&fx.path, &["repair", &id, "--discard-head", &other], 0);
     let status = review(&fx.path, &as_agent("terra", &["status", &id]), 0);
-    let versions = &status["data"]["items"][0]["patch_sets"];
-    assert_eq!(versions[0]["head"], other, "{status}");
-    assert_eq!(versions[0]["number"], 1, "{status}");
-    assert_eq!(versions[0]["discarded"], true, "{status}");
+    let versions = status["data"]["items"][0]["patch_sets"].as_array().unwrap();
+    let discarded = versions.iter().find(|ps| ps["head"] == other).unwrap();
+    assert_eq!(discarded["discarded"], true, "{status}");
+    let number = discarded["number"].as_u64().unwrap().to_string();
     let refused = review(
         &fx.path,
-        &as_agent("terra", &["start", &id, "--ps", "1"]),
+        &as_agent("terra", &["start", &id, "--ps", &number]),
         1,
     );
     assert_eq!(refused["code"], "discarded", "{refused}");
+    let current = versions.iter().find(|ps| ps["discarded"] == false).unwrap()["number"]
+        .as_u64()
+        .unwrap()
+        .to_string();
     review(
         &fx.path,
-        &as_agent("terra", &["start", &id, "--ps", "2"]),
+        &as_agent("terra", &["start", &id, "--ps", &current]),
         0,
     );
 }

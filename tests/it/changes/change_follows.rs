@@ -117,7 +117,9 @@ fn a_base_that_two_changes_had_names_neither() {
     let (up, _) = saved(&fx, "up", Some(&head));
     let (other, _) = saved(&fx, "other", None);
     rewrite(&fx, &other, |facts| {
-        facts.push(json!({"k": "edge", "kind": "amend", "old": head, "new": head, "at": 1}))
+        facts.push(
+            json!({"k": "edge", "kind": "amend", "old": head, "new": head, "number": 2, "at": 1}),
+        )
     });
     forget(&fx, &up);
     assert_eq!(follows(&fx, &up), Value::Null);
@@ -894,8 +896,16 @@ fn moving_back_to_a_previous_parent_writes_a_new_head() {
             .unwrap();
         let mut from = original.clone();
         let mut history = Vec::new();
+        let mut number = facts
+            .iter()
+            .filter_map(|f| f["number"].as_u64())
+            .max()
+            .unwrap_or(0);
         for to in previous.iter().filter(|oid| **oid != original) {
-            history.push(json!({"k":"edge","kind":"amend","old":from,"new":to,"at":1}));
+            number += 1;
+            history.push(
+                json!({"k":"edge","kind":"amend","old":from,"new":to,"number":number,"at":1}),
+            );
             from = to.clone();
         }
         facts[at]["old"] = json!(from);

@@ -33,19 +33,24 @@ fn put_meta(fx: &Fx, meta_ref: &str, meta: &str) {
     git(&fx.path, &["update-ref", meta_ref, &blob]);
 }
 
-/// The record of a closed change as an older `stw` left it: no list of its commits.
+/// A numbered closed Change record without a recorded commit list.
 fn old(fx: &Fx, n: usize, status: &str, bases: &[&str], head: &str, target: Option<&str>) {
     let cid = id(n);
     let mut facts = vec![json!({"k": "status", "v": status})];
     facts.extend(bases.iter().map(|base| json!({"k": "base", "v": base})));
     // what `save` notes of the work: the commits that a landing would name are those below it
-    facts.push(json!({"k": "edge", "old": bases[0], "new": head, "origin": "work"}));
+    facts.push(json!({"k": "edge", "old": bases[0], "new": head, "origin": "work", "number": 1}));
     let mut closed = json!({"k": "closed", "status": status});
     if let Some(target) = target {
         closed["proof"] = json!({"kind": "ancestor", "target_ref": target});
     }
     facts.push(closed);
-    let meta = json!({"schema": 1, "id": cid, "facts": facts}).to_string();
+    let current = if bases.last().copied() == Some(head) {
+        Value::Null
+    } else {
+        json!(1)
+    };
+    let meta = json!({"schema": 1, "id": cid, "current": current, "facts": facts}).to_string();
     let prefix = format!("refs/stw/recovery/{cid}");
     git(&fx.path, &["update-ref", &format!("{prefix}/head"), head]);
     put_meta(fx, &format!("{prefix}/meta"), &meta);
@@ -434,10 +439,16 @@ fn a_move_of_head_takes_no_commit_that_work_made_and_names_none_that_it_brought(
     let meta_ref = format!("refs/stw/recovery/{}/meta", id(1));
     let mut meta: Value =
         serde_json::from_str(&git(&fx.path, &["cat-file", "blob", &meta_ref])).unwrap();
-    for new in [&theirs, &mine[0]] {
-        let edge = json!({"k": "edge", "old": base, "new": new, "origin": "foreign"});
+    for (new, number) in [(&theirs, 2), (&mine[0], 3)] {
+        let edge =
+            json!({"k": "edge", "old": base, "new": new, "origin": "foreign", "number": number});
         meta["facts"].as_array_mut().unwrap().push(edge);
     }
+    meta["facts"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"k": "kept", "v": mine[0]}));
+    meta["current"] = json!(3);
     put_meta(&fx, &meta_ref, &meta.to_string());
     let doc = plan(&fx, &[]);
     assert_eq!(row(&doc, &id(1))["reason"], "content-missing", "{doc}");
@@ -471,13 +482,19 @@ fn returning_to_recorded_work(below: bool) {
     } else {
         moves.push((&base, &second));
     }
+    let mut number = 1;
     for (old, new) in moves {
-        facts.push(json!({"k": "edge", "old": old, "new": new, "origin": "foreign"}));
+        number += 1;
+        facts.push(
+            json!({"k": "edge", "old": old, "new": new, "origin": "foreign", "number": number}),
+        );
     }
+    meta["current"] = json!(number);
     put_meta(&fx, &name, &meta.to_string());
     let doc = plan(&fx, &[]);
     let found = row(&doc, &id(1));
     assert_eq!(found["action"], "skip", "{doc}: missing {first}");
+    assert_ne!(found["reason"], "unreadable-record", "{doc}");
     assert_eq!(found["commits"], json!([]), "{doc}");
 }
 

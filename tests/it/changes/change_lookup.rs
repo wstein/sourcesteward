@@ -175,6 +175,13 @@ fn a_predecessor_counts_by_its_pred_ref_or_by_the_record_alone() {
             .cloned()
             .collect(),
     );
+    // Keep a numbered current head while the predecessor is known only by its ref.
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let current = reference(&fx, &id, "head");
+    meta["facts"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"k":"edge", "old":base, "new":current, "kind":"commit", "number":2}));
     let file = fx.path.join(".git/bare.json");
     std::fs::write(&file, meta.to_string()).unwrap();
     let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
@@ -615,12 +622,12 @@ fn many_rebased_changes_do_not_claim_a_commit_of_main() {
             ["P", "Q", "R"][n / 10],
             ["V", "W", "X", "Y", "Z", "T", "S", "R", "Q", "P"][n % 10]
         );
-        let meta = json!({"schema": 1, "id": id, "facts": [
+        let meta = json!({"schema": 1, "id": id, "current": 1, "facts": [
             {"k": "name", "at": 1, "v": "c"},
             {"k": "status", "at": 1, "v": "open"},
             {"k": "base", "at": 1, "v": old_base, "why": "start", "rev": "HEAD"},
             {"k": "base", "at": 2, "v": tip, "why": "rebase", "rev": "HEAD"},
-            {"k": "edge", "at": 2, "kind": "rebase", "old": old_head, "new": head},
+            {"k": "edge", "at": 2, "kind": "rebase", "old": old_head, "new": head, "number": 1},
         ]});
         let file = fx.path.join(".git/many.json");
         std::fs::write(&file, meta.to_string()).unwrap();
@@ -636,6 +643,13 @@ fn many_rebased_changes_do_not_claim_a_commit_of_main() {
             );
         }
     }
+    // Every record must be readable, so the no-change result really checks their ranges.
+    let list = json(&fx.path, &["list"], 0);
+    assert_eq!(
+        list["data"]["items"].as_array().unwrap().len(),
+        30,
+        "{list}"
+    );
     let start = std::time::Instant::now();
     let doc = json(&fx.path, &["show", &probe], 1);
     assert_eq!(doc["error"]["code"], "no-change", "{doc}");
@@ -686,7 +700,7 @@ fn a_walk_into_main_claims_only_commits_that_name_the_change() {
             let entry = if fact == "kept" {
                 json!({"k": "kept", "at": 1, "v": work})
             } else {
-                json!({"k": "edge", "at": 1, "kind": "amend", "old": work})
+                json!({"k": "edge", "at": 1, "kind": "amend", "old": work, "number": 2})
             };
             meta["facts"].as_array_mut().unwrap().push(entry);
             let file = fx.path.join(".git/walk.json");

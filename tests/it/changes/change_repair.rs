@@ -1089,20 +1089,8 @@ fn repair_recovers_the_discarded_commit_without_the_backup_ref() {
 }
 
 #[test]
-fn legacy_numbers_are_frozen_before_discarding_two_more_heads() {
+fn numbered_patch_sets_keep_their_numbers_after_discarding_two_more_heads() {
     let (fx, id, ws, first, second) = two_beside();
-    let mut doc = record(&fx, &id);
-    for edge in doc["facts"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .filter(|fact| fact["k"] == "edge")
-    {
-        for key in ["number", "base", "predecessor", "command", "operation"] {
-            edge.as_object_mut().unwrap().remove(key);
-        }
-    }
-    write_record(&fx, &id, &doc);
     json(&fx.path, &["repair", &id, "--discard-head", &second], 0);
     for number in [3, 4] {
         git(&ws, &["checkout", "-q", "--detach", "main"]);
@@ -1122,16 +1110,21 @@ fn legacy_numbers_are_frozen_before_discarding_two_more_heads() {
         assert_eq!(edge["predecessor"], format!("{id}/1"));
         assert_eq!(edge["base"], git(&fx.path, &["rev-parse", "main"]));
         assert!(edge["operation"].as_str().is_some_and(|id| !id.is_empty()));
-        if number == 3 {
-            let frozen = doc["facts"]
-                .as_array()
-                .unwrap()
+        let edges = doc["facts"].as_array().unwrap();
+        assert_eq!(
+            edges
                 .iter()
-                .find(|f| f["k"] == "discarded")
-                .unwrap();
-            assert_eq!(frozen["legacy_numbers"][&first], 1);
-            assert_eq!(frozen["legacy_numbers"][&second], 2);
-        }
+                .find(|f| f["k"] == "edge" && f["new"] == first)
+                .unwrap()["number"],
+            1
+        );
+        assert_eq!(
+            edges
+                .iter()
+                .find(|f| f["k"] == "edge" && f["new"] == second)
+                .unwrap()["number"],
+            2
+        );
         json(&fx.path, &["repair", &id, "--discard-head", &head], 0);
         let status = by(&fx, "author-1", &["review", "status", &id], 0);
         let current = current_patch_set(reviewed_change(&status));
@@ -1140,8 +1133,8 @@ fn legacy_numbers_are_frozen_before_discarding_two_more_heads() {
 }
 
 #[test]
-fn an_older_writer_continues_from_the_highest_number() {
-    let (fx, id, ws, _, _) = two_beside();
+fn an_older_writer_record_requires_migration_before_save() {
+    let (fx, id, _ws, _, _) = two_beside();
     let mut doc = record(&fx, &id);
     let last = doc["facts"]
         .as_array_mut()
@@ -1154,27 +1147,19 @@ fn an_older_writer_continues_from_the_highest_number() {
         last.as_object_mut().unwrap().remove(key);
     }
     write_record(&fx, &id, &doc);
-    let status = by(&fx, "author-1", &["review", "status", &id], 0);
-    assert_eq!(reviewed_change(&status)["patch_sets"][1]["number"], 2);
-    own(&ws, "third", "3\n", "third work");
-    let saved = stw(&fx.path, &["save", &id]);
-    assert!(saved.status.success());
-    let doc = record(&fx, &id);
-    let edge = doc["facts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .rev()
-        .find(|f| f["k"] == "edge")
-        .unwrap();
-    assert_eq!(edge["number"], 3);
-    let status = by(&fx, "author-1", &["review", "status", &id], 0);
-    assert_eq!(reviewed_change(&status)["patch_sets"][1]["number"], 2);
-    let output = String::from_utf8(saved.stdout).unwrap();
-    assert!(
-        output.contains(&format!("stw undo {}", edge["operation"].as_str().unwrap())),
-        "{output}"
+    let before = state(&fx);
+    let status = by(&fx, "author-1", &["review", "status", &id], 1);
+    assert_eq!(
+        status["error"]["code"], "record-migration-required",
+        "{status}"
     );
+    assert!(status["error"].to_string().contains("WI-0341"), "{status}");
+    let refused = json(&fx.path, &["save", &id], 1);
+    assert_eq!(
+        refused["error"]["code"], "record-migration-required",
+        "{refused}"
+    );
+    assert_eq!(state(&fx), before);
 }
 
 #[test]
