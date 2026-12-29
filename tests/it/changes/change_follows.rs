@@ -263,7 +263,7 @@ fn two_restack_at_once_cannot_close_a_circle() {
         ),
         "{no}"
     );
-    let later = change(&fx.path, &["restack", &two, "--onto", &one], 1);
+    let later = change(&fx.path, &["restack", &two, "--onto", &one], 2);
     assert_eq!(later["error"]["code"], "follows-cycle", "{later}");
 }
 
@@ -281,7 +281,7 @@ fn restack_names_the_changes_that_a_prefix_fits() {
         git(&fx.path, &["update-ref", &name, &at]);
     }
     let prefix = &low[..low.len() - 1];
-    let no = change(&fx.path, &["restack", &up, "--onto", prefix], 1);
+    let no = change(&fx.path, &["restack", &up, "--onto", prefix], 2);
     assert_eq!(no["error"]["code"], "ambiguous-id", "{no}");
     assert!(text(&no["error"]["message"]).contains(&twin), "{no}");
 }
@@ -681,7 +681,7 @@ fn a_link_undo_refuses_a_change_outside_the_facts() {
         &fx.path,
         "terra-1",
         &["undo", moved["operation"].as_str().unwrap()],
-        1,
+        2,
     );
     assert_eq!(refused["error"]["code"], "moved-since", "{refused}");
     assert_eq!(record(&fx, &b), meta);
@@ -730,7 +730,7 @@ fn a_later_parent_or_base_blocks_an_old_link_undo() {
             &fx.path,
             "terra-1",
             &["undo", moved["operation"].as_str().unwrap()],
-            1,
+            2,
         );
         assert_eq!(refused["error"]["code"], "moved-since", "{refused}");
         assert_eq!(record(&fx, &b), before);
@@ -791,7 +791,7 @@ fn repair_finds_the_parent_after_a_manual_rebase_and_refuses_two_matching_target
     change(&ws, &["save", &b], 0);
     assert_eq!(follows(&fx, &b), on(&a, "recorded"));
     git(&fx.path, &["branch", "alias", &target]);
-    let no = change(&fx.path, &["repair", &b], 1);
+    let no = change(&fx.path, &["repair", &b], 2);
     assert_eq!(no["error"]["code"], "ambiguous-base", "{no}");
     assert_eq!(follows(&fx, &b), on(&a, "recorded"));
     git(&fx.path, &["branch", "-m", "alias", "other-name"]);
@@ -856,7 +856,7 @@ fn onto_refuses_to_drop_work_that_no_change_owns() {
         vec!["restack", &b, "--onto", "main", "--dry-run"],
         vec!["restack", &b, "--onto", "main"],
     ] {
-        let no = change(&fx.path, &args, 1);
+        let no = change(&fx.path, &args, 2);
         assert_eq!(no["error"]["code"], "base-not-landed", "{no}");
         assert_eq!(state(&fx), before);
     }
@@ -999,7 +999,7 @@ fn onto_refuses_a_fork_without_suggesting_a_move_of_the_whole_line() {
     saved(&fx, "left", Some(&first));
     saved(&fx, "right", Some(&first));
     let before = state(&fx);
-    let no = change(&fx.path, &["restack", &a, "--onto", "main"], 1);
+    let no = change(&fx.path, &["restack", &a, "--onto", "main"], 2);
     assert_eq!(no["error"]["code"], "branched-stack");
     assert!(
         no["error"]["message"].as_str().unwrap().contains("--onto"),

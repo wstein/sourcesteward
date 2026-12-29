@@ -487,7 +487,7 @@ fn a_merge_commit_in_a_level_is_refused_and_the_levels_above_are_not_computed() 
         s.fx.commit(Some(merge), &[("y.txt", Some("y1\ny2\nZ\n"))], "c2");
     s.fx.branch("c", c2);
     let r = run(&s.fx, &["a", "b", "c", "--onto", "main", "--json"]);
-    assert_eq!(r.code, 1, "{}", r.text);
+    assert_eq!(r.code, 2, "{}", r.text);
     let v = r.json();
     assert_eq!(v["verdict"], "refused");
     assert_eq!(v["levels"][1]["state"], "refused");
@@ -510,7 +510,7 @@ fn a_branch_that_is_not_on_the_one_before_is_refused_with_the_reason() {
     let s = clean_stack();
     // c is based on b, not the other way round
     let r = run(&s.fx, &["c", "b", "--onto", "main"]);
-    assert_eq!(r.code, 1, "{}", r.text);
+    assert_eq!(r.code, 2, "{}", r.text);
     assert!(
         r.first()
             .starts_with("plan: refused (not-stacked: b is not based on c"),
@@ -530,7 +530,7 @@ fn a_branch_without_common_history_is_refused() {
     let root = s.fx.commit(None, &[("z.txt", Some("z\n"))], "root");
     s.fx.branch("orphan", root);
     let r = run(&s.fx, &["orphan", "--onto", "main"]);
-    assert_eq!(r.code, 1, "{}", r.text);
+    assert_eq!(r.code, 2, "{}", r.text);
     assert!(r.first().contains("no-merge-base"), "{}", r.text);
 }
 
@@ -617,7 +617,7 @@ fn go_the_old_parent_must_be_an_ancestor_of_the_branch() {
     let s = clean_stack();
     // main is not below b
     let r = run(&s.fx, &["b", "--old-parent", "main", "--onto", "main"]);
-    assert_eq!(r.code, 1, "{}", r.text);
+    assert_eq!(r.code, 2, "{}", r.text);
     assert!(r.first().contains("old-parent-not-ancestor"), "{}", r.text);
     assert!(r.text.contains("stw restack plan --help"), "{}", r.text);
     let v = run(
@@ -636,7 +636,7 @@ fn go_a_root_or_merge_commit_in_the_range_is_refused() {
     s.fx.branch("orphan", root);
     // unrelated histories are refused (Go: TestUnrelatedHistoriesAreRefused)
     let r = run(&s.fx, &["orphan", "--onto", "main"]);
-    assert_eq!(r.code, 1);
+    assert_eq!(r.code, 2);
     assert!(r.first().contains("no-merge-base"));
 }
 
@@ -748,7 +748,7 @@ fn two_branches_at_one_commit_are_ambiguous_and_the_explicit_spelling_is_suggest
     let s = clean_stack();
     s.fx.branch("b2", s.tips[1]);
     let r = run(&s.fx, &["--onto", "main"]);
-    assert_eq!(r.code, 1, "{}", r.text);
+    assert_eq!(r.code, 2, "{}", r.text);
     assert!(
         r.first().starts_with("plan: refused (ambiguous:"),
         "{}",
@@ -767,7 +767,7 @@ fn two_branches_at_one_commit_are_ambiguous_and_the_explicit_spelling_is_suggest
     let s = clean_stack();
     s.fx.branch("c2", s.tips[2]);
     let r = run(&s.fx, &["--onto", "main"]);
-    assert_eq!(r.code, 1, "{}", r.text);
+    assert_eq!(r.code, 2, "{}", r.text);
     assert!(r.first().contains("ambiguous"), "{}", r.text);
     assert!(
         r.text
@@ -790,7 +790,7 @@ fn a_fork_below_the_starting_branch_is_ambiguous() {
     s.fx.branch("d", d);
     s.fx.set_head("d");
     let r = run(&s.fx, &["--onto", "main", "--json"]);
-    assert_eq!(r.code, 1, "{}", r.text);
+    assert_eq!(r.code, 2, "{}", r.text);
     let v = r.json();
     assert_eq!(v["refusal"]["code"], "ambiguous");
     assert!(
@@ -811,12 +811,12 @@ fn a_detached_head_or_a_branch_in_the_base_has_no_starting_point() {
     let s = clean_stack();
     std::fs::write(s.fx.path.join(".git/HEAD"), format!("{}\n", s.tips[2])).unwrap();
     let r = run(&s.fx, &["--onto", "main"]);
-    assert_eq!(r.code, 1, "{}", r.text);
+    assert_eq!(r.code, 2, "{}", r.text);
     assert!(r.first().contains("detached-head"), "{}", r.text);
     s.fx.branch("old", s.m1);
     s.fx.set_head("old");
     let r = run(&s.fx, &["--onto", "main"]);
-    assert_eq!(r.code, 1);
+    assert_eq!(r.code, 2);
     assert!(r.first().contains("nothing-to-restack"), "{}", r.text);
     assert!(r.text.contains("stw restack plan --help"), "{}", r.text);
     let v = run(&s.fx, &["--onto", "main", "--json"]).json();
@@ -830,7 +830,7 @@ fn a_branch_without_common_history_is_refused_in_the_chain_too() {
     s.fx.branch("orphan", root);
     s.fx.set_head("orphan");
     let r = run(&s.fx, &["--onto", "main"]);
-    assert_eq!(r.code, 1, "{}", r.text);
+    assert_eq!(r.code, 2, "{}", r.text);
     assert!(r.first().contains("no-merge-base"), "{}", r.text);
 }
 
@@ -1108,7 +1108,7 @@ fn a_refusal_without_levels_prints_no_level_count_and_the_singular_is_used() {
     let s = clean_stack();
     s.fx.branch("b2", s.tips[1]);
     let r = run(&s.fx, &["--onto", "main"]);
-    assert_eq!(r.code, 1, "{}", r.text);
+    assert_eq!(r.code, 2, "{}", r.text);
     assert!(r.text.contains("\nonto main ("), "{}", r.text);
     assert!(!r.text.contains("levels"), "{}", r.text);
     // one level: "1 level", "1 commit"
@@ -1160,7 +1160,7 @@ fn a_local_default_branch_that_is_ahead_of_origin_is_not_a_level() {
     // checked out on the default branch itself: nothing to derive
     s.fx.set_head("main");
     let r = run(&s.fx, &[]);
-    assert_eq!(r.code, 1, "{}", r.text);
+    assert_eq!(r.code, 2, "{}", r.text);
     assert!(r.first().contains("default-branch"), "{}", r.text);
 }
 

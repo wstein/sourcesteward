@@ -58,8 +58,8 @@ network, no `git` process.
 
 Exit codes:
   0  plan: clean
-  1  conflicts, refused or unknown (the plan is printed)
-  2  usage error (also: no --onto and no default branch, a branch that does not exist)";
+  1  conflicts or unknown (the plan is printed)
+  2  refused or usage error (also: no --onto and no default branch, a branch that does not exist)";
 
 #[derive(Args)]
 pub(super) struct RestackPlanArgs {
@@ -94,10 +94,10 @@ pub(super) fn run_restack_plan(a: RestackPlanArgs) -> Result<u8> {
     } else {
         print!("{}", plan.render_human());
     }
-    Ok(if plan.is_clean() {
-        exit::OK
-    } else {
-        exit::FAILED
+    Ok(match plan.verdict() {
+        "clean" => exit::OK,
+        "refused" => exit::USAGE,
+        _ => exit::FAILED,
     })
 }
 
@@ -114,8 +114,8 @@ Demonstration with the values of one run: docs/restack-apply.md.
 
 Exit codes:
   0  the plan file was written
-  1  refused (the reason is printed; an existing PLAN is refused before anything is written; a failed write of PLAN leaves the prepared ref)
-  2  usage error";
+  1  a started operation failed; a failed write of PLAN can leave the prepared ref
+  2  a usage error or precondition was refused before writing";
 
 pub(super) const RESTACK_APPLY_HELP: &str = "\
 Move the branch in PLAN to the replayed tip. --yes is required. Both tips are checked again; a branch or onto
@@ -126,8 +126,8 @@ that the counter, the backup refs and retention may remain, and that the transac
 
 Exit codes:
   0  the branch was moved
-  1  refused, or the outcome of the transaction is unknown
-  2  usage error (also: --yes missing)";
+  1  a started operation failed or the transaction outcome is unknown
+  2  a usage error or precondition was refused before writing (also: --yes missing)";
 
 pub(super) const RESTACK_UNDO_HELP: &str = "\
 Move the branch in PLAN back to the tip recorded at apply. --yes is required. The branch must still be at the
@@ -136,8 +136,8 @@ including the old tip, and then moves the branch. A branch that moved since appl
 
 Exit codes:
   0  the branch was moved back
-  1  refused, or the outcome of the transaction is unknown
-  2  usage error (also: --yes missing)";
+  1  a started operation failed or the transaction outcome is unknown
+  2  a usage error or precondition was refused before writing (also: --yes missing)";
 
 #[derive(Args)]
 pub(super) struct RestackPrepareArgs {
@@ -218,7 +218,7 @@ pub(super) fn restack_finish(
             if json {
                 print_json(&f.to_json(command));
             }
-            Ok(exit::FAILED)
+            Ok(f.exit_code())
         }
     }
 }

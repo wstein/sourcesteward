@@ -146,6 +146,7 @@ fn landed_ahead(ctx: &Ctx, cid: &str, name: &str, tip: ObjectId) -> Result<bool>
 
 fn refusal(cid: &str, onto: &Target, blocker: Blocker) -> Refusal {
     let name = &onto.name;
+    let unreadable = matches!(&blocker.why, Why::Unreadable(_));
     let commit = short(&blocker.commit.to_string()).to_string();
     let holds = if blocker.dropped {
         format!("{cid} is built on commit {commit}")
@@ -176,13 +177,18 @@ fn refusal(cid: &str, onto: &Target, blocker: Blocker) -> Refusal {
                 format!("stw change show {cid}"),
             ),
         };
-        return Refusal::new(
+        let refusal = Refusal::new(
             "base-not-landed",
             format!(
                 "{holds}: {reason}. Check the saved base and what {cid} follows before moving it"
             ),
             next,
         );
+        return if unreadable {
+            refusal.after_start()
+        } else {
+            refusal
+        };
     }
     let full = blocker.commit;
     let word = shell_word(name);
@@ -231,7 +237,12 @@ fn refusal(cid: &str, onto: &Target, blocker: Blocker) -> Refusal {
             format!("git rebase --onto {word} {full}"),
         ),
     };
-    Refusal::new("base-not-landed", message, next)
+    let refusal = Refusal::new("base-not-landed", message, next);
+    if unreadable {
+        refusal.after_start()
+    } else {
+        refusal
+    }
 }
 
 #[cfg(test)]
@@ -569,16 +580,18 @@ fn describe(report: &mut Report, cid: &str, target: &Target, plan: &Plan, done: 
 
 /// Sign the replayed commits where Git signs, still in memory: a signature that fails leaves nothing behind. From here
 /// on the plan names the signed commits.
-fn sign(ws: &Path, plan: &mut Plan) -> Result<()> {
+fn sign(ws: &Path, plan: &mut Plan) -> Result<bool> {
     let written: Vec<ObjectId> = plan.kept.iter().filter_map(|one| one.new).collect();
-    let sealed = super::stamp::signer(ws)?.seal(&plan.mem, &written)?;
+    let signer = super::stamp::signer(ws)?;
+    let started = signer.on() && !written.is_empty();
+    let sealed = signer.seal(&plan.mem, &written)?;
     let signed = |id: ObjectId| sealed.get(&id).copied().unwrap_or(id);
     for one in &mut plan.kept {
         one.new = one.new.map(signed);
         one.parent = signed(one.parent);
     }
     plan.head = signed(plan.head);
-    Ok(())
+    Ok(started)
 }
 
 fn refuse_repeated_head(
@@ -627,9 +640,11 @@ fn apply(
     moved: Option<&(&str, Vec<String>)>,
 ) -> Result<Option<String>> {
     let cid = &change.id;
-    sign(ws, plan)?;
-    refuse_repeated_head(change, plan.head, plan.onto, requested)?;
-    super::stamp::head_still(ctx, admin, change.head)?;
+    let started = sign(ws, plan)?;
+    refuse_repeated_head(change, plan.head, plan.onto, requested)
+        .map_err(|error| error.after_start_if(started))?;
+    super::stamp::head_still(ctx, admin, change.head)
+        .map_err(|error| error.after_start_if(started))?;
     if let Some(mut objects) = plan.mem.objects.take_object_memory() {
         for (_, (kind, data)) in objects.drain() {
             ctx.repo
@@ -865,4 +880,49 @@ pub(super) fn run(
     }
     report.next(look, "the new commits and what is open");
     Ok(report)
+}
+
+#[cfg(test)]
+mod repeated_head_tests {
+    use super::*;
+
+    #[test]
+    fn rebase_refuses_a_previously_recorded_head_before_moving_the_worktree() {
+        let dir = tempfile::tempdir().unwrap();
+        gix::init(dir.path()).unwrap();
+        let old = ObjectId::from_hex(b"1111111111111111111111111111111111111111").unwrap();
+        let current = ObjectId::from_hex(b"2222222222222222222222222222222222222222").unwrap();
+        std::fs::write(dir.path().join(".git/HEAD"), format!("{current}\n")).unwrap();
+        let ctx = Ctx::open(dir.path()).unwrap();
+        let change = Change {
+            id: "HETXPWYERZN1B".into(),
+            meta: json!({"facts":[{"k":"edge","new":old.to_string()}]}),
+            meta_oid: None,
+            head: current,
+            closed: false,
+            local: Default::default(),
+        };
+        let mut plan = Plan {
+            mem: ctx.repo.clone(),
+            kept: vec![],
+            head: old,
+            onto: current,
+            passed: Default::default(),
+        };
+        let error = apply(
+            &ctx,
+            &change,
+            dir.path(),
+            &dir.path().join(".git"),
+            &mut plan,
+            None,
+        )
+        .err()
+        .expect("an earlier patch set must be refused");
+        assert_eq!(error.code, "head-seen-before", "{}", error.message);
+        assert_eq!(
+            ctx.head_of(&dir.path().join(".git")).unwrap().0,
+            Some(current)
+        );
+    }
 }

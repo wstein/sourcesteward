@@ -221,7 +221,7 @@ fn stale_branch_and_stale_onto_change_nothing_and_write_no_backup() {
     assert_eq!(prepare(&repo).0, 0);
     repo.git(&["update-ref", "refs/heads/topic", "main", &repo.old]);
     let (code, _, err) = apply(&repo);
-    assert_eq!(code, 1, "{err}");
+    assert_eq!(code, 2, "{err}");
     assert!(err.contains("stale branch"), "{err}");
     assert_eq!(
         repo.git(&["rev-parse", "topic"]),
@@ -242,7 +242,7 @@ fn stale_branch_and_stale_onto_change_nothing_and_write_no_backup() {
     assert_eq!(prepare(&repo).0, 0);
     repo.git(&["update-ref", "refs/heads/main", &repo.old]);
     let (code, _, err) = apply(&repo);
-    assert_eq!(code, 1, "{err}");
+    assert_eq!(code, 2, "{err}");
     assert!(err.contains("stale onto"), "{err}");
     assert_eq!(repo.git(&["rev-parse", "topic"]), repo.old);
 }
@@ -252,7 +252,7 @@ fn a_checked_out_branch_is_refused_for_prepare_and_apply() {
     let repo = Repo::new();
     repo.git(&["checkout", "-q", "topic"]);
     let (code, _, err) = prepare(&repo);
-    assert_eq!(code, 1, "{err}");
+    assert_eq!(code, 2, "{err}");
     assert!(err.contains("checked out"), "{err}");
     assert_eq!(repo.git(&["rev-parse", "topic"]), repo.old);
 
@@ -261,7 +261,7 @@ fn a_checked_out_branch_is_refused_for_prepare_and_apply() {
     let other = repo.dir.path().join("other");
     repo.git(&["worktree", "add", "-q", &other.to_string_lossy(), "topic"]);
     let (code, _, err) = apply(&repo);
-    assert_eq!(code, 1, "{err}");
+    assert_eq!(code, 2, "{err}");
     assert!(err.contains("checked out"), "{err}");
     assert_eq!(repo.git(&["rev-parse", "topic"]), repo.old);
 }
@@ -273,7 +273,7 @@ fn undo_of_a_moved_branch_leaves_the_newer_value() {
     assert_eq!(apply(&repo).0, 0);
     repo.git(&["update-ref", "refs/heads/topic", "main"]);
     let (code, _, err) = undo(&repo);
-    assert_eq!(code, 1, "{err}");
+    assert_eq!(code, 2, "{err}");
     assert!(err.contains("moved since apply"), "{err}");
     assert_eq!(
         repo.git(&["rev-parse", "topic"]),
@@ -302,7 +302,7 @@ fn a_missing_backup_refuses_undo_and_a_backup_lock_keeps_the_branch() {
     let new = repo.git(&["rev-parse", "topic"]);
     repo.git(&["update-ref", "-d", "refs/stw/backup/1/1"]);
     let (code, _, err) = undo(&repo);
-    assert_eq!(code, 1, "{err}");
+    assert_eq!(code, 2, "{err}");
     assert_eq!(repo.git(&["rev-parse", "topic"]), new);
 
     let repo = Repo::new();
@@ -329,7 +329,7 @@ fn a_conflict_or_a_merge_refuses_and_writes_nothing() {
     repo.git(&["add", "base"]);
     repo.git(&["commit", "-qm", "up conflict"]);
     let (code, _, err) = prepare(&repo);
-    assert_eq!(code, 1, "{err}");
+    assert_eq!(code, 2, "{err}");
     assert!(err.contains("conflict"), "{err}");
     assert_eq!(repo.git(&["rev-parse", "topic"]), tip);
     assert!(!repo.plan_file().exists());
@@ -340,7 +340,7 @@ fn a_conflict_or_a_merge_refuses_and_writes_nothing() {
     let tip = repo.git(&["rev-parse", "topic"]);
     repo.git(&["checkout", "-q", "main"]);
     let (code, _, err) = prepare(&repo);
-    assert_eq!(code, 1, "{err}");
+    assert_eq!(code, 2, "{err}");
     assert!(err.contains("merge"), "{err}");
     assert_eq!(repo.git(&["rev-parse", "topic"]), tip);
 }
@@ -381,13 +381,13 @@ fn an_operation_in_progress_and_a_symbolic_branch_are_refused() {
     )
     .unwrap();
     let (code, _, err) = apply(&repo);
-    assert_eq!(code, 1, "{err}");
+    assert_eq!(code, 2, "{err}");
     assert!(err.contains("operation in progress"), "{err}");
     assert_eq!(repo.git(&["rev-parse", "topic"]), repo.old);
     fs::remove_file(PathBuf::from(&gitdir).join("MERGE_HEAD")).unwrap();
     fs::create_dir(PathBuf::from(&gitdir).join("rebase-merge")).unwrap();
     let (code, _, err) = apply(&repo);
-    assert_eq!(code, 1, "{err}");
+    assert_eq!(code, 2, "{err}");
     assert_eq!(repo.git(&["rev-parse", "topic"]), repo.old);
 
     let repo = Repo::new();
@@ -404,7 +404,7 @@ fn an_operation_in_progress_and_a_symbolic_branch_are_refused() {
             &repo.plan_file().to_string_lossy(),
         ],
     );
-    assert_eq!(code, 1, "{err}");
+    assert_eq!(code, 2, "{err}");
     assert!(err.contains("symbolic"), "{err}");
     assert_eq!(repo.git(&["rev-parse", "topic"]), repo.old);
 }
@@ -436,7 +436,7 @@ fn git_dir_is_refused_and_neither_repository_moves() {
             ("GIT_WORK_TREE", &other.to_string_lossy()),
         ],
     );
-    assert_eq!(code, 1, "{err}");
+    assert_eq!(code, 2, "{err}");
     assert!(err.contains("GIT_"), "{err}");
     assert_eq!(repo.git(&["rev-parse", "topic"]), repo.old);
     assert_eq!(git(&other, &["rev-parse", "topic"]), repo.old);
@@ -532,7 +532,7 @@ fn a_missing_blob_is_refused_before_the_backup_counter_exists() {
         .join(&blob[2..]);
     fs::remove_file(&path).unwrap();
     let (code, _, err) = apply(&repo);
-    assert_eq!(code, 1, "{err}");
+    assert_eq!(code, 2, "{err}");
     assert!(err.contains("missing object"), "{err}");
     assert_eq!(repo.git(&["rev-parse", "topic"]), repo.old);
     let counter = Command::new("git")
@@ -589,7 +589,7 @@ fn a_plan_file_is_not_overwritten_and_a_used_plan_is_not_applied_again() {
     assert_eq!(apply(&repo).0, 0);
     let new = repo.git(&["rev-parse", "topic"]);
     let (code, _, err) = apply(&repo);
-    assert_eq!(code, 1, "{err}");
+    assert_eq!(code, 2, "{err}");
     assert!(err.contains("stale branch"), "{err}");
     assert_eq!(repo.git(&["rev-parse", "topic"]), new);
 }
@@ -600,7 +600,7 @@ fn a_deleted_branch_is_refused_and_the_same_value_recreated_still_applies() {
     assert_eq!(prepare(&repo).0, 0);
     repo.git(&["update-ref", "-d", "refs/heads/topic"]);
     let (code, _, err) = apply(&repo);
-    assert_eq!(code, 1, "{err}");
+    assert_eq!(code, 2, "{err}");
     assert!(err.contains("missing ref"), "{err}");
 
     let repo = Repo::new();
@@ -804,7 +804,7 @@ fn a_branch_name_with_a_space_is_refused_and_a_non_ascii_name_is_accepted() {
             &repo.plan_file().to_string_lossy(),
         ],
     );
-    assert_eq!(code, 1, "{err}");
+    assert_eq!(code, 2, "{err}");
     assert!(err.contains("refused"), "{err}");
     repo.git(&["branch", "töpíc", "topic"]);
     let (code, out, err) = stw(
@@ -1109,7 +1109,7 @@ fn a_user_config_identity_is_enough_and_an_author_override_is_refused() {
         ],
         &home,
     );
-    assert_eq!(code, 1, "{out}{err}");
+    assert_eq!(code, 2, "{out}{err}");
     assert!(err.contains("identity"), "{out}{err}");
     assert!(!file.exists());
 }
@@ -1207,7 +1207,7 @@ fn apply_after_undo_is_refused_and_the_receipt_stays() {
     assert_eq!(undo(&repo).0, 0);
     assert_eq!(repo.git(&["rev-parse", &applied]), receipt);
     let (code, out, err) = apply(&repo);
-    assert_eq!(code, 1, "{out}{err}");
+    assert_eq!(code, 2, "{out}{err}");
     assert_eq!(repo.git(&["rev-parse", "topic"]), repo.old);
     assert_eq!(repo.git(&["rev-parse", &applied]), receipt);
 }
@@ -1228,7 +1228,7 @@ fn apply_after_undo_is_refused_before_a_backup_is_taken() {
     assert_eq!(undo(&repo).0, 0);
     let refs = backup_refs(&repo);
     let (code, out, err) = apply(&repo);
-    assert_eq!(code, 1, "{out}{err}");
+    assert_eq!(code, 2, "{out}{err}");
     assert!(err.contains("already applied"), "{err}");
     assert!(!err.contains("outcome unknown"), "{err}");
     assert_eq!(backup_refs(&repo), refs, "a refused apply takes no backup");
@@ -1292,7 +1292,7 @@ fn a_changed_backup_refuses_undo_and_leaves_the_branch() {
     let other = repo.git(&["rev-parse", "main"]);
     repo.git(&["update-ref", "refs/stw/backup/1/1", &other]);
     let (code, _, err) = undo(&repo);
-    assert_eq!(code, 1, "{err}");
+    assert_eq!(code, 2, "{err}");
     assert!(err.contains("retained backup missing or changed"), "{err}");
     assert_eq!(repo.git(&["rev-parse", "topic"]), new);
 }

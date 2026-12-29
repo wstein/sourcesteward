@@ -789,6 +789,7 @@ fn publish_members(
                     |id| format!("stw change resolve {id}"),
                 ),
             )
+            .after_start()
         })?;
     }
     journal::retain(&ctx.repo, journal::now_secs());
@@ -1105,8 +1106,9 @@ pub(super) fn resume_checkouts(
         waiting.rotate_left(1);
     }
     for member in waiting {
-        move_worktree(ctx, &member, member.change.id == owner.id)
-            .map_err(|e| Refusal::new("restack-checkout", e.message, resume.clone()))?;
+        move_worktree(ctx, &member, member.change.id == owner.id).map_err(|e| {
+            Refusal::new("restack-checkout", e.message, resume.clone()).after_start()
+        })?;
     }
     Ok(Some((operation.to_string(), backup.0, backup.1)))
 }

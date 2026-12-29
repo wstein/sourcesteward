@@ -228,7 +228,7 @@ fn one_dirty_worktree_leaves_every_ref_of_the_run() {
     let t = setup();
     fs::write(t.b.ws.join("b1"), "changed\n").unwrap();
     let before = state(&t);
-    let no = run(&t.fx.path, &["undo"], None, 1);
+    let no = run(&t.fx.path, &["undo"], None, 2);
     assert_eq!(no["error"]["code"], "dirty-worktree", "{no}");
     assert_eq!(state(&t), before);
 }
@@ -237,7 +237,7 @@ fn one_dirty_worktree_leaves_every_ref_of_the_run() {
 fn a_run_belongs_to_the_worktree_it_ran_in() {
     let t = setup();
     let before = state(&t);
-    let no = run(&t.a.ws, &["undo", RUN], None, 1);
+    let no = run(&t.a.ws, &["undo", RUN], None, 2);
     assert_eq!(no["error"]["code"], "foreign-operation", "{no}");
     assert_eq!(state(&t), before);
     run(&t.a.ws, &["undo", RUN, "--force"], None, 0);
@@ -303,7 +303,7 @@ fn a_record_of_a_run_that_does_not_fit_is_damaged_and_moves_nothing() {
             bad["refs"][1][key] = value.clone();
         }
         fs::write(&file, bad.to_string()).unwrap();
-        let no = run(&t.fx.path, &["undo", RUN], None, 1);
+        let no = run(&t.fx.path, &["undo", RUN], None, 2);
         assert_eq!(no["error"]["code"], "not-found", "{what}: {no}");
         assert_eq!(state(&t), before, "{what}");
     }
@@ -507,7 +507,7 @@ fn a_record_never_moves_a_worktree_of_another_repository() {
             }
         });
         let before = state(&t);
-        let no = run(&t.fx.path, &["undo", RUN], None, 1);
+        let no = run(&t.fx.path, &["undo", RUN], None, 2);
         assert_eq!(no["error"]["code"], "foreign-worktree", "{kind}: {no}");
         assert_eq!(state(&t), before, "{kind}");
         assert_eq!(rev(&clone, "HEAD"), tip, "{kind}");
@@ -549,7 +549,7 @@ fn a_record_under_the_name_of_another_kind_is_not_read() {
     let file = journal(&t.fx).join(format!("{RUN}.refs.json"));
     fs::rename(&file, journal(&t.fx).join(format!("{RUN}.json"))).unwrap();
     let before = state(&t);
-    let no = run(&t.fx.path, &["undo", RUN], None, 1);
+    let no = run(&t.fx.path, &["undo", RUN], None, 2);
     assert_eq!(no["error"]["code"], "not-found", "{no}");
     assert_eq!(state(&t), before);
 }

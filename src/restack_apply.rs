@@ -51,9 +51,38 @@ const ONGOING: &[&str] = &[
 pub struct Fail {
     pub code: &'static str,
     pub message: String,
+    started: bool,
 }
 
 impl Fail {
+    pub fn exit_code(&self) -> u8 {
+        if self.started
+            || matches!(
+                self.code,
+                "backup-counter"
+                    | "backup-failed"
+                    | "backup-retention"
+                    | "journal-failed"
+                    | "merge-base"
+                    | "outcome-unknown"
+                    | "persist"
+                    | "plan-file"
+                    | "plan-id"
+                    | "prepared-ref"
+                    | "range-diff"
+                    | "record"
+                    | "ref"
+                    | "replay-failed"
+                    | "repository"
+                    | "signing-failed"
+            )
+        {
+            crate::error::exit::FAILED
+        } else {
+            crate::error::exit::USAGE
+        }
+    }
+
     pub fn to_json(&self, command: &str) -> Value {
         json!({
             "schema_version": SCHEMA_VERSION,
@@ -74,7 +103,13 @@ fn fail(code: &'static str, message: impl Into<String>) -> Fail {
     Fail {
         code,
         message: message.into(),
+        started: false,
     }
+}
+
+fn started(mut error: Fail) -> Fail {
+    error.started = true;
+    error
 }
 
 fn refuse_git_selectors() -> Result<(), Fail> {
@@ -685,7 +720,8 @@ pub fn prepare(root: &Path, branch: &str, onto: &str, file: &Path) -> Result<Rep
         };
         pairs.push(line);
     }
-    persist(&repo, &mut replayed.repo)?;
+    persist(&repo, &mut replayed.repo).map_err(started)?;
+    (|| {
     // An empty replay (`new` is `onto`) makes `git range-diff` exit 129. A failure of a real
     // range-diff happens before the record, the prepared ref and the plan file exist.
     let diff = if new == onto_oid {
@@ -762,6 +798,7 @@ pub fn prepare(root: &Path, branch: &str, onto: &str, file: &Path) -> Result<Rep
         "plan_file": file.display().to_string(),
     });
     Ok(Report { text, value })
+    })().map_err(started)
 }
 
 fn finish_tx(
@@ -849,109 +886,112 @@ pub fn apply_hooked(
     }
     objects_present(&repo, &[plan.old, plan.onto_oid, plan.new])?;
     let rec = direct(&repo, &prepared_ref)?;
-    let saved = backup(&repo, plan.old, None)?;
-    let mut data = Map::new();
-    put(&mut data, "backup", json!(saved.reference));
-    put(&mut data, "branch", json!(plan.branch));
-    put(&mut data, "new", json!(plan.new.to_string()));
-    put(&mut data, "old", json!(plan.old.to_string()));
-    put(&mut data, "oldbase", json!(plan.oldbase.to_string()));
-    put(&mut data, "onto", json!(plan.onto));
-    put(&mut data, "onto_oid", json!(plan.onto_oid.to_string()));
-    put(
-        &mut data,
-        "pairs",
-        Value::Array(plan.pairs.iter().cloned().map(Value::String).collect()),
-    );
-    let receipt = write_record(&repo, &Value::Object(data), &[rec, plan.new, plan.old])?;
-    let applied = format!("refs/stw/restack-applied/{id}");
-    let edits = vec![
-        update_edit(full_name(&prepared_ref)?, rec, rec, "stw restack apply"),
-        update_edit(
-            full_name(&plan.onto)?,
-            plan.onto_oid,
-            plan.onto_oid,
-            "stw restack apply",
-        ),
-        create_edit(full_name(&applied)?, receipt, "stw restack apply"),
-        update_edit(
-            full_name(&plan.branch)?,
+    let saved = backup(&repo, plan.old, None).map_err(started)?;
+    (|| {
+        let mut data = Map::new();
+        put(&mut data, "backup", json!(saved.reference));
+        put(&mut data, "branch", json!(plan.branch));
+        put(&mut data, "new", json!(plan.new.to_string()));
+        put(&mut data, "old", json!(plan.old.to_string()));
+        put(&mut data, "oldbase", json!(plan.oldbase.to_string()));
+        put(&mut data, "onto", json!(plan.onto));
+        put(&mut data, "onto_oid", json!(plan.onto_oid.to_string()));
+        put(
+            &mut data,
+            "pairs",
+            Value::Array(plan.pairs.iter().cloned().map(Value::String).collect()),
+        );
+        let receipt = write_record(&repo, &Value::Object(data), &[rec, plan.new, plan.old])?;
+        let applied = format!("refs/stw/restack-applied/{id}");
+        let edits = vec![
+            update_edit(full_name(&prepared_ref)?, rec, rec, "stw restack apply"),
+            update_edit(
+                full_name(&plan.onto)?,
+                plan.onto_oid,
+                plan.onto_oid,
+                "stw restack apply",
+            ),
+            create_edit(full_name(&applied)?, receipt, "stw restack apply"),
+            update_edit(
+                full_name(&plan.branch)?,
+                plan.old,
+                plan.new,
+                "stw restack apply",
+            ),
+        ];
+        let mut journal = crate::journal::Journal::begin(
+            &repo,
+            crate::journal::new_id("restack"),
+            "restack",
+            repo.workdir().unwrap_or(root),
+            "",
+        );
+        let entry = journal
+            .prepare_ref(
+                &repo,
+                &plan.branch,
+                Some(plan.old),
+                Some(plan.new),
+                false,
+                "",
+            )
+            .map_err(|e| {
+                fail(
+                    "journal-failed",
+                    format!("the branch was not moved ({e}); backup {}", saved.reference),
+                )
+            })?;
+        // every failure here is an unknown outcome: the entry stays `prepared`, `stw undo` reads the branch to tell
+        finish_tx(
+            &repo,
+            &saved.reference,
+            edits,
+            before_tx,
+            after_commit,
+            &plan.branch,
+        )?;
+        log_update(&repo, &plan.branch, Some(plan.old), Some(plan.new));
+        log_update(&repo, &applied, None, Some(receipt));
+        journal
+            .finish_ref(
+                &repo,
+                entry,
+                crate::journal::STATE_COMPLETED,
+                Some(plan.new),
+            )
+            .and_then(|()| journal.finish())
+            .map_err(|e| {
+                fail(
+                    "journal-failed",
+                    format!("the branch moved, but its record stays unfinished: {e}"),
+                )
+            })?;
+        crate::journal::retain(&repo, crate::journal::now_secs());
+        let mut text = saved.lines.join("\n");
+        text.push('\n');
+        text.push_str(&format!(
+            "applied {} {} -> {}; undo: stw undo {}\n",
+            plan.branch,
             plan.old,
             plan.new,
-            "stw restack apply",
-        ),
-    ];
-    let mut journal = crate::journal::Journal::begin(
-        &repo,
-        crate::journal::new_id("restack"),
-        "restack",
-        repo.workdir().unwrap_or(root),
-        "",
-    );
-    let entry = journal
-        .prepare_ref(
-            &repo,
-            &plan.branch,
-            Some(plan.old),
-            Some(plan.new),
-            false,
-            "",
-        )
-        .map_err(|e| {
-            fail(
-                "journal-failed",
-                format!("the branch was not moved ({e}); backup {}", saved.reference),
-            )
-        })?;
-    // every failure here is an unknown outcome: the entry stays `prepared`, `stw undo` reads the branch to tell
-    finish_tx(
-        &repo,
-        &saved.reference,
-        edits,
-        before_tx,
-        after_commit,
-        &plan.branch,
-    )?;
-    log_update(&repo, &plan.branch, Some(plan.old), Some(plan.new));
-    log_update(&repo, &applied, None, Some(receipt));
-    journal
-        .finish_ref(
-            &repo,
-            entry,
-            crate::journal::STATE_COMPLETED,
-            Some(plan.new),
-        )
-        .and_then(|()| journal.finish())
-        .map_err(|e| {
-            fail(
-                "journal-failed",
-                format!("the branch moved, but its record stays unfinished: {e}"),
-            )
-        })?;
-    crate::journal::retain(&repo, crate::journal::now_secs());
-    let mut text = saved.lines.join("\n");
-    text.push('\n');
-    text.push_str(&format!(
-        "applied {} {} -> {}; undo: stw undo {}\n",
-        plan.branch,
-        plan.old,
-        plan.new,
-        journal.id()
-    ));
-    let value = json!({
-        "schema_version": SCHEMA_VERSION,
-        "command": "restack apply",
-        "outcome": "ok",
-        "id": id,
-        "branch": plan.branch,
-        "old": plan.old.to_string(),
-        "new": plan.new.to_string(),
-        "backup": saved.reference,
-        "applied": applied,
-        "operation": journal.id(),
-        "undo": format!("stw undo {}", journal.id()),
-    });
-    Ok(Report { text, value })
+            journal.id()
+        ));
+        let value = json!({
+            "schema_version": SCHEMA_VERSION,
+            "command": "restack apply",
+            "outcome": "ok",
+            "id": id,
+            "branch": plan.branch,
+            "old": plan.old.to_string(),
+            "new": plan.new.to_string(),
+            "backup": saved.reference,
+            "applied": applied,
+            "operation": journal.id(),
+            "undo": format!("stw undo {}", journal.id()),
+        });
+        Ok(Report { text, value })
+    })()
+    .map_err(started)
 }
 
 pub fn undo_hooked(
@@ -987,54 +1027,57 @@ pub fn undo_hooked(
     }
     objects_present(&repo, &[plan.old, plan.new])?;
     let rec = direct(&repo, &applied)?;
-    let saved = backup(&repo, plan.new, Some(plan.old))?;
-    let Some(retained) = saved.retained.clone() else {
-        return Err(fail(
-            "backup-failed",
-            "undo did not retain the old tip; the branch was not moved",
+    let saved = backup(&repo, plan.new, Some(plan.old)).map_err(started)?;
+    (|| {
+        let Some(retained) = saved.retained.clone() else {
+            return Err(fail(
+                "backup-failed",
+                "undo did not retain the old tip; the branch was not moved",
+            ));
+        };
+        let edits = vec![
+            update_edit(full_name(&applied)?, rec, rec, "stw restack undo"),
+            update_edit(
+                full_name(&retained)?,
+                plan.old,
+                plan.old,
+                "stw restack undo",
+            ),
+            update_edit(
+                full_name(&plan.branch)?,
+                plan.new,
+                plan.old,
+                "stw restack undo",
+            ),
+        ];
+        finish_tx(
+            &repo,
+            &saved.reference,
+            edits,
+            before_tx,
+            after_commit,
+            &plan.branch,
+        )?;
+        log_update(&repo, &plan.branch, Some(plan.new), Some(plan.old));
+        let mut text = saved.lines.join("\n");
+        text.push('\n');
+        text.push_str(&format!(
+            "undone {} {} -> {}; backup {}\n",
+            plan.branch, plan.new, plan.old, saved.reference
         ));
-    };
-    let edits = vec![
-        update_edit(full_name(&applied)?, rec, rec, "stw restack undo"),
-        update_edit(
-            full_name(&retained)?,
-            plan.old,
-            plan.old,
-            "stw restack undo",
-        ),
-        update_edit(
-            full_name(&plan.branch)?,
-            plan.new,
-            plan.old,
-            "stw restack undo",
-        ),
-    ];
-    finish_tx(
-        &repo,
-        &saved.reference,
-        edits,
-        before_tx,
-        after_commit,
-        &plan.branch,
-    )?;
-    log_update(&repo, &plan.branch, Some(plan.new), Some(plan.old));
-    let mut text = saved.lines.join("\n");
-    text.push('\n');
-    text.push_str(&format!(
-        "undone {} {} -> {}; backup {}\n",
-        plan.branch, plan.new, plan.old, saved.reference
-    ));
-    let value = json!({
-        "schema_version": SCHEMA_VERSION,
-        "command": "restack undo",
-        "outcome": "ok",
-        "id": id,
-        "branch": plan.branch,
-        "old": plan.old.to_string(),
-        "new": plan.new.to_string(),
-        "backup": saved.reference,
-        "retained": retained,
-        "previous_backup": backup_ref,
-    });
-    Ok(Report { text, value })
+        let value = json!({
+            "schema_version": SCHEMA_VERSION,
+            "command": "restack undo",
+            "outcome": "ok",
+            "id": id,
+            "branch": plan.branch,
+            "old": plan.old.to_string(),
+            "new": plan.new.to_string(),
+            "backup": saved.reference,
+            "retained": retained,
+            "previous_backup": backup_ref,
+        });
+        Ok(Report { text, value })
+    })()
+    .map_err(started)
 }

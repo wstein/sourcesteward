@@ -2505,6 +2505,8 @@ fn restack_done_resume_checks_the_refs_heads_and_files_before_the_first_checkout
             "refs/stw/changes/{}/head",
             if case == "owner" { &a } else { &c }
         );
+        let meta_ref = format!("refs/stw/changes/{}/meta", if case == "owner" { &a } else { &c });
+        let original_meta = git(&fx.path, &["rev-parse", &meta_ref]);
         let after = git(&fx.path, &["rev-parse", &live]);
         let upper_after = git(
             &fx.path,
@@ -2572,6 +2574,15 @@ fn restack_done_resume_checks_the_refs_heads_and_files_before_the_first_checkout
                 Some("stack-moved")
             }
             _ => {
+                let mut meta: Value = serde_json::from_str(&git(&fx.path, &["cat-file", "blob", &meta_ref])).unwrap();
+                let number = meta["facts"].as_array().unwrap().iter().filter_map(|fact| fact["number"].as_u64()).max().unwrap() + 1;
+                let old_head = if case == "owner" { &before[0] } else { &before[2] };
+                meta["facts"].as_array_mut().unwrap().push(serde_json::json!({"k":"patch-set","number":number,"head":old_head}));
+                meta["current"] = serde_json::json!(number);
+                let file = fx.path.join(".git/stack-stand-meta.json");
+                std::fs::write(&file, serde_json::to_vec(&meta).unwrap()).unwrap();
+                let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+                git(&fx.path, &["update-ref", &meta_ref, &blob]);
                 git(
                     &fx.path,
                     &[
@@ -2601,7 +2612,7 @@ fn restack_done_resume_checks_the_refs_heads_and_files_before_the_first_checkout
                     &["rev-parse", &format!("refs/stw/changes/{id}/meta")],
                 )
             });
-            let stopped = change(&fx.path, &["resolve", &a], 1);
+            let stopped = change(&fx.path, &["resolve", &a], 2);
             assert_eq!(stopped["error"]["code"], code, "{case} {stopped}");
             assert_eq!(ws_heads(), at, "{case}");
             assert_eq!(
@@ -2644,6 +2655,7 @@ fn restack_done_resume_checks_the_refs_heads_and_files_before_the_first_checkout
                     git(&fx.path, &["update-ref", name, previous, blob]);
                 }
                 _ => {
+                    git(&fx.path, &["update-ref", &meta_ref, &original_meta]);
                     git(&fx.path, &["update-ref", &live, &after]);
                 }
             }

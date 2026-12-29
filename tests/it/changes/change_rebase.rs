@@ -339,7 +339,7 @@ fn rebase_autostash_reapplies_the_index_and_the_unstaged_diff_and_does_not_touch
     git(&ws, &["stash", "store", "-m", "fixture", &existing]);
     let reflog = git(&ws, &["reflog", "show", "--format=%H %gs", "refs/stash"]);
     let top = git(&ws, &["rev-parse", "HEAD"]);
-    let refused = change(&fx.path, &["rebase", &id, "--no-autostash"], 1);
+    let refused = change(&fx.path, &["rebase", &id, "--no-autostash"], 2);
     assert_eq!(refused["error"]["code"], "uncommitted-work", "{refused}");
     let before = tree_snapshot(&fx.path);
     change(&fx.path, &["rebase", &id, "--autostash", "--dry-run"], 0);
@@ -374,7 +374,7 @@ fn recover_drop_checks_the_change_owner_and_prints_the_original_oid() {
     let pin = format!("refs/stw/autostash/{id}/stash-20261226T120000Z-010203040506");
     git(&ws, &["update-ref", &pin, &oid]);
     let drop = ["change", "recover", &id, "--drop", &pin];
-    let no = run(&ws, "bob", &drop, 1);
+    let no = run(&ws, "bob", &drop, 2);
     assert_eq!(no["error"]["code"], "claimed-by-other", "{no}");
     assert_eq!(git(&ws, &["rev-parse", &pin]), oid);
     let list = run(&ws, "bob", &["change", "recover", &id, "--list"], 0);
@@ -486,7 +486,7 @@ fn recover_rejects_a_commit_that_is_not_a_stash_before_creating_a_worktree() {
     let name = format!("refs/stw/autostash/{id}/stash-20261226T120000Z-010203040506");
     git(&ws, &["update-ref", &name, &head]);
     let before = git(&ws, &["worktree", "list", "--porcelain"]);
-    let refused = change(&ws, &["recover", &id], 1);
+    let refused = change(&ws, &["recover", &id], 2);
     assert_eq!(refused["error"]["code"], "invalid-autostash", "{refused}");
     assert_eq!(git(&ws, &["worktree", "list", "--porcelain"]), before);
     assert_eq!(git(&ws, &["rev-parse", &name]), head);
@@ -615,14 +615,14 @@ fn recover_refuses_an_ambiguous_second_and_an_existing_empty_directory() {
     for name in [&pin, &other] {
         git(&ws, &["update-ref", name, &oid]);
     }
-    let refused = change(&ws, &["recover", &id], 1);
+    let refused = change(&ws, &["recover", &id], 2);
     assert_eq!(refused["error"]["code"], "ambiguous-autostash", "{refused}");
     let dir = fx
         .path
         .join(".worktrees")
         .join(format!("stw-recover-{suffix}"));
     std::fs::create_dir(&dir).unwrap();
-    let blocked = change(&ws, &["recover", &id, &pin], 1);
+    let blocked = change(&ws, &["recover", &id, &pin], 2);
     assert_eq!(blocked["error"]["code"], "recovery-exists", "{blocked}");
     assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
     assert_eq!(git(&ws, &["rev-parse", &pin]), oid);
@@ -711,7 +711,7 @@ fn unsaved_work_stops_the_rebase_and_nothing_moves() {
     let (id, ws, head) = saved(&fx, "work", "work\n");
     upstream(&fx, "up", "up\n");
     std::fs::write(ws.join("loose"), "loose\n").unwrap();
-    let refused = change(&fx.path, &["rebase", &id], 1);
+    let refused = change(&fx.path, &["rebase", &id], 2);
     assert_eq!(refused["error"]["code"], "uncommitted-work", "{refused}");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
 }
@@ -723,7 +723,7 @@ fn an_ignored_file_in_the_way_stops_the_rebase() {
     upstream(&fx, "up", "up\n");
     std::fs::write(fx.path.join(".git/info/exclude"), "up\n").unwrap();
     std::fs::write(ws.join("up"), "mine\n").unwrap();
-    let refused = change(&fx.path, &["rebase", &id], 1);
+    let refused = change(&fx.path, &["rebase", &id], 2);
     assert_eq!(refused["error"]["code"], "ignored-in-the-way", "{refused}");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
 }
@@ -742,7 +742,7 @@ fn rebase_follows_the_saved_head_below_but_a_branch_override_still_checks_the_st
     commit(&upper_ws, "above", "above\n", "Above");
     change(&upper_ws, &["save", above], 0);
     upstream(&fx, "up", "up\n");
-    let refused = change(&fx.path, &["rebase", above, "--onto", "main"], 1);
+    let refused = change(&fx.path, &["rebase", above, "--onto", "main"], 2);
     assert_eq!(refused["error"]["code"], "base-not-landed", "{refused}");
     assert!(
         refused["error"]["message"]
@@ -766,7 +766,7 @@ fn rebase_follows_the_saved_head_below_but_a_branch_override_still_checks_the_st
     assert_eq!(git(&upper_ws, &["rev-parse", "HEAD~1"]), newer);
     assert_eq!(read(&upper_ws, "extra"), "extra\n");
     assert!(!upper_ws.join("up").exists());
-    change(&fx.path, &["land", above], 1);
+    change(&fx.path, &["land", above], 2);
 }
 
 #[test]
@@ -809,11 +809,11 @@ fn the_branch_it_follows_wins_even_with_two_default_branches() {
     let done = change(&fx.path, &["rebase", &id], 0);
     assert_eq!(done["onto"], "refs/heads/release");
     assert_eq!(git(&ws, &["rev-parse", "HEAD~1"]), release);
-    let explicit = change(&fx.path, &["rebase", &id, "--onto", "main"], 1);
+    let explicit = change(&fx.path, &["rebase", &id, "--onto", "main"], 2);
     assert_eq!(explicit["error"]["code"], "base-not-landed", "{explicit}");
     assert_ne!(git(&ws, &["rev-parse", "HEAD~1"]), main);
     git(&fx.path, &["branch", "-D", "release"]);
-    let missing = change(&fx.path, &["rebase", &id], 1);
+    let missing = change(&fx.path, &["rebase", &id], 2);
     assert_eq!(missing["error"]["code"], "missing-branch", "{missing}");
 }
 
@@ -1092,7 +1092,7 @@ fn conflicted(file: &str, mine: &str, theirs: Option<&str>) -> (Fx, String, Path
 }
 
 fn land_refused(fx: &Fx, id: &str, context: &str) {
-    let refused = change(&fx.path, &["land", id, "--into", "main"], 1);
+    let refused = change(&fx.path, &["land", id, "--into", "main"], 2);
     assert_eq!(
         refused["error"]["code"], "conflicted",
         "{context}: {refused}"
@@ -1453,7 +1453,7 @@ fn a_follows_link_never_drops_an_unrelated_change_or_a_trailer_alone() {
         };
         let (top, ws, before) = on_top(&fx, &base, "above");
         super::change_follows::legacy_link(&fx, &top, &format!("change:{below}"));
-        let refused = change(&fx.path, &["rebase", &top], 1);
+        let refused = change(&fx.path, &["rebase", &top], 2);
         assert_eq!(refused["error"]["code"], "base-not-landed", "{refused}");
         let message = refused["error"]["message"].as_str().unwrap();
         assert!(
@@ -1631,7 +1631,7 @@ fn a_squashed_conflict_is_in_the_replay_even_when_the_change_below_made_it() {
             if dry {
                 args.push("--dry-run");
             }
-            let refused = change(&fx.path, &args, 1);
+            let refused = change(&fx.path, &args, 2);
             assert_eq!(refused["error"]["code"], "conflicted", "{refused}");
             assert_eq!(
                 refused["error"]["next"],
@@ -1653,7 +1653,7 @@ fn the_squash_needs_undo_when_the_change_below_already_resolved_its_conflict() {
     change(&fx.path, &["resolve", &lower, "--done"], 0);
     upstream(&fx, "f", &FILE.replace("two", "later"));
     let before = git(&above, &["rev-parse", "HEAD"]);
-    let refused = change(&fx.path, &["rebase", &upper, "--onto", "main"], 1);
+    let refused = change(&fx.path, &["rebase", &upper, "--onto", "main"], 2);
     assert_eq!(refused["error"]["code"], "conflicted", "{refused}");
     assert_eq!(refused["error"]["next"], "stw undo", "{refused}");
     let reason = refused["error"]["message"].as_str().unwrap();
@@ -1693,7 +1693,7 @@ fn the_middle_change_must_first_carry_the_latest_lower_head() {
     amend("fixed\n");
     change(&fx.path, &["rebase", &b], 0);
     amend("latest\n");
-    let refused = change(&fx.path, &["rebase", &c], 1);
+    let refused = change(&fx.path, &["rebase", &c], 2);
     assert_eq!(refused["error"]["code"], "base-not-landed", "{refused}");
     assert_eq!(
         refused["error"]["next"],
@@ -1728,7 +1728,7 @@ fn the_uppermost_change_points_to_the_first_missing_rebase_in_a_longer_stack() {
     let middle_head = git(&top, &["rev-parse", "HEAD"]);
     amend("latest\n");
     let refuse = |id: &str, first: &str, missing: &str| {
-        let refused = change(&fx.path, &["rebase", id], 1);
+        let refused = change(&fx.path, &["rebase", id], 2);
         assert_eq!(refused["error"]["code"], "base-not-landed", "{refused}");
         assert_eq!(
             refused["error"]["next"],
@@ -1790,7 +1790,7 @@ fn rebase_autostash_preview_refuses_untracked_subtree_and_parent_before_replay()
         std::fs::create_dir_all(ws.join(loose).parent().unwrap()).unwrap();
         std::fs::write(ws.join(loose), "local\n").unwrap();
         let before = tree_snapshot(&fx.path);
-        let refused = change(&fx.path, &["rebase", &id, "--autostash", "--dry-run"], 1);
+        let refused = change(&fx.path, &["rebase", &id, "--autostash", "--dry-run"], 2);
         assert_eq!(
             refused["error"]["code"], "untracked-in-the-way",
             "{refused}"
@@ -1810,7 +1810,7 @@ fn rebase_autostash_does_not_restore_head_over_a_loose_replacement_for_a_staged_
     git(&ws, &["rm", "f"]);
     std::fs::write(ws.join("f"), "irreplaceable\n").unwrap();
     let original = git(&ws, &["status", "--porcelain"]);
-    let refused = change(&fx.path, &["rebase", &id, "--autostash"], 1);
+    let refused = change(&fx.path, &["rebase", &id, "--autostash"], 2);
     assert_eq!(
         refused["error"]["code"], "untracked-in-the-way",
         "{refused}"
@@ -1836,4 +1836,19 @@ fn rebase_autostash_conflict_in_the_unstaged_layer_leaves_no_markers_or_partial_
     let pin = report["autostash"][0]["kept"].as_str().unwrap();
     assert_eq!(git(&ws, &["show", &format!("{pin}^2:keep")]), "index");
     assert_eq!(git(&ws, &["show", &format!("{pin}:f")]), "local");
+}
+
+#[test]
+fn a_failed_reset_after_the_journal_is_a_failed_run() {
+    let fx = repo();
+    let (id, ws, head) = saved(&fx, "work", "work\n");
+    upstream(&fx, "up", "up\n");
+    let bin = tempfile::tempdir().unwrap();
+    let path = super::change::fake_git(
+        bin.path(),
+        r#"case "$*" in *"reset --keep"*) exit 1;; esac"#,
+    );
+    let doc = super::change::json_with_path(&fx.path, &["rebase", &id], &path, 1);
+    assert_eq!(doc["error"]["code"], "rebase-failed", "{doc}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
 }
