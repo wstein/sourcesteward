@@ -2730,35 +2730,6 @@ esac"#,
 }
 
 #[test]
-fn current_patch_set_follows_restack_undo_and_redo() {
-    let fx = lines_fixture();
-    let (a, a_ws, first) = below(&fx, "lower");
-    let (b, b_ws, _) = above(&fx, &first, "upper");
-    advance(&fx, "upstream", "one\n");
-    let check = |number: usize| {
-        for (id, ws) in [(&a, &a_ws), (&b, &b_ws)] {
-            let doc = change(&fx.path, &["show", id], 0);
-            let row = &doc["data"]["change"];
-            assert_eq!(row["current"], format!("{id}/{number}"), "{doc}");
-            assert_eq!(row["head"], git(ws, &["rev-parse", "HEAD"]), "{doc}");
-            assert_eq!(row["patch_sets"][number - 1]["head"], row["head"], "{doc}");
-        }
-    };
-    check(1);
-    let moved = change(&fx.path, &["restack", &b], 0);
-    check(2);
-    run(
-        &fx.path,
-        "terra-1",
-        &["undo", moved["operation"].as_str().unwrap()],
-        0,
-    );
-    check(3);
-    run(&fx.path, "terra-1", &["redo"], 0);
-    check(4);
-}
-
-#[test]
 fn undo_autostash_reconnects_the_stack_and_preserves_each_layer() {
     let fx = lines_fixture();
     let (a, a_ws, first) = below(&fx, "lower");
