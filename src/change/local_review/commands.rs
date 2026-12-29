@@ -452,7 +452,13 @@ impl Command {
                 let (subject, ps) = vote_target(ctx, change.as_deref(), head.as_deref())?;
                 // The review protocol and persistent record bind to a commit,
                 // even when the caller supplied a movable address.
-                let unique = change.is_none() && crate::change::address::parse(&head)?.is_none();
+                let unique = change.is_none()
+                    && head
+                        .as_deref()
+                        .map(crate::change::address::parse)
+                        .transpose()?
+                        .flatten()
+                        .is_none();
                 let head = ps.head.to_string();
                 let prior = subject.change.head != ps.head || subject.change.closed;
                 if prior && !historical {

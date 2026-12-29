@@ -328,3 +328,17 @@ fn astra_comment_address_disambiguates_shared_head() {
         0,
     );
 }
+
+#[test]
+fn a_numbered_vote_disambiguates_a_shared_head() {
+    let fx = fixture();
+    let (a, _, head, _) = shared_head(&fx.path);
+    let address = format!("{a}/1");
+    let posted = review(
+        &fx.path,
+        &as_agent("sol", &["post", &address, "--vote", "Code-Review=+1"]),
+        0,
+    );
+    assert_eq!(posted["entry"]["subject"], format!("change:{a}"));
+    assert_eq!(posted["entry"]["head"], head);
+}
