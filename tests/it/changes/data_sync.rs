@@ -1376,7 +1376,7 @@ fn no_root_retry_preserves_data_settings_and_quotes_the_path() {
     assert!(
         next.contains(" --dry-run")
             && next.contains(" --data")
-            && next.contains(" --workspace-settings ")
+            && next.contains(" --workspace-settings=")
             && next.contains(" --json"),
         "{doc}"
     );
@@ -1396,4 +1396,82 @@ fn no_root_retry_preserves_data_settings_and_quotes_the_path() {
     assert_eq!(retried["dry_run"], true, "{retried}");
     assert_eq!(retried["writes"], json!([]), "{retried}");
     assert_eq!(git(&bare, &["for-each-ref"]), before);
+}
+
+#[test]
+fn retry_preserves_dash_leading_filename() {
+    let dir = crate::common::tempdir();
+    let (_keep, bare, one, _) = pair();
+    let before = git(&bare, &["for-each-ref"]);
+    std::fs::write(dir.path().join("-settings.json"), r#"{"repositories":[]}"#).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(dir.path())
+        .env_remove("STW_ROOT")
+        .args([
+            "push",
+            "--all",
+            "--dry-run",
+            "--data",
+            "--workspace-settings=-settings.json",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["outcome"], "refused", "{doc}");
+    let next = doc["error"]["next"].as_str().unwrap();
+    let args = next
+        .split_whitespace()
+        .skip(1)
+        .map(|part| {
+            if part == "PATH" {
+                one.path.to_str().unwrap()
+            } else {
+                part
+            }
+        })
+        .collect::<Vec<_>>();
+    let retry = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(dir.path())
+        .env_remove("STW_ROOT")
+        .args(&args)
+        .output()
+        .unwrap();
+    assert_eq!(git(&bare, &["for-each-ref"]), before);
+    assert_eq!(
+        retry.status.code(),
+        Some(0),
+        "{next} {}",
+        String::from_utf8_lossy(&retry.stderr)
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn retry_uses_a_placeholder_for_a_non_utf8_settings_path() {
+    use std::os::unix::ffi::OsStringExt;
+    let dir = crate::common::tempdir();
+    let name = std::ffi::OsString::from_vec(b"settings-\xff.json".to_vec());
+    let settings = dir.path().join(name);
+    std::fs::write(&settings, r#"{"repositories":[]}"#).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(dir.path())
+        .env_remove("STW_ROOT")
+        .args([
+            "push",
+            "--all",
+            "--dry-run",
+            "--data",
+            "--workspace-settings",
+        ])
+        .arg(&settings)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let next = doc["error"]["next"].as_str().unwrap();
+    assert_eq!(doc["next"][0]["command"], next, "{doc}");
+    assert!(next.contains("--workspace-settings=SETTINGS_PATH"), "{doc}");
+    assert!(!next.contains('\u{fffd}'), "{doc}");
 }

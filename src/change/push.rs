@@ -153,9 +153,10 @@ fn retry_all(args: &PushArgs) -> String {
         command.push_str(" --data");
     }
     if let Some(path) = &args.workspace_settings {
-        command.push_str(" --workspace-settings ");
-        command.push_str(&crate::oplog::undo_plan::shell_word(
-            &path.to_string_lossy(),
+        command.push_str(" --workspace-settings=");
+        command.push_str(&path.to_str().map_or_else(
+            || "SETTINGS_PATH".to_string(),
+            crate::oplog::undo_plan::shell_word,
         ));
     }
     if args.json {
