@@ -88,13 +88,17 @@ pub(super) fn outside(path: &Path) -> Result<(), String> {
 }
 
 pub(super) fn trusted(path: &Path) -> Result<PathBuf, String> {
+    trusted_by(path, unsafe { libc::geteuid() })
+}
+
+fn trusted_by(path: &Path, owner: u32) -> Result<PathBuf, String> {
     outside(path.parent().ok_or("missing wake directory")?)?;
     let real = path
         .canonicalize()
         .map_err(|_| "cannot resolve wake file")?;
     outside(real.parent().ok_or("missing wake directory")?)?;
     let meta = std::fs::metadata(&real).map_err(|_| "cannot read wake file")?;
-    if !meta.is_file() || meta.nlink() != 1 || meta.permissions().mode() & 0o022 != 0 {
+    if !meta.is_file() || meta.uid() != owner || meta.nlink() != 1 || meta.permissions().mode() & 0o022 != 0 {
         return Err("expected a regular wake file without group or public write permission".into());
     }
     Ok(real)
@@ -165,6 +169,19 @@ mod tests {
             br#"{"commands":{"a":["/a"],"b":["/b"]}}"#
         )
         .is_ok());
+    }
+
+    #[test]
+    fn wake_requires_expected_owner_for_both_user_files() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["config", "program"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "fixture").unwrap();
+            let owner = std::fs::metadata(&path).unwrap().uid();
+            assert!(super::trusted_by(&path, owner).is_ok());
+            assert!(super::trusted_by(&path, owner.wrapping_add(1)).is_err());
+        }
     }
 
     #[test]
