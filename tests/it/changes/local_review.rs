@@ -6213,7 +6213,7 @@ fn changelog_finish_command_keeps_the_landing_decision() {
         (vec!["--changelog-skip"], "--changelog-skip"),
         (
             vec!["--changelog", "Author's note"],
-            r#"--changelog 'Author'\''s note'"#,
+            r#"--changelog='Author'\''s note'"#,
         ),
     ] {
         let fx = fixture();
