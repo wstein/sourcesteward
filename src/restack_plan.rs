@@ -1306,7 +1306,7 @@ impl Plan {
                 "not_computed": count(LevelState::NotComputed),
             },
             "refusal": self.refusal.as_ref().map(|r| json!({
-                "code": r.code, "message": r.message, "suggestion": r.suggestion})),
+                "code": r.code, "message": r.message, "suggestion": r.suggestion.as_deref().unwrap_or(&r.next)})),
             "notes": self.notes,
         })
     }
@@ -1330,9 +1330,8 @@ impl Plan {
             self.source.label()
         );
         if let Some(r) = &self.refusal {
-            if let Some(s) = &r.suggestion {
-                let _ = writeln!(b, "instead: {s}");
-            }
+            let s = r.suggestion.as_deref().unwrap_or(&r.next);
+            let _ = writeln!(b, "instead: {s}");
         }
         for (i, l) in self.levels.iter().enumerate() {
             let base = |o: Option<ObjectId>| {

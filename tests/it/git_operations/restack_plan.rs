@@ -519,6 +519,8 @@ fn a_branch_that_is_not_on_the_one_before_is_refused_with_the_reason() {
     );
     let v = run(&s.fx, &["c", "b", "--onto", "main", "--json"]).json();
     assert_eq!(v["refusal"]["code"], "not-stacked");
+    assert!(r.text.contains("stw restack plan --help"), "{}", r.text);
+    assert_eq!(v["refusal"]["suggestion"], "stw restack plan --help");
     assert_eq!(v["levels"].as_array().unwrap().len(), 0);
 }
 
@@ -617,6 +619,13 @@ fn go_the_old_parent_must_be_an_ancestor_of_the_branch() {
     let r = run(&s.fx, &["b", "--old-parent", "main", "--onto", "main"]);
     assert_eq!(r.code, 1, "{}", r.text);
     assert!(r.first().contains("old-parent-not-ancestor"), "{}", r.text);
+    assert!(r.text.contains("stw restack plan --help"), "{}", r.text);
+    let v = run(
+        &s.fx,
+        &["b", "--old-parent", "main", "--onto", "main", "--json"],
+    )
+    .json();
+    assert_eq!(v["refusal"]["suggestion"], "stw restack plan --help");
 }
 
 #[test]
@@ -809,6 +818,9 @@ fn a_detached_head_or_a_branch_in_the_base_has_no_starting_point() {
     let r = run(&s.fx, &["--onto", "main"]);
     assert_eq!(r.code, 1);
     assert!(r.first().contains("nothing-to-restack"), "{}", r.text);
+    assert!(r.text.contains("stw restack plan --help"), "{}", r.text);
+    let v = run(&s.fx, &["--onto", "main", "--json"]).json();
+    assert_eq!(v["refusal"]["suggestion"], "stw restack plan --help");
 }
 
 #[test]
