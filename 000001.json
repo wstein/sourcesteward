@@ -1,0 +1,31 @@
+{
+  "changelog": {
+    "text": "Wake message recipients with fixed local commands and preserve retry state across repository selections."
+  },
+  "commits": [
+    "af03bd2c556ada1c11fa9e5a86dccbad6a9810f4",
+    "12f4b199625914e06862ea2cba5caa79d84c1144",
+    "b1fbee8aaaa0e55a628d22d012bb5d16ff238ae7",
+    "987e13520cb9a52f6f77a699cd4aec7da4683c8b",
+    "66d89fac39c8c1c47815b502aaf475d8274e47a0",
+    "0ba039759ecc2b092f421b3a531af8074e9cfcf7",
+    "78142c2b5e649a875080a47d034e926ebeb72ac2",
+    "3c20be0b5e749b6660dc8acefa9d60bfa6fcb6da",
+    "30fd84832a27b0b4bbd14f045b36684078aa2103",
+    "75c38f4047026f8ff1fe8ab311750339cde24f34",
+    "49c4cf472f7dd28fd71b6fc726bd801db0d39e65",
+    "ea20dc03a560082b5a2f4c82550ce5ac3fafa0cc",
+    "ef72379d13cdc8f4b1c2e184b4b0425039aafb15",
+    "ba2282a2b24ee254f7a5555da14512d7188cbf33",
+    "e6371651fe1922467eeae1a3bdb2186c4eadaa52",
+    "a1cfbd1b12cf8c01fc5ead79d38a514d06da3883"
+  ],
+  "head": "af03bd2c556ada1c11fa9e5a86dccbad6a9810f4",
+  "id": "SRQ9R56NVGN6S",
+  "review": {
+    "head": "af03bd2c556ada1c11fa9e5a86dccbad6a9810f4",
+    "reviewer": "claude-rev-p1",
+    "verdict": "clear"
+  },
+  "v": 1
+}
