@@ -175,7 +175,7 @@ pub fn apply(
         "stw topic plan {} --pr {} --out {}",
         crate::oplog::undo_plan::shell_word(&t.topic),
         t.pr,
-        crate::oplog::undo_plan::shell_word(&file.to_string_lossy())
+        crate::topic::plan_path_word(file)
     );
     if mode == Mode::Resume || mode == Mode::ResumeDryRun {
         return resume(
@@ -235,7 +235,7 @@ pub fn apply(
     }
     let resume_cmd = format!(
         "stw topic apply {} --resume",
-        crate::oplog::undo_plan::shell_word(&file.to_string_lossy())
+        crate::topic::plan_path_word(file)
     );
     if announce {
         println!("{summary}");
@@ -493,10 +493,7 @@ fn resume(
         Stop::refused(
             "resume-refused",
             m,
-            format!(
-                "stw topic apply {}",
-                crate::oplog::undo_plan::shell_word(&file.to_string_lossy())
-            ),
+            format!("stw topic apply {}", crate::topic::plan_path_word(file)),
         )
     };
     let main = client
@@ -552,7 +549,7 @@ fn resume(
     )];
     let resume_cmd = format!(
         "stw topic apply {} --resume",
-        crate::oplog::undo_plan::shell_word(&file.to_string_lossy())
+        crate::topic::plan_path_word(file)
     );
     finish(client, plan, t, &mut steps, &resume_cmd)
 }

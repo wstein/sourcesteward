@@ -1525,3 +1525,41 @@ fn topic_plan_next_quotes_plan_path_with_spaces() {
         .unwrap();
     assert!(follow.status.success(), "{hint}: {follow:?}");
 }
+
+#[test]
+fn resume_recovery_treats_leading_dash_plan_names_as_paths() {
+    let w = world(true);
+    w.plan();
+    let binary = Path::new(env!("CARGO_BIN_EXE_stw"));
+    let path = format!(
+        "{}:{}",
+        binary.parent().unwrap().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    for name in ["-plan.json", "--help"] {
+        std::fs::copy(w.out(), w.fx.path.join(name)).unwrap();
+        let out = w.cmd(
+            &["apply", "--resume", "--dry-run", "--json", "--", name],
+            None,
+            &[],
+        );
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(doc["error"]["code"], "resume-refused", "{doc}");
+        let hint = doc["error"]["next"].as_str().unwrap();
+        let follow = Command::new("sh")
+            .arg("-c")
+            .arg(format!("{hint} --resume --dry-run --json"))
+            .current_dir(&w.fx.path)
+            .env_remove("STW_ACTOR")
+            .env_remove("STW_AGENT")
+            .env("PATH", &path)
+            .env("GH_TOKEN", "TEST-TOKEN")
+            .env("STW_GITHUB_API_URL", &w.api.url)
+            .env("STW_TOPIC_PR_WAIT", "0")
+            .output()
+            .unwrap();
+        let result: Value =
+            serde_json::from_slice(&follow.stdout).unwrap_or_else(|_| panic!("{hint}: {follow:?}"));
+        assert_eq!(result["error"]["code"], "resume-refused", "{result}");
+    }
+}

@@ -22,6 +22,17 @@ pub const TARGET_REF: &str = "refs/heads/main";
 /// A plan file larger than this is not read.
 pub const MAX_PLAN_BYTES: u64 = 8 << 20;
 
+/// Spell a plan path as one shell word that cannot be mistaken for an option.
+pub(crate) fn plan_path_word(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let path = if raw.starts_with('-') {
+        format!("./{raw}")
+    } else {
+        raw.into_owned()
+    };
+    crate::oplog::undo_plan::shell_word(&path)
+}
+
 /// Why a command did not do it, or stopped halfway: code, message, next command, exit code.
 #[derive(Debug)]
 pub struct Stop {
