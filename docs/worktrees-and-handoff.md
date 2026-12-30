@@ -562,6 +562,11 @@ sequence of the Change, and the reviews, `supersedes` and the patch-set numbers 
 changes none of them. Way on: `git reset --hard` to the recorded head of the Change (named in the message), then commit the new work
 on top, or start a new Change from the earlier head. A first reset to the base of the Change is saved like any other new head; the second one is refused.
 
+`stw change rebase` also refuses `head-seen-before` when its result repeats an earlier head, without moving the
+worktree or recording another patch set. If replay leaves a new commit, the suggested rebase can be retried after the
+committer timestamp changes; an explicit `--onto` is preserved. If all replayed work is already on the target and the
+result is the target itself, waiting does not change it: the suggested `stw change show ID` inspects the Change instead.
+
 ### Fold into a Change: `stw change absorb`
 
 `stw change absorb` puts the staged hunks into the commits that own the changed lines. In the worktree of a Change it
