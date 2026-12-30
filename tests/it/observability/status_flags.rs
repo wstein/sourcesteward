@@ -1602,7 +1602,8 @@ fn upstream_ref_preserves_tracking_namespace_when_local_name_collides() {
     assert_eq!(upstream["ahead"], 1, "{upstream}");
 }
 
-#[cfg(unix)]
+// APFS rejects file and directory names that are not UTF-8 (EILSEQ).
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn repository_keys_include_original_bytes_only_for_invalid_utf8() {
     use std::collections::BTreeMap;
@@ -1709,7 +1710,8 @@ fn notices_keep_repository_identity_when_display_labels_are_truncated() {
     assert_eq!(actual, expected, "{v}");
 }
 
-#[cfg(unix)]
+// APFS rejects file and directory names that are not UTF-8 (EILSEQ).
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn status_change_items_from_non_utf8_repository_keep_original_repo_identity() {
     use std::ffi::OsString;

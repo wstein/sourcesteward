@@ -5163,7 +5163,8 @@ fn predicted_hotspot_paths_keep_line_breaks_and_escape_only_in_text() {
     assert!(!text.contains(paths[0]), "{text}");
 }
 
-#[cfg(unix)]
+// APFS rejects file and directory names that are not UTF-8 (EILSEQ).
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn predicted_hotspot_paths_keep_distinct_non_utf8_file_and_directory_bytes() {
     use base64::{engine::general_purpose::STANDARD, Engine};
