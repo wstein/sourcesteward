@@ -1179,6 +1179,45 @@ fn restack_undo_recovers_when_all_saved_heads_moved_before_the_first_checkout() 
 }
 
 #[test]
+fn interrupted_restack_undo_still_respects_a_pending_review() {
+    let fx = lines_fixture();
+    let (a, _, first) = below(&fx, "lower");
+    let (b, b_ws, old) = above(&fx, &first, "upper");
+    commit(&fx.path, "new-target", "target\n", "Upstream");
+    let stopped = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env("STW_UNDO_KILL_AT", "run-after-refs")
+        .env("STW_ACTOR", "script")
+        .args(["change", "restack", &a])
+        .output()
+        .unwrap();
+    assert_eq!(stopped.status.code(), None, "{stopped:?}");
+    let new = git(
+        &fx.path,
+        &["rev-parse", &format!("refs/stw/changes/{b}/head")],
+    );
+    let local = fx.path.join(format!(".git/stw/changes/{b}.json"));
+    let prior = std::fs::read(&local).unwrap();
+    let mut doc: Value = serde_json::from_slice(&prior).unwrap();
+    doc["saved_head"] = serde_json::json!(new);
+    std::fs::write(&local, serde_json::to_vec(&doc).unwrap()).unwrap();
+    git(&b_ws, &["checkout", "-q", "--detach", &new]);
+    review(&fx.path, "terra-1", &["start", &b, "--ps", "2"], 0);
+    git(&b_ws, &["checkout", "-q", "--detach", &old]);
+    std::fs::write(local, prior).unwrap();
+    let refused = run(&fx.path, "terra-1", &["undo"], 1);
+    assert_eq!(refused["error"]["code"], "review-running", "{refused}");
+    assert_eq!(git(&b_ws, &["rev-parse", "HEAD"]), old);
+    assert_eq!(
+        git(
+            &fx.path,
+            &["rev-parse", &format!("refs/stw/changes/{b}/head")]
+        ),
+        new
+    );
+}
+
+#[test]
 fn restack_checkout_failure_does_not_discard_local_edits_when_undo_recovers() {
     let fx = lines_fixture();
     let (a, a_ws, first) = below(&fx, "lower");
