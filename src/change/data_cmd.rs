@@ -238,8 +238,6 @@ fn execute(
     }
 }
 
-// A record may come from an older tool or contain arbitrary JSON objects. Keep
-// its events readable even when they do not describe one of the known entities.
 fn missing_event(category: &str, id: &str, n: usize, count: usize) -> Refusal {
     Refusal::new(
         "not-found",
@@ -261,6 +259,8 @@ mod recovery_hint_tests {
     }
 }
 
+// A record may come from an older tool or contain arbitrary JSON objects. Keep
+// its events readable even when they do not describe one of the known entities.
 fn decision(id: &str, events: &[Value]) -> Option<Decision> {
     let (first, rest) = events.split_first()?;
     if first["type"] != "opened" {

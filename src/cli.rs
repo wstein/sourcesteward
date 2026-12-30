@@ -770,7 +770,33 @@ pub(crate) mod next_command_tests {
     #[test]
     fn stw_hint_literals_parse_with_the_cli() {
         use syn::visit::Visit;
-        struct Literals(Vec<String>);
+        struct Literals {
+            values: Vec<String>,
+            numeric: std::collections::BTreeSet<String>,
+        }
+        fn numeric_type(ty: &syn::Type) -> bool {
+            match ty {
+                syn::Type::Path(path) => path.path.get_ident().is_some_and(|id| {
+                    matches!(
+                        id.to_string().as_str(),
+                        "usize"
+                            | "u8"
+                            | "u16"
+                            | "u32"
+                            | "u64"
+                            | "u128"
+                            | "isize"
+                            | "i8"
+                            | "i16"
+                            | "i32"
+                            | "i64"
+                            | "i128"
+                    )
+                }),
+                syn::Type::Reference(reference) => numeric_type(&reference.elem),
+                _ => false,
+            }
+        }
         impl<'ast> Visit<'ast> for Literals {
             fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
                 if item.attrs.iter().any(|a| {
@@ -789,10 +815,65 @@ pub(crate) mod next_command_tests {
                 }) {
                     return;
                 }
-                syn::visit::visit_item_fn(self, item);
+                let old = std::mem::take(&mut self.numeric);
+                for arg in &item.sig.inputs {
+                    if let syn::FnArg::Typed(arg) = arg {
+                        if let syn::Pat::Ident(name) = arg.pat.as_ref() {
+                            if numeric_type(&arg.ty) {
+                                self.numeric.insert(name.ident.to_string());
+                            }
+                        }
+                    }
+                }
+                self.visit_block(&item.block);
+                self.numeric = old;
+            }
+            fn visit_block(&mut self, block: &'ast syn::Block) {
+                let old = self.numeric.clone();
+                syn::visit::visit_block(self, block);
+                self.numeric = old;
+            }
+            fn visit_local(&mut self, local: &'ast syn::Local) {
+                if let Some(init) = &local.init {
+                    self.visit_expr(&init.expr);
+                    if let Some((_, diverge)) = &init.diverge {
+                        self.visit_expr(diverge);
+                    }
+                }
+                let (name, typed) = match &local.pat {
+                    syn::Pat::Ident(name) => (Some(&name.ident), false),
+                    syn::Pat::Type(pat) => match pat.pat.as_ref() {
+                        syn::Pat::Ident(name) => (Some(&name.ident), numeric_type(&pat.ty)),
+                        _ => (None, false),
+                    },
+                    _ => (None, false),
+                };
+                if name.is_none() {
+                    self.visit_pat(&local.pat);
+                }
+                if let Some(name) = name {
+                    let name = name.to_string();
+                    self.numeric.remove(&name);
+                    let integer = local.init.as_ref().is_some_and(|init| {
+                        matches!(
+                            init.expr.as_ref(),
+                            syn::Expr::Lit(syn::ExprLit {
+                                lit: syn::Lit::Int(_),
+                                ..
+                            })
+                        )
+                    });
+                    if typed || integer {
+                        self.numeric.insert(name);
+                    }
+                }
+            }
+            fn visit_pat_ident(&mut self, pattern: &'ast syn::PatIdent) {
+                self.numeric.remove(&pattern.ident.to_string());
+                syn::visit::visit_pat_ident(self, pattern);
             }
             fn visit_lit_str(&mut self, lit: &'ast syn::LitStr) {
-                self.0.push(lit.value());
+                self.values.push(lit.value());
             }
             fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
                 if let syn::Expr::Path(path) = call.func.as_ref() {
@@ -802,7 +883,10 @@ pub(crate) mod next_command_tests {
                         .iter()
                         .map(|s| s.ident.to_string())
                         .collect();
-                    if names.ends_with(&["Refusal".into(), "new".into()]) && call.args.len() == 3 {
+                    if (names.ends_with(&["Refusal".into(), "new".into()])
+                        || names.ends_with(&["Refusal".into(), "usage".into()]))
+                        && call.args.len() == 3
+                    {
                         self.visit_expr(&call.args[0]);
                         self.visit_expr(&call.args[2]);
                         return;
@@ -816,35 +900,39 @@ pub(crate) mod next_command_tests {
                     let parser =
                         syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated;
                     if let Ok(args) = parser.parse2(mac.tokens.clone()) {
-                        if let [syn::Expr::Lit(syn::ExprLit {
+                        if let Some(syn::Expr::Lit(syn::ExprLit {
                             lit: syn::Lit::Str(fmt),
                             ..
-                        }), syn::Expr::Lit(syn::ExprLit {
-                            lit: syn::Lit::Int(number),
-                            ..
-                        })] = args.iter().collect::<Vec<_>>().as_slice()
+                        })) = args.first()
                         {
-                            let source = fmt.value();
-                            if matches!(
-                                number.suffix(),
-                                "" | "usize"
-                                    | "u8"
-                                    | "u16"
-                                    | "u32"
-                                    | "u64"
-                                    | "u128"
-                                    | "isize"
-                                    | "i8"
-                                    | "i16"
-                                    | "i32"
-                                    | "i64"
-                                    | "i128"
-                            ) && source.contains("{}")
-                            {
-                                self.0
-                                    .push(source.replacen("{}", number.base10_digits(), 1));
-                                return;
+                            let mut source = fmt.value();
+                            for name in &self.numeric {
+                                source = source.replace(&format!("{{{name}}}"), "1");
                             }
+                            if args.len() == 2 {
+                                let number = match &args[1] {
+                                    syn::Expr::Lit(syn::ExprLit {
+                                        lit: syn::Lit::Int(number),
+                                        ..
+                                    }) => Some(number.base10_digits().to_owned()),
+                                    syn::Expr::Path(path)
+                                        if path.path.get_ident().is_some_and(|id| {
+                                            self.numeric.contains(&id.to_string())
+                                        }) =>
+                                    {
+                                        Some("1".to_owned())
+                                    }
+                                    _ => None,
+                                };
+                                if let Some(number) = number {
+                                    source = source.replacen("{}", &number, 1);
+                                }
+                            }
+                            self.values.push(source);
+                            for arg in args.iter().skip(1) {
+                                self.visit_expr(arg);
+                            }
+                            return;
                         }
                     }
                 }
@@ -861,7 +949,7 @@ pub(crate) mod next_command_tests {
                         }
                     }
                 }
-                tokens(mac.tokens.clone(), &mut self.0);
+                tokens(mac.tokens.clone(), &mut self.values);
             }
         }
         fn scan(path: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
@@ -884,9 +972,12 @@ pub(crate) mod next_command_tests {
             let text = std::fs::read_to_string(&path).unwrap();
             let syntax =
                 syn::parse_file(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            let mut literals = Literals(Vec::new());
+            let mut literals = Literals {
+                values: Vec::new(),
+                numeric: Default::default(),
+            };
             literals.visit_file(&syntax);
-            for s in literals.0 {
+            for s in literals.values {
                 if !s.starts_with("stw ") {
                     continue;
                 }
@@ -978,13 +1069,6 @@ pub(crate) mod next_command_tests {
                     .replace("--pr N", "--pr 1")
                     .replace("--pr TEST", "--pr 1")
                     .replace("--ps TEST", "--ps 1");
-                // The missing-event producer's captured `n` is declared as usize.
-                if path.ends_with("data_cmd.rs")
-                    && s.contains("--event {n}")
-                    && text.contains("n: usize")
-                {
-                    normalized = normalized.replace("--event TEST", "--event 1");
-                }
                 if !next_command_parses(&normalized) {
                     bad.push(format!("{}: {}", path.display(), normalized));
                 }
