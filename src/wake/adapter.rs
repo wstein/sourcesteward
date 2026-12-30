@@ -88,7 +88,7 @@ pub(super) fn outside(path: &Path) -> Result<(), String> {
 }
 
 pub(super) fn trusted(path: &Path) -> Result<PathBuf, String> {
-    trusted_by(path, unsafe { libc::geteuid() })
+    trusted_by(path, crate::git_runner::effective_user_id())
 }
 
 fn trusted_by(path: &Path, owner: u32) -> Result<PathBuf, String> {

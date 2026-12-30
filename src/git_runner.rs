@@ -42,6 +42,11 @@ pub(crate) fn open_owner_marker(path: &Path) -> std::io::Result<std::fs::File> {
         .open(path)
 }
 
+/// Effective user identity for validation of local user files.
+pub(crate) fn effective_user_id() -> u32 {
+    rustix::process::geteuid().as_raw()
+}
+
 /// Value of the `via` field of every step that ran through this module.
 pub const VIA: &str = "git";
 
