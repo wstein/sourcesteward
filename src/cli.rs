@@ -868,6 +868,50 @@ pub(crate) mod next_command_tests {
                     }
                 }
             }
+            fn visit_expr_if(&mut self, expr: &'ast syn::ExprIf) {
+                let old = self.numeric.clone();
+                self.visit_expr(&expr.cond);
+                self.visit_block(&expr.then_branch);
+                self.numeric = old.clone();
+                if let Some((_, otherwise)) = &expr.else_branch {
+                    self.visit_expr(otherwise);
+                }
+                self.numeric = old;
+            }
+            fn visit_expr_match(&mut self, expr: &'ast syn::ExprMatch) {
+                self.visit_expr(&expr.expr);
+                let old = self.numeric.clone();
+                for arm in &expr.arms {
+                    self.numeric = old.clone();
+                    self.visit_pat(&arm.pat);
+                    if let Some((_, guard)) = &arm.guard {
+                        self.visit_expr(guard);
+                    }
+                    self.visit_expr(&arm.body);
+                }
+                self.numeric = old;
+            }
+            fn visit_expr_while(&mut self, expr: &'ast syn::ExprWhile) {
+                let old = self.numeric.clone();
+                self.visit_expr(&expr.cond);
+                self.visit_block(&expr.body);
+                self.numeric = old;
+            }
+            fn visit_expr_for_loop(&mut self, expr: &'ast syn::ExprForLoop) {
+                let old = self.numeric.clone();
+                self.visit_expr(&expr.expr);
+                self.visit_pat(&expr.pat);
+                self.visit_block(&expr.body);
+                self.numeric = old;
+            }
+            fn visit_expr_closure(&mut self, expr: &'ast syn::ExprClosure) {
+                let old = self.numeric.clone();
+                for input in &expr.inputs {
+                    self.visit_pat(input);
+                }
+                self.visit_expr(&expr.body);
+                self.numeric = old;
+            }
             fn visit_pat_ident(&mut self, pattern: &'ast syn::PatIdent) {
                 self.numeric.remove(&pattern.ident.to_string());
                 syn::visit::visit_pat_ident(self, pattern);
@@ -971,6 +1015,7 @@ pub(crate) mod next_command_tests {
                 if let Some(n) = Some("bogus") {
                     let _ = format!("stw data read decisions D-1 --event {n}");
                 }
+                let _ = format!("stw data read decisions D-1 --event {n}");
             }
             fn diagnostic() {
                 Refusal::usage("usage", format!("stw diagnostic"), "stw data --help");
@@ -989,7 +1034,7 @@ pub(crate) mod next_command_tests {
                 .iter()
                 .filter(|s| s.as_str() == "stw data read decisions D-1 --event 1")
                 .count(),
-            2
+            3
         );
         assert_eq!(
             sample_values
