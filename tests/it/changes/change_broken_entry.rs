@@ -1293,6 +1293,54 @@ fn reviewed_address_ignores_a_later_historical_self_vote() {
 }
 
 #[test]
+fn reviewed_address_keeps_clear_with_an_open_blocking_finding() {
+    let fx = fixture();
+    let (id, ws, _) = two_saved(&fx);
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let reason = fx.path.join("blocking-review-reason");
+    fs::write(&reason, "Reviewed exact changes").unwrap();
+    review(
+        &fx.path,
+        "sol-9",
+        &[
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    review(
+        &fx.path,
+        "sol-8",
+        &[
+            "comment",
+            "--head",
+            &head,
+            "--file",
+            "one.txt",
+            "--line",
+            "1",
+            "--severity",
+            "blocking",
+            "--text",
+            "Please inspect",
+        ],
+        0,
+    );
+    let shown = change(&fx.path, &["show", &format!("{id}/reviewed")], 0);
+    assert_eq!(shown["data"]["change"]["head"], head, "{shown}");
+    assert_eq!(
+        shown["data"]["change"]["review"]["open"]["blocking"], 1,
+        "{shown}"
+    );
+}
+
+#[test]
 fn reviewed_address_skips_a_clear_that_was_revoked() {
     let fx = fixture();
     let (id, _, first) = two_saved(&fx);
