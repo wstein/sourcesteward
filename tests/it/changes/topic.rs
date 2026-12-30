@@ -396,6 +396,16 @@ fn plan_is_repeatable_and_writes_nothing_remote() {
 #[test]
 fn plan_json_names_file_hash_and_next() {
     let w = world(true);
+    // Newer Git creates this symbolic ref on fetch when it is absent. Start from
+    // a stable tracking state so this test continues to prove an idle fetch.
+    git(
+        &w.fx.path,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
     let before = git(&w.fx.path, &["for-each-ref"]);
     let mut args = w.plan_args("topic/x");
     args.push("--json".into());
@@ -412,6 +422,45 @@ fn plan_json_names_file_hash_and_next() {
         .as_str()
         .unwrap()
         .starts_with("stw topic apply "));
+}
+
+#[test]
+fn plan_reports_new_remote_head_created_by_fetch() {
+    let w = world(true);
+    let _ = Command::new("git")
+        .current_dir(&w.fx.path)
+        .args(["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"])
+        .output()
+        .unwrap();
+    let fake = crate::common::tempdir();
+    let path = fake_git_wrapping(
+        fake.path(),
+        "fetch",
+        "",
+        &format!(
+            "git -C '{}' symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main",
+            w.fx.path.display()
+        ),
+    );
+    let before = git(&w.fx.path, &["for-each-ref"]);
+    let mut args = w.plan_args("topic/x");
+    args.push("--json".into());
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = w.cmd(&refs, Some(&path), &[]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let after = git(&w.fx.path, &["for-each-ref"]);
+    let without_head = after
+        .lines()
+        .filter(|line| !line.ends_with("\trefs/remotes/origin/HEAD"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(without_head, before);
+    assert_eq!(
+        git(&w.fx.path, &["symbolic-ref", "refs/remotes/origin/HEAD"]),
+        "refs/remotes/origin/main"
+    );
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["writes"], json!(["local-ref", "file"]), "{doc}");
 }
 
 #[test]
