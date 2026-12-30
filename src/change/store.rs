@@ -1131,8 +1131,8 @@ impl Change {
         let invalid = || {
             Refusal::new(
                 "unreadable-record",
-                format!("record of {}: invalid current patch set {marker}", self.id),
-                format!("stw change show {}", self.id),
+                format!("record of {}: invalid current patch set {marker}; inspect the metadata and restore the head or record from a verified backup", self.id),
+                format!("git show {}{}/meta", if self.closed { CLOSED } else { LIVE }, self.id),
             )
         };
         let head = self.head.to_string();

@@ -724,6 +724,11 @@ fn current_marker_never_silently_selects_a_different_patch_set() {
         install_record(&fx, &id, &doc);
         let refused = change(&fx.path, &["diff", &id], 1);
         assert!(refused.to_string().contains("current"), "{refused}");
+        assert_eq!(
+            refused["error"]["next"],
+            format!("git show refs/stw/changes/{id}/meta"),
+            "{refused}"
+        );
         assert_eq!(record(&fx, &id), doc);
     }
 }

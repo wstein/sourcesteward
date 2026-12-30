@@ -1037,7 +1037,9 @@ pub(super) fn resume_checkouts(
     let resume = format!("stw change resolve {}", owner.id);
     let mut waiting = Vec::new();
     for id in &path[position..] {
-        let saved = ctx.load(id)?;
+        // Inspect the journaled edge before validating its selected head: a
+        // ref moved back after the transaction must be reported as stack-moved.
+        let saved = ctx.load_for_evidence(id)?;
         let moved = || {
             Refusal::new(
                 "stack-moved",
@@ -1051,6 +1053,7 @@ pub(super) fn resume_checkouts(
         if fact["stack"] != operation || fact["new"] != saved.head.to_string() {
             return Err(moved());
         }
+        let saved = ctx.load(id)?;
         let place = close::place(ctx, &saved)?;
         let (ws, admin) = place.here().ok_or_else(moved)?;
         let (Some(head), None) = ctx.head_of(admin)? else {
