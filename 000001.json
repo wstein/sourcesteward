@@ -1,0 +1,27 @@
+{
+  "changelog": {
+    "text": "Require an explicit patch set for review votes."
+  },
+  "commits": [
+    "8869ca10b3190c761aeaf7da8ff9199f146a40a7",
+    "3bac84927c2e98e56424135f342e886501111ccb",
+    "be382fb78f280eb67953ba915598d517573e8083",
+    "419eee9fddd583d81150d2467a2fbda9e5a88d07",
+    "f17657133e91b106d5ab887540980b8d91abcfb6",
+    "4800af0c45dc7d3a52b95271c78e72eb2a74b5be",
+    "a6980279911cd0dd55a68b8f5aee68907cfc3fe6",
+    "78a13fe13498ce013b9bffde415410c04ebd59fc",
+    "a7074a3e1fd7c1b7ac7290c34a0cea8a382ebbeb",
+    "8277471bb5f5004b53b581c24a4fe0539e70dcb7",
+    "7523e82817d1a9c86e650588f4aba458f03eb419",
+    "6979b738d471be14050a686dbd91b44ced208d74"
+  ],
+  "head": "8869ca10b3190c761aeaf7da8ff9199f146a40a7",
+  "id": "GDAW59ZYD1ASZ",
+  "review": {
+    "head": "8869ca10b3190c761aeaf7da8ff9199f146a40a7",
+    "reviewer": "claude-rev-p1",
+    "verdict": "clear"
+  },
+  "v": 1
+}
