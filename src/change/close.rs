@@ -170,7 +170,10 @@ pub fn preflight(
         return Err(Refusal::new(
             "caller-in-worktree",
             format!("leave {} first; closing removes it", ws.display()),
-            format!("stw change show {cid} -C {}", ctx.main.display()),
+            format!(
+                "stw change show {cid} -C {}",
+                crate::oplog::undo_plan::shell_word(&ctx.main.to_string_lossy())
+            ),
         ));
     }
     if admin.join("locked").exists() {

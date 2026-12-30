@@ -1153,3 +1153,29 @@ fn reopen_never_uses_an_older_abandonment_after_landing() {
     .join(".env")
     .exists());
 }
+
+#[test]
+fn caller_in_worktree_recovery_quotes_repository_with_spaces() {
+    let mut fx = repo();
+    let spaced = fx.path.with_file_name("main repo");
+    fs::rename(&fx.path, &spaced).unwrap();
+    fx.path = spaced;
+    let (id, ws) = start(&fx.path);
+    let doc = json(&ws, &["abandon", &id], 1);
+    assert_eq!(doc["error"]["code"], "caller-in-worktree", "{doc}");
+    let hint = doc["error"]["next"][0]["command"].as_str().unwrap();
+    let binary = Path::new(env!("CARGO_BIN_EXE_stw"));
+    let path = format!(
+        "{}:{}",
+        binary.parent().unwrap().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let result = Command::new("sh")
+        .arg("-c")
+        .arg(format!("{hint} --json"))
+        .env("PATH", path)
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(0), "{hint}: {result:?}");
+}
