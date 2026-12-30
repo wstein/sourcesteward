@@ -64,7 +64,7 @@ pub(crate) struct MessageArgs {
     #[arg(short = 'C', value_name = "PATH", global = true)]
     directory: Option<PathBuf>,
     /// Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
-    #[arg(long, value_name = "NAME", global = true)]
+    #[arg(long, value_name = "NAME")]
     repo: Vec<String>,
     /// Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
     #[arg(long, value_name = "PATH", global = true)]
@@ -74,10 +74,19 @@ pub(crate) struct MessageArgs {
 #[derive(Subcommand)]
 enum MessageCommand {
     /// Run a fixed user command for unread messages without marking them as read
-    Wake(crate::wake::Args),
+    Wake {
+        #[command(flatten)]
+        options: crate::wake::Args,
+        /// Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
+        #[arg(long, value_name = "NAME")]
+        repo: Vec<String>,
+    },
     /// Changes the repository: send a message (data for its reader, never an approval)
     #[command(after_help = HELP)]
     Send {
+        /// Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
+        #[arg(long, value_name = "NAME")]
+        repo: Vec<String>,
         /// Recipient: an agent id, `all`, or a family such as `codex-*`
         #[arg(long, value_name = "AGENT|all|PREFIX*")]
         to: String,
@@ -97,6 +106,9 @@ enum MessageCommand {
     /// Reads messages: the unread ones for this agent, or all messages of the repository
     #[command(after_help = HELP)]
     List {
+        /// Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
+        #[arg(long, value_name = "NAME")]
+        repo: Vec<String>,
         /// Only messages for this agent that it has not marked as read (the default)
         #[arg(long, conflicts_with = "all")]
         unread: bool,
@@ -110,6 +122,9 @@ enum MessageCommand {
     /// Wait for matching unread messages and print them without marking them as read
     #[command(after_help = HELP)]
     Wait {
+        /// Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
+        #[arg(long, value_name = "NAME")]
+        repo: Vec<String>,
         /// Only replies to this message (id or unique prefix)
         #[arg(long, value_name = "MESSAGE")]
         reply_to: Option<String>,
@@ -126,6 +141,9 @@ enum MessageCommand {
     /// Changes the repository: print messages and mark them as read by this agent
     #[command(after_help = HELP, group(ArgGroup::new("which").required(true).args(["ids", "all"])))]
     Read {
+        /// Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
+        #[arg(long, value_name = "NAME")]
+        repo: Vec<String>,
         /// Messages (ids or unique prefixes)
         #[arg(value_name = "MESSAGE")]
         ids: Vec<String>,
@@ -136,6 +154,21 @@ enum MessageCommand {
         #[arg(long = "as", value_name = "AGENT")]
         agent: Option<String>,
     },
+}
+
+impl MessageArgs {
+    fn repositories(&self) -> Vec<String> {
+        let mut repos = self.repo.clone();
+        let after = match &self.command {
+            MessageCommand::Wake { repo, .. }
+            | MessageCommand::Send { repo, .. }
+            | MessageCommand::List { repo, .. }
+            | MessageCommand::Wait { repo, .. }
+            | MessageCommand::Read { repo, .. } => repo,
+        };
+        repos.extend(after.iter().cloned());
+        repos
+    }
 }
 
 /// One message with the agents that marked it as read.
@@ -678,13 +711,14 @@ fn execute(
 ) -> Result<Report> {
     let ctx = open_place(place, "stw message --help", repository)?;
     match command {
-        MessageCommand::Wake(_) => unreachable!("wake polls more than one store"),
+        MessageCommand::Wake { .. } => unreachable!("wake polls more than one store"),
         MessageCommand::Send {
             to,
             change,
             reply_to,
             message,
             agent,
+            ..
         } => send(
             &ctx,
             required(agent.as_deref())?,
@@ -698,6 +732,7 @@ fn execute(
             from,
             reply_to,
             timeout,
+            ..
         } => {
             let reader = required(agent.as_deref())?;
             if let Some(sender) = &from {
@@ -890,7 +925,8 @@ pub(crate) fn run(
     args: MessageArgs,
     repository: impl Fn(Option<&Path>, &str) -> crate::error::Result<PathBuf>,
 ) -> u8 {
-    if let MessageCommand::Wake(options) = args.command {
+    let repos = args.repositories();
+    if let MessageCommand::Wake { options, .. } = args.command {
         let agent = match required(options.agent.as_deref()) {
             Ok(agent)
                 if agent != "." && agent != ".." && agent != "all" && !agent.starts_with('-') =>
@@ -906,10 +942,10 @@ pub(crate) fn run(
             }
         }
         return crate::wake::run(options, &agent, args.json, || {
-            let paths = if args.repo.is_empty() {
+            let paths = if repos.is_empty() {
                 vec![args.root.clone().or_else(|| std::env::current_dir().ok())]
             } else {
-                args.repo
+                repos
                     .iter()
                     .map(|name| repository(args.root.as_deref(), name).ok())
                     .collect()
@@ -924,7 +960,7 @@ pub(crate) fn run(
                     complete = false;
                     continue;
                 };
-                if (!args.repo.is_empty() || args.root.is_some()) && !dir.join(".git").exists() {
+                if (!repos.is_empty() || args.root.is_some()) && !dir.join(".git").exists() {
                     complete = false;
                     continue;
                 }
@@ -962,18 +998,18 @@ pub(crate) fn run(
     let place = Place {
         json: args.json,
         directory: args.directory,
-        repo: args.repo.first().cloned(),
+        repo: repos.first().cloned(),
         root: args.root,
     };
     let command = match &args.command {
-        MessageCommand::Wake(_) => unreachable!(),
+        MessageCommand::Wake { .. } => unreachable!(),
         MessageCommand::Send { .. } => "message send",
         MessageCommand::List { .. } => "message list",
         MessageCommand::Wait { .. } => "message wait",
         MessageCommand::Read { .. } => "message read",
     };
     let json = place.json;
-    if args.repo.len() > 1 {
+    if repos.len() > 1 {
         return render_report(
             command,
             json,
@@ -984,7 +1020,10 @@ pub(crate) fn run(
             )),
         );
     }
-    if let MessageCommand::Read { ids, all, agent } = &args.command {
+    if let MessageCommand::Read {
+        ids, all, agent, ..
+    } = &args.command
+    {
         let (ids, all, agent) = (ids.clone(), *all, agent.clone());
         let done = open_place(place, "stw message --help", repository)
             .and_then(|ctx| read(&ctx, &ids, all, &required(agent.as_deref())?, json));
@@ -1069,6 +1108,29 @@ pub(crate) fn watch_messages(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wake_keeps_repositories_on_both_sides_of_subcommand() {
+        #[derive(clap::Parser)]
+        struct Cli {
+            #[command(flatten)]
+            message: MessageArgs,
+        }
+        use clap::Parser;
+        let cli = Cli::try_parse_from(["message", "--repo", "a", "wake", "--repo", "b"]).unwrap();
+        assert_eq!(cli.message.repositories(), ["a", "b"]);
+        for command in ["list", "wait", "send", "read"] {
+            let mut args = vec!["message", "--repo", "a", command, "--repo", "b"];
+            if command == "send" {
+                args.extend(["--to", "agent"]);
+            }
+            if command == "read" {
+                args.push("--all");
+            }
+            let cli = Cli::try_parse_from(args).unwrap();
+            assert_eq!(cli.message.repositories(), ["a", "b"], "{command}");
+        }
+    }
 
     #[test]
     fn a_wait_pauses_before_checking_the_repository_again() {
