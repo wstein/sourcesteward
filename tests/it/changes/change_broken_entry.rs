@@ -1218,6 +1218,26 @@ fn reviewed_address_ignores_a_later_historical_self_vote() {
     );
     let shown = change(&fx.path, &["show", &format!("{id}/reviewed")], 0);
     assert_eq!(shown["data"]["change"]["head"], latest, "{shown}");
+    review(
+        &fx.path,
+        "sol-9",
+        &[
+            "post",
+            "--head",
+            &format!("{id}/2"),
+            "--vote",
+            "Code-Review=-1",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    let older = change(&fx.path, &["show", &format!("{id}/reviewed")], 0);
+    assert_eq!(
+        older["data"]["change"]["current"],
+        format!("{id}/1"),
+        "{older}"
+    );
 }
 
 #[test]
