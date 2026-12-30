@@ -4119,6 +4119,9 @@ Changes the repository: send a message (data for its reader, never an approval)
 Usage: stw message send [OPTIONS] --to <AGENT|all|PREFIX*>
 
 Options:
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
+
       --to <AGENT|all|PREFIX*>
           Recipient: an agent id, `all`, or a family such as `codex-*`
 
@@ -4139,9 +4142,6 @@ Options:
 
   -C <PATH>
           Run as if stw had been started in PATH
-
-      --repo <NAME>
-          Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
 
       --root <PATH>
           Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
@@ -4172,6 +4172,9 @@ Reads messages: the unread ones for this agent, or all messages of the repositor
 Usage: stw message list [OPTIONS]
 
 Options:
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
+
       --unread
           Only messages for this agent that it has not marked as read (the default)
 
@@ -4186,9 +4189,6 @@ Options:
 
   -C <PATH>
           Run as if stw had been started in PATH
-
-      --repo <NAME>
-          Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
 
       --root <PATH>
           Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
@@ -4219,6 +4219,9 @@ Wait for matching unread messages and print them without marking them as read
 Usage: stw message wait [OPTIONS]
 
 Options:
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
+
       --reply-to <MESSAGE>
           Only replies to this message (id or unique prefix)
 
@@ -4236,9 +4239,6 @@ Options:
 
   -C <PATH>
           Run as if stw had been started in PATH
-
-      --repo <NAME>
-          Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
 
       --root <PATH>
           Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
@@ -4273,6 +4273,9 @@ Arguments:
           Messages (ids or unique prefixes)
 
 Options:
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
+
       --all
           Every unread message of this agent
 
@@ -4284,9 +4287,6 @@ Options:
 
   -C <PATH>
           Run as if stw had been started in PATH
-
-      --repo <NAME>
-          Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
 
       --root <PATH>
           Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
