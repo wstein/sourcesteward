@@ -84,9 +84,6 @@ enum MessageCommand {
     /// Changes the repository: send a message (data for its reader, never an approval)
     #[command(after_help = HELP)]
     Send {
-        /// Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
-        #[arg(long, value_name = "NAME")]
-        repo: Vec<String>,
         /// Recipient: an agent id, `all`, or a family such as `codex-*`
         #[arg(long, value_name = "AGENT|all|PREFIX*")]
         to: String,
@@ -102,13 +99,13 @@ enum MessageCommand {
         /// The sender [default: STW_ACTOR]
         #[arg(long = "as", value_name = "AGENT")]
         agent: Option<String>,
+        /// Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
+        #[arg(long, value_name = "NAME", display_order = 2)]
+        repo: Vec<String>,
     },
     /// Reads messages: the unread ones for this agent, or all messages of the repository
     #[command(after_help = HELP)]
     List {
-        /// Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
-        #[arg(long, value_name = "NAME")]
-        repo: Vec<String>,
         /// Only messages for this agent that it has not marked as read (the default)
         #[arg(long, conflicts_with = "all")]
         unread: bool,
@@ -118,13 +115,13 @@ enum MessageCommand {
         /// The reader [default: STW_ACTOR]
         #[arg(long = "as", value_name = "AGENT")]
         agent: Option<String>,
+        /// Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
+        #[arg(long, value_name = "NAME", display_order = 2)]
+        repo: Vec<String>,
     },
     /// Wait for matching unread messages and print them without marking them as read
     #[command(after_help = HELP)]
     Wait {
-        /// Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
-        #[arg(long, value_name = "NAME")]
-        repo: Vec<String>,
         /// Only replies to this message (id or unique prefix)
         #[arg(long, value_name = "MESSAGE")]
         reply_to: Option<String>,
@@ -137,13 +134,13 @@ enum MessageCommand {
         /// The reader [default: STW_ACTOR]
         #[arg(long = "as", value_name = "AGENT")]
         agent: Option<String>,
+        /// Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
+        #[arg(long, value_name = "NAME", display_order = 2)]
+        repo: Vec<String>,
     },
     /// Changes the repository: print messages and mark them as read by this agent
     #[command(after_help = HELP, group(ArgGroup::new("which").required(true).args(["ids", "all"])))]
     Read {
-        /// Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
-        #[arg(long, value_name = "NAME")]
-        repo: Vec<String>,
         /// Messages (ids or unique prefixes)
         #[arg(value_name = "MESSAGE")]
         ids: Vec<String>,
@@ -153,6 +150,9 @@ enum MessageCommand {
         /// The reader [default: STW_ACTOR]
         #[arg(long = "as", value_name = "AGENT")]
         agent: Option<String>,
+        /// Repository of the workspace (name as printed by stw), repeatable for wake [default: current repository]
+        #[arg(long, value_name = "NAME", display_order = 2)]
+        repo: Vec<String>,
     },
 }
 
