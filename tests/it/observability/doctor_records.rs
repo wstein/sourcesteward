@@ -428,7 +428,9 @@ fn doctor_records_applies_the_message_schema() {
         None,
         &[(
             "000001.json",
-            Some("{\"from\":\"agent-a\",\"to\":\"agent-b\",\"text\":\"fixture message\",\"at\":1}\n"),
+            Some(
+                "{\"from\":\"agent-a\",\"to\":\"agent-b\",\"text\":\"fixture message\",\"at\":1}\n",
+            ),
         )],
         "event",
     );
