@@ -2261,7 +2261,7 @@ pub(in crate::change) fn reviewed_landing(
     cid: &str,
     base: ObjectId,
     head: ObjectId,
-) -> crate::change::Result<(String, ObjectId, ObjectId)> {
+) -> crate::change::Result<(String, ObjectId, ObjectId, Value)> {
     let checked = (|| -> Result<_> {
         let subject = versions::resolve(ctx, Some(cid))?;
         let ps = subject.current(None)?;
@@ -2292,7 +2292,32 @@ pub(in crate::change) fn reviewed_landing(
             .change
             .meta_oid
             .ok_or_else(|| Issue::incomplete("missing saved Change metadata"))?;
-        Ok((store::ref_name(cid), tip, meta))
+        let mut current = ps;
+        let mut chain = Vec::new();
+        let evidence = loop {
+            let assessment = review.overview(current).assessment;
+            let Some((reviewer, vote)) = assessment.selected_vote() else {
+                break Value::Null;
+            };
+            chain.push(current.number);
+            if !vote.carried {
+                chain.reverse();
+                break json!({"votes":[{"reviewer":reviewer,"patch_set":current.number,"chain":chain}]});
+            }
+            let from = review
+                .rows(current.head)
+                .into_iter()
+                .find(|row| row["seq"].as_u64() == Some(vote.sequence))
+                .map(|row| text(row, "from"));
+            let Some(previous) = subject.versions.iter().copied().find(|version| {
+                Some(version.head.to_string().as_str()) == from
+                    && version.position < current.position
+            }) else {
+                break Value::Null;
+            };
+            current = previous;
+        };
+        Ok((store::ref_name(cid), tip, meta, evidence))
     })();
     checked.map_err(|issue| {
         crate::change::Refusal::new(

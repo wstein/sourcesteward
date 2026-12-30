@@ -6763,3 +6763,154 @@ fn a_changed_patch_set_reports_that_carry_is_not_possible() {
         "{status}"
     );
 }
+
+#[test]
+fn landing_records_the_direct_review_and_checks() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    git(&fx.path, &["branch", "staging", &base]);
+    retarget(&fx.path, &id, "staging");
+    review(&fx.path, "terra", &["start", &id, "--base", &base], 0);
+    let reason = fx.path.join("rationale.txt");
+    fs::write(&reason, "Reviewed exact changes.").unwrap();
+    review(
+        &fx.path,
+        "sol",
+        &[
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    change(
+        &fx.path,
+        &[
+            "land",
+            &id,
+            "--reviewed",
+            "--into",
+            "refs/heads/staging",
+            "--expect-head",
+            &head,
+            "--expect-target",
+            &base,
+            "--check",
+            "true",
+        ],
+        0,
+    );
+    let shown = change(&fx.path, &["show", &id], 0);
+    let landing = &shown["data"]["change"]["landing"];
+    assert_eq!(
+        landing["review"]["value"]["votes"][0]["reviewer"], "sol",
+        "{shown}"
+    );
+    assert_eq!(
+        landing["review"]["value"]["votes"][0]["patch_set"], 1,
+        "{shown}"
+    );
+    assert_eq!(landing["checks"]["value"][0]["command"], "true", "{shown}");
+    let output = super::change::stw(&fx.path, &["show", &id]);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("sol (patch set 1)"), "{text}");
+    assert!(text.contains("true"), "{text}");
+}
+
+#[test]
+fn landing_records_carried_review_back_to_the_original_vote() {
+    let fx = fixture();
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let (id, worktree, old) = saved(&fx.path);
+    retarget(&fx.path, &id, "staging");
+    review(&fx.path, "terra", &["start", &id], 0);
+    let reason = fx.path.join("reason");
+    fs::write(&reason, "Reviewed exact changes.").unwrap();
+    review(
+        &fx.path,
+        "sol",
+        &[
+            "post",
+            "--head",
+            &old,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    let newer = commit(&fx.path, "upstream", "unrelated\n", "Upstream");
+    git(&worktree, &["rebase", "--onto", &newer, &base]);
+    change(&worktree, &["save", &id], 0);
+    let head = git(&worktree, &["rev-parse", "HEAD"]);
+    review(
+        &fx.path,
+        "peer",
+        &["carry", "--from", &old, "--to", &head],
+        0,
+    );
+    git(&fx.path, &["branch", "-f", "staging", &newer]);
+    change(
+        &fx.path,
+        &[
+            "land",
+            &id,
+            "--reviewed",
+            "--into",
+            "refs/heads/staging",
+            "--expect-head",
+            &head,
+            "--expect-target",
+            &newer,
+        ],
+        0,
+    );
+    let shown = change(&fx.path, &["show", &id], 0);
+    let vote = &shown["data"]["change"]["landing"]["review"]["value"]["votes"][0];
+    assert_eq!(vote["reviewer"], "sol", "{shown}");
+    assert_eq!(vote["patch_set"], 1, "{shown}");
+    assert_eq!(vote["chain"], json!([1, 2]), "{shown}");
+}
+
+#[test]
+fn landing_without_review_and_legacy_landing_have_distinct_evidence() {
+    let fx = fixture();
+    let (id, _, _) = saved(&fx.path);
+    retarget(&fx.path, &id, "staging");
+    change(&fx.path, &["land", &id, "--into", "refs/heads/staging"], 0);
+    let shown = change(&fx.path, &["show", &id], 0);
+    let landing = &shown["data"]["change"]["landing"];
+    assert_eq!(landing["review"]["value"]["votes"], json!([]), "{shown}");
+    assert_eq!(landing["checks"]["value"], json!([]), "{shown}");
+
+    let reference = format!("refs/stw/recovery/{id}/meta");
+    let mut meta: Value =
+        serde_json::from_str(&git(&fx.path, &["cat-file", "blob", &reference])).unwrap();
+    let closed = meta["facts"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|f| f["k"] == "closed")
+        .unwrap()
+        .as_object_mut()
+        .unwrap();
+    closed.remove("review_evidence");
+    closed.remove("checks");
+    let file = fx.path.join("legacy-meta");
+    fs::write(&file, serde_json::to_vec(&meta).unwrap()).unwrap();
+    let oid = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(&fx.path, &["update-ref", &reference, &oid]);
+    let shown = change(&fx.path, &["show", &id], 0);
+    let landing = &shown["data"]["change"]["landing"];
+    assert_eq!(landing["review"]["reason"], "not-recorded", "{shown}");
+    assert_eq!(landing["checks"]["reason"], "not-recorded", "{shown}");
+    let output = super::change::stw(&fx.path, &["show", &id]);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(text.matches("not recorded").count(), 2, "{text}");
+}

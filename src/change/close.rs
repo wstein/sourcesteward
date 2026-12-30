@@ -413,6 +413,7 @@ pub struct Landing {
     /// Old and new target together, only if this invocation moved the ref.
     pub transition: Option<(ObjectId, ObjectId)>,
     pub checks: Vec<Value>,
+    pub review: Option<Value>,
 }
 
 /// How a change ends.
@@ -604,6 +605,7 @@ pub fn close(
                 closed["after"] = json!(after.to_string());
             }
             closed["checks"] = Value::Array(landing.checks);
+            closed["review_evidence"] = landing.review.unwrap_or_else(|| json!({"votes":[]}));
         }
         if let Some(reason) = &ending.reason {
             closed["reason"] = json!(reason);

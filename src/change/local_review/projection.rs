@@ -420,6 +420,11 @@ fn landing(change: &crate::change::store::Change) -> Result<Option<wire::Landing
                 .map(|r| r.as_str().map(|why| wire::NoReview { reason: why.into() })),
         ),
         checks: known(checks),
+        review: known(
+            closed
+                .get("review_evidence")
+                .and_then(|v| serde_json::from_value(v.clone()).ok()),
+        ),
     }))
 }
 

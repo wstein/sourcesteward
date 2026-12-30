@@ -184,6 +184,8 @@ record!(Check {
     ok: bool
 });
 record!(NoReview { reason: String });
+record!(LandingVote { reviewer: String, patch_set: usize, chain: Vec<usize> });
+record!(LandingReview { votes: Vec<LandingVote> });
 record!(Landing {
     target:Known<RefName>,
     commit:CommitId,
@@ -193,7 +195,8 @@ record!(Landing {
     by:Known<String>,
     pushed:Known<bool>,
     no_review:Known<Option<NoReview>>,
-    checks:Known<Vec<Check>>
+    checks:Known<Vec<Check>>,
+    review:Known<LandingReview>
 });
 record!(History {kind:String,value:serde_json::Value,at:Known<Time>,by:Known<String>});
 record!(Commit {

@@ -924,6 +924,60 @@
               "type": "string"
             },
             "value": {
+              "$ref": "#/$defs/LandingReview"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known13": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
               "anyOf": [
                 {
                   "$ref": "#/$defs/PatchSetId"
@@ -974,7 +1028,7 @@
         }
       ]
     },
-    "Known13": {
+    "Known14": {
       "anyOf": [
         {
           "properties": {
@@ -1496,6 +1550,9 @@
         "pushed": {
           "$ref": "#/$defs/Known9"
         },
+        "review": {
+          "$ref": "#/$defs/Known12"
+        },
         "target": {
           "$ref": "#/$defs/Known5"
         }
@@ -1509,7 +1566,48 @@
         "commit",
         "no_review",
         "pushed",
+        "review",
         "target"
+      ],
+      "type": "object"
+    },
+    "LandingReview": {
+      "properties": {
+        "votes": {
+          "items": {
+            "$ref": "#/$defs/LandingVote"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "votes"
+      ],
+      "type": "object"
+    },
+    "LandingVote": {
+      "properties": {
+        "chain": {
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "patch_set": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reviewer": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "chain",
+        "patch_set",
+        "reviewer"
       ],
       "type": "object"
     },
@@ -1728,7 +1826,7 @@
           "type": "integer"
         },
         "operation": {
-          "$ref": "#/$defs/Known13"
+          "$ref": "#/$defs/Known14"
         },
         "patch_id": {
           "type": [
@@ -1740,7 +1838,7 @@
           "$ref": "#/$defs/Place"
         },
         "predecessor": {
-          "$ref": "#/$defs/Known12"
+          "$ref": "#/$defs/Known13"
         },
         "request": {
           "anyOf": [

@@ -628,7 +628,7 @@
           "type": "array"
         },
         "landed_unpushed": {
-          "$ref": "#/$defs/Known15"
+          "$ref": "#/$defs/Known16"
         },
         "phases": {
           "additionalProperties": {
@@ -1633,9 +1633,7 @@
               "type": "string"
             },
             "value": {
-              "format": "uint",
-              "minimum": 0,
-              "type": "integer"
+              "$ref": "#/$defs/LandingReview"
             }
           },
           "required": [
@@ -1689,7 +1687,9 @@
               "type": "string"
             },
             "value": {
-              "$ref": "#/$defs/BranchCi"
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
@@ -1743,7 +1743,7 @@
               "type": "string"
             },
             "value": {
-              "$ref": "#/$defs/Issues"
+              "$ref": "#/$defs/BranchCi"
             }
           },
           "required": [
@@ -1787,6 +1787,60 @@
       ]
     },
     "Known18": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Issues"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known19": {
       "anyOf": [
         {
           "properties": {
@@ -2301,6 +2355,9 @@
         "pushed": {
           "$ref": "#/$defs/Known12"
         },
+        "review": {
+          "$ref": "#/$defs/Known15"
+        },
         "target": {
           "$ref": "#/$defs/Known8"
         }
@@ -2314,7 +2371,48 @@
         "commit",
         "no_review",
         "pushed",
+        "review",
         "target"
+      ],
+      "type": "object"
+    },
+    "LandingReview": {
+      "properties": {
+        "votes": {
+          "items": {
+            "$ref": "#/$defs/LandingVote"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "votes"
+      ],
+      "type": "object"
+    },
+    "LandingVote": {
+      "properties": {
+        "chain": {
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "patch_set": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reviewer": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "chain",
+        "patch_set",
+        "reviewer"
       ],
       "type": "object"
     },
@@ -2797,7 +2895,7 @@
         "ci": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Known16"
+              "$ref": "#/$defs/Known17"
             },
             {
               "type": "null"
@@ -2887,7 +2985,7 @@
         "issues": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Known17"
+              "$ref": "#/$defs/Known18"
             },
             {
               "type": "null"
@@ -2916,7 +3014,7 @@
         "pull_requests": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Known18"
+              "$ref": "#/$defs/Known19"
             },
             {
               "type": "null"
@@ -3642,7 +3740,7 @@
           "type": "boolean"
         },
         "files": {
-          "$ref": "#/$defs/Known15"
+          "$ref": "#/$defs/Known16"
         },
         "head": {
           "anyOf": [
