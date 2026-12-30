@@ -2575,9 +2575,10 @@ fn restack_done_resume_checks_the_refs_heads_and_files_before_the_first_checkout
             }
             _ => {
                 let mut meta: Value = serde_json::from_str(&git(&fx.path, &["cat-file", "blob", &meta_ref])).unwrap();
-                let number = meta["facts"].as_array().unwrap().iter().filter_map(|fact| fact["number"].as_u64()).max().unwrap() + 1;
                 let old_head = if case == "owner" { &before[0] } else { &before[2] };
-                meta["facts"].as_array_mut().unwrap().push(serde_json::json!({"k":"patch-set","number":number,"head":old_head}));
+                let number = meta["facts"].as_array().unwrap().iter()
+                    .find(|fact| fact["k"] == "edge" && fact["new"] == *old_head)
+                    .and_then(|fact| fact["number"].as_u64()).unwrap();
                 meta["current"] = serde_json::json!(number);
                 let file = fx.path.join(".git/stack-stand-meta.json");
                 std::fs::write(&file, serde_json::to_vec(&meta).unwrap()).unwrap();

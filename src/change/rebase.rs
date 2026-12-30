@@ -916,6 +916,7 @@ mod repeated_head_tests {
             &dir.path().join(".git"),
             &mut plan,
             None,
+            None,
         )
         .err()
         .expect("an earlier patch set must be refused");

@@ -243,13 +243,6 @@ fn a_commit_killed_in_the_middle_leaves_a_readable_record_and_changes_nothing_el
         .collect();
     assert_eq!(prepared.len(), 1, "{ops}");
     run(&ws, &["undo"], 2);
-||||||| parent of 0cf330e7 (fix(undo): report objects written before later refusals)
-    assert_eq!(
-        ops["data"]["items"].as_array().unwrap().last().unwrap()["state"],
-        "prepared",
-        "{ops}"
-    );
-    run(&ws, &["undo"], 2);
     assert_eq!(head(&ws), at);
 }
 

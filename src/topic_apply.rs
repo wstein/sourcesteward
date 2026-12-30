@@ -602,7 +602,7 @@ fn resume(
         Stop::new(
             "resume-refused",
             m,
-            format!("stw topic apply {}", file.display()),
+            format!("stw topic apply {}", crate::topic::plan_path_word(file)),
             exit::FAILED,
         )
     };
