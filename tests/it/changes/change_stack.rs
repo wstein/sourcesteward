@@ -1179,6 +1179,38 @@ fn restack_undo_recovers_when_all_saved_heads_moved_before_the_first_checkout() 
 }
 
 #[test]
+fn interrupted_restack_undo_names_an_unexpected_cached_head() {
+    let fx = lines_fixture();
+    let (a, _, first) = below(&fx, "lower");
+    let (b, b_ws, earlier) = above(&fx, &first, "middle");
+    let latest = commit(&b_ws, "extra", "extra\n", "extra");
+    change(&b_ws, &["save", &b], 0);
+    above(&fx, &latest, "upper");
+    commit(&fx.path, "new-target", "target\n", "Upstream");
+    let stopped = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env("STW_UNDO_KILL_AT", "run-after-refs")
+        .env("STW_ACTOR", "script")
+        .args(["change", "restack", &a])
+        .output()
+        .unwrap();
+    assert_eq!(stopped.status.code(), None, "{stopped:?}");
+    let reference = format!("refs/stw/changes/{b}/head");
+    let saved = git(&fx.path, &["rev-parse", &reference]);
+    let local = fx.path.join(format!(".git/stw/changes/{b}.json"));
+    let mut doc: Value = serde_json::from_slice(&std::fs::read(&local).unwrap()).unwrap();
+    doc["saved_head"] = serde_json::json!(earlier);
+    std::fs::write(&local, serde_json::to_vec(&doc).unwrap()).unwrap();
+    let refused = run(&fx.path, "terra-1", &["undo"], 1);
+    assert_eq!(refused["error"]["code"], "moved-since", "{refused}");
+    let message = refused["error"]["message"].as_str().unwrap();
+    assert!(message.contains(&earlier[..8]), "{refused}");
+    assert!(message.contains(&saved[..8]), "{refused}");
+    assert_eq!(git(&fx.path, &["rev-parse", &reference]), saved);
+    assert_eq!(git(&b_ws, &["rev-parse", "HEAD"]), latest);
+}
+
+#[test]
 fn interrupted_restack_undo_still_respects_a_pending_review() {
     let fx = lines_fixture();
     let (a, _, first) = below(&fx, "lower");

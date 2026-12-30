@@ -469,7 +469,19 @@ fn check(
         }
     } else {
         let earlier_cache = waiting && change.local.get("saved_head").and_then(oid) == Some(wanted);
-        if (change.moved_outside() && !earlier_cache) || !stands_for(&change, change.head, was) {
+        if change.moved_outside() && !earlier_cache {
+            let cached = change
+                .local
+                .get("saved_head")
+                .and_then(oid)
+                .map(|id| short(id))
+                .unwrap_or_else(|| "invalid".into());
+            return Err(moved(format!(
+                "the local saved head of {cid} is {cached}, but its ref is {}",
+                short(change.head)
+            )));
+        }
+        if !stands_for(&change, change.head, was) {
             return Err(moved(format!(
                 "the saved head of {cid} is {}, not the stand {} of this operation",
                 short(change.head),
