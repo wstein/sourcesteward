@@ -433,7 +433,10 @@ pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             refusal.message,
             "; {remote}/{branch} was pushed but not recorded"
         );
-        refusal.next = format!("stw change publish {cid} --branch {branch}");
+        refusal.next = format!(
+            "stw change publish {cid} --branch {}",
+            crate::oplog::undo_plan::shell_word(&branch)
+        );
         refusal.writes = vec!["remote"];
         return Err(refusal);
     }

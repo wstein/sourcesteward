@@ -185,10 +185,11 @@ fn refusal(cid: &str, onto: &Target, blocker: Blocker) -> Refusal {
         );
     }
     let full = blocker.commit;
+    let word = shell_word(name);
     let (message, next) = match blocker.why {
         Why::Open(other) => (
             format!("{holds} of {other}, which is not on {name}. Land {other} first"),
-            format!("stw change land {other} --into {name}"),
+            format!("stw change land {other} --into {}", shell_word(name)),
         ),
         Why::Abandoned(other) => (
             format!(
@@ -200,14 +201,14 @@ fn refusal(cid: &str, onto: &Target, blocker: Blocker) -> Refusal {
         Why::Elsewhere(other) => (
             format!(
                 "{holds} of {other}, which landed, but not on {name}. Bring that landing to {name}, or reopen \
-                 {other} and land it there with `stw change land {other} --into {name}`"
+                 {other} and land it there with `stw change land {other} --into {word}`"
             ),
             format!("stw change reopen {other}"),
         ),
         Why::Replaced(other) => (
             format!(
                 "{holds} of {other}, which landed on {name} without it (an earlier form, or taken out). Take it out of \
-                 {cid} with `git rebase -i {name}` in its worktree"
+                 {cid} with `git rebase -i {word}` in its worktree"
             ),
             format!("stw change show {other}"),
         ),
@@ -218,19 +219,58 @@ fn refusal(cid: &str, onto: &Target, blocker: Blocker) -> Refusal {
         Why::Unconfirmed(other) => (
             format!(
                 "{holds}, whose message names {other}, and no record says that it landed on {name}. Take it out of \
-                 {cid} with `git rebase -i {name}` in its worktree"
+                 {cid} with `git rebase -i {word}` in its worktree"
             ),
             format!("stw change show {other}"),
         ),
         Why::Unknown => (
             format!(
                 "the base of {cid} is not on {name}: rebasing only the saved commits would drop what is below \
-                 them, from {commit} on. To leave that out, run `git rebase --onto {name} {full}` in its worktree"
+                 them, from {commit} on. To leave that out, run `git rebase --onto {word} {full}` in its worktree"
             ),
-            format!("git rebase --onto {name} {full}"),
+            format!("git rebase --onto {word} {full}"),
         ),
     };
     Refusal::new("base-not-landed", message, next)
+}
+
+#[cfg(test)]
+mod branch_refusal_tests {
+    use super::*;
+
+    #[test]
+    fn generated_commands_keep_the_branch_word() {
+        for branch in ["release/owner's", "release/branch'xy'z", "release/cost$USD"] {
+            let target = Target {
+                name: branch.into(),
+                refname: format!("refs/heads/{branch}"),
+                local: true,
+            };
+            for why in [
+                Why::Open("OTHER".into()),
+                Why::Elsewhere("OTHER".into()),
+                Why::Replaced("OTHER".into()),
+                Why::Unconfirmed("OTHER".into()),
+                Why::Unknown,
+            ] {
+                let blocker = Blocker {
+                    commit: ObjectId::from_hex(b"1111111111111111111111111111111111111111")
+                        .unwrap(),
+                    dropped: true,
+                    move_first: None,
+                    why,
+                };
+                let result = refusal("CHANGE", &target, blocker);
+                let command = if result.message.contains('`') {
+                    result.message.split('`').nth(1).unwrap()
+                } else {
+                    result.next.as_str()
+                };
+                let words = crate::cli::next_command_tests::next_command_words(command).unwrap();
+                assert!(words.iter().any(|word| word == branch), "{command}");
+            }
+        }
+    }
 }
 
 /// What a check that passed has to say.
@@ -670,7 +710,11 @@ pub(super) fn run(
                     return Err(Refusal::new(
                         "target-differs",
                         format!("{cid} lies on {}, which has another target", parent.id),
-                        format!("stw change rebase {} --onto {name}", parent.id),
+                        format!(
+                            "stw change rebase {} --onto {}",
+                            parent.id,
+                            shell_word(name)
+                        ),
                     ));
                 }
             }
@@ -703,7 +747,10 @@ pub(super) fn run(
         report.text.push_str("nothing was written\n");
         report.next(
             if onto.is_some() {
-                format!("stw change rebase {cid} --onto {}", target.refname)
+                format!(
+                    "stw change rebase {cid} --onto {}",
+                    shell_word(&target.refname)
+                )
             } else {
                 format!("stw change rebase {cid}")
             },

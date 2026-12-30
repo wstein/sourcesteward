@@ -1022,7 +1022,7 @@ fn land_checked(
                 "the target already contains the Change's work; --reviewed fast-forwards the target itself",
                 format!(
                     "stw change land {cid} --into {} --expect-head {}",
-                    target.refname, tips[0]
+                    shell_word(&target.refname), tips[0]
                 ),
             ));
         }

@@ -297,9 +297,9 @@ pub(super) fn run(
 ) -> Result<Report> {
     if let Some(target) = follows {
         let target = if target.is_empty() {
-            "ID|BRANCH"
+            "ID|BRANCH".to_owned()
         } else {
-            target
+            crate::oplog::undo_plan::shell_word(target)
         };
         return Err(Refusal::usage(
             "removed-follows",

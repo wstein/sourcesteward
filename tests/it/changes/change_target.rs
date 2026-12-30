@@ -430,3 +430,48 @@ fn land_refusal_preserves_the_named_target_in_rebase_hint() {
         );
     }
 }
+
+#[test]
+fn rebase_and_removed_follows_hints_preserve_branch_words() {
+    let fx = fixture();
+    let (id, _, _) = saved(&fx, &[], "work");
+    commit(&fx.path, "upstream", "upstream\n", "upstream");
+    for branch in ["release/owner's", "release/branch'xy'z", "release/cost$USD"] {
+        git(&fx.path, &["branch", branch]);
+        let target = format!("refs/heads/{branch}");
+        let planned = json(
+            &fx.path,
+            &["rebase", &id, "--onto", &target, "--dry-run"],
+            0,
+        );
+        let removed = json(&fx.path, &["set", &id, "--follows", branch], 2);
+        assert_eq!(removed["error"]["code"], "removed-follows", "{removed}");
+        for (command, expected) in [
+            (
+                planned["next"][0]["command"].as_str().unwrap(),
+                target.as_str(),
+            ),
+            (
+                removed["error"]["next"][0]["command"].as_str().unwrap(),
+                branch,
+            ),
+        ] {
+            let output = Command::new("sh")
+                .args(["-c", &format!("set -- {command}; printf %s \"$6\"")])
+                .env("USD", "wrong-expanded")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{command}");
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap(),
+                expected,
+                "{command}"
+            );
+        }
+    }
+    let removed = json(&fx.path, &["set", &id, "--follows", ""], 2);
+    assert!(removed["error"]["next"][0]["command"]
+        .as_str()
+        .unwrap()
+        .ends_with("--onto ID|BRANCH"));
+}
