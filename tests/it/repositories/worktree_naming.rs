@@ -8,7 +8,6 @@ use std::process::Command;
 const MAY_SAY_WORKSPACE: &[&str] = &[
     "Repository of the workspace (name as printed by stw)",
     "Workspace root [default:",
-    "no workspace root: pass --root PATH or run inside a workspace",
     "WHR_WORKSPACE_NAME",
     "the-workspace",
     "the_credential_helper_the_workspace_name_but_no_token",
@@ -95,6 +94,7 @@ fn files_about_worktrees_do_not_say_workspace() {
                 "workspace_settings",
                 "WorkspaceSettings",
                 "Workspace root",
+                "no workspace root: pass --root PATH or run inside a workspace",
                 "no workspace root",
                 "--workspace-settings",
             ]
