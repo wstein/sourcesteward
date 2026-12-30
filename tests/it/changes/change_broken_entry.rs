@@ -1178,6 +1178,58 @@ fn patch_address_review_head_belongs_to_the_named_change() {
 }
 
 #[test]
+fn reviewed_address_selects_a_carried_clear_by_another_agent() {
+    let fx = fixture();
+    let (id, ws, _) = two_saved(&fx);
+    let old = git(&ws, &["rev-parse", "HEAD"]);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let reason = fx.path.join("carry-review-reason");
+    fs::write(&reason, "Reviewed exact changes").unwrap();
+    review(
+        &fx.path,
+        "sol-9",
+        &[
+            "post",
+            "--head",
+            &old,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    git(
+        &ws,
+        &[
+            "commit",
+            "--amend",
+            "-m",
+            &format!("Reworded\n\nStw-Id: {id}"),
+        ],
+    );
+    change(&ws, &["save", &id], 0);
+    let new = git(&ws, &["rev-parse", "HEAD"]);
+    review(
+        &fx.path,
+        "sol-8",
+        &["carry", "--msg-only", "--from", &old, "--to", &new],
+        0,
+    );
+    let address = format!("{id}/reviewed");
+    let shown = change(&fx.path, &["show", &address], 0);
+    assert_eq!(shown["data"]["change"]["head"], new, "{shown}");
+    let diff_json = change(&fx.path, &["diff", &address], 0);
+    assert_eq!(diff_json["head"], new, "{diff_json}");
+    let diff = super::change::stw(&fx.path, &["diff", &address]);
+    assert!(diff.status.success(), "{diff:?}");
+    assert!(
+        String::from_utf8_lossy(&diff.stdout).contains("two.txt"),
+        "{diff:?}"
+    );
+}
+
+#[test]
 fn reviewed_address_ignores_a_later_historical_self_vote() {
     let fx = fixture();
     let (id, ws, _) = two_saved(&fx);

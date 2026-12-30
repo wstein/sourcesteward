@@ -257,13 +257,17 @@ fn resolve_patch(
                     let head = store::oid(store::text(row, "head"))?;
                     let ps = subject.patch(head).ok()?;
                     let assessment = review.overview(ps).assessment;
-                    let effective = assessment
-                        .votes
-                        .get(store::text(row, "author"))
-                        .is_some_and(|vote| {
-                            vote.value == 2
-                                && vote.sequence == row["seq"].as_u64().unwrap_or_default()
-                        });
+                    let sequence = row["seq"].as_u64().unwrap_or_default();
+                    let effective = if row["kind"] == "carry" {
+                        assessment.votes.values().any(|vote| {
+                            vote.value == 2 && vote.carried && vote.sequence == sequence
+                        })
+                    } else {
+                        assessment
+                            .votes
+                            .get(store::text(row, "author"))
+                            .is_some_and(|vote| vote.value == 2 && vote.sequence == sequence)
+                    };
                     (!ps.discarded
                         && effective
                         && matches!(assessment.verdict, "clear" | "clear-carried"))
