@@ -1350,12 +1350,23 @@ impl Continuation {
 }
 
 fn apply_recovery_hint(cid: &str, onto: Option<&str>) -> String {
-    let suffix = onto.map(|v| format!(" --onto {v}")).unwrap_or_default();
+    let suffix = onto
+        .map(|v| format!(" --onto {}", crate::oplog::undo_plan::shell_word(v)))
+        .unwrap_or_default();
     format!("stw change restack {cid}{suffix}")
 }
 
 #[cfg(test)]
 mod recovery_hint_tests {
+    #[test]
+    fn apply_hint_preserves_onto_branch_through_shell() {
+        for branch in ["release", "owner's", "branch'xy'z"] {
+            let command = super::apply_recovery_hint("CHANGE", Some(branch));
+            let words = crate::cli::next_command_tests::next_command_words(&command).unwrap();
+            assert_eq!(words[5], branch, "{command}");
+        }
+    }
+
     #[test]
     fn apply_hint_parses_with_and_without_onto() {
         for onto in [None, Some("release")] {

@@ -1971,9 +1971,9 @@ fn landing_proof(proof: &Value) -> stw_model::change::LandingProof {
 
 fn close_recovery_hint(cid: &str, target: &str, changelog: &Value) -> String {
     use std::fmt::Write as _;
-    let mut finish = format!("stw change land {cid} --into {target}");
+    let mut finish = format!("stw change land {cid} --into {}", shell_word(target));
     if let Some(text) = changelog["text"].as_str() {
-        let _ = write!(finish, " --changelog '{}'", text.replace('\'', "'\\''"));
+        let _ = write!(finish, " --changelog={}", shell_word(text));
     } else if changelog["skip"] == true {
         finish.push_str(" --changelog-skip");
     }
@@ -1982,6 +1982,29 @@ fn close_recovery_hint(cid: &str, target: &str, changelog: &Value) -> String {
 
 #[cfg(test)]
 mod recovery_hint_tests {
+    #[test]
+    fn close_hint_preserves_target_branch() {
+        for target in ["main", "owner's", "branch'xy'z"] {
+            let command = super::close_recovery_hint("CHANGE", target, &serde_json::json!({}));
+            let words = crate::cli::next_command_tests::next_command_words(&command).unwrap();
+            assert_eq!(words[5], target, "{command}");
+        }
+    }
+
+    #[test]
+    fn close_hint_preserves_changelog_starting_with_dash() {
+        for value in ["-documentation", "--help", "owner's notes"] {
+            let command =
+                super::close_recovery_hint("CHANGE", "main", &serde_json::json!({"text": value}));
+            assert!(
+                crate::cli::next_command_tests::next_command_parses(&command),
+                "{command}"
+            );
+            let words = crate::cli::next_command_tests::next_command_words(&command).unwrap();
+            assert_eq!(words[6], format!("--changelog={value}"));
+        }
+    }
+
     #[test]
     fn close_hint_parses_with_changelog_variants() {
         for value in [

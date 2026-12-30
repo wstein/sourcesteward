@@ -674,6 +674,22 @@ pub(crate) mod next_command_tests {
     use clap::Parser;
 
     pub(crate) fn next_command_parses(command: &str) -> bool {
+        let Some(words) = next_command_words(command) else {
+            return false;
+        };
+        if words.first().map(String::as_str) != Some("stw") {
+            return false;
+        }
+        match super::Cli::try_parse_from(words) {
+            Ok(_) => true,
+            Err(error) => matches!(
+                error.kind(),
+                clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
+            ),
+        }
+    }
+
+    pub(crate) fn next_command_words(command: &str) -> Option<Vec<String>> {
         let mut words = Vec::new();
         let mut word = String::new();
         let mut quote = None;
@@ -703,21 +719,12 @@ pub(crate) mod next_command_tests {
             }
         }
         if quote.is_some() || escaped {
-            return false;
+            return None;
         }
         if started {
             words.push(word);
         }
-        if words.first().map(String::as_str) != Some("stw") {
-            return false;
-        }
-        match super::Cli::try_parse_from(words) {
-            Ok(_) => true,
-            Err(error) => matches!(
-                error.kind(),
-                clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
-            ),
-        }
+        Some(words)
     }
 
     fn undo_command_examples(syntax: &syn::File) -> Vec<String> {
