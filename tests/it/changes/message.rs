@@ -1711,7 +1711,7 @@ fn wake_loop_reports_failure_if_configuration_disappears_after_reservation() {
 
 #[test]
 fn wake_reports_a_state_write_failure() {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    use std::os::unix::fs::DirBuilderExt;
     let fx = fixture();
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path();
@@ -1723,17 +1723,41 @@ fn wake_reports_a_state_write_failure() {
         .mode(0o700)
         .create(&dir)
         .unwrap();
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
-    if std::fs::File::create(dir.join("probe")).is_ok() {
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-        std::fs::remove_file(dir.join("probe")).unwrap();
-        return;
+    for json in [false, true] {
+        let mut command = Command::new("/bin/sh");
+        command.current_dir(&fx.path).env_clear().env("HOME", home).env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(["-c", r#"mkdir -m 700 "$HOME/.local/state/stw-wake/worker/state.json.tmp-$$-0" || exit 99; exec "$@""#, "sh", env!("CARGO_BIN_EXE_stw"), "message", "wake", "--as", "worker", "--once", "--minutes", "0"]);
+        if json {
+            command.arg("--json");
+        }
+        let child = command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let obstruction = dir.join(format!("state.json.tmp-{}-0", child.id()));
+        let out = child.wait_with_output().unwrap();
+        assert!(obstruction.is_dir(), "{out:?}");
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        if json {
+            let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(doc["outcome"], "failed", "{doc}");
+            assert_eq!(doc["writes"], serde_json::json!([]), "{doc}");
+            assert!(
+                doc["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("cannot write"),
+                "{doc}"
+            );
+        } else {
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("cannot write"),
+                "{out:?}"
+            );
+        }
+        assert!(!home.join("calls").exists());
+        assert!(!dir.join("state.json").exists());
     }
-    let out = try_wake(&fx.path, home, &["--minutes", "0"]);
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(doc["outcome"], "failed", "{doc}");
-    assert_eq!(doc["writes"], serde_json::json!([]), "{doc}");
-    assert!(!home.join("calls").exists());
 }
