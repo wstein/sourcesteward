@@ -943,6 +943,26 @@ fn review_start_refuses_an_externally_moved_saved_head() {
 }
 
 #[test]
+fn explicit_branch_diff_requires_recorded_membership_not_just_a_trailer() {
+    let fx = fixture();
+    let (id, ws, _) = two_saved(&fx);
+    let saved = git(&ws, &["rev-parse", "HEAD"]);
+    let branch = "refs/heads/recorded-work";
+    git(&fx.path, &["update-ref", branch, &saved]);
+    let good = super::change::stw(&fx.path, &["diff", branch]);
+    assert!(good.status.success(), "{good:?}");
+    let foreign = commit(
+        &fx.path,
+        "foreign",
+        "unrelated\n",
+        &format!("foreign\n\nStw-Id: {id}"),
+    );
+    git(&fx.path, &["update-ref", branch, &foreign]);
+    let bad = super::change::stw(&fx.path, &["diff", branch]);
+    assert!(!bad.status.success(), "{bad:?}");
+}
+
+#[test]
 fn historical_diff_refuses_a_moved_ref_before_selecting_a_head() {
     let fx = fixture();
     let (id, ws, first) = two_saved(&fx);
@@ -1155,6 +1175,49 @@ fn patch_address_review_head_belongs_to_the_named_change() {
         "{saved}"
     );
     assert_ne!(git(&ws, &["rev-parse", "HEAD"]), first);
+}
+
+#[test]
+fn reviewed_address_ignores_a_later_historical_self_vote() {
+    let fx = fixture();
+    let (id, ws, _) = two_saved(&fx);
+    let latest = git(&ws, &["rev-parse", "HEAD"]);
+    let reason = fx.path.join("why-self-vote");
+    fs::write(&reason, "Reviewed patch").unwrap();
+    for (number, historical) in [("1", true), ("2", false)] {
+        review(&fx.path, "terra-1", &["start", &id, "--ps", number], 0);
+        let address = format!("{id}/{number}");
+        let mut args = vec![
+            "post",
+            "--head",
+            address.as_str(),
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ];
+        if historical {
+            args.push("--historical");
+        }
+        review(&fx.path, "sol-9", &args, 0);
+    }
+    review(
+        &fx.path,
+        "terra-1",
+        &[
+            "post",
+            "--head",
+            &format!("{id}/1"),
+            "--historical",
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    let shown = change(&fx.path, &["show", &format!("{id}/reviewed")], 0);
+    assert_eq!(shown["data"]["change"]["head"], latest, "{shown}");
 }
 
 #[test]
