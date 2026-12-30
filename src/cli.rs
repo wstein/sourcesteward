@@ -952,6 +952,55 @@ pub(crate) mod next_command_tests {
                 tokens(mac.tokens.clone(), &mut self.values);
             }
         }
+        // Numeric substitutions follow the binding in the producing function, not another function's name.
+        let sample = syn::parse_file(
+            r#"
+            fn typed(n: usize, count: usize) {
+                let _ = format!("stw data read decisions D-1 --event {count}");
+                let _ = format!("stw data read decisions D-1 --event {}", n);
+            }
+            fn other() {
+                let n = "bogus";
+                let _ = format!("stw data read decisions D-1 --event {n}");
+            }
+            fn shadow(n: usize) {
+                let n = "bogus";
+                let _ = format!("stw data read decisions D-1 --event {n}");
+            }
+            fn destructure(n: usize) {
+                if let Some(n) = Some("bogus") {
+                    let _ = format!("stw data read decisions D-1 --event {n}");
+                }
+            }
+            fn diagnostic() {
+                Refusal::usage("usage", format!("stw diagnostic"), "stw data --help");
+            }
+        "#,
+        )
+        .unwrap();
+        let mut sample_values = Literals {
+            values: Vec::new(),
+            numeric: Default::default(),
+        };
+        sample_values.visit_file(&sample);
+        assert_eq!(
+            sample_values
+                .values
+                .iter()
+                .filter(|s| s.as_str() == "stw data read decisions D-1 --event 1")
+                .count(),
+            2
+        );
+        assert_eq!(
+            sample_values
+                .values
+                .iter()
+                .filter(|s| s.as_str() == "stw data read decisions D-1 --event {n}")
+                .count(),
+            3
+        );
+        assert!(!sample_values.values.iter().any(|s| s == "stw diagnostic"));
+        assert!(sample_values.values.iter().any(|s| s == "stw data --help"));
         fn scan(path: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
             for e in std::fs::read_dir(path).unwrap() {
                 let p = e.unwrap().path();
