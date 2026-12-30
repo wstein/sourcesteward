@@ -8,7 +8,36 @@ use std::path::{Path, PathBuf};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
+    #[serde(deserialize_with = "unique_commands")]
     commands: BTreeMap<String, Vec<String>>,
+}
+
+fn unique_commands<'de, D>(deserializer: D) -> Result<BTreeMap<String, Vec<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct Commands;
+    impl<'de> serde::de::Visitor<'de> for Commands {
+        type Value = BTreeMap<String, Vec<String>>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("commands with unique recipients")
+        }
+
+        fn visit_map<M: serde::de::MapAccess<'de>>(
+            self,
+            mut map: M,
+        ) -> Result<Self::Value, M::Error> {
+            let mut commands = BTreeMap::new();
+            while let Some((key, value)) = map.next_entry()? {
+                if commands.insert(key, value).is_some() {
+                    return Err(serde::de::Error::custom("duplicate wake recipient"));
+                }
+            }
+            Ok(commands)
+        }
+    }
+    deserializer.deserialize_map(Commands)
 }
 
 pub(super) struct Adapter {
@@ -128,6 +157,16 @@ impl Adapter {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn wake_rejects_duplicate_recipients() {
+        let json = br#"{"commands":{"agent":["/a"],"agent":["/b"]}}"#;
+        assert!(serde_json::from_slice::<super::Config>(json).is_err());
+        assert!(serde_json::from_slice::<super::Config>(
+            br#"{"commands":{"a":["/a"],"b":["/b"]}}"#
+        )
+        .is_ok());
+    }
+
     #[test]
     fn wake_timeout_keeps_delivery_uncertain() {
         let dir = tempfile::tempdir().unwrap();
