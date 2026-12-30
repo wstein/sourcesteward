@@ -2505,7 +2505,10 @@ fn restack_done_resume_checks_the_refs_heads_and_files_before_the_first_checkout
             "refs/stw/changes/{}/head",
             if case == "owner" { &a } else { &c }
         );
-        let meta_ref = format!("refs/stw/changes/{}/meta", if case == "owner" { &a } else { &c });
+        let meta_ref = format!(
+            "refs/stw/changes/{}/meta",
+            if case == "owner" { &a } else { &c }
+        );
         let original_meta = git(&fx.path, &["rev-parse", &meta_ref]);
         let after = git(&fx.path, &["rev-parse", &live]);
         let upper_after = git(
@@ -2574,11 +2577,20 @@ fn restack_done_resume_checks_the_refs_heads_and_files_before_the_first_checkout
                 Some("stack-moved")
             }
             _ => {
-                let mut meta: Value = serde_json::from_str(&git(&fx.path, &["cat-file", "blob", &meta_ref])).unwrap();
-                let old_head = if case == "owner" { &before[0] } else { &before[2] };
-                let number = meta["facts"].as_array().unwrap().iter()
+                let mut meta: Value =
+                    serde_json::from_str(&git(&fx.path, &["cat-file", "blob", &meta_ref])).unwrap();
+                let old_head = if case == "owner" {
+                    &before[0]
+                } else {
+                    &before[2]
+                };
+                let number = meta["facts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
                     .find(|fact| fact["k"] == "edge" && fact["new"] == *old_head)
-                    .and_then(|fact| fact["number"].as_u64()).unwrap();
+                    .and_then(|fact| fact["number"].as_u64())
+                    .unwrap();
                 meta["current"] = serde_json::json!(number);
                 let file = fx.path.join(".git/stack-stand-meta.json");
                 std::fs::write(&file, serde_json::to_vec(&meta).unwrap()).unwrap();

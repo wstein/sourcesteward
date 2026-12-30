@@ -216,9 +216,13 @@ pub(crate) fn run(
             let (mut remote, url) = origin_refs(&ctx.top)?;
             let private = settings.is_private(&ctx, &url);
             let (branch, old) = default_branch(&ctx, &remote)?;
-            let tip = ctx
-                .reference(&branch)?
-                .ok_or_else(|| Refusal::new("missing-branch", format!("{}: missing {branch}", r.name), "stw status"))?;
+            let tip = ctx.reference(&branch)?.ok_or_else(|| {
+                Refusal::new(
+                    "missing-branch",
+                    format!("{}: missing {branch}", r.name),
+                    "stw status",
+                )
+            })?;
             let mut commits = Vec::new();
             let behind = if let Some(base) = old {
                 let found = ctx.repo.try_find_object(base).map_err(|error| {
