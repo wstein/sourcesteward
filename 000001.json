@@ -1,0 +1,25 @@
+{
+  "changelog": {
+    "text": "Show actionable next steps in review and restack refusals."
+  },
+  "commits": [
+    "7ed54e1b696978c719d33ef6efef03ffdd4eec6d",
+    "d2c3968125851929d0b4fc3ccbc2e8ebce64ff7d",
+    "98eb65035b2c2c9c1f3b387474978da0737bb0b0",
+    "b236b996368fb877079b46fabba3a97f32dc8da1",
+    "f5d52591453461cc923dd41cfa9585fd5fffb92c",
+    "7249aa1fdbde5cd9971e56d96f5a6c7a5b1846b7",
+    "050497fea68c4b153e1e7853a3316243640eb49f",
+    "7cdc8840a13b5a8cebbd8df32b3c06be39a70e15",
+    "84e4e8c6f4eac64109ae6899e8a9ba02d57effe8",
+    "d414ab3636bc4dfd68922943fd73aac0c80067aa"
+  ],
+  "head": "7ed54e1b696978c719d33ef6efef03ffdd4eec6d",
+  "id": "GCR9TVVZ6E13N",
+  "review": {
+    "head": "7ed54e1b696978c719d33ef6efef03ffdd4eec6d",
+    "reviewer": "claude-rev-p1",
+    "verdict": "clear"
+  },
+  "v": 1
+}
