@@ -393,7 +393,8 @@ messages for that recipient, including matching broadcasts. The messages stay un
 A wake grants no authority. The recipient checks its own inbox and applies its owner's rules.
 
 The executable must be absolute. Keep it and the configuration outside checkouts, with
-write access restricted to the user. Both must be regular files with one hard link. SourceSteward calls the program directly with the
+write access restricted to the user. Both must be owned by the current user and be regular files with one hard link.
+For a program owned by root, use a user-owned wrapper script outside checkouts. SourceSteward calls the program directly with the
 configured arguments, in the configuration directory, with standard input closed. It
 provides no message content, sender, subject or repository name. The program handles its
 own session selection and fixed notification text. Its output stays private. A missing

@@ -103,7 +103,7 @@ fn trusted_by(path: &Path, owner: u32) -> Result<PathBuf, String> {
         || meta.nlink() != 1
         || meta.permissions().mode() & 0o022 != 0
     {
-        return Err("expected a regular wake file without group or public write permission".into());
+        return Err("expected a regular wake file owned by the current user without group or public write permission".into());
     }
     Ok(real)
 }
@@ -112,7 +112,7 @@ impl Adapter {
     pub fn load(agent: &str) -> Result<Self, String> {
         let file = home("XDG_CONFIG_HOME", ".config")?.join("stw/wake.json");
         let file = trusted(&file)
-            .map_err(|_| "set a private command in your user configuration stw/wake.json")?;
+            .map_err(|_| "set a private command in your user configuration stw/wake.json, owned by the current user")?;
         let cwd = file.parent().ok_or("missing configuration directory")?;
         let parent = std::fs::metadata(cwd).map_err(|_| "cannot inspect wake directory")?;
         if parent.mode() & 0o022 != 0 {
@@ -184,7 +184,8 @@ mod tests {
             std::fs::write(&path, "fixture").unwrap();
             let owner = std::fs::metadata(&path).unwrap().uid();
             assert!(super::trusted_by(&path, owner).is_ok());
-            assert!(super::trusted_by(&path, owner.wrapping_add(1)).is_err());
+            let error = super::trusted_by(&path, owner.wrapping_add(1)).unwrap_err();
+            assert!(error.contains("owned by the current user"), "{error}");
         }
     }
 
