@@ -248,20 +248,26 @@ fn resolve_patch(
             let rows =
                 store::read(&ctx.repo, id, store::tip(ctx, id).map_err(refuse)?).map_err(refuse)?;
             let review = policy::Review::from_subject(ctx, subject, &rows).map_err(refuse)?;
-            let mut seen = std::collections::BTreeSet::new();
             rows.iter()
                 .rev()
                 .find_map(|row| {
-                    if row["votes"]["Code-Review"] != 2 || row["independent"] != true {
+                    if row["votes"]["Code-Review"] != 2 {
                         return None;
                     }
                     let head = store::oid(store::text(row, "head"))?;
-                    if !seen.insert(head) {
-                        return None;
-                    }
                     let ps = subject.patch(head).ok()?;
-                    let verdict = review.overview(ps).assessment.verdict;
-                    (!ps.discarded && matches!(verdict, "clear" | "clear-carried")).then_some(ps)
+                    let assessment = review.overview(ps).assessment;
+                    let effective = assessment
+                        .votes
+                        .get(store::text(row, "author"))
+                        .is_some_and(|vote| {
+                            vote.value == 2
+                                && vote.sequence == row["seq"].as_u64().unwrap_or_default()
+                        });
+                    (!ps.discarded
+                        && effective
+                        && matches!(assessment.verdict, "clear" | "clear-carried"))
+                    .then_some(ps)
                 })
                 .ok_or_else(|| super::Refusal::new("no-clear", "no CLEAR on this Change", &next))?
         }

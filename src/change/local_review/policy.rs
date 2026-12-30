@@ -17,7 +17,7 @@ pub(super) struct ReviewVote {
     pub model: String,
     pub carried: bool,
     pub independent: bool,
-    sequence: u64,
+    pub(super) sequence: u64,
     depth: usize,
 }
 
