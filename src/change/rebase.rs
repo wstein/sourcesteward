@@ -399,6 +399,7 @@ fn plan(
     ws: Option<&Path>,
     target: &Target,
     onto: ObjectId,
+    requested: Option<&str>,
 ) -> Result<Plan> {
     let cid = &change.id;
     let look = format!("stw change show {cid}");
@@ -453,6 +454,7 @@ fn plan(
         }
         other => other?,
     };
+    refuse_repeated_head(change, tip, requested)?;
     if let Some(ws) = ws {
         let reading = Ctx {
             repo: mem.clone(),
@@ -579,6 +581,28 @@ fn sign(ws: &Path, plan: &mut Plan) -> Result<()> {
     Ok(())
 }
 
+fn refuse_repeated_head(change: &Change, head: ObjectId, requested: Option<&str>) -> Result<()> {
+    if change.facts("edge").any(|edge| {
+        edge["new"]
+            .as_str()
+            .and_then(|value| ObjectId::from_hex(value.as_bytes()).ok())
+            == Some(head)
+    }) {
+        let suffix = requested
+            .map(|target| format!(" --onto {}", shell_word(target)))
+            .unwrap_or_default();
+        return Err(Refusal::new(
+            "head-seen-before",
+            format!(
+                "the rebase would repeat an earlier head of {}; nothing changed. Retry the rebase",
+                change.id
+            ),
+            format!("stw change rebase {}{suffix}", change.id),
+        ));
+    }
+    Ok(())
+}
+
 /// Write the objects, then the records, move the worktree, and last the Change: a record of a commit that nothing
 /// reaches has no effect, a conflict commit without its record would.
 fn apply(
@@ -587,10 +611,12 @@ fn apply(
     ws: &Path,
     admin: &Path,
     plan: &mut Plan,
+    requested: Option<&str>,
     moved: Option<&(&str, Vec<String>)>,
 ) -> Result<Option<String>> {
     let cid = &change.id;
     sign(ws, plan)?;
+    refuse_repeated_head(change, plan.head, requested)?;
     super::stamp::head_still(ctx, admin, change.head)?;
     if let Some(mut objects) = plan.mem.objects.take_object_memory() {
         for (_, (kind, data)) in objects.drain() {
@@ -731,7 +757,8 @@ pub(super) fn run(
         report.field("head", json!(change.head.to_string()));
         return Ok(report);
     }
-    let mut plan = plan(ctx, &change, Some(ws), &target, tip)?;
+    let requested = onto.map(|_| target.refname.as_str());
+    let mut plan = plan(ctx, &change, Some(ws), &target, tip, requested)?;
     let item = super::autostash::Move {
         id: cid,
         ws,
@@ -784,7 +811,15 @@ pub(super) fn run(
     }
     let planned = plan.mem.clone();
     let operation = super::autostash::around(ctx, &planned, enabled, [item], &mut report, || {
-        apply(ctx, &change, ws, admin, &mut plan, moved.as_ref())
+        apply(
+            ctx,
+            &change,
+            ws,
+            admin,
+            &mut plan,
+            requested,
+            moved.as_ref(),
+        )
     })?;
     report.writes = vec!["local-ref", "worktree", "file"];
     describe(&mut report, cid, &target, &plan, true);

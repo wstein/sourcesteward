@@ -67,6 +67,84 @@ fn a_clean_rebase_moves_the_change_and_the_plan_writes_nothing() {
     assert_eq!(again["disposition"], "unchanged", "{again}");
 }
 
+#[test]
+fn rebase_refuses_a_repeated_head_after_undo() {
+    let fx = repo();
+    let (id, ws, _) = saved(&fx, "work", "work\n");
+    upstream(&fx, "up", "up\n");
+    let target = "release/cost$USD";
+    git(&fx.path, &["branch", target]);
+    let first = change(&fx.path, &["rebase", &id, "--onto", target], 0)["head"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    undo(&ws, "undo");
+    let raw = git(&fx.path, &["cat-file", "commit", &first]);
+    let committer = raw
+        .lines()
+        .find(|line| line.starts_with("committer "))
+        .unwrap();
+    let (identity, zone) = committer.rsplit_once(' ').unwrap();
+    let (identity, _) = identity.rsplit_once(' ').unwrap();
+    let start = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let file = fx.path.join(".git/earlier-rebase-head");
+    let mut previous = Vec::new();
+    for second in start..start + 90 {
+        std::fs::write(
+            &file,
+            format!(
+                "{}\n",
+                raw.replace(committer, &format!("{identity} {second} {zone}"))
+            ),
+        )
+        .unwrap();
+        previous.push(git(
+            &fx.path,
+            &["hash-object", "-t", "commit", "-w", file.to_str().unwrap()],
+        ));
+    }
+    let meta_ref = format!("refs/stw/changes/{id}/meta");
+    let mut record: Value =
+        serde_json::from_str(&git(&fx.path, &["cat-file", "blob", &meta_ref])).unwrap();
+    let facts = record["facts"].as_array_mut().unwrap();
+    let at = facts
+        .iter()
+        .position(|f| f["k"] == "edge" && f["new"] == first)
+        .unwrap();
+    let mut from = facts[at]["old"].as_str().unwrap().to_owned();
+    let mut number = facts
+        .iter()
+        .filter_map(|f| f["number"].as_u64())
+        .max()
+        .unwrap_or(0);
+    let mut history = Vec::new();
+    for to in previous.iter().filter(|oid| **oid != first) {
+        number += 1;
+        history.push(serde_json::json!({"k":"edge", "kind":"amend", "old":from, "new":to, "number":number, "at":1}));
+        from = to.clone();
+    }
+    facts[at]["old"] = serde_json::json!(from);
+    facts.splice(at..at, history);
+    std::fs::write(&file, record.to_string()).unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(&fx.path, &["update-ref", &meta_ref, &blob]);
+    for args in [
+        vec!["rebase", &id, "--onto", target, "--dry-run"],
+        vec!["rebase", &id, "--onto", target],
+    ] {
+        let refused = change(&fx.path, &args, 1);
+        assert_eq!(refused["error"]["code"], "head-seen-before", "{refused}");
+        assert_eq!(
+            refused["error"]["next"],
+            format!("stw change rebase {id} --onto 'refs/heads/{target}'"),
+            "{refused}"
+        );
+    }
+}
+
 /// Moving d/e out on main leaves d/f untouched. The Change replaces d by a file.
 fn replaced_folder() -> (Fx, String, PathBuf) {
     let fx = repo();
