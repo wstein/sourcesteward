@@ -34,6 +34,7 @@ impl State {
             .chain(state.second.values())
             .any(|t| !(0.0..1e12).contains(t))
             || state.second.keys().any(|id| !state.covered.contains(id))
+            || state.second_stores.values().any(BTreeSet::is_empty)
         {
             return Err("invalid wake reservation".into());
         }
@@ -141,5 +142,21 @@ impl State {
     pub fn failed(mut self, dir: &Path, now: f64) -> Result<(), String> {
         self.calls.push(now);
         self.save(dir)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wake_rejects_empty_store_ownership() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("state.json"),
+            br#"{"covered":["id"],"calls":[],"second":{"id":1},"second_stores":{"id":[]}}"#,
+        )
+        .unwrap();
+        assert!(State::load(dir.path()).is_err());
     }
 }
