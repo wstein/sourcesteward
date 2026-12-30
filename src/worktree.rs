@@ -232,7 +232,8 @@ pub(crate) fn run(command: WorktreeCommand) -> Result<u8> {
             }
             WorktreeCommand::CommitApply(a) => {
                 let bytes = fs::read(&a.plan)?;
-                let doc: Value = serde_json::from_slice(&bytes)?;
+                let doc: Value = serde_json::from_slice(&bytes)
+                    .map_err(|error| Error::usage(format!("invalid selective commit plan: {error}")))?;
                 if crate::hunk_select::is_hunk_plan(&doc) {
                     printed = Some(hunk_commit_apply(&root, a, &doc));
                     return Ok(());
