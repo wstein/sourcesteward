@@ -1456,8 +1456,9 @@ fn retry_uses_a_placeholder_for_a_non_utf8_settings_path() {
     use std::os::unix::ffi::OsStringExt;
     let dir = crate::common::tempdir();
     let name = std::ffi::OsString::from_vec(b"settings-\xff.json".to_vec());
+    // The missing workspace root is rejected before the settings path is read. Keep
+    // this path virtual: macOS filesystems can reject non-UTF-8 file names.
     let settings = dir.path().join(name);
-    std::fs::write(&settings, r#"{"repositories":[]}"#).unwrap();
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(dir.path())
         .env_remove("STW_ROOT")
