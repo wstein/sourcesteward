@@ -252,7 +252,7 @@ fn resolve_patch(
             rows.iter()
                 .rev()
                 .find_map(|row| {
-                    if row["votes"]["Code-Review"] != 2 {
+                    if row["votes"]["Code-Review"] != 2 || row["independent"] != true {
                         return None;
                     }
                     let head = store::oid(store::text(row, "head"))?;
