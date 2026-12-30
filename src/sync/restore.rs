@@ -135,6 +135,9 @@ pub fn restore(repos: &[RepoRef], run: Option<&str>) -> Restored {
             match latest {
                 Some(i) => i.clone(),
                 None => {
+                    if !out.repos.is_empty() {
+                        return out;
+                    }
                     out.error = Some((
                         "sync-restore-no-run",
                         "no stw sync run is journaled in this workspace".into(),
