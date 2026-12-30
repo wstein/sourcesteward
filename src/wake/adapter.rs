@@ -98,7 +98,11 @@ fn trusted_by(path: &Path, owner: u32) -> Result<PathBuf, String> {
         .map_err(|_| "cannot resolve wake file")?;
     outside(real.parent().ok_or("missing wake directory")?)?;
     let meta = std::fs::metadata(&real).map_err(|_| "cannot read wake file")?;
-    if !meta.is_file() || meta.uid() != owner || meta.nlink() != 1 || meta.permissions().mode() & 0o022 != 0 {
+    if !meta.is_file()
+        || meta.uid() != owner
+        || meta.nlink() != 1
+        || meta.permissions().mode() & 0o022 != 0
+    {
         return Err("expected a regular wake file without group or public write permission".into());
     }
     Ok(real)
