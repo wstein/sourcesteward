@@ -1,0 +1,17 @@
+{
+  "changelog": {
+    "skip": true
+  },
+  "commits": [
+    "bb24a5b6c6de12f85fa899afe5bb36409cfac9e3",
+    "d11dc934eaa4692014060222242fddd0c72a5ad7"
+  ],
+  "head": "bb24a5b6c6de12f85fa899afe5bb36409cfac9e3",
+  "id": "GJAN3XPPSBF67",
+  "review": {
+    "head": "bb24a5b6c6de12f85fa899afe5bb36409cfac9e3",
+    "reviewer": "claude-rev-p1",
+    "verdict": "clear"
+  },
+  "v": 1
+}
