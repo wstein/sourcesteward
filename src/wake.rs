@@ -76,7 +76,13 @@ fn emit(json: bool, report: &Envelope<Wakes>) -> u8 {
             eprintln!("{}: {}", e.code, e.message);
         }
     }
-    u8::from(report.error.is_some())
+    if report.error.is_none() {
+        0
+    } else if matches!(report.outcome, Outcome::Refused) {
+        crate::error::exit::USAGE
+    } else {
+        crate::error::exit::FAILED
+    }
 }
 
 fn problem(report: &mut Envelope<Wakes>, code: &str, message: &str) {
@@ -90,11 +96,28 @@ fn problem(report: &mut Envelope<Wakes>, code: &str, message: &str) {
         }],
     });
 }
-pub(crate) fn refuse(json: bool, message: &str) -> u8 {
+fn stop(json: bool, message: &str, failed: bool, writes: Vec<String>) -> u8 {
     let mut report = envelope();
-    report.outcome = Outcome::Refused;
-    problem(&mut report, "wake-refused", message);
+    report.outcome = if failed {
+        Outcome::Failed
+    } else {
+        Outcome::Refused
+    };
+    report.writes = writes;
+    problem(
+        &mut report,
+        if failed {
+            "wake-failed"
+        } else {
+            "wake-refused"
+        },
+        message,
+    );
     emit(json, &report)
+}
+
+pub(crate) fn refuse(json: bool, message: &str) -> u8 {
+    stop(json, message, false, Vec::new())
 }
 
 fn pass(
@@ -103,14 +126,15 @@ fn pass(
     dir: &Path,
     adapter: &Adapter,
     scan: &mut impl FnMut() -> Inbox,
-) -> Result<Envelope<Wakes>, String> {
+) -> Result<Envelope<Wakes>, (bool, String)> {
     // A preview never creates state, but it still must not read a tracked state file.
-    adapter::outside(dir)?;
+    adapter::outside(dir).map_err(|e| (false, e))?;
     if dir.exists() {
         adapter::outside(
             &dir.canonicalize()
-                .map_err(|_| "cannot resolve wake directory")?,
-        )?;
+                .map_err(|_| (true, "cannot resolve wake directory".to_string()))?,
+        )
+        .map_err(|e| (false, e))?;
     }
     for file in ["lock", "state.json"] {
         let path = dir.join(file);
@@ -118,21 +142,29 @@ fn pass(
             .symlink_metadata()
             .is_ok_and(|m| !m.is_file() || m.nlink() != 1)
         {
-            return Err("invalid wake state file".into());
+            return Err((true, "invalid wake state file".into()));
         }
     }
     let _guard = if opts.dry_run {
         None
     } else {
-        statedir::ensure_state_dir(dir).map_err(|e| e.to_string())?;
-        Some(lock::acquire(dir).map_err(|_| "wake state is busy or unavailable")?)
+        statedir::ensure_state_dir(dir).map_err(|e| (true, e.to_string()))?;
+        Some(
+            lock::acquire(dir)
+                .map_err(|_| (true, "wake state is busy or unavailable".to_string()))?,
+        )
     };
-    let mut state = State::load(dir)?;
+    let mut state = State::load(dir).map_err(|e| (true, e))?;
     let (found, stores, scanned, complete, root) = scan();
-    let repo = root.ok_or("cannot open a selected message repository")?;
+    let repo = root.ok_or_else(|| {
+        (
+            true,
+            "cannot open a selected message repository".to_string(),
+        )
+    })?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_err(|_| "invalid local clock")?
+        .map_err(|_| (true, "invalid local clock".to_string()))?
         .as_secs_f64();
     let (changed, pruned) = state.reconcile(&stores, &scanned);
     let batch = state.plan(&found, now, opts);
@@ -143,7 +175,7 @@ fn pass(
     } else if action == "planned" {
         let previous = state.clone();
         state.reserve(&batch, &stores, now);
-        state.save(dir)?;
+        state.save(dir).map_err(|e| (true, e))?;
         report.writes.push("file".into());
         report.writes.push("process".into());
         report.outcome = Outcome::Done;
@@ -170,7 +202,7 @@ fn pass(
     }
     if !opts.dry_run && batch.action != "planned" && changed && (batch.action != "capped" || pruned)
     {
-        state.save(dir)?;
+        state.save(dir).map_err(|e| (true, e))?;
         report.writes.push("file".into());
     }
     if !complete && report.error.is_none() {
@@ -218,16 +250,24 @@ pub(crate) fn run(opts: Args, agent: &str, json: bool, mut scan: impl FnMut() ->
         Err(e) => return refuse(json, &e),
     };
     if !once && crate::signals::arm_watch_stop().is_err() {
-        return refuse(json, "cannot install wake stop handler");
+        return stop(json, "cannot install wake stop handler", true, Vec::new());
     }
+    let mut writes = Vec::new();
     loop {
         let adapter = match Adapter::load(agent) {
             Ok(a) => a,
-            Err(e) => return refuse(json, &e),
+            Err(e) => return stop(json, &e, !writes.is_empty(), writes),
         };
         let code = match pass(&opts, agent, &dir, &adapter, &mut scan) {
-            Ok(report) => emit(json, &report),
-            Err(e) => return refuse(json, &e),
+            Ok(report) => {
+                for write in &report.writes {
+                    if !writes.contains(write) {
+                        writes.push(write.clone());
+                    }
+                }
+                emit(json, &report)
+            }
+            Err((failed, e)) => return stop(json, &e, failed || !writes.is_empty(), writes),
         };
         if once {
             return code;
