@@ -1423,7 +1423,12 @@ fn for_change_head(ctx: &Ctx, id: &str, raw: &str) -> Result<(Subject, PatchSet)
         return Ok((subject, ps));
     }
     let head = exact_or_branch(ctx, raw)?;
-    let subject = versions::resolve_for_write(ctx, Some(id))?;
+    let subject = if id.starts_with("refs/") {
+        versions::resolve_for_write(ctx, Some(id))?
+    } else {
+        let cid = ctx.resolve_for_write(id.strip_prefix("change:").unwrap_or(id))?;
+        Subject::load(ctx, ctx.load(&cid)?)?
+    };
     let ps = subject.patch(head).map_err(|_| {
         Issue::new(
             2,

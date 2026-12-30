@@ -1263,6 +1263,47 @@ fn overdepth_history_fails_closed_in_status_check_and_inbox() {
 }
 
 #[test]
+fn vote_short_change_id_wins_over_a_colliding_branch() {
+    let fx = fixture();
+    let (a, _, a_head) = saved(&fx.path);
+    let (b, b_ws, _) = saved(&fx.path);
+    let b_head = commit(&b_ws, "other", "other\n", "Other work");
+    change(&b_ws, &["save", &b], 0);
+    review(&fx.path, "terra", &["start", &a], 0);
+    review(&fx.path, "terra", &["start", &b], 0);
+    let short = &a[..4];
+    git(&fx.path, &["branch", short, &b_head]);
+    let a_ref = format!("refs/stw/review/{a}/meta");
+    let b_ref = format!("refs/stw/review/{b}/meta");
+    let before_a = git(&fx.path, &["rev-parse", &a_ref]);
+    let before_b = git(&fx.path, &["rev-parse", &b_ref]);
+    let refused = review(
+        &fx.path,
+        "sol",
+        &["post", short, "--head", &b_head, "--vote", "Code-Review=+1"],
+        2,
+    );
+    assert_eq!(refused["code"], "head-not-in-change", "{refused}");
+    assert_eq!(git(&fx.path, &["rev-parse", &a_ref]), before_a);
+    assert_eq!(git(&fx.path, &["rev-parse", &b_ref]), before_b);
+    let posted = review(
+        &fx.path,
+        "sol",
+        &["post", short, "--head", &a_head, "--vote", "Code-Review=+1"],
+        0,
+    );
+    assert_eq!(posted["entry"]["head"], a_head);
+    git(&fx.path, &["branch", "-D", short]);
+    let posted = review(
+        &fx.path,
+        "sol",
+        &["post", short, "--head", &a_head, "--vote", "Code-Review=+1"],
+        0,
+    );
+    assert_eq!(posted["entry"]["head"], a_head);
+}
+
+#[test]
 fn explicit_vote_target_never_defaults_to_the_current_patch_set() {
     let fx = fixture();
     let (id, ws, first) = saved(&fx.path);
