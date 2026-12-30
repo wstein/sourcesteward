@@ -1,7 +1,7 @@
 //! `stw topic apply FILE`: carry out a plan of `stw topic plan`.
 //!
 //! The state is read again and compared field by field with the plan; any deviation refuses the run with no push and no
-//! delete (the fetch has updated remote-tracking refs). When the state is equal: push `topic:main` (fast-forward only,
+//! delete (the fetch may update remote-tracking refs). When the state is equal: push `topic:main` (fast-forward only,
 //! never forced, no tags), then delete the topic branch on the remote and locally. Only the owner runs it: a set
 //! `STW_ACTOR` refuses.
 use std::path::{Path, PathBuf};
@@ -65,13 +65,24 @@ pub fn load_plan(file: &Path) -> Result<Value, Stop> {
             "stw topic plan BRANCH --pr N --out FILE",
         )
     };
-    let meta = std::fs::metadata(file)
-        .map_err(|e| bad(format!("cannot read the plan {}: {e}", file.display())))?;
+    let io_error = |e: std::io::Error| {
+        let message = format!("cannot read the plan {}: {e}", file.display());
+        if e.kind() == std::io::ErrorKind::NotFound {
+            bad(message)
+        } else {
+            Stop::new(
+                "plan-unreadable",
+                message,
+                "stw topic plan BRANCH --pr N --out FILE",
+                crate::error::exit::FAILED,
+            )
+        }
+    };
+    let meta = std::fs::metadata(file).map_err(&io_error)?;
     if !meta.is_file() || meta.len() > MAX_PLAN_BYTES {
         return Err(bad(format!("{} is not a plan file", file.display())));
     }
-    let raw = std::fs::read(file)
-        .map_err(|e| bad(format!("cannot read the plan {}: {e}", file.display())))?;
+    let raw = std::fs::read(file).map_err(io_error)?;
     let plan: Value =
         serde_json::from_slice(&raw).map_err(|e| bad(format!("the plan is not JSON: {e}")))?;
     if plan["plan_sha256"].as_str() != Some(topic::plan_hash(&plan).as_str()) {

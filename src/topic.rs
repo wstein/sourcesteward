@@ -62,7 +62,7 @@ impl Stop {
             steps: Vec::new(),
         }
     }
-    /// Refused before the planned operation (exit 2); a preceding fetch may have updated local refs.
+    /// Refused before the planned operation (exit 2).
     pub fn refused(
         code: &'static str,
         message: impl Into<String>,
