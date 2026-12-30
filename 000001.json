@@ -1,0 +1,33 @@
+{
+  "changelog": {
+    "text": "Bare Change IDs use the current patch set even when a newer revision exists."
+  },
+  "commits": [
+    "ed306a310cb8db8412473e3bf81fcc53e60d2c96",
+    "612ac43bfb83d74920aebcebb227bebcb5e2b420",
+    "6859f9763449276192d614043a30ad68942a38c7",
+    "1065d613c7db40b53bc922204f1a525263f2d4dc",
+    "0687a2f82741cab7a3330f7af1bb88247892676c",
+    "d8d4048d98ea81b7e6c483f4726a3b475a81d638",
+    "97456fd0ecfeb76e6b8299feeccab69e7eba8d13",
+    "58eae739dba4e7a4305236a250ef1b5ff3a73057",
+    "4d19a4d55a3b56d038dc82c9b2ecdfc96d0692e0",
+    "2fb990b8b31d30296b25b47e7d9c6d83259acde0",
+    "1a290900cf7d05ec84f50f358789324e9f15cefb",
+    "24adcad119cedb9e2bbf5c398dad9ba582a3e5f7",
+    "0e008409050acbbd3faaf1c315716584e08b5389",
+    "97df863af34ca77a91bf223ee3603703b797a51e",
+    "af203235325bbcea820e110a0a382f1c578f38af",
+    "43bf1945af898bb43a688d64464127064b289ec3",
+    "db3d29e3fd79e7600e713a142fcc9635c8259d2a",
+    "648d38e1c79daed12e5a83145df5f162bf778aaf"
+  ],
+  "head": "ed306a310cb8db8412473e3bf81fcc53e60d2c96",
+  "id": "WC4J7EYRA060A",
+  "review": {
+    "head": "ed306a310cb8db8412473e3bf81fcc53e60d2c96",
+    "reviewer": "claude-rev-p1",
+    "verdict": "clear"
+  },
+  "v": 1
+}
