@@ -407,3 +407,26 @@ fn a_remote_copy_of_another_branch_proves_nothing() {
     let refused = json(&fx.path, &["land", &id, "--into", "origin/other"], 1);
     assert_eq!(refused["error"]["code"], "target-differs", "{refused}");
 }
+
+#[test]
+fn land_refusal_preserves_the_named_target_in_rebase_hint() {
+    let fx = fixture();
+    let (id, _, _) = saved(&fx, &[], "work");
+    for branch in ["release/owner's", "release/branch'xy'z", "release/cost$USD"] {
+        git(&fx.path, &["branch", branch]);
+        let target = format!("refs/heads/{branch}");
+        let refused = json(&fx.path, &["land", &id, "--into", &target, "--dry-run"], 1);
+        assert_eq!(refused["error"]["code"], "target-differs", "{refused}");
+        let command = refused["error"]["next"][0]["command"].as_str().unwrap();
+        let output = Command::new("sh")
+            .args(["-c", &format!("set -- {command}; printf %s \"$6\"")])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{command}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            branch,
+            "{command}"
+        );
+    }
+}

@@ -331,7 +331,11 @@ pub(super) fn landing(
             return Err(Refusal::new(
                 "target-differs",
                 format!("{} targets {name}, not {}", change.id, given.refname),
-                format!("stw change rebase {} --onto {}", change.id, given.name),
+                format!(
+                    "stw change rebase {} --onto {}",
+                    change.id,
+                    crate::oplog::undo_plan::shell_word(&given.name)
+                ),
             ));
         }
     }
