@@ -1454,6 +1454,40 @@ fn astra_unsaved_parent_uses_rebased_range() {
         patch.contains("one.txt") && !patch.contains("upstream"),
         "{patch}"
     );
+    let branch = "refs/heads/unsaved-parent";
+    git(&fx.path, &["update-ref", branch, &parent]);
+    let branch_text = super::change::stw(&fx.path, &["diff", branch]);
+    assert!(branch_text.status.success(), "{branch_text:?}");
+    assert_eq!(String::from_utf8_lossy(&branch_text.stdout), patch);
+    let branch_json = change(&fx.path, &["diff", branch], 0);
+    assert_eq!(branch_json["head"], parent, "{branch_json}");
+    assert_eq!(branch_json["from"], target, "{branch_json}");
+    let newer = commit(
+        &fx.path,
+        "upstream-again",
+        "next base\n",
+        "feat: newer upstream",
+    );
+    git(&ws, &["rebase", "-q", "--onto", &newer, &target]);
+    change(&ws, &["save", &id, "--base", &newer], 0);
+    let newer_parent = git(&ws, &["rev-parse", "HEAD~1"]);
+    let newer_branch = "refs/heads/another-unsaved-parent";
+    git(&fx.path, &["update-ref", newer_branch, &newer_parent]);
+    for (name, expected_head, expected_base) in [
+        (branch, &parent, &target),
+        (newer_branch, &newer_parent, &newer),
+    ] {
+        let doc = change(&fx.path, &["diff", name], 0);
+        assert_eq!(doc["head"], *expected_head, "{doc}");
+        assert_eq!(doc["from"], *expected_base, "{doc}");
+        let text = super::change::stw(&fx.path, &["diff", name]);
+        assert!(text.status.success(), "{text:?}");
+        let body = String::from_utf8_lossy(&text.stdout);
+        assert!(
+            body.contains("one.txt") && !body.contains("upstream"),
+            "{body}"
+        );
+    }
 }
 
 #[test]

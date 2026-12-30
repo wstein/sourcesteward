@@ -75,7 +75,7 @@ pub(super) fn diff(
         None => match id.map(|s| address::branch(ctx, s)).transpose()?.flatten() {
             Some(head) => {
                 let found = lookup::locate(ctx, &head.to_string())?;
-                let mut change = ctx.load(&found.change)?;
+                let change = ctx.load(&found.change)?;
                 require_recorded_head(&change)?;
                 if !found.via.contains(&"record") {
                     return Err(Refusal::new(
@@ -84,8 +84,7 @@ pub(super) fn diff(
                         "stw change list",
                     ));
                 }
-                change.head = head;
-                change
+                local_review::branch_view(ctx, change, head)?
             }
             None => {
                 let change = saved(ctx, id)?;

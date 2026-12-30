@@ -224,6 +224,50 @@ pub(super) fn addressed(
     Ok(view)
 }
 
+/// Project a recorded branch head using the saved range that contains it.
+pub(super) fn branch_view(
+    ctx: &super::Ctx,
+    change: super::Change,
+    head: gix::ObjectId,
+) -> super::Result<super::Change> {
+    let subject = versions::Subject::load(ctx, change)
+        .map_err(|why| super::Refusal::new(why.code, why.message, "stw change list"))?;
+    let mut selected = subject.patch(head).ok().filter(|ps| !ps.discarded);
+    if selected.is_none() {
+        for ps in subject.versions.iter().rev().filter(|ps| !ps.discarded) {
+            let Some(base) = ps.base else { continue };
+            let within = crate::repo::is_ancestor(&ctx.repo, head, ps.head)
+                .and_then(|yes| {
+                    if yes {
+                        crate::repo::is_ancestor(&ctx.repo, base, head)
+                    } else {
+                        Ok(false)
+                    }
+                })
+                .map_err(|e| super::Refusal::failed(e.to_string()))?;
+            if within {
+                selected = Some(*ps);
+                break;
+            }
+        }
+    }
+    let ps = selected.ok_or_else(|| {
+        super::Refusal::new(
+            "no-change",
+            "the branch head has no recorded patch set range",
+            "stw change list",
+        )
+    })?;
+    let mut view = subject.change;
+    view.head = ps.head;
+    view.meta["current"] = json!(ps.number);
+    let base = view.base()?;
+    view.head = head;
+    view.meta["current"] = Value::Null;
+    view.add_fact("base", json!({"v":base.to_string(),"why":"address"}));
+    Ok(view)
+}
+
 fn resolve_patch(
     ctx: &super::Ctx,
     subject: &versions::Subject,
