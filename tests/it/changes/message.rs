@@ -1604,3 +1604,136 @@ fn message_repo_help_explains_the_name() {
     let help = String::from_utf8(out.stdout).unwrap();
     assert!(help.contains("name as printed by stw"), "{help}");
 }
+
+fn bounded_wake_output(command: &mut Command) -> Output {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        if child.try_wait().unwrap().is_some() {
+            return child.wait_with_output().unwrap();
+        }
+        if std::time::Instant::now() >= deadline {
+            child.kill().unwrap();
+            let output = child.wait_with_output().unwrap();
+            panic!("wake loop did not stop before deadline: {output:?}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn wake_loop_reports_failure_after_an_earlier_reservation() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture();
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let program = home.join("fake");
+    fake_adapter(home, &program, 0);
+    std::fs::write(
+        &program,
+        "#!/bin/sh\nprintf '{' > \"$HOME/.local/state/stw-wake/worker/state.json\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    send(&fx.path, "alice", "worker", "wake");
+    let result = bounded_wake_output(
+        Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .env_clear()
+            .env("HOME", home)
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args([
+                "message",
+                "wake",
+                "--as",
+                "worker",
+                "--interval",
+                "0.01",
+                "--minutes",
+                "0",
+            ]),
+    );
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stdout).contains("called"),
+        "{result:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("wake-failed"),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn wake_loop_reports_failure_if_configuration_disappears_after_reservation() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture();
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let program = home.join("fake");
+    fake_adapter(home, &program, 0);
+    std::fs::write(&program, "#!/bin/sh\nrm \"$HOME/.config/stw/wake.json\"\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    send(&fx.path, "alice", "worker", "wake");
+    let result = bounded_wake_output(
+        Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .env_clear()
+            .env("HOME", home)
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args([
+                "message",
+                "wake",
+                "--as",
+                "worker",
+                "--interval",
+                "0.01",
+                "--minutes",
+                "0",
+            ]),
+    );
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stdout).contains("called"),
+        "{result:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("wake-failed"),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn wake_reports_a_state_write_failure() {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let fx = fixture();
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    fake_adapter(home, &home.join("fake"), 0);
+    send(&fx.path, "alice", "worker", "wake");
+    let dir = home.join(".local/state/stw-wake/worker");
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    if std::fs::File::create(dir.join("probe")).is_ok() {
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::remove_file(dir.join("probe")).unwrap();
+        return;
+    }
+    let out = try_wake(&fx.path, home, &["--minutes", "0"]);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["outcome"], "failed", "{doc}");
+    assert_eq!(doc["writes"], serde_json::json!([]), "{doc}");
+    assert!(!home.join("calls").exists());
+}

@@ -137,3 +137,156 @@ fn cyclic_topic_plan_is_a_read_failure() {
     let doc = json(&out, 1);
     assert_eq!(doc["error"]["code"], "plan-unreadable", "{doc}");
 }
+#[test]
+fn missing_commit_plan_refuses_without_writes() {
+    let fx = Fx::new();
+    let out = stw(
+        &fx.path,
+        &[
+            "worktree",
+            "commit-apply",
+            "absent.json",
+            "--message",
+            "test",
+            "--json",
+        ],
+    );
+    let doc = json(&out, 2);
+    assert_eq!(doc["outcome"], "refused", "{doc}");
+}
+#[cfg(unix)]
+#[test]
+fn unreadable_commit_plan_is_a_failure() {
+    use std::os::unix::fs::symlink;
+    let fx = Fx::new();
+    symlink("loop.json", fx.path.join("loop.json")).unwrap();
+    let out = stw(
+        &fx.path,
+        &[
+            "worktree",
+            "commit-apply",
+            "loop.json",
+            "--message",
+            "test",
+            "--json",
+        ],
+    );
+    let doc = json(&out, 1);
+    assert_eq!(doc["outcome"], "refused", "{doc}");
+}
+#[cfg(unix)]
+#[test]
+fn wake_refusal_and_state_read_failure_have_distinct_codes() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fx::new();
+    let home = tempfile::tempdir().unwrap();
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .env_clear()
+            .env("HOME", home.path())
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(["message", "wake"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for args in [
+        vec!["--as", "worker", "--once", "--json"],
+        vec!["--as", "all", "--once", "--json"],
+        vec!["--as", "worker", "--json"],
+    ] {
+        let out = invoke(&args);
+        let doc = json(&out, 2);
+        assert_eq!(doc["outcome"], "refused", "{doc}");
+        assert_eq!(doc["writes"], serde_json::json!([]), "{doc}");
+    }
+    let program = home.path().join("fake");
+    fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    let conf = home.path().join(".config/stw");
+    fs::create_dir_all(&conf).unwrap();
+    fs::write(
+        conf.join("wake.json"),
+        serde_json::json!({"commands":{"worker":[program]}}).to_string(),
+    )
+    .unwrap();
+    let dir = home.path().join(".local/state/stw-wake/worker");
+    fs::create_dir_all(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(dir.join("state.json"), "{").unwrap();
+    let out = invoke(&["--as", "worker", "--once", "--json"]);
+    let doc = json(&out, 1);
+    assert_eq!(doc["outcome"], "failed", "{doc}");
+    assert_eq!(doc["writes"], serde_json::json!([]), "{doc}");
+}
+#[test]
+fn missing_saved_worktree_plans_are_refused() {
+    let fx = Fx::new();
+    let base = fx.commit(None, &[], "base");
+    fx.branch("main", base);
+    fx.set_head("main");
+    assert!(Command::new("git")
+        .current_dir(&fx.path)
+        .args(["read-tree", "HEAD"])
+        .status()
+        .unwrap()
+        .success());
+    for args in [
+        vec![
+            "worktree",
+            "checkpoint",
+            "--task",
+            "t",
+            "--apply-plan",
+            "absent.json",
+            "--json",
+        ],
+        vec!["worktree", "add-apply", "absent.json", "--json"],
+    ] {
+        let out = stw(&fx.path, &args);
+        let doc = json(&out, 2);
+        assert_eq!(doc["outcome"], "refused", "{doc}");
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("saved worktree plan not found"),
+            "{doc}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_saved_worktree_plans_are_failures() {
+    use std::os::unix::fs::symlink;
+    let fx = Fx::new();
+    let base = fx.commit(None, &[], "base");
+    fx.branch("main", base);
+    fx.set_head("main");
+    assert!(Command::new("git")
+        .current_dir(&fx.path)
+        .args(["read-tree", "HEAD"])
+        .status()
+        .unwrap()
+        .success());
+    symlink("loop.json", fx.path.join("loop.json")).unwrap();
+    for args in [
+        vec![
+            "worktree",
+            "checkpoint",
+            "--task",
+            "t",
+            "--apply-plan",
+            "loop.json",
+            "--json",
+        ],
+        vec!["worktree", "add-apply", "loop.json", "--json"],
+    ] {
+        let out = stw(&fx.path, &args);
+        let doc = json(&out, 1);
+        assert_eq!(doc["outcome"], "refused", "{doc}");
+        if doc["schema_version"] == 5 {
+            assert_eq!(doc["writes"], serde_json::json!([]), "{doc}");
+        }
+    }
+}
