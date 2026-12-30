@@ -1323,6 +1323,34 @@ fn reviewed_address_skips_a_clear_that_was_revoked() {
     );
     review(
         &fx.path,
+        "sol-8",
+        &[
+            "post",
+            "--head",
+            &format!("{id}/2"),
+            "--vote",
+            "Code-Review=-1",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    let vetoed = change(&fx.path, &["show", &format!("{id}/reviewed")], 0);
+    assert_eq!(vetoed["data"]["change"]["head"], first, "{vetoed}");
+    review(
+        &fx.path,
+        "sol-8",
+        &[
+            "post",
+            "--head",
+            &format!("{id}/2"),
+            "--vote",
+            "Code-Review=+1",
+        ],
+        0,
+    );
+    review(
+        &fx.path,
         "sol-9",
         &[
             "post",
