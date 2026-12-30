@@ -267,6 +267,9 @@ mod code_registry_tests {
             if path.ends_with("message.rs") {
                 literal_after(&text, "usage(", false, &mut used);
             }
+            if path.ends_with("change/local_review/mod.rs") {
+                literal_after(&text, "Self::new(", true, &mut used);
+            }
             if path.ends_with("trailer.rs") {
                 literal_after(&text, "const HELD_CODE: &str =", false, &mut used);
             }
@@ -317,6 +320,14 @@ mod code_registry_tests {
             .unwrap();
         literal_after(votes, "=>", false, &mut used);
         literal_after(&policy, "result.verdict =", false, &mut used);
+        let carry_code = policy
+            .split("let code = evidence")
+            .nth(1)
+            .expect("carry refusal code not found")
+            .split("return Err(Issue::new")
+            .next()
+            .expect("carry refusal code is incomplete");
+        literal_after(carry_code, ".map_or(", false, &mut used);
         used.extend(review_verdict_codes(&policy));
         // Unknown is returned as `incomplete` before it can become a refusal code.
         used.remove("unknown");
