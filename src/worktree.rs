@@ -18,6 +18,17 @@ const PLAN_FORMAT: &str = "stw-workspace-plan-v1";
 const ADD_PLAN_FORMAT: &str = "stw-worktree-plan-v1";
 const TASK_REFS: &str = "refs/stw/tasks/";
 
+fn read_saved_plan(path: &Path) -> Result<Vec<u8>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(bytes),
+        Err(error) if error.kind() == ErrorKind::NotFound => Err(Error::usage(format!(
+            "saved worktree plan not found: {}",
+            path.display()
+        ))),
+        Err(error) => Err(error.into()),
+    }
+}
+
 #[derive(Subcommand)]
 pub(crate) enum WorktreeCommand {
     /// Save the index and working tree under a local task ref
@@ -231,7 +242,7 @@ pub(crate) fn run(command: WorktreeCommand) -> Result<u8> {
                 Ok(())
             }
             WorktreeCommand::CommitApply(a) => {
-                let bytes = fs::read(&a.plan)?;
+                let bytes = read_saved_plan(&a.plan)?;
                 let doc: Value = serde_json::from_slice(&bytes).map_err(|error| {
                     Error::usage(format!("invalid selective commit plan: {error}"))
                 })?;
@@ -579,7 +590,7 @@ fn checkpoint(
             return Ok(());
         }
         if let Some(path) = &args.apply_plan {
-            let saved: CheckpointPlan = serde_json::from_slice(&fs::read(path)?)
+            let saved: CheckpointPlan = serde_json::from_slice(&read_saved_plan(path)?)
                 .map_err(|error| Error::usage(format!("invalid saved checkpoint plan: {error}")))?;
             if saved != current {
                 return Err(Error::preflight(
@@ -844,7 +855,7 @@ fn add_apply(
     report: &mut Value,
 ) -> Result<()> {
     report["created"] = json!(false);
-    let plan: AddPlan = serde_json::from_slice(&fs::read(&args.plan)?)
+    let plan: AddPlan = serde_json::from_slice(&read_saved_plan(&args.plan)?)
         .map_err(|error| Error::usage(format!("invalid saved worktree plan: {error}")))?;
     if plan.format != ADD_PLAN_FORMAT {
         return Err(Error::usage("invalid saved worktree plan format"));
