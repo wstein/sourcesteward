@@ -1286,6 +1286,21 @@ fn vote_short_change_id_wins_over_a_colliding_branch() {
     assert_eq!(refused["code"], "head-not-in-change", "{refused}");
     assert_eq!(git(&fx.path, &["rev-parse", &a_ref]), before_a);
     assert_eq!(git(&fx.path, &["rev-parse", &b_ref]), before_b);
+    let explicit = format!("refs/heads/{short}");
+    let branch_vote = review(
+        &fx.path,
+        "sol",
+        &[
+            "post",
+            &explicit,
+            "--head",
+            &b_head,
+            "--vote",
+            "Code-Review=+1",
+        ],
+        0,
+    );
+    assert_eq!(branch_vote["entry"]["head"], b_head);
     let posted = review(
         &fx.path,
         "sol",
