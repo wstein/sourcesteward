@@ -670,10 +670,10 @@ pub(crate) static CHANGE_COMMAND: std::sync::OnceLock<(String, Option<String>)> 
     std::sync::OnceLock::new();
 
 #[cfg(test)]
-mod next_command_tests {
+pub(crate) mod next_command_tests {
     use clap::Parser;
 
-    fn next_command_parses(command: &str) -> bool {
+    pub(crate) fn next_command_parses(command: &str) -> bool {
         let mut words = Vec::new();
         let mut word = String::new();
         let mut quote = None;
@@ -794,7 +794,60 @@ mod next_command_tests {
             fn visit_lit_str(&mut self, lit: &'ast syn::LitStr) {
                 self.0.push(lit.value());
             }
+            fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+                if let syn::Expr::Path(path) = call.func.as_ref() {
+                    let names: Vec<_> = path
+                        .path
+                        .segments
+                        .iter()
+                        .map(|s| s.ident.to_string())
+                        .collect();
+                    if names.ends_with(&["Refusal".into(), "new".into()]) && call.args.len() == 3 {
+                        self.visit_expr(&call.args[0]);
+                        self.visit_expr(&call.args[2]);
+                        return;
+                    }
+                }
+                syn::visit::visit_expr_call(self, call);
+            }
             fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+                if mac.path.is_ident("format") {
+                    use syn::parse::Parser;
+                    let parser =
+                        syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated;
+                    if let Ok(args) = parser.parse2(mac.tokens.clone()) {
+                        if let [syn::Expr::Lit(syn::ExprLit {
+                            lit: syn::Lit::Str(fmt),
+                            ..
+                        }), syn::Expr::Lit(syn::ExprLit {
+                            lit: syn::Lit::Int(number),
+                            ..
+                        })] = args.iter().collect::<Vec<_>>().as_slice()
+                        {
+                            let source = fmt.value();
+                            if matches!(
+                                number.suffix(),
+                                "" | "usize"
+                                    | "u8"
+                                    | "u16"
+                                    | "u32"
+                                    | "u64"
+                                    | "u128"
+                                    | "isize"
+                                    | "i8"
+                                    | "i16"
+                                    | "i32"
+                                    | "i64"
+                                    | "i128"
+                            ) && source.contains("{}")
+                            {
+                                self.0
+                                    .push(source.replacen("{}", number.base10_digits(), 1));
+                                return;
+                            }
+                        }
+                    }
+                }
                 fn tokens(stream: proc_macro2::TokenStream, out: &mut Vec<String>) {
                     for token in stream {
                         match token {
@@ -925,6 +978,13 @@ mod next_command_tests {
                     .replace("--pr N", "--pr 1")
                     .replace("--pr TEST", "--pr 1")
                     .replace("--ps TEST", "--ps 1");
+                // The missing-event producer's captured `n` is declared as usize.
+                if path.ends_with("data_cmd.rs")
+                    && s.contains("--event {n}")
+                    && text.contains("n: usize")
+                {
+                    normalized = normalized.replace("--event TEST", "--event 1");
+                }
                 if !next_command_parses(&normalized) {
                     bad.push(format!("{}: {}", path.display(), normalized));
                 }

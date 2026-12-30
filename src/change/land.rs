@@ -1398,12 +1398,7 @@ fn land_checked(
     }
 
     // the landing is proved again against what the target holds now, then the change closes
-    let mut finish = format!("stw change land {cid} --into {}", target.name);
-    if let Some(text) = changelog["text"].as_str() {
-        let _ = write!(finish, " --changelog '{}'", text.replace('\'', "'\\''"));
-    } else if changelog["skip"] == true {
-        finish.push_str(" --changelog-skip");
-    }
+    let finish = close_recovery_hint(&cid, &target.name, &changelog);
     let closed = (|| -> Result<(Value, close::Closed)> {
         if crate::signals::stopped() {
             return Err(Refusal::interrupted());
@@ -1971,5 +1966,34 @@ fn landing_proof(proof: &Value) -> stw_model::change::LandingProof {
             .flatten()
             .map(landing_proof)
             .collect(),
+    }
+}
+
+fn close_recovery_hint(cid: &str, target: &str, changelog: &Value) -> String {
+    use std::fmt::Write as _;
+    let mut finish = format!("stw change land {cid} --into {target}");
+    if let Some(text) = changelog["text"].as_str() {
+        let _ = write!(finish, " --changelog '{}'", text.replace('\'', "'\\''"));
+    } else if changelog["skip"] == true {
+        finish.push_str(" --changelog-skip");
+    }
+    finish
+}
+
+#[cfg(test)]
+mod recovery_hint_tests {
+    #[test]
+    fn close_hint_parses_with_changelog_variants() {
+        for value in [
+            serde_json::json!({}),
+            serde_json::json!({"skip": true}),
+            serde_json::json!({"text": "two words and owner's quote"}),
+        ] {
+            let command = super::close_recovery_hint("CHANGE", "main", &value);
+            assert!(
+                crate::cli::next_command_tests::next_command_parses(&command),
+                "{command}"
+            );
+        }
     }
 }

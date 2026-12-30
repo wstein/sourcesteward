@@ -144,11 +144,7 @@ fn execute(
             }
             if let Some(n) = event {
                 if n == 0 || n > events.len() {
-                    return Err(Refusal::new(
-                        "not-found",
-                        format!("{category}/{id} has {} event(s), not {n}", events.len()),
-                        format!("stw data read {category} {id}"),
-                    ));
+                    return Err(missing_event(&category, &id, n, events.len()));
                 }
                 events = vec![events.swap_remove(n - 1)];
             }
@@ -244,6 +240,27 @@ fn execute(
 
 // A record may come from an older tool or contain arbitrary JSON objects. Keep
 // its events readable even when they do not describe one of the known entities.
+fn missing_event(category: &str, id: &str, n: usize, count: usize) -> Refusal {
+    Refusal::new(
+        "not-found",
+        format!("{category}/{id} has {count} event(s), not {n}"),
+        format!("stw data read {category} {id}"),
+    )
+}
+
+#[cfg(test)]
+mod recovery_hint_tests {
+    #[test]
+    fn missing_event_hint_parses_as_generated() {
+        let error = super::missing_event("decisions", "D-1", 99, 1);
+        assert!(
+            crate::cli::next_command_tests::next_command_parses(&error.next),
+            "{}",
+            error.next
+        );
+    }
+}
+
 fn decision(id: &str, events: &[Value]) -> Option<Decision> {
     let (first, rest) = events.split_first()?;
     if first["type"] != "opened" {

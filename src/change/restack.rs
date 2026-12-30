@@ -931,11 +931,7 @@ pub(super) fn run(
         report.field("conflicts", json!(conflicts));
         if dry_run {
             report.text.push_str("nothing was written\n");
-            let suffix = onto.map(|v| format!(" --onto {v}")).unwrap_or_default();
-            report.next(
-                format!("stw change restack {cid}{suffix}"),
-                "apply this stack",
-            );
+            report.next(apply_recovery_hint(&cid, onto), "apply this stack");
             return Ok(report);
         }
         if let Some(operation) = publish(&again, &stack, &members, mem, enabled, &mut report)? {
@@ -1350,5 +1346,24 @@ impl Continuation {
         let op = publish_members(ctx, &ids, &self.members, Some(done))?
             .ok_or_else(|| Refusal::failed("no Change moved during resolve"))?;
         Ok(op)
+    }
+}
+
+fn apply_recovery_hint(cid: &str, onto: Option<&str>) -> String {
+    let suffix = onto.map(|v| format!(" --onto {v}")).unwrap_or_default();
+    format!("stw change restack {cid}{suffix}")
+}
+
+#[cfg(test)]
+mod recovery_hint_tests {
+    #[test]
+    fn apply_hint_parses_with_and_without_onto() {
+        for onto in [None, Some("release")] {
+            let command = super::apply_recovery_hint("CHANGE", onto);
+            assert!(
+                crate::cli::next_command_tests::next_command_parses(&command),
+                "{command}"
+            );
+        }
     }
 }

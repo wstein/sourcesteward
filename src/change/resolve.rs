@@ -2441,3 +2441,17 @@ pub(super) fn run(ctx: &Ctx, cid: &str, given: Option<Vec<String>>, leave: bool)
         false => leave_first(cid, refusal),
     })
 }
+
+#[cfg(test)]
+mod recovery_hint_tests {
+    #[test]
+    fn blocked_files_hint_is_a_complete_command() {
+        let refusal = super::require_free("CHANGE", vec!["blocked".into()], "stw change resolve")
+            .unwrap_err();
+        assert!(
+            crate::cli::next_command_tests::next_command_parses(&refusal.next),
+            "{}",
+            refusal.next
+        );
+    }
+}
