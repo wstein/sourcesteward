@@ -89,6 +89,10 @@ fn unreadable_topic_plan_is_a_read_failure() {
     let path = fx.path.join("plan.json");
     fs::write(&path, "{}").unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0)).unwrap();
+    if fs::read(&path).is_ok() {
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        return;
+    }
     let out = Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(&fx.path)
         .env_remove("STW_ACTOR")

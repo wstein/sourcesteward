@@ -1295,6 +1295,10 @@ fn unreadable_local_copy_of_the_remote_head_is_a_read_failure() {
         .join(&base[2..]);
     let perm = std::fs::metadata(&path).unwrap().permissions();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0)).unwrap();
+    if std::fs::read(&path).is_ok() {
+        std::fs::set_permissions(&path, perm).unwrap();
+        return;
+    }
     let (rc, doc) = data(&one.path, &["push", "--dry-run"], "");
     std::fs::set_permissions(&path, perm).unwrap();
     assert_eq!(git(&bare, &["rev-parse", "refs/heads/main"]), base);
