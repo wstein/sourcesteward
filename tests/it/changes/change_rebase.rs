@@ -135,8 +135,9 @@ fn rebase_refuses_a_repeated_head_after_undo() {
         vec!["rebase", &id, "--onto", target, "--dry-run"],
         vec!["rebase", &id, "--onto", target],
     ] {
-        let refused = change(&fx.path, &args, 1);
+        let refused = change(&fx.path, &args, 2);
         assert_eq!(refused["error"]["code"], "head-seen-before", "{refused}");
+        assert_eq!(refused["writes"], serde_json::json!([]), "{refused}");
         assert_eq!(
             refused["error"]["next"],
             format!("stw change rebase {id} --onto 'refs/heads/{target}'"),
@@ -161,8 +162,9 @@ fn a_repeated_target_head_does_not_suggest_retrying_an_empty_rebase() {
     assert_eq!(done["head"], target, "{done}");
     undo(&ws, "undo");
     for args in [vec!["rebase", &id, "--dry-run"], vec!["rebase", &id]] {
-        let refused = change(&fx.path, &args, 1);
+        let refused = change(&fx.path, &args, 2);
         assert_eq!(refused["error"]["code"], "head-seen-before", "{refused}");
+        assert_eq!(refused["writes"], serde_json::json!([]), "{refused}");
         assert_eq!(
             refused["error"]["next"],
             format!("stw change show {id}"),
@@ -176,7 +178,7 @@ fn a_repeated_target_head_does_not_suggest_retrying_an_empty_rebase() {
             "{refused}"
         );
         let output = stw(&fx.path, &args);
-        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(output.status.code(), Some(2));
         let human = text(&output);
         assert!(human.contains(&format!("stw change show {id}")), "{human}");
         assert!(!human.contains("Retry"), "{human}");

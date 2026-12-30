@@ -1161,7 +1161,8 @@ fn caller_in_worktree_recovery_quotes_repository_with_spaces() {
     fs::rename(&fx.path, &spaced).unwrap();
     fx.path = spaced;
     let (id, ws) = start(&fx.path);
-    let doc = json(&ws, &["abandon", &id], 1);
+    let doc = json(&ws, &["abandon", &id], 2);
+    assert_eq!(doc["writes"], serde_json::json!([]), "{doc}");
     assert_eq!(doc["error"]["code"], "caller-in-worktree", "{doc}");
     let hint = doc["error"]["next"][0]["command"].as_str().unwrap();
     let binary = Path::new(env!("CARGO_BIN_EXE_stw"));

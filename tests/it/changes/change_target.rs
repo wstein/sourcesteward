@@ -415,7 +415,8 @@ fn land_refusal_preserves_the_named_target_in_rebase_hint() {
     for branch in ["release/owner's", "release/branch'xy'z", "release/cost$USD"] {
         git(&fx.path, &["branch", branch]);
         let target = format!("refs/heads/{branch}");
-        let refused = json(&fx.path, &["land", &id, "--into", &target, "--dry-run"], 1);
+        let refused = json(&fx.path, &["land", &id, "--into", &target, "--dry-run"], 2);
+        assert_eq!(refused["writes"], serde_json::json!([]), "{refused}");
         assert_eq!(refused["error"]["code"], "target-differs", "{refused}");
         let command = refused["error"]["next"][0]["command"].as_str().unwrap();
         let output = Command::new("sh")

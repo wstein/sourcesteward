@@ -1209,7 +1209,8 @@ fn interrupted_restack_undo_names_an_unexpected_cached_head() {
     let mut doc: Value = serde_json::from_slice(&std::fs::read(&local).unwrap()).unwrap();
     doc["saved_head"] = serde_json::json!(earlier);
     std::fs::write(&local, serde_json::to_vec(&doc).unwrap()).unwrap();
-    let refused = run(&fx.path, "terra-1", &["undo"], 1);
+    let refused = run(&fx.path, "terra-1", &["undo"], 2);
+    assert_eq!(refused["writes"], serde_json::json!([]), "{refused}");
     assert_eq!(refused["error"]["code"], "moved-since", "{refused}");
     let message = refused["error"]["message"].as_str().unwrap();
     assert!(message.contains(&earlier[..8]), "{refused}");
@@ -1245,7 +1246,8 @@ fn interrupted_restack_undo_still_respects_a_pending_review() {
     review(&fx.path, "terra-1", &["start", &b, "--ps", "2"], 0);
     git(&b_ws, &["checkout", "-q", "--detach", &old]);
     std::fs::write(local, prior).unwrap();
-    let refused = run(&fx.path, "terra-1", &["undo"], 1);
+    let refused = run(&fx.path, "terra-1", &["undo"], 2);
+    assert_eq!(refused["writes"], serde_json::json!([]), "{refused}");
     assert_eq!(refused["error"]["code"], "review-running", "{refused}");
     assert_eq!(git(&b_ws, &["rev-parse", "HEAD"]), old);
     assert_eq!(
