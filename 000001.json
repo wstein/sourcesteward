@@ -1,0 +1,37 @@
+{
+  "changelog": {
+    "text": "Preserve valid recovery commands and prevent repeated rebase heads."
+  },
+  "commits": [
+    "c4d6fd631fe357e3e97bc56e924360057421e2d5",
+    "6f2fa90c2fe13faabdfbc384d46db04812d27d57",
+    "dec643bd5e847d907ef7dac8b4ca3f7c62170124",
+    "98d7169f3ba45652acde4982b87d820c5b814b23",
+    "ccc291896b4fb058ff60cc28451a4c08ff29f0ea",
+    "61618c44924ae5dd29b2aef265f6fd021573af7e",
+    "fae88c9be6c22a90f29ed56085cceb5b981fa898",
+    "51c3e09463f450e26c8d5441d81750fef66fa520",
+    "9c80960d37315dc4f573cfacddfd30b83abbfdb4",
+    "3f8e78aa38c4213761e488865e0f2b66b29c87b5",
+    "0661aac1c6f6e1a20e9dc202daa8eb11033528af",
+    "30645a03b67b5b7e852217617e9de27617ad5c35",
+    "dd4959559c8e260d219791347ec3c30f19ebedfd",
+    "00e231ae683ba35db9d2be47186798f9efe78f8d",
+    "882014e54f4014f6bbfa8905ecd3460115237238",
+    "fc27e6cba4eb218bce8fbc631811b2b0a2aca9ee",
+    "ece1005664b725e556fe3f43bfafde7477317c24",
+    "293c3fd0975c604d3aeb4d5088a60adad706ad93",
+    "62ef5bf69630f4f027d38fd1e6dec85475aa2371",
+    "d8d07257897699c24a94aa26dbd8982a8cd1b638",
+    "c30890219d7908375a4293f7254339d5c4705a74",
+    "1bc875984a01046d387cd43843b6f72fb759f45f"
+  ],
+  "head": "c4d6fd631fe357e3e97bc56e924360057421e2d5",
+  "id": "RSYB33T0RCJHJ",
+  "review": {
+    "head": "c4d6fd631fe357e3e97bc56e924360057421e2d5",
+    "reviewer": "claude-rev-p1",
+    "verdict": "clear"
+  },
+  "v": 1
+}
