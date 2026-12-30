@@ -268,15 +268,18 @@ fn run_plan(a: TopicPlanArgs) -> u8 {
                 (
                     format!(
                         "stw topic plan {} --pr {} --out {}",
-                        a.branch,
+                        crate::oplog::undo_plan::shell_word(&a.branch),
                         a.pr,
-                        file.display()
+                        crate::oplog::undo_plan::shell_word(&file.to_string_lossy())
                     ),
                     "after the blockers are gone".to_string(),
                 )
             } else {
                 (
-                    format!("stw topic apply {}", file.display()),
+                    format!(
+                        "stw topic apply {}",
+                        crate::oplog::undo_plan::shell_word(&file.to_string_lossy())
+                    ),
                     "the owner takes the steps (refused when STW_ACTOR is set)".to_string(),
                 )
             };

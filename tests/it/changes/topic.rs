@@ -1448,3 +1448,46 @@ fn a_topic_with_a_conflict_commit_is_neither_planned_nor_applied() {
     assert_eq!(w.remote("refs/heads/main"), main);
     w.blocked("conflicted");
 }
+
+#[test]
+fn resume_recovery_quotes_plan_path_with_spaces() {
+    let w = world(true);
+    w.plan();
+    let spaced = w.dir.path().join("topic plan.json");
+    std::fs::rename(w.out(), &spaced).unwrap();
+    let out = w.cmd(
+        &[
+            "apply",
+            spaced.to_str().unwrap(),
+            "--resume",
+            "--dry-run",
+            "--json",
+        ],
+        None,
+        &[],
+    );
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["error"]["code"], "resume-refused", "{doc}");
+    let hint = doc["error"]["next"].as_str().unwrap();
+    let binary = Path::new(env!("CARGO_BIN_EXE_stw"));
+    let path = format!(
+        "{}:{}",
+        binary.parent().unwrap().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let follow = Command::new("sh")
+        .arg("-c")
+        .arg(format!("{hint} --resume --dry-run --json"))
+        .current_dir(&w.fx.path)
+        .env_remove("STW_ACTOR")
+        .env_remove("STW_AGENT")
+        .env("PATH", path)
+        .env("GH_TOKEN", "TEST-TOKEN")
+        .env("STW_GITHUB_API_URL", &w.api.url)
+        .env("STW_TOPIC_PR_WAIT", "0")
+        .output()
+        .unwrap();
+    let result: Value =
+        serde_json::from_slice(&follow.stdout).unwrap_or_else(|_| panic!("{hint}: {follow:?}"));
+    assert_eq!(result["error"]["code"], "resume-refused", "{result}");
+}
