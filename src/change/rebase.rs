@@ -454,7 +454,7 @@ fn plan(
         }
         other => other?,
     };
-    refuse_repeated_head(change, tip, requested)?;
+    refuse_repeated_head(change, tip, onto, requested)?;
     if let Some(ws) = ws {
         let reading = Ctx {
             repo: mem.clone(),
@@ -581,13 +581,25 @@ fn sign(ws: &Path, plan: &mut Plan) -> Result<()> {
     Ok(())
 }
 
-fn refuse_repeated_head(change: &Change, head: ObjectId, requested: Option<&str>) -> Result<()> {
+fn refuse_repeated_head(
+    change: &Change,
+    head: ObjectId,
+    onto: ObjectId,
+    requested: Option<&str>,
+) -> Result<()> {
     if change.facts("edge").any(|edge| {
         edge["new"]
             .as_str()
             .and_then(|value| ObjectId::from_hex(value.as_bytes()).ok())
             == Some(head)
     }) {
+        if head == onto {
+            return Err(Refusal::new(
+                "head-seen-before",
+                format!("the rebase would repeat an earlier head of {}; all replayed work is already on the target. Nothing changed", change.id),
+                format!("stw change show {}", change.id),
+            ));
+        }
         let suffix = requested
             .map(|target| format!(" --onto {}", shell_word(target)))
             .unwrap_or_default();
@@ -616,7 +628,7 @@ fn apply(
 ) -> Result<Option<String>> {
     let cid = &change.id;
     sign(ws, plan)?;
-    refuse_repeated_head(change, plan.head, requested)?;
+    refuse_repeated_head(change, plan.head, plan.onto, requested)?;
     super::stamp::head_still(ctx, admin, change.head)?;
     if let Some(mut objects) = plan.mem.objects.take_object_memory() {
         for (_, (kind, data)) in objects.drain() {

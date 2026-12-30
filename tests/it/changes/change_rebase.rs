@@ -145,6 +145,45 @@ fn rebase_refuses_a_repeated_head_after_undo() {
     }
 }
 
+#[test]
+fn a_repeated_target_head_does_not_suggest_retrying_an_empty_rebase() {
+    let fx = repo();
+    let (id, ws, _) = saved(&fx, "f", "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n");
+    std::fs::write(
+        fx.path.join("f"),
+        "ONE\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n",
+    )
+    .unwrap();
+    git(&fx.path, &["add", "f"]);
+    git(&fx.path, &["commit", "-qm", "Upstream contains the work"]);
+    let target = git(&fx.path, &["rev-parse", "HEAD"]);
+    let done = change(&fx.path, &["rebase", &id], 0);
+    assert_eq!(done["head"], target, "{done}");
+    undo(&ws, "undo");
+    for args in [vec!["rebase", &id, "--dry-run"], vec!["rebase", &id]] {
+        let refused = change(&fx.path, &args, 1);
+        assert_eq!(refused["error"]["code"], "head-seen-before", "{refused}");
+        assert_eq!(
+            refused["error"]["next"],
+            format!("stw change show {id}"),
+            "{refused}"
+        );
+        assert!(
+            !refused["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("Retry"),
+            "{refused}"
+        );
+        let output = stw(&fx.path, &args);
+        assert_eq!(output.status.code(), Some(1));
+        let human = text(&output);
+        assert!(human.contains(&format!("stw change show {id}")), "{human}");
+        assert!(!human.contains("Retry"), "{human}");
+    }
+    assert!(stw(&fx.path, &["show", &id]).status.success());
+}
+
 /// Moving d/e out on main leaves d/f untouched. The Change replaces d by a file.
 fn replaced_folder() -> (Fx, String, PathBuf) {
     let fx = repo();
