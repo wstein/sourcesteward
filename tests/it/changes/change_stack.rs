@@ -132,14 +132,14 @@ fn two_levels_land_from_the_bottom() {
     correct_and_land(&fx, &a, &a_ws, "x1", TARGET);
 
     for report in [
-        change(&fx.path, &["land", &c, "--into", TARGET], 1),
-        change(&fx.path, &["rebase", &c, "--onto", "staging"], 1),
+        change(&fx.path, &["land", &c, "--into", TARGET], 2),
+        change(&fx.path, &["rebase", &c, "--onto", "staging"], 2),
         change(
             &fx.path,
             &["rebase", &c, "--onto", "staging", "--dry-run"],
-            1,
+            2,
         ),
-        prepare(&fx, &c, &c_head, TARGET, 1),
+        prepare(&fx, &c, &c_head, TARGET, 2),
     ] {
         refused(&report, &format!("Land {b} first"));
     }
@@ -181,9 +181,9 @@ fn a_fast_forward_never_brings_an_open_change_along() {
     let main = git(&fx.path, &["rev-parse", "main"]);
     git(&fx.path, &["branch", "-f", "staging", &main]);
     for report in [
-        change(&fx.path, &["land", &upper], 1),
-        change(&fx.path, &["land", &upper, "--dry-run"], 1),
-        prepare(&fx, &upper, &upper_head, TARGET, 1),
+        change(&fx.path, &["land", &upper], 2),
+        change(&fx.path, &["land", &upper, "--dry-run"], 2),
+        prepare(&fx, &upper, &upper_head, TARGET, 2),
     ] {
         refused(&report, &format!("Land {lower} first"));
     }
@@ -201,10 +201,10 @@ fn a_change_below_that_landed_elsewhere_is_not_left_out() {
     advance(&fx, "upstream", "one\n");
     correct_and_land(&fx, &lower, &lower_ws, "lower", TARGET);
     commit(&fx.path, "other", "other\n", "On main");
-    let report = change(&fx.path, &["rebase", &upper, "--onto", "main"], 1);
+    let report = change(&fx.path, &["rebase", &upper, "--onto", "main"], 2);
     refused(&report, &format!("{lower}, which landed, but not on main"));
     refused(
-        &prepare(&fx, &upper, &upper_head, "refs/heads/main", 1),
+        &prepare(&fx, &upper, &upper_head, "refs/heads/main", 2),
         "not on main",
     );
     assert_eq!(git(&upper_ws, &["rev-parse", "HEAD"]), upper_head);
@@ -250,9 +250,9 @@ fn what_no_change_lists_is_never_dropped() {
     commit(&fx.path, "other", "other\n", "On main");
     let main = git(&fx.path, &["rev-parse", "main"]);
     for report in [
-        change(&fx.path, &["land", &upper], 1),
-        change(&fx.path, &["rebase", &upper], 1),
-        prepare(&fx, &upper, &head, "refs/heads/main", 1),
+        change(&fx.path, &["land", &upper], 2),
+        change(&fx.path, &["rebase", &upper], 2),
+        prepare(&fx, &upper, &head, "refs/heads/main", 2),
     ] {
         refused(&report, "would drop what is below them");
     }
@@ -440,7 +440,15 @@ fn nothing_below_or_between_reaches_a_target_that_did_not_get_it() {
                     }
                 }
             };
-            let exit = |passes: bool| i32::from(!passes);
+            let exit = |passes: bool| {
+                if passes {
+                    0
+                } else if state == Unreadable && place != Place::TwoDeeper {
+                    1
+                } else {
+                    2
+                }
+            };
             // the Change targets main: the check moves main to each line in turn
             let main = git(&fx.path, &["rev-parse", "main"]);
             git(&fx.path, &["checkout", "-q", "--detach"]);
@@ -490,9 +498,9 @@ fn a_line_that_names_a_landed_change_proves_no_landing() {
     git(&fx.path, &["checkout", "-q", "main"]);
     let (upper, _, _) = above(&fx, &copied, "upper");
     let main = git(&fx.path, &["rev-parse", "main"]);
-    refused(&change(&fx.path, &["land", &upper], 1), "no record says");
+    refused(&change(&fx.path, &["land", &upper], 2), "no record says");
     commit(&fx.path, "other", "other\n", "On main");
-    refused(&change(&fx.path, &["land", &upper], 1), "no record says");
+    refused(&change(&fx.path, &["land", &upper], 2), "no record says");
     assert_eq!(git(&fx.path, &["rev-parse", "main~1"]), main);
 }
 
@@ -519,7 +527,7 @@ fn only_the_last_landing_of_the_change_below_counts() {
         vec!["land", &upper, "--dry-run"],
         vec!["rebase", &upper, "--onto", "main"],
     ] {
-        refused(&change(&fx.path, &args, 1), "which landed, but not on main");
+        refused(&change(&fx.path, &args, 2), "which landed, but not on main");
     }
 }
 
@@ -529,7 +537,7 @@ fn an_abandoned_change_below_is_named_and_reopening_it_leads_on() {
     let (lower, _, lower_head) = below(&fx, "lower");
     let (upper, _, _) = above(&fx, &lower_head, "upper");
     change(&fx.path, &["abandon", &lower], 0);
-    let report = change(&fx.path, &["land", &upper], 1);
+    let report = change(&fx.path, &["land", &upper], 2);
     refused(&report, &format!("{lower}, which was abandoned"));
     assert_eq!(
         report["error"]["next"][0]["command"],
@@ -582,7 +590,7 @@ fn a_commit_that_the_landed_change_took_back_does_not_come_along() {
     change(&fx.path, &["land", &lower], 0);
     let main = git(&fx.path, &["rev-parse", "main"]);
     for args in [vec!["land", &upper], vec!["land", &upper, "--dry-run"]] {
-        let report = change(&fx.path, &args, 1);
+        let report = change(&fx.path, &args, 2);
         refused(
             &report,
             &format!("{lower}, which landed on main without it"),
@@ -641,7 +649,7 @@ fn the_advice_for_a_commit_of_no_change_below_leads_on() {
     git(&fx.path, &["checkout", "-q", "main"]);
     let (upper, ws, _) = above(&fx, &theirs, "upper");
     commit(&fx.path, "other", "other\n", "On main");
-    let report = change(&fx.path, &["land", &upper], 1);
+    let report = change(&fx.path, &["land", &upper], 2);
     let next = report["error"]["next"][0]["command"]
         .as_str()
         .unwrap()
@@ -764,7 +772,7 @@ fn restack_autostash_moves_an_empty_follower_without_absorbing_its_local_files()
         &fx.path,
         &["for-each-ref", "--format=%(refname) %(objectname)"],
     );
-    change(&fx.path, &["restack", b, "--no-autostash"], 1);
+    change(&fx.path, &["restack", b, "--no-autostash"], 2);
     change(&fx.path, &["restack", b, "--autostash", "--dry-run"], 0);
     assert_eq!(
         git(
@@ -795,7 +803,7 @@ fn restack_autostash_moves_an_empty_follower_without_absorbing_its_local_files()
     assert_eq!(git(&ws, &["for-each-ref", "refs/stw/autostash/"]), "");
     // Undo also moves the empty follower. Check and pin both worktrees.
     let op = moved["operation"].as_str().unwrap();
-    run(&fx.path, "terra-1", &["undo", op], 1);
+    run(&fx.path, "terra-1", &["undo", op], 2);
     assert_eq!(git(&ws, &["status", "--porcelain"]), dirty);
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), lower);
     std::fs::write(a_ws.join("lower"), "lower edit\n").unwrap();
@@ -840,7 +848,7 @@ fn restack_autostash_refuses_a_loose_file_in_the_way_before_publishing_either_ch
     std::fs::write(b_ws.join("incoming"), "mine\n").unwrap();
     std::fs::write(a_ws.join("lower"), "my edit\n").unwrap();
     commit(&fx.path, "incoming", "theirs\n", "Upstream");
-    let refused = change(&fx.path, &["restack", &b, "--autostash"], 1);
+    let refused = change(&fx.path, &["restack", &b, "--autostash"], 2);
     assert_eq!(
         refused["error"]["code"], "untracked-in-the-way",
         "{a}: {refused}"
@@ -870,7 +878,7 @@ fn restack_refuses_work_at_the_top_before_moving_the_bottom() {
     );
     let extra = commit(&a_ws, "extra", "saved later\n", "Unrecorded");
     std::fs::write(b_ws.join("upper"), "local edit\n").unwrap();
-    let refusal = change(&fx.path, &["restack", &a], 1);
+    let refusal = change(&fx.path, &["restack", &a], 2);
     assert!(
         refusal["error"]["message"].as_str().unwrap().contains(&b),
         "{refusal}"
@@ -1030,7 +1038,7 @@ fn restack_keeps_separate_conflicts_and_a_clean_top_on_the_new_stack() {
             .is_empty(),
         "{upper}"
     );
-    let stopped = change(&fx.path, &["restack", &b], 1);
+    let stopped = change(&fx.path, &["restack", &b], 2);
     assert_eq!(stopped["error"]["code"], "conflicted", "{stopped}");
     assert_eq!(stopped["error"]["next"], format!("stw change resolve {a}"));
     change(&fx.path, &["resolve", &a], 0);
@@ -1044,7 +1052,7 @@ fn restack_refuses_a_fork_but_a_leaf_names_the_sibling_it_leaves_where_it_is() {
     let (b, b_ws, second) = above(&fx, &first, "left");
     let (c, c_ws, sibling) = above(&fx, &first, "right");
     let target = commit(&fx.path, "new-target", "target\n", "Upstream");
-    let refused = change(&fx.path, &["restack", &a], 1);
+    let refused = change(&fx.path, &["restack", &a], 2);
     assert_eq!(refused["error"]["code"], "branched-stack", "{refused}");
     assert_eq!(git(&a_ws, &["rev-parse", "HEAD"]), first);
     assert_eq!(git(&b_ws, &["rev-parse", "HEAD"]), second);
@@ -1110,7 +1118,7 @@ fn restack_refuses_to_drop_an_unlanded_base_outside_the_named_line() {
     git(&fx.path, &["checkout", "-q", "main"]);
     let (b, b_ws, head) = above(&fx, &theirs, "upper");
     commit(&fx.path, "new-target", "target\n", "Upstream");
-    let refused = change(&fx.path, &["restack", &b], 1);
+    let refused = change(&fx.path, &["restack", &b], 2);
     assert_eq!(refused["error"]["code"], "base-not-landed", "{refused}");
     assert_eq!(git(&b_ws, &["rev-parse", "HEAD"]), head);
 }
@@ -1273,7 +1281,7 @@ esac"#,
     assert!(a_ws.join("new-target").exists());
     assert_eq!(git(&b_ws, &["rev-parse", "HEAD"]), second);
     std::fs::write(b_ws.join("upper"), "local edit\n").unwrap();
-    run(&fx.path, "terra-1", &["undo", op], 1);
+    run(&fx.path, "terra-1", &["undo", op], 2);
     assert_eq!(
         std::fs::read_to_string(b_ws.join("upper")).unwrap(),
         "local edit\n"
@@ -1390,7 +1398,7 @@ fn restack_refuses_to_drop_a_foreign_commit_between_two_members() {
     let (b, b_ws, second) = above(&fx, &extra, "upper");
     super::change_follows::legacy_link(&fx, &b, &format!("change:{a}"));
     commit(&fx.path, "upstream", "updated\n", "Target");
-    let refused = change(&fx.path, &["restack", &b], 1);
+    let refused = change(&fx.path, &["restack", &b], 2);
     assert_eq!(refused["error"]["code"], "base-not-landed", "{refused}");
     let next = refused["error"]["next"].as_str().unwrap();
     assert!(next.contains(&extra), "{refused}");
@@ -1429,7 +1437,7 @@ fn restack_preserves_the_published_top_and_its_lower_member() {
         0,
     );
     commit(&fx.path, "upstream", "updated\n", "Target");
-    let refused = change(&fx.path, &["restack", &a], 1);
+    let refused = change(&fx.path, &["restack", &a], 2);
     assert_eq!(refused["error"]["code"], "published", "{refused}");
     assert_eq!(git(&a_ws, &["rev-parse", "HEAD"]), first);
     assert_eq!(git(&b_ws, &["rev-parse", "HEAD"]), second);
@@ -1523,7 +1531,7 @@ fn undo_parent_also_reconnects_children_outside_the_record() {
         }
         run(&fx.path, "terra-1", &["claim", &a], 0);
         let foreign = |args: &[&str]| {
-            let denied = run(&a_ws, "other-1", args, 1);
+            let denied = run(&a_ws, "other-1", args, 2);
             assert_eq!(denied["error"]["code"], "claimed-by-other", "{denied}");
         };
         foreign(&["undo"]);
@@ -1738,7 +1746,7 @@ fn restack_checks_ignored_files_in_the_upper_worktree_before_any_move() {
     commit(&fx.path, "target-file", "target\n", "Target");
     std::fs::write(fx.path.join(".git/info/exclude"), "target-file\n").unwrap();
     std::fs::write(b_ws.join("target-file"), "kept\n").unwrap();
-    let refusal = change(&fx.path, &["restack", &a], 1);
+    let refusal = change(&fx.path, &["restack", &a], 2);
     assert_eq!(refusal["error"]["code"], "ignored-in-the-way", "{refusal}");
     assert_eq!(git(&a_ws, &["rev-parse", "HEAD"]), first);
     assert_eq!(git(&b_ws, &["rev-parse", "HEAD"]), second);
@@ -1777,7 +1785,7 @@ fn restack_rechecks_the_target_and_links_after_the_plan_before_writing() {
                 real_git().display()
             ),
         );
-        let refused = json_with_path(&fx.path, &["restack", &a], &path, 1);
+        let refused = json_with_path(&fx.path, &["restack", &a], &path, 2);
         assert!(
             matches!(
                 refused["error"]["code"].as_str(),
@@ -1805,7 +1813,7 @@ fn restack_resolve_leaves_an_upper_edit_and_open_solution_in_place_then_retries(
     assert_eq!(opened["data"]["items"][0]["changes"][0]["change"], a);
     super::change_resolve::solve(&a_ws, "lower", "work saved\n");
     std::fs::write(b_ws.join("middle"), "local edit\n").unwrap();
-    let blocked = change(&fx.path, &["resolve", &b, "--done"], 1);
+    let blocked = change(&fx.path, &["resolve", &b, "--done"], 2);
     assert_eq!(blocked["error"]["code"], "uncommitted-work", "{blocked}");
     assert_eq!(
         std::fs::read_to_string(b_ws.join("middle")).unwrap(),
@@ -1850,7 +1858,7 @@ fn restack_done_keeps_the_owners_staged_and_unstaged_work_beside_the_conflict() 
     std::fs::write(a_ws.join("lines.txt"), "staged edit\n").unwrap();
     git(&a_ws, &["add", "lines.txt"]);
     std::fs::write(a_ws.join("lines.txt"), "unstaged edit\n").unwrap();
-    let unsafe_index = change(&fx.path, &["resolve", &b, "--done"], 1);
+    let unsafe_index = change(&fx.path, &["resolve", &b, "--done"], 2);
     assert_eq!(
         unsafe_index["error"]["code"], "resolve-staged",
         "{unsafe_index}"
@@ -2053,7 +2061,7 @@ fn restack_does_not_finish_only_the_owner_when_its_folder_disappears() {
     let old = git(&b_ws, &["rev-parse", "HEAD"]);
     let elsewhere = fx.path.parent().unwrap().join("kept-worktree");
     std::fs::rename(&a_ws, &elsewhere).unwrap();
-    let denied = change(&fx.path, &["abandon", &a], 1);
+    let denied = change(&fx.path, &["abandon", &a], 2);
     assert_eq!(denied["error"]["code"], "no-worktree", "{denied}");
     assert_eq!(git(&b_ws, &["rev-parse", "HEAD"]), old);
     std::fs::rename(&elsewhere, &a_ws).unwrap();
@@ -2084,7 +2092,7 @@ fn restack_done_previews_ignored_upper_paths_and_rechecks_after_the_preview() {
                 b_ws.display()
             );
             let path = fake_git_wrapping(bin.path(), "ls-files", "", &hook);
-            let stop = json_with_path(&fx.path, &args, &path, 1);
+            let stop = json_with_path(&fx.path, &args, &path, 2);
             assert_eq!(stop["error"]["code"], "uncommitted-work", "{stop}");
             assert_eq!(
                 std::fs::read_to_string(b_ws.join("middle")).unwrap(),
@@ -2095,7 +2103,7 @@ fn restack_done_previews_ignored_upper_paths_and_rechecks_after_the_preview() {
             assert!(!b_ws.join("lower").exists());
             std::fs::write(fx.path.join(".git/info/exclude"), "lower\n").unwrap();
             std::fs::write(b_ws.join("lower"), "ignored work\n").unwrap();
-            let stop = change(&fx.path, &args, 1);
+            let stop = change(&fx.path, &args, 2);
             assert_eq!(stop["error"]["code"], "ignored-in-the-way", "{stop}");
             assert_eq!(
                 std::fs::read_to_string(b_ws.join("lower")).unwrap(),
@@ -2282,7 +2290,7 @@ fn restack_done_keeps_the_saved_tail_through_two_lower_solutions_and_the_middle_
             let opened = change(&fx.path, &["resolve", &c], 0);
             assert_eq!(opened["data"]["items"][0]["changes"][0]["change"], a);
             super::change_resolve::solve(&a_ws, "lower", "solved below\n");
-            let refused = change(&fx.path, &["resolve", &a, "--done"], 1);
+            let refused = change(&fx.path, &["resolve", &a, "--done"], 2);
             assert_eq!(
                 refused["error"]["code"], "resolve-later-commit",
                 "{refused}"
@@ -2953,7 +2961,15 @@ fn late_obstruction(point: &str, tracked: bool) {
     std::fs::write(wait, "").unwrap();
     let out = process.wait_with_output().unwrap();
     assert!(marker.exists(), "{out:?}");
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(
+        out.status.code(),
+        Some(if point == "autostash-before-publish" && tracked {
+            1
+        } else {
+            2
+        }),
+        "{out:?}"
+    );
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(report["error"]["code"], "untracked-in-the-way", "{report}");
     assert_eq!(git(&a_ws, &["rev-parse", "HEAD"]), first);
@@ -3023,7 +3039,7 @@ fn restack_autostash_refuses_a_staged_addition_deleted_on_disk_before_cleaning()
     std::fs::write(ws.join("n"), "new\n").unwrap();
     git(&ws, &["add", "n"]);
     std::fs::remove_file(ws.join("n")).unwrap();
-    let refused = change(&fx.path, &["restack", &a, "--autostash"], 1);
+    let refused = change(&fx.path, &["restack", &a, "--autostash"], 2);
     assert_eq!(refused["error"]["code"], "autostash-unsupported");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), first);
     assert_eq!(git(&ws, &["show", ":n"]), "new");
@@ -3244,7 +3260,7 @@ fn restack_autostash_checks_unsupported_upper_edits_before_cleaning_the_lower_me
             std::fs::write(wb.join("upper"), "edits\n").unwrap();
         }
         let status = git(&wb, &["status", "--porcelain"]);
-        let refused = change(&fx.path, &["restack", &id, "--autostash"], 1);
+        let refused = change(&fx.path, &["restack", &id, "--autostash"], 2);
         assert_eq!(
             refused["error"]["code"], "autostash-unsupported",
             "{refused}"
@@ -3347,7 +3363,7 @@ fn land_stack_preflights_every_review_then_stops_at_the_named_change() {
     let args = ["land", &b, "--stack", "--into", TARGET];
     review(&fx.path, "terra-1", &["start", &a], 0);
     vote(&fx, "sol-1", &first, "Code-Review=+2");
-    let refused = change(&fx.path, &args, 1);
+    let refused = change(&fx.path, &args, 2);
     assert_eq!(refused["error"]["code"], "review-required");
     assert_eq!(git(&fx.path, &["rev-parse", TARGET]), base);
     review(&fx.path, "terra-1", &["start", &b], 0);
@@ -3375,7 +3391,7 @@ fn land_stack_preflights_every_review_then_stops_at_the_named_change() {
                 "--expect-target",
                 expected_target,
             ],
-            1,
+            2,
         );
         assert_eq!(rejected["error"]["code"], reason);
         assert_eq!(git(&fx.path, &["show-ref"]), refs);
@@ -3458,7 +3474,7 @@ fn land_stack_checked_out_target_previews_then_fast_forwards_files_and_index() {
     assert!(!fx.path.join("lower").exists());
 
     std::fs::write(fx.path.join("upper"), "mine").unwrap();
-    let refused = change(&fx.path, &args, 1);
+    let refused = change(&fx.path, &args, 2);
     assert_eq!(refused["error"]["code"], "target-worktree-dirty");
     assert_eq!(git(&fx.path, &["rev-parse", "HEAD"]), base);
     assert_eq!(
@@ -3554,7 +3570,7 @@ fn land_stack_leases_the_linked_checkout_and_only_updates_its_own_head_log() {
     assert_eq!(landing_order(&plan), [a.as_str(), b.as_str()]);
     assert_eq!(git(&dir, &["rev-parse", "HEAD"]), base);
     std::fs::write(dir.join("upper"), "local").unwrap();
-    let dirty = change(&fx.path, &args, 1);
+    let dirty = change(&fx.path, &args, 2);
     let error = &dirty["error"];
     assert_eq!(error["code"], "target-worktree-dirty");
     let message = error["message"].as_str().unwrap();
