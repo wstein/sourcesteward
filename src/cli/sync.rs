@@ -123,7 +123,8 @@ pub(super) fn run_sync_restore(
     let no_run = result
         .error
         .as_ref()
-        .is_some_and(|(code, _)| *code == "sync-restore-no-run");
+        .is_some_and(|(code, _)| *code == "sync-restore-no-run")
+        && !result.repos.iter().any(|repo| repo.result == sync::restore::FAILED);
     if json {
         print_json(&sync::restore::to_json(
             &ws.root,
