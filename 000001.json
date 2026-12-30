@@ -1,0 +1,42 @@
+{
+  "changelog": {
+    "text": "Change show, diff and review --head accept saved patch-set addresses and commit ancestry."
+  },
+  "commits": [
+    "7d449fa15d8b09811ae98fe2d511e68b1b1d8c16",
+    "f7544696b4bbe5d2717fa611b8c300a5356a00cc",
+    "cfcefbd935775e4dbb84efdbb873874558385a49",
+    "9dca20e20a827f44b4f18c4788a026a0198bb2c5",
+    "a99b3a0ef9bc82c866f206188632ed6823a213d1",
+    "5a0ad0ee5ca870c8d299003c45e7bf3e9e58b8f1",
+    "1c2ec0988333601e17e450828256eb3e0023f487",
+    "317b48620f64a5bc28da49c54fcc765410161a80",
+    "0e1a3f981ad666b55dbf50c668f3ac52eaabf3b1",
+    "20ed2f9cbf202a6b7d059f5168517313f283c1a9",
+    "0f7f7945e91c8ee226b1476b69e38da146340679",
+    "eb14020ff2c0700888c4394d491a81f0e22430cd",
+    "b12e9ad14458397108dbc24186a78fa97f70cdfb",
+    "52640a2efb619f990c0db9341a2337bdc4fe4783",
+    "2174085dd8b640363594658c2464c1edf0271de2",
+    "662a33cf3dff04f1a77e7609fb40c813f910fcd3",
+    "6eef406cb54384b030cabf32708cd2d4464fa67e",
+    "3fbfb780153533025374dffd30defc5edfa64054",
+    "d4062ac1230078e683e5373bbef5b5fb7795c1e2",
+    "9f45d5c176ad10ebd49ac194e9217a8b3b6eb06d",
+    "5882298ffd9592f93ff1a05a25897a126f151c47",
+    "380758495e10af6b8fd59469824d27c1f4fc3179",
+    "d43a780f2b479167a0a896f160166f138ff5dcea",
+    "dd7d8cfdefdee29dcc54c3b7c9c04950bdb62a9d",
+    "cae091e95c501f197d69421ed90207e5492f0c4e",
+    "cb189b2f9f141bfc8d381c79298fc977887631fb",
+    "1d289830bf6696aa9e53bfe60d206b75b6f20e08"
+  ],
+  "head": "7d449fa15d8b09811ae98fe2d511e68b1b1d8c16",
+  "id": "N859KB9AS6EHM",
+  "review": {
+    "head": "7d449fa15d8b09811ae98fe2d511e68b1b1d8c16",
+    "reviewer": "claude-rev-p1",
+    "verdict": "clear"
+  },
+  "v": 1
+}
