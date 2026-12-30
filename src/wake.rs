@@ -104,15 +104,11 @@ fn stop(json: bool, message: &str, failed: bool, writes: Vec<String>) -> u8 {
         Outcome::Refused
     };
     report.writes = writes;
-    problem(
-        &mut report,
-        if failed {
-            "wake-failed"
-        } else {
-            "wake-refused"
-        },
-        message,
-    );
+    if failed {
+        problem(&mut report, "wake-failed", message);
+    } else {
+        problem(&mut report, "wake-refused", message);
+    }
     emit(json, &report)
 }
 
