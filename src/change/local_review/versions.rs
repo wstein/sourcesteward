@@ -31,6 +31,11 @@ impl Subject {
         if change.moved_outside() {
             return Err(Issue::new(1, "moved-since", format!("the head ref of {} moved outside stw; check it, then run stw change save {} --expect-head {}", change.id, change.id, change.head)));
         }
+        Self::load_recovery(ctx, change)
+    }
+
+    /// The caller checks whether an externally moved ref is allowed.
+    pub(super) fn load_recovery(ctx: &Ctx, change: Change) -> Result<Self> {
         let prefix = format!(
             "{}{}/pred/",
             if change.closed { CLOSED } else { LIVE },

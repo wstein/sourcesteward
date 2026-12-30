@@ -420,19 +420,6 @@ fn check(
         }
         Ok(())
     };
-    let requested = || -> Result<()> {
-        if !local_review::pending_request(&ctx, &cid)? {
-            return Ok(());
-        }
-        Err(Refusal::new(
-            "review-running",
-            format!(
-                "a review of {} is requested and not answered: finish that review first",
-                short(change.head)
-            ),
-            format!("stw review status {cid}"),
-        ))
-    };
     // Restack publishes all saved heads before the first checkout. Until
     // checkout, HEAD and the local cache can still be at the old end of
     // this specific edge. An interrupted undo may already have appended
@@ -445,6 +432,19 @@ fn check(
                 && oid(&edge["old"]) == Some(wanted)
                 && oid(&edge["new"]) == Some(was)
         });
+    let requested = || -> Result<()> {
+        if !local_review::pending_request(&ctx, &cid, waiting)? {
+            return Ok(());
+        }
+        Err(Refusal::new(
+            "review-running",
+            format!(
+                "a review of {} is requested and not answered: finish that review first",
+                short(change.head)
+            ),
+            format!("stw review status {cid}"),
+        ))
+    };
     if waiting {
         super::land::require_prepare_worktree(&ctx, &ctx.top, &admin, head, &look)?;
     }

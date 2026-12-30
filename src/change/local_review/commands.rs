@@ -1994,9 +1994,17 @@ pub(in crate::change) fn protect_clear(
 }
 
 /// Is a review of the saved head requested and not yet answered with a CLEAR or findings?
-pub(in crate::change) fn pending_request(ctx: &Ctx, cid: &str) -> crate::change::Result<bool> {
+pub(in crate::change) fn pending_request(
+    ctx: &Ctx,
+    cid: &str,
+    recovery: bool,
+) -> crate::change::Result<bool> {
     let checked = (|| -> Result<bool> {
-        let subject = versions::resolve(ctx, Some(cid))?;
+        let subject = if recovery {
+            Subject::load_recovery(ctx, ctx.load(cid)?)?
+        } else {
+            versions::resolve(ctx, Some(cid))?
+        };
         let Some(&ps) = subject.selected() else {
             return Ok(false);
         };
