@@ -2403,10 +2403,20 @@ esac"#,
 
 #[test]
 fn restack_done_resume_checks_the_refs_heads_and_files_before_the_first_checkout() {
-    for case in ["stage", "editing", "upper", "head", "stand"] {
+    for case in [
+        "stage",
+        "editing",
+        "upper",
+        "head",
+        "stand",
+        "owner",
+        "local-size",
+        "meta-size",
+        "journal",
+    ] {
         let fx = lines_fixture();
         let (a, a_ws, first) = below(&fx, "lower");
-        let (_, b_ws, next) = above(&fx, &first, "middle");
+        let (b, b_ws, next) = above(&fx, &first, "middle");
         let (c, c_ws, _) = above(&fx, &next, "upper");
         commit(&fx.path, "lower", "different\n", "Upstream");
         change(&fx.path, &["restack", &c], 0);
@@ -2420,10 +2430,18 @@ fn restack_done_resume_checks_the_refs_heads_and_files_before_the_first_checkout
             .output()
             .unwrap();
         assert_eq!(stop.status.code(), None, "{stop:?}");
-        let live = format!("refs/stw/changes/{c}/head");
+        let live = format!(
+            "refs/stw/changes/{}/head",
+            if case == "owner" { &a } else { &c }
+        );
         let after = git(&fx.path, &["rev-parse", &live]);
+        let upper_after = git(
+            &fx.path,
+            &["rev-parse", &format!("refs/stw/changes/{c}/head")],
+        );
         let old_owner = git(&a_ws, &["rev-parse", "HEAD"]);
         let ws_heads = || [&a_ws, &b_ws, &c_ws].map(|ws| git(ws, &["rev-parse", "HEAD"]));
+        let mut journal_backup = None;
         let next = match case {
             "stage" => {
                 std::fs::write(a_ws.join("lines.txt"), "in the index\n").unwrap();
@@ -2435,6 +2453,45 @@ fn restack_done_resume_checks_the_refs_heads_and_files_before_the_first_checkout
                 std::fs::write(a_ws.join("lower"), "edited after the stop\n").unwrap();
                 None
             }
+            "local-size" => {
+                let path = fx.path.join(format!(".git/stw/changes/{b}.json"));
+                let mut bytes = std::fs::read(&path).unwrap();
+                bytes.extend(vec![b' '; 65536]);
+                std::fs::write(path, bytes).unwrap();
+                None
+            }
+            "meta-size" => {
+                let name = format!("refs/stw/changes/{b}/meta");
+                let previous = git(&fx.path, &["rev-parse", &name]);
+                let data = git(&fx.path, &["cat-file", "blob", &name]);
+                let path = fx.path.join("padded-meta.json");
+                std::fs::write(&path, format!("{data}{}", " ".repeat(1 << 20))).unwrap();
+                let blob = git(&fx.path, &["hash-object", "-w", path.to_str().unwrap()]);
+                git(&fx.path, &["update-ref", &name, &blob, &previous]);
+                std::fs::remove_file(path).unwrap();
+                None
+            }
+            "journal" => {
+                let name = format!("refs/stw/changes/{b}/meta");
+                let previous = git(&fx.path, &["rev-parse", &name]);
+                let data = git(&fx.path, &["cat-file", "blob", &name]);
+                let mut doc: Value = serde_json::from_str(&data).unwrap();
+                let edge = doc["facts"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .rev()
+                    .find(|fact| fact["k"] == "edge")
+                    .unwrap();
+                edge["stack"] = serde_json::json!("resolve-mismatched");
+                let path = fx.path.join("other-operation.json");
+                std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+                let blob = git(&fx.path, &["hash-object", "-w", path.to_str().unwrap()]);
+                git(&fx.path, &["update-ref", &name, &blob, &previous]);
+                std::fs::remove_file(path).unwrap();
+                journal_backup = Some((name, previous, blob));
+                Some("stack-moved")
+            }
             "upper" => {
                 std::fs::write(c_ws.join("upper"), "unrecorded\n").unwrap();
                 Some("uncommitted-work")
@@ -2444,15 +2501,54 @@ fn restack_done_resume_checks_the_refs_heads_and_files_before_the_first_checkout
                 Some("stack-moved")
             }
             _ => {
-                git(&fx.path, &["update-ref", &live, &before[2]]);
+                git(
+                    &fx.path,
+                    &[
+                        "update-ref",
+                        &live,
+                        if case == "owner" {
+                            &before[0]
+                        } else {
+                            &before[2]
+                        },
+                    ],
+                );
                 Some("stack-moved")
             }
         };
         if let Some(code) = next {
             let at = ws_heads();
+            let refs = [&a, &b, &c].map(|id| {
+                git(
+                    &fx.path,
+                    &["rev-parse", &format!("refs/stw/changes/{id}/head")],
+                )
+            });
+            let metas = [&a, &b, &c].map(|id| {
+                git(
+                    &fx.path,
+                    &["rev-parse", &format!("refs/stw/changes/{id}/meta")],
+                )
+            });
             let stopped = change(&fx.path, &["resolve", &a], 1);
             assert_eq!(stopped["error"]["code"], code, "{case} {stopped}");
             assert_eq!(ws_heads(), at, "{case}");
+            assert_eq!(
+                [&a, &b, &c].map(|id| git(
+                    &fx.path,
+                    &["rev-parse", &format!("refs/stw/changes/{id}/head")]
+                )),
+                refs,
+                "{case}"
+            );
+            assert_eq!(
+                [&a, &b, &c].map(|id| git(
+                    &fx.path,
+                    &["rev-parse", &format!("refs/stw/changes/{id}/meta")]
+                )),
+                metas,
+                "{case}"
+            );
             match case {
                 "stage" => {
                     assert_eq!(git(&a_ws, &["show", ":lines.txt"]), "in the index");
@@ -2471,6 +2567,10 @@ fn restack_done_resume_checks_the_refs_heads_and_files_before_the_first_checkout
                 }
                 "head" => {
                     git(&c_ws, &["checkout", "-q", "--detach", &before[2]]);
+                }
+                "journal" => {
+                    let (name, previous, blob) = journal_backup.as_ref().unwrap();
+                    git(&fx.path, &["update-ref", name, previous, blob]);
                 }
                 _ => {
                     git(&fx.path, &["update-ref", &live, &after]);
@@ -2506,7 +2606,7 @@ fn restack_done_resume_checks_the_refs_heads_and_files_before_the_first_checkout
         for ws in [&a_ws, &b_ws, &c_ws] {
             assert_eq!(git(ws, &["show", "HEAD:lower"]), "solved", "{case}");
         }
-        assert_eq!(git(&c_ws, &["rev-parse", "HEAD"]), after);
+        assert_eq!(git(&c_ws, &["rev-parse", "HEAD"]), upper_after, "{case}");
     }
 }
 

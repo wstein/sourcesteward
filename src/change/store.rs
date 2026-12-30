@@ -218,6 +218,11 @@ impl Ctx {
         self.load_record(cid, true, false)
     }
 
+    /// Read a record for journal recovery before checking its selected head.
+    pub(super) fn load_for_recovery(&self, cid: &str) -> Result<Change> {
+        self.load_record(cid, false, false)
+    }
+
     fn load_record(&self, cid: &str, bounded: bool, validate: bool) -> Result<Change> {
         for (namespace, closed) in [(LIVE, false), (CLOSED, true)] {
             let Some(meta_oid) = self.reference(&format!("{namespace}{cid}/meta"))? else {
@@ -1099,7 +1104,7 @@ impl<'a> PatchNumbers<'a> {
 impl Change {
     /// The head ref retains the selected commit. Its lease and the marker are
     /// written together; never silently redirect a write to an unrelated ref.
-    fn check_current(&self) -> Result<()> {
+    pub(super) fn check_current(&self) -> Result<()> {
         let migration = || {
             Refusal::new(
             "record-migration-required",

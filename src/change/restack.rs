@@ -1039,7 +1039,7 @@ pub(super) fn resume_checkouts(
     for id in &path[position..] {
         // Inspect the journaled edge before validating its selected head: a
         // ref moved back after the transaction must be reported as stack-moved.
-        let saved = ctx.load_for_evidence(id)?;
+        let saved = ctx.load_for_recovery(id)?;
         let moved = || {
             Refusal::new(
                 "stack-moved",
@@ -1053,7 +1053,7 @@ pub(super) fn resume_checkouts(
         if fact["stack"] != operation || fact["new"] != saved.head.to_string() {
             return Err(moved());
         }
-        let saved = ctx.load(id)?;
+        saved.check_current()?;
         let place = close::place(ctx, &saved)?;
         let (ws, admin) = place.here().ok_or_else(moved)?;
         let (Some(head), None) = ctx.head_of(admin)? else {
@@ -1121,7 +1121,25 @@ pub(super) fn resolve(
     leave: bool,
 ) -> Result<Report> {
     let requested = ctx.resolve_for_write(typed)?;
-    let saved = ctx.load(&requested)?;
+    let saved = ctx.load_for_recovery(&requested)?;
+    if let Some(note) = saved.local.get(super::resolve::NOTE) {
+        if let Some(done) = note["done"]["head"].as_str() {
+            let published = saved.facts("edge").last().is_some_and(|edge| {
+                edge["new"] == done
+                    && edge["stack"]
+                        .as_str()
+                        .is_some_and(|s| s.starts_with("resolve-"))
+            });
+            if published && saved.head.to_string() != done {
+                return Err(Refusal::new(
+                    "stack-moved",
+                    format!("{requested}: the stand changed after the interrupted resolve"),
+                    format!("stw change resolve {requested}"),
+                ));
+            }
+        }
+    }
+    saved.check_current()?;
     if saved.local.contains_key(super::resolve::NOTE) {
         let (_, _guard) = super::open_change(ctx, &requested)?;
         return super::resolve::run(ctx, &requested, paths, leave);
