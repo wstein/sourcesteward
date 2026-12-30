@@ -1536,7 +1536,7 @@ fn resume_recovery_treats_leading_dash_plan_names_as_paths() {
         binary.parent().unwrap().display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    for name in ["-plan.json", "--help"] {
+    for name in ["-plan.json", "--help", "-owner's plan.json"] {
         std::fs::copy(w.out(), w.fx.path.join(name)).unwrap();
         let out = w.cmd(
             &["apply", "--resume", "--dry-run", "--json", "--", name],
