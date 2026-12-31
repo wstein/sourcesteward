@@ -370,12 +370,125 @@ fn task_with_records_still_refuses_a_stream_checkout() {
     r.0 = task_dir.clone();
     std::fs::write(r.0.join("file"), "own work").unwrap();
     r.git(&["add", "file"]);
-    r.run(&["commit", "-m", "own"]);
+    let saved = r.run(&["commit", "-m", "own"]);
     r.0 = main;
     r.git(&["commit", "--allow-empty", "-m", "stream"]);
     r.0 = task_dir;
     r.git(&["checkout", "--detach", "main"]);
     std::fs::write(r.0.join("next"), "new work").unwrap();
     r.git(&["add", "next"]);
-    r.refuse_tip("Stream checkout or fast-forward");
+    let head = r.git(&["rev-parse", "HEAD"]);
+    let state = r.git(&["rev-parse", "refs/stw/v2/state"]);
+    let status = r.git(&["status", "--porcelain"]);
+    let out = r
+        .cmd(&["commit", "-m", "refuse", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    assert_eq!(r.git(&["status", "--porcelain"]), status);
+    let text = String::from_utf8(out.stdout).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(doc["writes"], serde_json::json!([]));
+    assert!(
+        text.contains(&saved)
+            && text.contains("git branch NAME HEAD")
+            && text.contains(&format!("git checkout --detach {saved}")),
+        "{text}"
+    );
+    assert_safe_advice(&text);
+}
+
+fn check_rebased_foreign(kind: &str) {
+    {
+        let mut r = Repo::new();
+        let (_, own_dir) = r.start();
+        let main_dir = r.0.clone();
+        let foreign = if kind == "task" {
+            let (_, dir) = r.start();
+            r.0 = dir;
+            std::fs::write(r.0.join("foreign"), "foreign").unwrap();
+            r.git(&["add", "foreign"]);
+            r.run(&["commit", "-m", "foreign task"])
+        } else {
+            r.git(&["checkout", "-b", "foreign"]);
+            std::fs::write(r.0.join("foreign"), "foreign").unwrap();
+            r.git(&["add", "foreign"]);
+            r.git(&["commit", "-m", "foreign branch"]);
+            r.git(&["rev-parse", "HEAD"])
+        };
+        r.0 = main_dir;
+        if kind == "branch" {
+            r.git(&["checkout", "main"]);
+        }
+        r.git(&["commit", "--allow-empty", "-m", "advance stream"]);
+        r.0 = own_dir;
+        r.git(&["checkout", "--detach", &foreign]);
+        r.git(&["rebase", "main"]);
+        let head = r.git(&["rev-parse", "HEAD"]);
+        let state = r.git(&["rev-parse", "refs/stw/v2/state"]);
+        std::fs::write(r.0.join("own"), "own").unwrap();
+        r.git(&["add", "own"]);
+        let status = r.git(&["status", "--porcelain"]);
+        let out = r
+            .cmd(&["commit", "-m", "refuse", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{kind}: {out:?}");
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(doc["writes"], serde_json::json!([]));
+        assert_eq!(r.git(&["rev-parse", "HEAD"]), head);
+        assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), state);
+        assert_eq!(r.git(&["status", "--porcelain"]), status);
+    }
+}
+
+#[test]
+fn rebased_foreign_branch_is_not_adopted() {
+    check_rebased_foreign("branch");
+}
+
+#[test]
+fn rebased_foreign_task_tip_is_not_adopted() {
+    check_rebased_foreign("task");
+}
+
+#[test]
+fn saved_task_tip_already_on_tracking_stream_accepts_further_work() {
+    use stw::task_storage::{Document, Entry};
+    let mut r = Repo::new();
+    let bare = r.1.path().join("origin.git");
+    let out = Command::new("git")
+        .args(["clone", "--bare"])
+        .arg(&r.0)
+        .arg(&bare)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    r.git(&["remote", "add", "origin", bare.to_str().unwrap()]);
+    r.git(&["fetch", "origin"]);
+    let (id, dir) = r.start();
+    r.0 = dir;
+    std::fs::write(r.0.join("one"), "one").unwrap();
+    r.git(&["add", "one"]);
+    let first = r.run(&["commit", "-m", "one"]);
+    r.git(&["push", "origin", "HEAD:refs/heads/main"]);
+    r.git(&["fetch", "origin"]);
+    assert_ne!(r.git(&["rev-parse", "main"]), first);
+    assert_eq!(r.git(&["rev-parse", "origin/main"]), first);
+    std::fs::write(r.0.join("two"), "two").unwrap();
+    r.git(&["add", "two"]);
+    let second = r.run(&["commit", "-m", "two"]);
+    let Document::Known(Entry::Task(task)) = Document::read(&r.task_bytes(&id)).unwrap() else {
+        panic!("Task")
+    };
+    assert_eq!(
+        task.records
+            .unwrap()
+            .iter()
+            .map(|o| o.hex())
+            .collect::<Vec<_>>(),
+        vec![first, second]
+    );
 }

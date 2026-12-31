@@ -89,16 +89,21 @@ pub(crate) fn active(
     };
     let recorded = previous.last().copied().unwrap_or(base);
     validate_replay_target(repo, head, recorded, &targets)?;
-    let (new_base, records) = sequence(
-        repo,
-        &tree,
-        &path,
-        head,
-        base,
-        &targets,
-        previous.is_empty(),
-    )?;
-    reconcile(repo, top, id, previous, &records, base, new_base)?;
+    let (new_base, records) = if !previous.is_empty() && oid(head)? == recorded {
+        (base, previous.clone())
+    } else {
+        sequence(
+            repo,
+            &tree,
+            &path,
+            head,
+            base,
+            recorded,
+            &targets,
+            previous.is_empty(),
+        )?
+    };
+    reconcile(repo, top, id, previous, &records, base, new_base, &targets)?;
     task.base = Some(new_base);
     task.records = Some(records);
     Ok(Active {
@@ -197,6 +202,7 @@ fn sequence(
     path: &str,
     head: ObjectId,
     base: Oid,
+    recorded: Oid,
     tips: &StreamTips,
     empty_task: bool,
 ) -> Result<(Oid, Vec<Oid>)> {
@@ -230,8 +236,8 @@ fn sequence(
                 || !crate::repo::is_ancestor(repo, object(base)?, cursor)?
             {
                 return Err(Error::preflight(format!(
-                    "Stream checkout or fast-forward at {cursor}; saved Task base is {}. Inspect git status and git branch -vv before continuing.",
-                    base.hex()
+                    "Stream checkout or fast-forward at {cursor}; saved Task tip is {}. Preserve HEAD with git branch NAME HEAD, then use git checkout --detach {} to return to the saved Task tip. Inspect git status before continuing.",
+                    recorded.hex(), recorded.hex()
                 )));
             }
             records.reverse();
@@ -305,6 +311,7 @@ fn reconcile(
     records: &[Oid],
     base: Oid,
     new_base: Oid,
+    tips: &StreamTips,
 ) -> Result<()> {
     let head = records.last().copied().unwrap_or(new_base);
     let was_empty = previous.is_empty();
@@ -332,6 +339,7 @@ fn reconcile(
     let reference = repo.find_reference("HEAD")?;
     let mut log = reference.log_iter();
     let mut cursor = head;
+    let mut replay_started = false;
     if let Some(lines) = log.rev()? {
         for line in lines {
             let line = line.map_err(refusal)?;
@@ -358,7 +366,24 @@ fn reconcile(
             if !produced && !squash_reset {
                 break;
             }
-            if prior == proof_base && (!shortened || equivalent_squash || squash_reset) {
+            let replay = replay_step(&line.message);
+            if was_empty && replay.is_some_and(|step| step.starts_with(b"start):")) {
+                if on_stream(repo, object(prior)?, tips)? {
+                    return Ok(());
+                }
+                replay_started = true;
+            }
+            if was_empty
+                && replay_started
+                && replay.is_none()
+                && on_stream(repo, object(prior)?, tips)?
+            {
+                return Ok(());
+            }
+            if prior == proof_base
+                && !(was_empty && replay.is_some())
+                && (!shortened || equivalent_squash || squash_reset)
+            {
                 return Ok(());
             }
             cursor = prior;
