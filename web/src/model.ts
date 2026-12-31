@@ -31,6 +31,18 @@ export function span(milliseconds: number): string {
 /** `since` in Unix seconds, `now` in milliseconds; empty without a known time. */
 export const age = (since: number | null, now: number) => since === null ? "" : span(now - since * 1000);
 
+/** Twelve bars of five minutes on fixed clock marks, oldest first; ten or more events fill a bar.
+ * `events` in Unix seconds, `now` in milliseconds; what lies after `now` is not counted. */
+export function activity(events: number[], now: number): { count: number; height: number }[] {
+    const counts = Array<number>(12).fill(0);
+    const current = Math.floor(now / 300000);
+    for (const at of events) {
+        const index = 11 - (current - Math.floor(at / 300));
+        if (at * 1000 <= now && index >= 0 && index < 12) counts[index]++;
+    }
+    return counts.map(count => ({ count, height: count ? Math.max(2, Math.round(12 * Math.min(count, 10) / 10)) : 1 }));
+}
+
 /** The colours of the present viewer: red from eight hours, work yellow from four; planned work rests. */
 export function tone(state: TaskState, since: number | null, now: number): string {
     if (since === null) return "unknown";

@@ -22,7 +22,6 @@ pub enum Unavailable {
     NeedsOwner,
     Author,
     FilesAndLines,
-    Activity,
     Focus,
 }
 
@@ -35,7 +34,9 @@ record!(WebTask {
     worktree:Option<String>, created_at:Option<i64>, claimed_at:Option<i64>,
     /// Since when the Task is in its state.
     since:Option<i64>,
-    records:Option<u64>
+    records:Option<u64>,
+    /// When stw recorded something about the Task in the last hour, oldest first.
+    activity:Vec<i64>
 });
 
 record!(WebRepository {

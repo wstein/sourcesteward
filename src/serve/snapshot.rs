@@ -6,13 +6,12 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use stw_model::web::{Overview, TaskState, Unavailable, WebRepository, WebTask};
 
-const UNAVAILABLE: [Unavailable; 7] = [
+const UNAVAILABLE: [Unavailable; 6] = [
     Unavailable::Votes,
     Unavailable::Findings,
     Unavailable::NeedsOwner,
     Unavailable::Author,
     Unavailable::FilesAndLines,
-    Unavailable::Activity,
     Unavailable::Focus,
 ];
 
@@ -174,6 +173,7 @@ fn tasks(found: Vec<overview::Task>) -> Vec<WebTask> {
             claimed_at: task.claimed_at,
             since: task.since,
             records: task.records.map(|n| n as u64),
+            activity: task.activity,
         })
         .collect()
 }

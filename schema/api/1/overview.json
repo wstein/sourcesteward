@@ -19,7 +19,6 @@
         "needs-owner",
         "author",
         "files-and-lines",
-        "activity",
         "focus"
       ],
       "type": "string"
@@ -118,6 +117,14 @@
     },
     "WebTask": {
       "properties": {
+        "activity": {
+          "description": "When stw recorded something about the Task in the last hour, oldest first.",
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "array"
+        },
         "claimed_at": {
           "format": "int64",
           "type": [
@@ -185,6 +192,7 @@
         }
       },
       "required": [
+        "activity",
         "claimed_at",
         "created_at",
         "holder",

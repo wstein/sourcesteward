@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Overview, WebRepository, WebTask } from "../src/api.gen.ts";
-import { age, entries, groups, repoTone, rowKey, tone, toolOf, unavailable } from "../src/model.ts";
+import { activity, age, entries, groups, repoTone, rowKey, tone, toolOf, unavailable } from "../src/model.ts";
 
 const now = 1_000_000_000;
 const task = (id: string, state: WebTask["state"], since: number | null, holder: string | null = null): WebTask => ({
     id, short: id, title: id, state, since, holder, stream: "main", worktree: null, created_at: null,
-    claimed_at: null, records: null,
+    claimed_at: null, records: null, activity: [],
 });
 const repo = (name: string, tasks: WebTask[]): WebRepository => ({
     key: name, id: name, name, registered: true, branch: "main", files: 0, upstream: null, ahead: null, behind: null,
@@ -66,4 +66,13 @@ test("two clones of one repository keep their own rows and groups", () => {
     const list = entries({ ...overview, repositories: [clone("x"), clone("y")] });
     assert.equal(new Set(list.map(rowKey)).size, 2);
     assert.deepEqual(groups(list, "repo", now).map(group => group.title), ["x", "y"]);
+});
+test("twelve bars of five minutes on fixed clock marks, oldest first", () => {
+    const clock = 1_000_200_000; // on a five minute mark
+    const at = (seconds: number) => clock / 1000 + seconds;
+    const bars = activity([at(0), at(-1), at(-300), at(-3300), at(-3301), at(900)], clock + 1000);
+    assert.deepEqual(bars.map(bar => bar.count), [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 1]);
+    assert.deepEqual(activity([], clock).map(bar => bar.height), Array(12).fill(1));
+    assert.deepEqual(activity(Array(30).fill(at(0)), clock + 1000).at(-1), { count: 30, height: 12 });
+    assert.equal(activity([at(0)], clock + 1000).at(-1)!.height, 2);
 });

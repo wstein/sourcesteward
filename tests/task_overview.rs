@@ -234,3 +234,87 @@ fn missing_older_metadata_commits_cost_only_the_creation_times() {
     );
     assert_eq!((cut.created_at, cut.since), (None, None));
 }
+
+impl Repo {
+    /// The state history again, each commit `age` seconds old, oldest first.
+    fn redate(&self, ages: &[i64]) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let commits = self.git(&["rev-list", "--reverse", "refs/stw/v2/state"]);
+        assert_eq!(commits.lines().count(), ages.len(), "{commits}");
+        let mut parent: Option<String> = None;
+        for (commit, age) in commits.lines().zip(ages) {
+            let message = self.git(&["log", "-1", "--format=%B", commit]);
+            let mut args = vec!["commit-tree".to_owned(), format!("{commit}^{{tree}}")];
+            args.extend(["-m".to_owned(), message]);
+            if let Some(parent) = &parent {
+                args.extend(["-p".to_owned(), parent.clone()]);
+            }
+            let date = format!("@{} +0000", now - age);
+            let out = Command::new("git")
+                .current_dir(&self.0)
+                .env("GIT_COMMITTER_DATE", date)
+                .args(&args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            parent = Some(String::from_utf8(out.stdout).unwrap().trim().to_owned());
+        }
+        self.git(&["update-ref", "refs/stw/v2/state", &parent.unwrap()]);
+    }
+}
+
+#[test]
+fn each_recorded_event_of_the_last_hour_counts_once_for_its_task() {
+    let r = Repo::new();
+    let quiet = r.run(&["task", "create", "quiet"]);
+    let busy = r.run(&["task", "create", "busy"]);
+    let out = r.run(&["task", "start", &busy]);
+    let worktree = PathBuf::from(out.split_once("  ").unwrap().1);
+    std::fs::write(worktree.join("file"), "x").unwrap();
+    let out = Command::new("git")
+        .current_dir(&worktree)
+        .args(["add", "file"])
+        .status()
+        .unwrap();
+    assert!(out.success());
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&worktree)
+        .env("STW_ACTOR", "starter")
+        .args(["commit", "-m", "work", "file"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    // init, create, create, start, record: one Task is old, one commit comes from a clock ahead.
+    r.redate(&[7300, 7200, 900, -500, 60]);
+    assert_eq!(row(&r, &quiet).activity, Vec::<i64>::new());
+    let row = row(&r, &busy);
+    assert_eq!(row.activity.len(), 3, "{:?}", row.activity);
+    assert!(row.activity.windows(2).all(|pair| pair[0] <= pair[1]));
+}
+
+#[test]
+fn the_activity_walk_ends_after_a_thousand_commits() {
+    let r = Repo::new();
+    let task = r.run(&["task", "create", "deep"]);
+    let mut stream = String::new();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    for n in 0..1000 {
+        stream += &format!(
+            "commit refs/stw/v2/state\ncommitter A <a@example.test> {now} +0000\ndata 1\nx\n"
+        );
+        if n == 0 {
+            stream += "from refs/stw/v2/state^0\n";
+        }
+        stream += "\n";
+    }
+    r.git_in(&["fast-import", "--quiet"], &[], Some(stream.as_bytes()));
+    let row = row(&r, &task);
+    assert_eq!(row.activity, Vec::<i64>::new());
+    assert!(row.created_at.is_some(), "creation is read past the limit");
+}

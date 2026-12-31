@@ -36,7 +36,14 @@ pub struct Task {
     /// when a checkout was lost or a Task ended.
     pub since: Option<i64>,
     pub records: Option<usize>,
+    /// When stw recorded something about the Task in the last hour, oldest first. Each recorded step counts once.
+    /// Reviews and messages join this list when they are stored.
+    pub activity: Vec<i64>,
 }
+
+/// How far back activity is read, and over how many metadata commits at most.
+const ACTIVITY_SECONDS: i64 = 3600;
+const ACTIVITY_COMMITS: usize = 1000;
 
 /// `None` in a repository that `stw init` has not registered.
 pub fn tasks(dir: &Path) -> Result<Option<Overview>> {
@@ -60,12 +67,19 @@ pub fn tasks(dir: &Path) -> Result<Option<Overview>> {
         let row = read(&repo, &tree, &state, &id, &path);
         tasks.insert(id, row);
     }
-    for (id, time) in created(&repo, tip, tasks.len()).map_err(refusal)? {
+    let now = gix::date::Time::now_local_or_utc().seconds;
+    let history = history(&repo, tip, tasks.len(), now - ACTIVITY_SECONDS).map_err(refusal)?;
+    for (id, time) in history.created {
         if let Some(task) = tasks.get_mut(&id) {
             task.created_at = Some(time);
             if task.state == State::Created {
                 task.since = Some(time);
             }
+        }
+    }
+    for (id, times) in history.activity {
+        if let Some(task) = tasks.get_mut(&id) {
+            task.activity = times;
         }
     }
     Ok(Some(Overview {
@@ -133,6 +147,7 @@ fn read(
         claimed_at: None,
         since: None,
         records: None,
+        activity: Vec::new(),
     };
     let Some(task) = stored(tree, id, path) else {
         return row;
@@ -170,24 +185,83 @@ fn read(
     row
 }
 
-/// When each Task was created, from the metadata commit that says so.
-fn created(
+#[derive(Default)]
+struct History {
+    /// From the metadata commit that says so.
+    created: HashMap<String, i64>,
+    activity: HashMap<String, Vec<i64>>,
+}
+
+/// One walk over the metadata commits for all Tasks: back to the last missing creation time, and for activity back
+/// to the first commit older than `since`.
+fn history(
     repo: &gix::Repository,
     tip: gix::ObjectId,
     wanted: usize,
-) -> StoreResult<HashMap<String, i64>> {
-    let mut times = HashMap::new();
+    since: i64,
+) -> StoreResult<History> {
+    let mut found = History::default();
+    let mut recent = ACTIVITY_COMMITS;
     let mut next = Some(tip);
-    while let Some(id) = next.filter(|_| times.len() < wanted) {
+    while let Some(id) = next.filter(|_| recent > 0 || found.created.len() < wanted) {
         // A shallow fetch leaves the older commits out: their Tasks have no known creation time.
         let Ok(commit) = repo.find_commit(id) else {
             break;
         };
+        next = commit.parent_ids().next().map(|parent| parent.detach());
+        let time = commit.time()?.seconds;
         let message = commit.message_raw()?.to_string();
         if let Some(task) = message.trim_end().strip_prefix("Create Task ") {
-            times.insert(task.to_owned(), commit.time()?.seconds);
+            found.created.insert(task.to_owned(), time);
         }
-        next = commit.parent_ids().next().map(|parent| parent.detach());
+        if time < since {
+            recent = 0;
+        }
+        if recent == 0 {
+            continue;
+        }
+        recent -= 1;
+        // Without its parent a commit does not tell what it changed.
+        let Some(Ok(parent)) = next.map(|id| repo.find_commit(id)) else {
+            continue;
+        };
+        for task in changed(&commit.tree()?, &parent.tree()?)? {
+            found.activity.entry(task).or_default().push(time);
+        }
     }
-    Ok(times)
+    for times in found.activity.values_mut() {
+        times.sort_unstable();
+    }
+    Ok(found)
+}
+
+/// The IDs of the Task files that differ. Unchanged folders are not opened.
+fn changed(tree: &gix::Tree<'_>, parent: &gix::Tree<'_>) -> StoreResult<Vec<String>> {
+    let mut ids = Vec::new();
+    for (shard, now) in entries(tree, "tasks")? {
+        let path = format!("tasks/{shard}");
+        if parent.lookup_entry_by_path(&path)?.map(|e| e.object_id()) == Some(now) {
+            continue;
+        }
+        let before: HashMap<_, _> = entries(parent, &path)?.into_iter().collect();
+        for (name, now) in entries(tree, &path)? {
+            if before.get(&name) != Some(&now) {
+                ids.extend(name.strip_suffix(".cbor").map(str::to_owned));
+            }
+        }
+    }
+    Ok(ids)
+}
+
+/// Names and objects of a folder, none where it does not exist.
+fn entries(tree: &gix::Tree<'_>, path: &str) -> StoreResult<Vec<(String, gix::ObjectId)>> {
+    let Some(folder) = tree.lookup_entry_by_path(path)? else {
+        return Ok(vec![]);
+    };
+    let mut found = vec![];
+    for entry in folder.object()?.try_into_tree()?.iter() {
+        let entry = entry?;
+        found.push((entry.filename().to_string(), entry.object_id()));
+    }
+    Ok(found)
 }

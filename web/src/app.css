@@ -199,7 +199,9 @@ p { margin: 0; line-height: 1.5; }
 #side ul { list-style: none; margin: 0; padding: 0; }
 #side .side-note { display: block; padding: .2rem .45rem; }
 .side-repo .side-repo-name { cursor: default; }
-.side-meta > .side-age { margin-inline-start: auto; }
+.side-activity { display: inline-flex; align-items: end; gap: 1px; height: 12px; color: var(--series-color); flex: none; }
+.activity-bar { display: block; width: 2px; background: currentColor; }
+.side-meta > .side-activity { margin-inline-start: auto; }
 .waits .side-note summary { font: inherit; background: none; padding: 0; cursor: pointer; }
 .version { font-family: ui-monospace, monospace; }
 @media (max-width: 359px) {
