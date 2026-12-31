@@ -265,19 +265,11 @@ fn replayed_base(
     Ok(None)
 }
 
-/// Walk only the linear work above the point shared with the target Stream.
-fn sequence(
+fn foreign_records(
     repo: &gix::Repository,
     tree: &gix::Tree<'_>,
     path: &str,
-    head: ObjectId,
-    base: Oid,
-    recorded: Oid,
-    tips: &StreamTips,
-    previous: &[Oid],
-) -> Result<(Oid, Vec<Oid>)> {
-    let empty_task = previous.is_empty();
-    let replayed = replayed_base(repo, head, previous, tips)?;
+) -> Result<std::collections::BTreeSet<Oid>> {
     let mut foreign = std::collections::BTreeSet::new();
     for file in tree.traverse().breadthfirst.files()? {
         if file.mode.is_tree()
@@ -295,6 +287,23 @@ fn sequence(
         };
         foreign.extend(other.records.into_iter().flatten());
     }
+    Ok(foreign)
+}
+
+/// Walk only the linear work above the point shared with the target Stream.
+fn sequence(
+    repo: &gix::Repository,
+    tree: &gix::Tree<'_>,
+    path: &str,
+    head: ObjectId,
+    base: Oid,
+    recorded: Oid,
+    tips: &StreamTips,
+    previous: &[Oid],
+) -> Result<(Oid, Vec<Oid>)> {
+    let empty_task = previous.is_empty();
+    let replayed = replayed_base(repo, head, previous, tips)?;
+    let foreign = foreign_records(repo, tree, path)?;
     let mut records = Vec::new();
     let stop = above_stream(
         repo,
@@ -632,6 +641,19 @@ impl Active {
                     return Err(Error::preflight("Task or claim changed during commit"));
                 }
             }
+        }
+        let tree = repo.find_commit(current)?.tree()?;
+        let foreign = foreign_records(repo, &tree, &self.path)?;
+        if self
+            .task
+            .records
+            .iter()
+            .flatten()
+            .any(|id| foreign.contains(id))
+        {
+            return Err(Error::preflight(
+                "a Record belongs to another Task; no Task state was changed",
+            ));
         }
         Ok(current)
     }

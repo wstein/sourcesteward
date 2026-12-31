@@ -628,6 +628,79 @@ fn save_refuses_a_no_change_finish_that_contains_records() {
 }
 
 #[test]
+#[cfg(debug_assertions)]
+fn concurrent_finishes_cannot_assign_the_same_record_twice() {
+    let (repo, tasks) = (0..5)
+        .find_map(|_| {
+            let mut repo = Repo::new();
+            let main = repo.0.clone();
+            let mut tasks = Vec::new();
+            for name in ["one", "two"] {
+                repo.0 = main.clone();
+                let id = repo.run(&["task", "create", name]);
+                let start: serde_json::Value =
+                    serde_json::from_str(&repo.run(&["task", "start", &id, "--json"])).unwrap();
+                repo.0 = start["worktree"].as_str().unwrap().into();
+                repo.git(&["commit", "--allow-empty", "-m", "same work"]);
+                tasks.push((id, repo.0.clone(), repo.git(&["rev-parse", "HEAD"])));
+            }
+            repo.0 = main;
+            (tasks[0].2 == tasks[1].2).then_some((repo, tasks))
+        })
+        .expect("could not create identical synthetic Records");
+    let gate = repo.1.path().join("finish-gate");
+    std::fs::create_dir(&gate).unwrap();
+    let mut children: Vec<_> = tasks
+        .iter()
+        .map(|(_, dir, _)| {
+            repo.cmd(&["task", "finish"])
+                .current_dir(dir)
+                .env("STW_TEST_FINISH_GATE", &gate)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let ready = tasks
+            .iter()
+            .all(|(id, _, _)| gate.join(format!("{id}.ready")).exists());
+        if ready {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "finish operations did not acquire locks"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    std::fs::write(gate.join("release"), "").unwrap();
+    let results: Vec<_> = children
+        .iter_mut()
+        .map(|child| child.wait().unwrap().success())
+        .collect();
+    assert_eq!(
+        results.iter().filter(|success| **success).count(),
+        1,
+        "{results:?}"
+    );
+    for (index, (id, _, _)) in tasks.iter().enumerate() {
+        let claim = format!("refs/stw/v2/state:claims/{id}.json");
+        let exists = Command::new("git")
+            .current_dir(&repo.0)
+            .args(["cat-file", "-e", &claim])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        assert_eq!(exists, !results[index]);
+    }
+}
+
+#[test]
 fn a_killed_finish_before_publication_can_be_retried() {
     let mut repo = Repo::new();
     let task = repo.run(&["task", "create", "interrupted before finish"]);

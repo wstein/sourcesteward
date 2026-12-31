@@ -52,6 +52,8 @@ pub(crate) fn finish(cwd: &Path, no_change: bool) -> Result<String> {
         ));
     }
     let active = native::active(&ctx.repo, &ctx.top, &id, head)?;
+    #[cfg(debug_assertions)]
+    test_finish_gate(&id)?;
     crate::journal::kill_point("before-task-finish");
     let generation = active.finish(&ctx.repo, &ctx.top, head, no_change)?;
     crate::journal::kill_point("after-task-finish");
@@ -63,6 +65,23 @@ pub(crate) fn finish(cwd: &Path, no_change: bool) -> Result<String> {
         eprintln!("warning: Task {id} finished, but its local binding was not removed: {error}");
     }
     Ok(id)
+}
+
+#[cfg(debug_assertions)]
+fn test_finish_gate(id: &str) -> Result<()> {
+    let Some(path) = std::env::var_os("STW_TEST_FINISH_GATE") else {
+        return Ok(());
+    };
+    let path = Path::new(&path);
+    std::fs::write(path.join(format!("{id}.ready")), "").map_err(refusal)?;
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !path.join("release").exists() {
+        if std::time::Instant::now() >= until {
+            return Err(Error::preflight("finish test gate timed out"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    Ok(())
 }
 
 /// Clear only a finished Task's verified stale local locks, if its checkout is present here.
