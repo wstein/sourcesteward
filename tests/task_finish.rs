@@ -605,6 +605,11 @@ fn save_refuses_a_finished_record_list_with_wrong_git_parents() {
         let head = records.last().unwrap().clone();
         event["head"] = head;
     });
+    let rows = stw::overview::tasks(&repo.0).unwrap().unwrap().tasks;
+    assert_eq!(
+        rows.iter().find(|row| row.id == task).unwrap().state,
+        stw::overview::State::Unknown
+    );
     let out = repo.cmd(&["task", "save", &task]).output().unwrap();
     assert!(!out.status.success(), "{out:?}");
     assert_eq!(repo.git(&["rev-parse", "refs/stw/v2/state"]), forged);
@@ -622,8 +627,56 @@ fn save_refuses_a_no_change_finish_that_contains_records() {
     repo.run(&["task", "finish"]);
     repo.0 = main;
     let forged = forge_finished(&repo, &task, |_, event| event["no_change"] = true.into());
+    let rows = stw::overview::tasks(&repo.0).unwrap().unwrap().tasks;
+    assert_eq!(
+        rows.iter().find(|row| row.id == task).unwrap().state,
+        stw::overview::State::Unknown
+    );
     let out = repo.cmd(&["task", "save", &task]).output().unwrap();
     assert!(!out.status.success(), "{out:?}");
+    assert_eq!(repo.git(&["rev-parse", "refs/stw/v2/state"]), forged);
+}
+
+#[test]
+fn no_change_with_matching_saved_revision_remains_readable() {
+    let mut repo = Repo::new();
+    let main = repo.0.clone();
+    let task = repo.run(&["task", "create", "previously saved"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+    repo.0 = started["worktree"].as_str().unwrap().into();
+    repo.git(&["commit", "--allow-empty", "-m", "work"]);
+    repo.run(&["task", "finish", "--save"]);
+    repo.0 = main;
+    forge_finished(&repo, &task, |_, event| event["no_change"] = true.into());
+    let rows = stw::overview::tasks(&repo.0).unwrap().unwrap().tasks;
+    assert_eq!(
+        rows.iter().find(|row| row.id == task).unwrap().state,
+        stw::overview::State::Finished
+    );
+    assert_eq!(repo.run(&["task", "save", &task]), format!("{task}/1"));
+}
+
+#[test]
+fn recovery_refuses_inconsistent_finish_evidence() {
+    let mut repo = Repo::new();
+    let task = repo.run(&["task", "create", "interrupted invalid finish"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+    repo.0 = started["worktree"].as_str().unwrap().into();
+    repo.git(&["commit", "--allow-empty", "-m", "work"]);
+    let killed = repo
+        .cmd(&["task", "finish"])
+        .env("STW_UNDO_KILL_AT", "after-task-finish")
+        .output()
+        .unwrap();
+    assert_eq!(killed.status.code(), None);
+    let admin = std::path::PathBuf::from(repo.git(&["rev-parse", "--absolute-git-dir"]));
+    let forged = forge_finished(&repo, &task, |_, event| event["no_change"] = true.into());
+    let retry = repo.cmd(&["task", "finish"]).output().unwrap();
+    assert!(!retry.status.success());
+    assert!(admin.join("HEAD.lock").exists());
+    assert!(admin.join("index.lock").exists());
     assert_eq!(repo.git(&["rev-parse", "refs/stw/v2/state"]), forged);
 }
 

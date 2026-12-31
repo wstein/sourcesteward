@@ -191,6 +191,8 @@ fn last_saved(tree: &gix::Tree<'_>, id: &str, task: Id) -> Result<Option<Saved>>
 struct FinishedEvidence {
     task: crate::task_storage::Task,
     finish: Finish,
+    manifest: Option<Manifest>,
+    current: Option<Saved>,
     original: (Vec<u8>, Vec<u8>, Vec<u8>),
 }
 
@@ -258,9 +260,56 @@ fn read_finished(
             "finished Task head is not protected by metadata",
         ));
     }
+    let current = last_saved(tree, id, task.id)?;
+    let manifest = if records.is_empty() {
+        if !finish.no_change || current.is_some() {
+            return Err(Error::preflight(
+                "no-change finish does not match the saved revision",
+            ));
+        }
+        None
+    } else {
+        let registration = registered(tree).map_err(refusal)?;
+        let manifest = Manifest {
+            repository: registration.repository,
+            task: task.id,
+            base,
+            head,
+            records: records.clone(),
+            dependencies: vec![],
+            target: task.target,
+            authorship: vec![],
+            origin: Origin::Native,
+        };
+        manifest
+            .check_parents(|record| {
+                let object = gix::ObjectId::from_hex(record.hex().as_bytes()).ok()?;
+                let commit = repo.find_commit(object).ok()?;
+                let mut parents = commit.parent_ids();
+                let parent = parents.next()?.detach();
+                if parents.next().is_some() {
+                    return None;
+                }
+                Some(crate::task_storage::Oid::Sha1(
+                    parent.as_slice().try_into().ok()?,
+                ))
+            })
+            .map_err(refusal)?;
+        if finish.no_change
+            && current.map(|saved| saved.digest)
+                != Some(manifest.revision().map_err(refusal)?.digest)
+        {
+            return Err(Error::preflight(
+                "no-change finish does not match the saved revision",
+            ));
+        }
+        Some(manifest)
+    };
     Ok(FinishedEvidence {
         task: task.clone(),
         finish,
+        manifest,
+        current,
         original: (task_data, pointer_data, finish_data),
     })
 }
@@ -316,13 +365,9 @@ pub(crate) fn save(id: &str) -> Result<String> {
             .map_err(refusal)?
             .tree()
             .map_err(refusal)?;
-        let registration = registered(&tree).map_err(refusal)?;
         let evidence = read_finished(&repo, &tree, old, id, Some(&actor))?;
         let task = &evidence.task;
         let finish = &evidence.finish;
-        let base = task.base.expect("validated finished Task");
-        let records = task.records.as_ref().expect("validated finished Task");
-        let head = records.last().copied().unwrap_or(base);
         crate::change::native_task::recover_finished(&repo, id, &finish.generation)?;
         if let Some(previous) = &original {
             if previous != &evidence.original {
@@ -331,40 +376,10 @@ pub(crate) fn save(id: &str) -> Result<String> {
         } else {
             original = Some(evidence.original.clone());
         }
-        let current = last_saved(&tree, id, task.id)?;
-        if records.is_empty() {
-            if finish.no_change && current.is_none() {
-                return Ok(format!("{id}: no change"));
-            }
-            return Err(Error::preflight(
-                "no-change finish does not match the saved revision",
-            ));
-        }
-        let manifest = Manifest {
-            repository: registration.repository,
-            task: task.id,
-            base,
-            head,
-            records: records.clone(),
-            dependencies: vec![],
-            target: task.target,
-            authorship: vec![],
-            origin: Origin::Native,
+        let current = evidence.current;
+        let Some(manifest) = evidence.manifest.as_ref() else {
+            return Ok(format!("{id}: no change"));
         };
-        manifest
-            .check_parents(|record| {
-                let object = gix::ObjectId::from_hex(record.hex().as_bytes()).ok()?;
-                let commit = repo.find_commit(object).ok()?;
-                let mut parents = commit.parent_ids();
-                let parent = parents.next()?.detach();
-                if parents.next().is_some() {
-                    return None;
-                }
-                Some(crate::task_storage::Oid::Sha1(
-                    parent.as_slice().try_into().ok()?,
-                ))
-            })
-            .map_err(refusal)?;
         let manifest_data = Entry::Manifest(manifest.clone()).bytes().map_err(refusal)?;
         let revision = manifest.revision().map_err(refusal)?;
         if finish.no_change {
