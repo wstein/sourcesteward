@@ -4,36 +4,17 @@ title = "SourceSteward"
 
 Plan Git changes, inspect branch history, and hand off work across repositories.
 
-SourceSteward is a Rust CLI for standalone Git repositories and workspaces
+Source Steward is a Rust CLI for standalone Git repositories and workspaces
 with submodules. Preview where staged fixes belong, see which files would
 conflict in a rebase, and inspect the history of ref changes.
 
 ## Get started
 
-Install with Homebrew on macOS or Linux.
+There is no recommended public release. Releases v0.5.0–v0.7.0 are legacy and
+not recommended. The next planned release is v0.10.0. Development builds are
+for evaluation and testing in disposable repositories only.
 
-```sh
-brew install wstein/tap/stw
-```
-
-On macOS or Linux, you can also use the installer. It verifies
-the archive's SHA-256 and installs into `~/.local/bin`.
-
-```sh
-curl -fsSL https://wstein.github.io/sourcesteward/install.sh | sh
-```
-
-Set `STW_INSTALL_DIR` to use another directory, or append `-s -- v0.6.0` to
-the `sh` command to install a specific release.
-
-Run a read-only status check in a Git checkout.
-
-```sh
-stw status --offline
-```
-
-SourceSteward is experimental software. Review the plan before running an
-operation that changes Git history.
+[Read the development status](https://github.com/wstein/sourcesteward#development-status).
 
 ## Choose a guide
 

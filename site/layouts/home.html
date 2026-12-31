@@ -3,7 +3,7 @@
     <div>
       <p class="badges"><span class="badge">Rust CLI</span><span class="badge">command: stw</span><span class="badge">experimental</span></p>
       <h1>Plan Git changes, inspect branch history, and hand off work across repositories.</h1>
-      <p class="lede">SourceSteward is a Rust CLI for standalone Git repositories and workspaces with submodules. Preview where staged fixes belong, see which files would conflict in a rebase, and inspect the history of ref changes.</p>
+      <p class="lede">Source Steward is a Rust CLI for standalone Git repositories and workspaces with submodules. Preview where staged fixes belong, see which files would conflict in a rebase, and inspect the history of ref changes.</p>
       <div class="actions">
         <a class="button primary" href="#start">Get started</a>
         <a class="button secondary" href="{{ "docs/" | relURL }}">Browse guides</a>
@@ -12,12 +12,9 @@
     <div class="terminal" aria-label="Example session">
       <div class="terminal-bar"><span class="terminal-dots" aria-hidden="true">● ● ●</span><span>~/src/my-workspace</span></div>
       <div class="terminal-body">
-        <p class="comment"># install</p>
-        <p><span class="prompt">$</span> brew install wstein/tap/stw</p>
-        <p class="comment"># read-only check</p>
-        <p><span class="prompt">$</span> stw status --offline</p>
-        <p class="comment"># then pick a workflow</p>
-        <p><span class="prompt">$</span> stw change absorb --help</p>
+        <p class="comment"># architectural transition</p>
+        <p>No public release is recommended.</p>
+        <p>v0.10.0 is planned.</p>
       </div>
     </div>
   </div>
@@ -32,37 +29,19 @@
   <section class="wrap start" id="start">
     <div class="start-intro">
       <h2>Get started</h2>
-      <p>Install the <code>stw</code> command, then run a read-only check in any Git checkout.</p>
+      <p>There is no recommended public release. Development builds are for evaluation and testing in disposable repositories only.</p>
     </div>
     <ol class="steps">
       <li>
         <span class="step-num">1</span>
         <div class="step-body">
-          <h3>Install</h3>
-          <div class="install" data-install>
-            <div class="tabs" role="tablist" aria-label="Install method">
-              <button type="button" role="tab" id="tab-brew" aria-controls="panel-brew" aria-selected="true">Homebrew</button>
-              <button type="button" role="tab" id="tab-script" aria-controls="panel-script" aria-selected="false" tabindex="-1">Installer script</button>
-            </div>
-            <div role="tabpanel" id="panel-brew" aria-labelledby="tab-brew">
-              <pre><code>$ brew install wstein/tap/stw</code></pre>
-            </div>
-            <div role="tabpanel" id="panel-script" aria-labelledby="tab-script">
-              <pre><code>$ curl -fsSL https://wstein.github.io/sourcesteward/install.sh | sh</code></pre>
-              <p>The script checks the archive SHA-256 and installs into <code>~/.local/bin</code>. Set <code>STW_INSTALL_DIR</code> for another directory, or append <code>-s -- v0.6.0</code> to pin a release.</p>
-            </div>
-          </div>
-        </div>
-      </li>
-      <li>
-        <span class="step-num">2</span>
-        <div class="step-body">
-          <h3>Run a read-only check</h3>
-          <pre class="code"><code>$ stw status --offline</code></pre>
+          <h3>Read the development status</h3>
+          <p>Releases v0.5.0–v0.7.0 are legacy and are not recommended. The next planned release is v0.10.0.</p>
+          <p><a href="https://github.com/wstein/sourcesteward#development-status">Read the development status</a></p>
         </div>
       </li>
       <li class="warn">
-        <p role="note"><strong>SourceSteward is experimental.</strong> Review the plan before any operation that changes Git history.</p>
+        <p role="note"><strong>Source Steward is experimental.</strong> Test development builds in a disposable repository.</p>
       </li>
     </ol>
   </section>
