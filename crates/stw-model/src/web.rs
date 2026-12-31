@@ -208,12 +208,14 @@ record!(WebSubject {
     subject: String
 });
 
-// Where the youngest Record of an open Task stands.
+// Where an open Task stands against its Stream: its checkout, without one the youngest Record.
 record!(WebSync {
     /// Absent without `origin/<stream>`.
     pushed:Option<bool>,
-    /// Commits of the Record that the Stream lacks, and of the Stream that it lacks.
-    ahead:u64, behind:u64
+    /// Records of that head that the Stream lacks, and of the Stream that it lacks.
+    ahead:u64, behind:u64,
+    /// The checkout is on the Stream and the Records are not: ahead and behind are the checkout's, pushed theirs.
+    records_apart:bool
 });
 
 record!(WebRelease {

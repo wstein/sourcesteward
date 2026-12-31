@@ -107,7 +107,8 @@
             <p class="change-sync">
                 {#if page.sync}
                     {#if page.sync.pushed !== null}<span class="push-badge" data-pushed={page.sync.pushed}>{page.sync.pushed ? "Pushed" : "Unpushed"}</span>{/if}
-                    <span>{page.sync.ahead} ahead, {page.sync.behind} behind Stream {task.stream}</span>
+                    {#if page.sync.records_apart}<span>Records not on Stream {task.stream}; the checkout is {page.sync.ahead} ahead, {page.sync.behind} behind</span>
+                    {:else}<span>{page.sync.ahead} ahead, {page.sync.behind} behind Stream {task.stream}</span>{/if}
                 {/if}
                 {#if page.branches.length}<span>Git branches</span>{/if}
                 {#each page.branches as name (name)}<span class="branch-chip">{name}</span>{/each}

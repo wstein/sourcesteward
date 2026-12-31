@@ -1294,7 +1294,7 @@ fn a_task_says_where_its_youngest_record_stands() {
     let (_, page) = server.get(&address);
     assert_eq!(
         page["sync"],
-        serde_json::json!({"pushed": false, "ahead": 1, "behind": 1}),
+        serde_json::json!({"pushed": false, "ahead": 1, "behind": 1, "records_apart": false}),
         "{page}"
     );
     assert_eq!(page["branches"], serde_json::json!(["kept"]));
@@ -1465,4 +1465,25 @@ fn a_change_of_line_endings_alone_is_said() {
     let diff = server.get(&format!("{address}/diff/{at}")).1;
     assert_eq!(texts(&diff, "note"), ["Only the line endings differ"]);
     assert!(texts(&diff, "added").is_empty(), "{diff}");
+}
+
+#[test]
+fn a_checkout_on_the_stream_does_not_speak_for_records_that_are_not_there() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    stw(&one, &["init"]);
+    let (id, tree) = started(&one, "apart", "starter");
+    write_record(&tree, "starter", "a");
+    git(&one, &["commit", "-q", "--allow-empty", "-m", "older"]);
+    let older = git(&one, &["rev-parse", "HEAD"]);
+    git(&one, &["commit", "-q", "--allow-empty", "-m", "newer"]);
+    git(&one, &["update-ref", "refs/remotes/origin/main", "main"]);
+    git(&tree, &["checkout", "-q", "--detach", &older]);
+    let server = Server::start(&[&one]);
+    let (_, page) = server.get(&server.task(&id));
+    assert_eq!(
+        page["sync"],
+        serde_json::json!({"pushed": false, "ahead": 0, "behind": 1, "records_apart": true}),
+        "{page}"
+    );
 }

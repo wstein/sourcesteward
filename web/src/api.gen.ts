@@ -74,6 +74,7 @@ export interface WebSync {
   ahead: number;
   behind: number;
   pushed: boolean | null;
+  records_apart: boolean;
 }
 export interface WebTask {
   activity: number[];

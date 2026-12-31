@@ -428,7 +428,11 @@ fn sync(found: &Found) -> Option<WebSync> {
     };
     let tip = repo::resolve(repo, branch)?;
     let stream = branch.strip_prefix("refs/heads/").unwrap_or(branch);
-    let ahead = if repo::is_ancestor(repo, head, tip).ok()? {
+    let there = repo::is_ancestor(repo, head, tip).ok()?;
+    // A checkout on the Stream says nothing about Records that are not there.
+    let replayed = found.task.on_stream || found.own.as_ref().is_some_and(|own| own.on_stream);
+    let records_apart = there && !replayed && !repo::is_ancestor(repo, record, tip).ok()?;
+    let ahead = if there {
         0
     } else {
         repo::range_commits_excluding(repo, head, &[tip, from?])
@@ -436,10 +440,12 @@ fn sync(found: &Found) -> Option<WebSync> {
             .len() as u64
     };
     Some(WebSync {
-        pushed: repo::resolve(repo, &format!("refs/remotes/origin/{stream}"))
-            .and_then(|there| repo::is_ancestor(repo, head, there).ok()),
+        pushed: repo::resolve(repo, &format!("refs/remotes/origin/{stream}")).and_then(|there| {
+            repo::is_ancestor(repo, if records_apart { record } else { head }, there).ok()
+        }),
         ahead,
         behind: repo::count_range(repo, tip, head).ok()? as u64,
+        records_apart,
     })
 }
 

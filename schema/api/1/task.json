@@ -281,7 +281,7 @@
     "WebSync": {
       "properties": {
         "ahead": {
-          "description": "Commits of the Record that the Stream lacks, and of the Stream that it lacks.",
+          "description": "Records of that head that the Stream lacks, and of the Stream that it lacks.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -297,12 +297,17 @@
             "boolean",
             "null"
           ]
+        },
+        "records_apart": {
+          "description": "The checkout is on the Stream and the Records are not: ahead and behind are the checkout's, pushed theirs.",
+          "type": "boolean"
         }
       },
       "required": [
         "ahead",
         "behind",
-        "pushed"
+        "pushed",
+        "records_apart"
       ],
       "type": "object"
     },
