@@ -311,6 +311,27 @@ fn advance(
     // 2. overlap: a changed path that is also locally changed (a deleted file that is gone already counts)
     use gix::index::entry::Flags;
     let index = repo.index_or_empty()?;
+    // An intent has a slot in the index but no saved contents. A status scan may
+    // omit it. Protect both directions of a file/directory collision as well.
+    let mut intents = Vec::new();
+    for entry in index
+        .entries()
+        .iter()
+        .filter(|e| e.flags.contains(Flags::INTENT_TO_ADD))
+    {
+        let local = entry.path(&index);
+        let own = rel_path(local)?;
+        for path in &touched {
+            let other = rel_path(path)?;
+            if own.starts_with(&other) || other.starts_with(&own) {
+                intents.push(local.to_str_lossy().into_owned());
+                break;
+            }
+        }
+    }
+    if !intents.is_empty() {
+        return Err(FfError::UntrackedInTheWay(intents));
+    }
     let mut overlap = Vec::new();
     let mut excluded = BTreeSet::new();
     // Status can miss edits under either flag. Compare against the index without writing
