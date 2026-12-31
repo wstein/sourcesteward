@@ -64,13 +64,9 @@ fn malformed_bytes_and_invalid_bindings_are_refused() {
         Err("duplicate or unordered map key")
     ));
     let cases = examples(include_str!("fixtures/task_storage/invalid.json"));
-    assert_eq!(cases.len(), 8);
+    assert_eq!(cases.len(), 7);
     for (name, raw) in cases {
         let rejected = match name.as_str() {
-            "wi-wrong-scope-for-dayboard" => WorkItemRef::read(&raw)
-                .unwrap()
-                .dayboard(Id([5; 13]))
-                .is_err(),
             "wi-text" | "wi-too-short" => WorkItemRef::read(&raw).is_err(),
             "short-oid" => Oid::read(&raw).is_err(),
             _ => Document::read(&raw).is_err(),
@@ -122,19 +118,6 @@ fn an_unknown_schema_keeps_unknown_values_verbatim() {
     assert_eq!(Document::read(&future).unwrap(), Document::Opaque(&future));
     future[6] = 1;
     assert!(Document::read(&future).is_err());
-}
-
-#[test]
-fn work_items_distinguish_repository_scope_from_dayboard_scope() {
-    let v = valid();
-    let mut repo = v["wi-ref"].clone();
-    repo[2] = 1;
-    let item = WorkItemRef::read(&repo).unwrap();
-    assert_eq!(item.bytes(), repo);
-    assert!(item.dayboard(Id([5; 13])).is_err());
-    let board = WorkItemRef::read(&v["wi-ref"]).unwrap();
-    assert_eq!(board.dayboard(Id([5; 13])).unwrap(), Id([6; 13]));
-    assert!(board.dayboard(Id([1; 13])).is_err());
 }
 
 #[test]

@@ -172,15 +172,6 @@ pub enum Scope {
     Repository(Id),
     Workspace(Id),
 }
-impl WorkItemRef {
-    /// Dayboard numbers belong to a single workspace, irrespective of the project clone.
-    pub fn dayboard(&self, workspace: Id) -> Result<Id> {
-        if self.scope != Scope::Workspace(workspace) {
-            return Err("wrong workspace for dayboard");
-        }
-        Ok(self.item)
-    }
-}
 impl Wire for WorkItemRef {
     fn value(&self) -> Value {
         let (kind, id) = match self.scope {
