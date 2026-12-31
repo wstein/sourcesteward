@@ -72,7 +72,7 @@ test("twelve bars of five minutes on fixed clock marks, oldest first", () => {
 });
 test("each state has the badge of the present viewer, ended Tasks none", () => {
     assert.deepEqual(Object.entries(SHOWN).map(([state, shown]) => [state, shown?.badge ?? null]), [
-        ["on-stream", "Main"], ["not-started", "Not started"], ["unsaved", "Unsav."], ["in-work", "Draft"],
+        ["on-stream", "Main"], ["not-started", "Not started"], ["unsaved", "Unsav."], ["in-work", "Open"],
         ["planned", "Plan"], ["elsewhere", "Elsew."], ["unreadable", "?"], ["landed", null], ["abandoned", null],
     ]);
 });

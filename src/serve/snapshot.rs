@@ -212,6 +212,8 @@ fn tasks(found: Vec<overview::Task>, work: impl Fn(&str) -> Option<Work>) -> Vec
                     None,
                     std::time::Instant::now(),
                 )),
+                // Nothing of it can be read: unknown, not "not read yet".
+                State::Unknown => Some(Work::default()),
                 _ => work(&task.id),
             };
             let state = state(&task, work);

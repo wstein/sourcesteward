@@ -19,7 +19,7 @@ export const SHOWN: Record<TaskState, Shown | null> = {
     "on-stream": shown("main", "Main", "On main, not closed", "neutral"),
     "not-started": shown("work", "Not started", "Not started · no commits of its own and a clean worktree", "draft"),
     unsaved: shown("work", "Unsav.", "Unsaved · commits that stw has not recorded", "neutral"),
-    "in-work": shown("work", "Draft", "Draft · no review requested yet", "draft"),
+    "in-work": shown("work", "Open", "Open · in work", "neutral"),
     planned: shown("planned", "Plan", "Planned · not started", "neutral"),
     elsewhere: shown("elsewhere", "Elsew.", "Elsewhere or interrupted · claimed, no checkout here", "waiting"),
     unreadable: shown("unreadable", "?", "Not readable", "neutral"),

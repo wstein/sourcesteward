@@ -386,6 +386,17 @@ fn task_of<'a>(found: &'a serde_json::Value, id: &str) -> &'a serde_json::Value 
     tasks.iter().find(|task| task["id"] == id).unwrap()
 }
 
+/// Puts bytes that are no Task where the Task is stored.
+fn spoil(dir: &PathBuf, id: &str) {
+    let script = "export GIT_INDEX_FILE=.git/spoil; git read-tree refs/stw/v2/state \
+        && blob=$(echo broken | git hash-object -w --stdin) \
+        && git update-index --add --cacheinfo \"100644,$blob,$1\" \
+        && git update-ref refs/stw/v2/state \
+            $(git commit-tree $(git write-tree) -p refs/stw/v2/state -m spoil)";
+    let path = format!("tasks/{}/{id}.cbor", &id[..2]);
+    run(dir, "sh", &["-c", script, "sh", &path]);
+}
+
 /// A started Task and its checkout.
 fn started(dir: &PathBuf, title: &str, actor: &str) -> (String, PathBuf) {
     let id = stw(dir, &["task", "create", title]);
@@ -466,6 +477,8 @@ fn the_states_of_a_task_from_its_records_checkout_and_stream() {
     record(&landed_tree, "starter", "landed", "landed");
     let tip = git(&landed_tree, &["rev-parse", "HEAD"]);
     git(&one, &["merge", "-q", "--ff-only", &tip]);
+    let broken = stw(&one, &["task", "create", "broken"]);
+    spoil(&one, &broken);
     let server = Server::start(&[&one]);
     let found = counted(&server);
     for (id, state) in [
@@ -477,6 +490,9 @@ fn the_states_of_a_task_from_its_records_checkout_and_stream() {
     ] {
         assert_eq!(task_of(&found, id)["state"], state, "{found}");
     }
+    let unreadable = task_of(&found, &broken);
+    assert_eq!(unreadable["state"], "unreadable", "{found}");
+    assert!(unreadable["work"]["files"].is_null() && !unreadable["work"].is_null());
     assert!(task_of(&found, &landed)["since"].is_null());
 }
 
