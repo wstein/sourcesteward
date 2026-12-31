@@ -67,6 +67,7 @@
             "in-work",
             "planned",
             "elsewhere",
+            "finished",
             "landed",
             "abandoned",
             "unreadable"

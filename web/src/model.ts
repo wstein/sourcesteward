@@ -20,6 +20,7 @@ export const SHOWN: Record<TaskState, Shown | null> = {
     "not-started": shown("work", "Not started", "Not started · no Records of its own and a clean worktree", "draft"),
     unsaved: shown("work", "Unsav.", "Unsaved · Records not assigned yet", "neutral"),
     "in-work": shown("work", "Open", "Open · in work", "neutral"),
+    finished: shown("work", "Finished", "Finished", "neutral"),
     unread: shown("work", "\u2026", "Checkout not read", "neutral"),
     planned: shown("planned", "Plan", "Planned · not started", "neutral"),
     elsewhere: shown("elsewhere", "Elsew.", "Elsewhere or interrupted · claimed, no checkout here", "waiting"),

@@ -23,6 +23,10 @@ const overview: Overview = {
 const shape = (order: Parameters<typeof groups>[1]) =>
     groups(entries(overview), order, now).map(group => [group.title, group.entries.map(e => e.task.id).join("")]);
 
+test("finished task has its own visible state", () => {
+    assert.equal(SHOWN["finished"]?.badge, "Finished");
+});
+
 test("ended Tasks are not active work", () => {
     assert.deepEqual(entries(overview).map(e => e.task.id), ["1", "2", "4", "5"]);
 });
@@ -72,7 +76,7 @@ test("twelve bars of five minutes on fixed clock marks, oldest first", () => {
 });
 test("each state has the badge of the present viewer, ended Tasks none", () => {
     assert.deepEqual(Object.entries(SHOWN).map(([state, shown]) => [state, shown?.badge ?? null]), [
-        ["on-stream", "Main"], ["not-started", "Not started"], ["unsaved", "Unsav."], ["in-work", "Open"],
+        ["on-stream", "Main"], ["not-started", "Not started"], ["unsaved", "Unsav."], ["in-work", "Open"], ["finished", "Finished"],
         ["unread", "…"],
         ["planned", "Plan"], ["elsewhere", "Elsew."], ["unreadable", "?"], ["landed", null], ["abandoned", null],
     ]);

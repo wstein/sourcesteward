@@ -4,7 +4,7 @@ export type FileKind = "text" | "binary" | "submodule" | "large" | "secret" | "f
 export type FileStatus = "added" | "modified" | "deleted" | "renamed";
 export type LineKind = "context" | "added" | "removed" | "hunk" | "note";
 export type PushIdentity = "same" | "author" | "committer" | "both" | "unknown";
-export type TaskState = "not-started" | "in-work" | "planned" | "elsewhere" | "landed" | "abandoned" | "unreadable" | "on-stream" | "unread" | "unsaved";
+export type TaskState = "not-started" | "in-work" | "planned" | "elsewhere" | "finished" | "landed" | "abandoned" | "unreadable" | "on-stream" | "unread" | "unsaved";
 export type Unavailable = "votes" | "findings" | "review-states" | "needs-owner" | "postponed" | "work-item" | "stale-claim" | "author";
 export interface WebCommit {
   added: number | null;

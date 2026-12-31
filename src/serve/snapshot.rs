@@ -260,6 +260,7 @@ fn state(task: &overview::Task, work: Option<Work>) -> TaskState {
         Phase::InWork => TaskState::InWork,
         Phase::Planned => TaskState::Planned,
         Phase::Elsewhere => TaskState::Elsewhere,
+        Phase::Finished => TaskState::Finished,
         Phase::Landed => TaskState::Landed,
         Phase::Abandoned => TaskState::Abandoned,
         Phase::Unreadable => TaskState::Unreadable,

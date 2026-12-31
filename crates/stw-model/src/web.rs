@@ -15,6 +15,7 @@ pub enum TaskState {
     InWork,
     Planned,
     Elsewhere,
+    Finished,
     Landed,
     Abandoned,
     Unreadable,

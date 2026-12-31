@@ -199,6 +199,40 @@ fn the_overview_has_version_repositories_and_tasks_and_changes_nothing() {
 }
 
 #[test]
+fn finished_tasks_are_shown_and_stream_takes_precedence() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = repository(&temp, "one");
+    stw(&repo, &["init"]);
+    let finished = stw(&repo, &["task", "create", "finished"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&stw(&repo, &["task", "start", &finished, "--json"])).unwrap();
+    let worktree = PathBuf::from(started["worktree"].as_str().unwrap());
+    git(&worktree, &["commit", "--allow-empty", "-m", "work"]);
+    stw(&worktree, &["task", "finish", "--save"]);
+    let server = Server::start(&[&repo]);
+    let task = |value: &serde_json::Value| {
+        value["repositories"][0]["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|task| task["id"] == finished)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(task(&server.overview())["state"], "finished");
+    git(
+        &repo,
+        &[
+            "merge",
+            "--ff-only",
+            "--no-edit",
+            &git(&worktree, &["rev-parse", "HEAD"]),
+        ],
+    );
+    assert_eq!(task(&server.overview())["state"], "on-stream");
+}
+
+#[test]
 fn only_get_under_its_own_names_and_from_its_own_page() {
     let temp = tempfile::tempdir().unwrap();
     let server = Server::start(&[&repository(&temp, "one")]);
