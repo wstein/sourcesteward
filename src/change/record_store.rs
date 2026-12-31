@@ -79,13 +79,29 @@ fn command(amend: bool) -> &'static str {
 
 /// A refusal of `record commit` or `amend` in the form of its report.
 pub(crate) fn refuse(amend: bool, json: bool, refusal: Refusal) -> u8 {
+    let refusal = std::env::current_dir()
+        .map(|cwd| task_next(&cwd, refusal.clone()))
+        .unwrap_or(refusal);
     render_report(command(amend), json, Err(refusal))
+}
+
+fn task_next(cwd: &Path, mut refusal: Refusal) -> Refusal {
+    if refusal.next == "stw change"
+        && Ctx::open(cwd)
+            .ok()
+            .is_some_and(|ctx| ctx.repo.try_find_reference(STATE).ok().flatten().is_some())
+    {
+        refusal.next = "stw status".into();
+    }
+    refusal
 }
 
 /// `stw record commit` in the worktree at `cwd`.
 pub(crate) fn record(cwd: &Path, ask: Ask, json: bool) -> u8 {
     let command = command(ask.amend);
-    let result = Ctx::open(cwd).and_then(|ctx| commit(&ctx, ask));
+    let result = Ctx::open(cwd)
+        .and_then(|ctx| commit(&ctx, ask))
+        .map_err(|refusal| task_next(cwd, refusal));
     render_report(command, json, result)
 }
 

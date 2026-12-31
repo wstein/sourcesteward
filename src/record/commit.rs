@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use super::domain::{File, FileStore, RecordStore, Step};
 use super::git::GitFiles;
-use super::publish::{CommitIndex, Content, Refusal, Result};
+use super::publish::{path_failed, CommitIndex, Content, Refusal, Result};
 use crate::commit_write::Signer;
 use crate::git_runner::{self, Op, WorktreeOp};
 
@@ -56,10 +56,11 @@ impl<L: Ledger> GitRecord<L> {
         message: Vec<u8>,
         ledger: L,
     ) -> Result<(Self, Option<Vec<String>>)> {
-        let original = fs::read(admin.join("index"))?;
+        let index = admin.join("index");
+        let original = fs::read(&index).map_err(|e| path_failed(&index, e))?;
         let (mut hunks, mut patches) = (None, Vec::new());
         if !chosen.is_empty() {
-            let dir = tempfile::tempdir()?;
+            let dir = tempfile::tempdir().map_err(|e| path_failed(&std::env::temp_dir(), e))?;
             let (paths, found) =
                 crate::hunk_select::patches(top, index_copy(admin, dir.path())?, &chosen)
                     .map_err(hunk_refusal)?;
@@ -86,12 +87,16 @@ impl<L: Ledger> GitRecord<L> {
 fn index_copy(admin: &Path, into: &Path) -> Result<PathBuf> {
     let copy = into.join("index");
     let index = admin.join("index");
-    fs::copy(&index, &copy)?;
-    let time = fs::metadata(&index)?.modified()?;
+    fs::copy(&index, &copy)
+        .map_err(|e| Refusal::failed(format!("{} -> {}: {e}", index.display(), copy.display())))?;
+    let time = fs::metadata(&index)
+        .and_then(|m| m.modified())
+        .map_err(|e| path_failed(&index, e))?;
     fs::File::options()
         .write(true)
-        .open(&copy)?
-        .set_modified(time)?;
+        .open(&copy)
+        .and_then(|f| f.set_modified(time))
+        .map_err(|e| path_failed(&copy, e))?;
     Ok(copy)
 }
 
@@ -104,7 +109,7 @@ fn hunk_refusal(fail: crate::hunk_select::Fail) -> Refusal {
 
 /// The hunks of the tracked files, as one JSON document.
 pub(crate) fn list_hunks(top: &Path, admin: &Path, only: &[String]) -> Result<Value> {
-    let dir = tempfile::tempdir()?;
+    let dir = tempfile::tempdir().map_err(|e| path_failed(&std::env::temp_dir(), e))?;
     crate::hunk_select::list_hunks(top, index_copy(admin, dir.path())?, only).map_err(hunk_refusal)
 }
 
@@ -131,13 +136,14 @@ impl<L: Ledger> RecordStore for GitRecord<L> {
     fn plan_sum(&mut self, paths: &[String]) -> Result<String> {
         // the index entries of these files, not the whole index: staging another file changes nothing here
         let repo = crate::repo::open(&self.top).map_err(store_failed)?;
+        let index_path = self.admin.join("index");
         let index = gix::index::File::at(
-            self.admin.join("index"),
+            &index_path,
             gix::hash::Kind::Sha1,
             false,
             Default::default(),
         )
-        .map_err(|e| Refusal::failed(e.to_string()))?;
+        .map_err(|e| path_failed(&index_path, e))?;
         let index = super::git::listed(&repo, &index).map_err(store_failed)?;
         let items: Vec<Value> = paths
             .iter()
@@ -150,7 +156,12 @@ impl<L: Ledger> RecordStore for GitRecord<L> {
                 let content = match meta {
                     Some(meta) if meta.is_symlink() => Some((
                         "link",
-                        crate::sha256::hex(fs::read_link(&full)?.as_os_str().as_encoded_bytes()),
+                        crate::sha256::hex(
+                            fs::read_link(&full)
+                                .map_err(|e| path_failed(&full, e))?
+                                .as_os_str()
+                                .as_encoded_bytes(),
+                        ),
                     )),
                     Some(meta) if meta.is_file() => Some((
                         if meta.permissions().mode() & 0o111 != 0 {
@@ -158,7 +169,7 @@ impl<L: Ledger> RecordStore for GitRecord<L> {
                         } else {
                             "file"
                         },
-                        crate::sha256::hex(&fs::read(&full)?),
+                        crate::sha256::hex(&fs::read(&full).map_err(|e| path_failed(&full, e))?),
                     )),
                     // a submodule: its checked out commit
                     Some(_) if full.join(".git").exists() => Some((

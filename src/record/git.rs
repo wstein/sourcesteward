@@ -99,14 +99,20 @@ impl GitFiles {
         if !index.exists() {
             return Ok(Vec::new());
         }
-        let dir = tempfile::tempdir()?;
+        let dir = tempfile::tempdir()
+            .map_err(|e| Error::repository(format!("{}: {e}", std::env::temp_dir().display())))?;
         let copy = dir.path().join("index");
-        fs::copy(index, &copy)?;
-        let time = fs::metadata(index)?.modified()?;
+        fs::copy(index, &copy).map_err(|e| {
+            Error::repository(format!("{} -> {}: {e}", index.display(), copy.display()))
+        })?;
+        let time = fs::metadata(index)
+            .and_then(|m| m.modified())
+            .map_err(|e| Error::repository(format!("{}: {e}", index.display())))?;
         fs::File::options()
             .write(true)
-            .open(&copy)?
-            .set_modified(time)?;
+            .open(&copy)
+            .and_then(|f| f.set_modified(time))
+            .map_err(|e| Error::repository(format!("{}: {e}", copy.display())))?;
         Ok(names(&self.git(WorktreeOp::RecordChanges(copy))?))
     }
 }

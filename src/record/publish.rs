@@ -51,6 +51,10 @@ fn failed(error: impl std::fmt::Display) -> Refusal {
     Refusal::failed(error.to_string())
 }
 
+pub(super) fn path_failed(path: &Path, error: impl std::fmt::Display) -> Refusal {
+    Refusal::failed(format!("{}: {error}", path.display()))
+}
+
 fn git(top: &Path, op: WorktreeOp) -> Result<Vec<u8>> {
     Ok(git_runner::shared().run_sync_pin(top, op)?.stdout)
 }
@@ -87,7 +91,7 @@ fn entries(index: &Path) -> Result<gix::index::File> {
         false,
         gix::index::decode::Options::default(),
     )
-    .map_err(failed)
+    .map_err(|e| path_failed(index, e))
 }
 
 /// Whether the worktree has what `entry` tracks at `path`: a file or link, or the folder of a
@@ -160,12 +164,12 @@ pub(crate) fn require_none_waiting(admin: &Path) -> Result<()> {
 /// Finish or drop what a killed commit left, when HEAD and both indexes prove which.
 pub(crate) fn recover(top: &Path, admin: &Path) -> Result<()> {
     let marker = admin.join(MARKER);
-    if !marker.try_exists()? {
+    if !marker.try_exists().map_err(|e| path_failed(&marker, e))? {
         return Ok(());
     }
-    let lease = git_runner::open_owner_marker(&marker)?;
+    let lease = git_runner::open_owner_marker(&marker).map_err(|e| path_failed(&marker, e))?;
     lease.try_lock().map_err(|_| interrupted(admin))?;
-    let text = fs::read_to_string(&marker)?;
+    let text = fs::read_to_string(&marker).map_err(|e| path_failed(&marker, e))?;
     let [base, original, remaining] = *text.split_whitespace().collect::<Vec<_>>().as_slice()
     else {
         return Err(interrupted(admin));
@@ -186,7 +190,12 @@ pub(crate) fn recover(top: &Path, admin: &Path) -> Result<()> {
         _lease: lease,
     };
     let locked = same_file(&state.marker, &state.lock);
-    if state.lock.try_exists()? && !locked {
+    if state
+        .lock
+        .try_exists()
+        .map_err(|e| path_failed(&state.lock, e))?
+        && !locked
+    {
         return Err(interrupted(admin));
     }
     let holds = |index: &Path| -> Result<bool> {
@@ -235,9 +244,15 @@ impl CommitIndex {
         let committed = admin.join(COMMITTED);
         let pending = admin.join(PENDING);
         for file in [&committed, &pending] {
-            if file.try_exists()?
-                || file.with_extension("lock").try_exists()?
-                || file.with_extension("ready").try_exists()?
+            if file.try_exists().map_err(|e| path_failed(file, e))?
+                || file
+                    .with_extension("lock")
+                    .try_exists()
+                    .map_err(|e| path_failed(&file.with_extension("lock"), e))?
+                || file
+                    .with_extension("ready")
+                    .try_exists()
+                    .map_err(|e| path_failed(&file.with_extension("ready"), e))?
             {
                 return Err(interrupted(admin));
             }
@@ -256,10 +271,15 @@ impl CommitIndex {
             }
         }
         let digest = crate::sha256::hex(original);
-        let mut temp = tempfile::NamedTempFile::new_in(admin)?;
-        temp.as_file().try_lock_shared()?;
-        writeln!(temp, "{before} {digest} {}", crate::sha256::hex(&preserved))?;
-        let lease = temp.persist_noclobber(&marker).map_err(failed)?;
+        let mut temp = tempfile::NamedTempFile::new_in(admin).map_err(|e| path_failed(admin, e))?;
+        temp.as_file()
+            .try_lock_shared()
+            .map_err(|e| path_failed(temp.path(), e))?;
+        writeln!(temp, "{before} {digest} {}", crate::sha256::hex(&preserved))
+            .map_err(|e| path_failed(temp.path(), e))?;
+        let lease = temp
+            .persist_noclobber(&marker)
+            .map_err(|e| path_failed(&marker, e))?;
         let mut guard = Self {
             top: top.to_owned(),
             index,
@@ -284,12 +304,21 @@ impl CommitIndex {
         guard.recorded = super::git::recorded(&repo).map_err(failed)?;
         guard.fill(paths, content)?;
         // keep the file time, so that Git still sees which entries are racy
-        fs::copy(&guard.index, &guard.pending)?;
-        let time = fs::metadata(&guard.index)?.modified()?;
+        fs::copy(&guard.index, &guard.pending).map_err(|e| {
+            Refusal::failed(format!(
+                "{} -> {}: {e}",
+                guard.index.display(),
+                guard.pending.display()
+            ))
+        })?;
+        let time = fs::metadata(&guard.index)
+            .and_then(|m| m.modified())
+            .map_err(|e| path_failed(&guard.index, e))?;
         fs::File::options()
             .write(true)
-            .open(&guard.pending)?
-            .set_modified(time)?;
+            .open(&guard.pending)
+            .and_then(|f| f.set_modified(time))
+            .map_err(|e| path_failed(&guard.pending, e))?;
         guard.take(paths.iter().map(|path| super::git::name(path)).collect())?;
         guard.check_index()?;
         Ok(guard)
@@ -306,10 +335,10 @@ impl CommitIndex {
         )?;
         match content {
             Content::Patches(patches) => {
-                let dir = tempfile::tempdir()?;
+                let dir = tempfile::tempdir().map_err(|e| path_failed(&std::env::temp_dir(), e))?;
                 for (number, patch) in patches.iter().enumerate() {
                     let file = dir.path().join(format!("{number}.patch"));
-                    fs::write(&file, patch)?;
+                    fs::write(&file, patch).map_err(|e| path_failed(&file, e))?;
                     git(
                         &self.top,
                         WorktreeOp::ApplyCached {
@@ -421,7 +450,9 @@ impl CommitIndex {
     }
 
     fn check_index(&self) -> Result<()> {
-        if crate::sha256::hex(&fs::read(&self.index)?) != self.original {
+        if crate::sha256::hex(&fs::read(&self.index).map_err(|e| path_failed(&self.index, e))?)
+            != self.original
+        {
             return Err(Refusal::new(
                 "index-changed",
                 "The index changed during the commit. Inspect the worktree and staged paths.",
@@ -448,9 +479,21 @@ impl CommitIndex {
         // Keep the candidate linked until publication is observable after a crash.
         let ready = self.pending.with_extension("ready");
         if !same_file(&self.pending, &ready) {
-            fs::hard_link(&self.pending, &ready)?;
+            fs::hard_link(&self.pending, &ready).map_err(|e| {
+                Refusal::failed(format!(
+                    "{} -> {}: {e}",
+                    self.pending.display(),
+                    ready.display()
+                ))
+            })?;
         }
-        fs::rename(&ready, &self.index)?;
+        fs::rename(&ready, &self.index).map_err(|e| {
+            Refusal::failed(format!(
+                "{} -> {}: {e}",
+                ready.display(),
+                self.index.display()
+            ))
+        })?;
         let _ = fs::remove_file(&self.committed);
         self.keep = false;
         Ok(())
