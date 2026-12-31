@@ -479,6 +479,19 @@ pub fn dir_of(repo: &gix::Repository) -> PathBuf {
 }
 
 pub(crate) fn ensure_dir(dir: &Path, create: bool) -> std::io::Result<bool> {
+    ensure_dir_with(dir, create, |d| {
+        let mut b = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        b.create(d)
+    })
+}
+
+fn ensure_dir_with(
+    dir: &Path,
+    create: bool,
+    mut make: impl FnMut(&Path) -> std::io::Result<()>,
+) -> std::io::Result<bool> {
     let parent = dir.parent().expect("the journal directory has a parent");
     for d in [parent, dir] {
         match std::fs::symlink_metadata(d) {
@@ -490,16 +503,95 @@ pub(crate) fn ensure_dir(dir: &Path, create: bool) -> std::io::Result<bool> {
                 )))
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && create => {
-                let mut b = std::fs::DirBuilder::new();
-                #[cfg(unix)]
-                std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
-                b.create(d)?;
+                match make(d) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(e) => {
+                        return Err(std::io::Error::new(
+                            e.kind(),
+                            format!("{}: {e}", d.display()),
+                        ))
+                    }
+                }
+                match std::fs::symlink_metadata(d) {
+                    Ok(m) if m.is_dir() => {}
+                    Ok(_) => {
+                        return Err(std::io::Error::other(format!(
+                            "{} is not a plain directory",
+                            d.display()
+                        )))
+                    }
+                    Err(e) => {
+                        return Err(std::io::Error::new(
+                            e.kind(),
+                            format!("{}: {e}", d.display()),
+                        ))
+                    }
+                }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(e) => return Err(e),
+            Err(e) => {
+                return Err(std::io::Error::new(
+                    e.kind(),
+                    format!("{}: {e}", d.display()),
+                ))
+            }
         }
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod directory_race_tests {
+    use super::*;
+
+    #[test]
+    fn another_creator_of_each_directory_is_accepted() {
+        for race_parent in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let stw = root.path().join("stw");
+            let journal = stw.join("journal");
+            if !race_parent {
+                std::fs::create_dir(&stw).unwrap();
+            }
+            let mut raced = false;
+            let result = ensure_dir_with(&journal, true, |path| {
+                std::fs::create_dir(path)?;
+                if !raced {
+                    raced = true;
+                    return Err(std::io::ErrorKind::AlreadyExists.into());
+                }
+                Ok(())
+            });
+            assert!(result.unwrap());
+            assert!(raced);
+            assert!(std::fs::symlink_metadata(&journal).unwrap().is_dir());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_inserted_during_creation_is_refused() {
+        for race_parent in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let stw = root.path().join("stw");
+            let journal = stw.join("journal");
+            let outside = root.path().join("outside");
+            std::fs::create_dir(&outside).unwrap();
+            if !race_parent {
+                std::fs::create_dir(&stw).unwrap();
+            }
+            let error = ensure_dir_with(&journal, true, |path| {
+                std::os::unix::fs::symlink(&outside, path)?;
+                Err(std::io::ErrorKind::AlreadyExists.into())
+            })
+            .unwrap_err();
+            assert!(
+                error.to_string().contains("not a plain directory"),
+                "{error}"
+            );
+        }
+    }
 }
 
 /// The ids that have a record file, sorted by the start time stored in the record (then by id).
@@ -559,7 +651,7 @@ pub fn load(repo: &gix::Repository, id: &str) -> Result<Option<Record>, String> 
         Ok(m) if m.is_file() => {}
         Ok(_) => return Err(format!("{id}: the record is not a plain file")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.to_string()),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
     }
     let mut text = String::new();
     std::fs::File::open(&path)

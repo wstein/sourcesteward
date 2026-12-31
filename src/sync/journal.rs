@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use crate::git_runner::{recovery_ref, Hex40, RunId};
+use crate::journal::ensure_dir;
 
 pub const STATE_PREPARED: &str = "prepared";
 pub const STATE_COMPLETED: &str = "completed";
@@ -170,31 +171,6 @@ impl Record {
 /// `<git common dir>/stw/sync`.
 pub fn dir_of(repo: &gix::Repository) -> PathBuf {
     repo.common_dir().join("stw").join("sync")
-}
-
-/// `dir` and its parent `stw` are real directories (no symbolic link); with `create` they are made (`0700`).
-fn ensure_dir(dir: &Path, create: bool) -> std::io::Result<bool> {
-    let parent = dir.parent().expect("the journal directory has a parent");
-    for d in [parent, dir] {
-        match std::fs::symlink_metadata(d) {
-            Ok(m) if m.is_dir() => {}
-            Ok(_) => {
-                return Err(std::io::Error::other(format!(
-                    "{} is not a plain directory",
-                    d.display()
-                )))
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && create => {
-                let mut b = std::fs::DirBuilder::new();
-                #[cfg(unix)]
-                std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
-                b.create(d)?;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(true)
 }
 
 /// The run IDs that have a record file in `dir` (names only, not read): entries named `<run id>.json` that are no directory. A missing directory is an empty list; a directory that cannot be read is an error.
