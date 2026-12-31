@@ -205,3 +205,4 @@ pub mod repository;
 pub mod schema;
 pub mod setup;
 pub mod watch;
+pub mod web;

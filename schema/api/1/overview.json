@@ -1,0 +1,216 @@
+{
+  "$defs": {
+    "TaskState": {
+      "examples": [
+        "created",
+        "active",
+        "elsewhere",
+        "landed",
+        "abandoned",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "WebRepository": {
+      "properties": {
+        "ahead": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "behind": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fetched_at": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "files": {
+          "description": "Paths with uncommitted changes, untracked included.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "The repository ID, or a stable stand-in without `stw init`.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "problem": {
+          "description": "Why this repository could not be read completely.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "registered": {
+          "description": "Whether `stw init` has registered it.",
+          "type": "boolean"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/WebTask"
+          },
+          "type": "array"
+        },
+        "upstream": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ahead",
+        "behind",
+        "branch",
+        "fetched_at",
+        "files",
+        "id",
+        "name",
+        "problem",
+        "registered",
+        "tasks",
+        "upstream"
+      ],
+      "type": "object"
+    },
+    "WebTask": {
+      "properties": {
+        "claimed_at": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "created_at": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "holder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "records": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "short": {
+          "description": "The shortest prefix of the ID that is unique in its repository, at least eight characters.",
+          "type": "string"
+        },
+        "since": {
+          "description": "Since when the Task is in its state.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/TaskState"
+        },
+        "stream": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "worktree": {
+          "description": "Folder name of the checkout of the claim in this clone.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "claimed_at",
+        "created_at",
+        "holder",
+        "id",
+        "records",
+        "short",
+        "since",
+        "state",
+        "stream",
+        "title",
+        "worktree"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/api/1/overview.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "api": {
+      "type": "string"
+    },
+    "repositories": {
+      "items": {
+        "$ref": "#/$defs/WebRepository"
+      },
+      "type": "array"
+    },
+    "unavailable": {
+      "description": "What the page shows elsewhere and this version does not record.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "version": {
+      "description": "Version of the answering `stw`.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "api",
+    "repositories",
+    "unavailable",
+    "version"
+  ],
+  "title": "Overview",
+  "type": "object"
+}

@@ -1,0 +1,69 @@
+//! The page's TypeScript types are written from the Rust model. After a change there, run
+//! `STW_UPDATE_WEB_TYPES=1 cargo test --test web_types`; no Node is needed.
+#[path = "common/isolate.rs"]
+mod isolate;
+use serde_json::Value;
+use std::fmt::Write;
+
+/// Only the shapes that the web model uses; anything else fails loudly.
+fn kind(schema: &Value) -> String {
+    if let Some(name) = schema["$ref"].as_str() {
+        return name.strip_prefix("#/$defs/").unwrap().to_owned();
+    }
+    if let Some(values) = schema["enum"].as_array() {
+        let values: Vec<_> = values.iter().map(Value::to_string).collect();
+        return values.join(" | ");
+    }
+    if let Some(any) = schema["anyOf"].as_array() {
+        return any.iter().map(kind).collect::<Vec<_>>().join(" | ");
+    }
+    let one = |name: &str| match name {
+        "string" => "string".to_owned(),
+        "integer" => "number".to_owned(),
+        "boolean" => "boolean".to_owned(),
+        "null" => "null".to_owned(),
+        "array" => format!("{}[]", kind(&schema["items"])),
+        other => panic!("no TypeScript for {other}: {schema}"),
+    };
+    match &schema["type"] {
+        Value::String(name) => one(name),
+        Value::Array(names) => names
+            .iter()
+            .map(|name| one(name.as_str().unwrap()))
+            .collect::<Vec<_>>()
+            .join(" | "),
+        _ => panic!("no TypeScript for {schema}"),
+    }
+}
+
+fn declare(out: &mut String, name: &str, schema: &Value) {
+    let Some(fields) = schema["properties"].as_object() else {
+        writeln!(out, "export type {name} = {};", kind(schema)).unwrap();
+        return;
+    };
+    writeln!(out, "export interface {name} {{").unwrap();
+    for (field, value) in fields {
+        writeln!(out, "  {field}: {};", kind(value)).unwrap();
+    }
+    writeln!(out, "}}").unwrap();
+}
+
+#[test]
+fn the_types_are_current() {
+    let schema = stw_model::schema::web_overview(true);
+    let mut out =
+        String::from("// Generated from crates/stw-model by tests/web_types.rs. Do not edit.\n");
+    for (name, definition) in schema["$defs"].as_object().unwrap() {
+        declare(&mut out, name, definition);
+    }
+    declare(&mut out, "Overview", &schema);
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/web/src/api.gen.ts");
+    if std::env::var_os("STW_UPDATE_WEB_TYPES").is_some() {
+        std::fs::write(path, &out).unwrap();
+    }
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        out,
+        "stale web types"
+    );
+}

@@ -146,6 +146,10 @@ pub fn status(closed: bool) -> Value {
     output::<repository::Workspace>("status", closed)
 }
 
+pub fn web_overview(closed: bool) -> Value {
+    generate::<web::Overview>(closed)
+}
+
 pub fn files() -> Vec<(&'static str, Value)> {
     vec![
         ("cli/5/data-list.json", data_output("data list", false)),
@@ -238,6 +242,7 @@ pub fn files() -> Vec<(&'static str, Value)> {
         ),
         ("cli/5/ci.json", ci(false)),
         ("cli/5/status.json", status(false)),
+        ("api/1/overview.json", web_overview(false)),
         (
             "model/1/repository.json",
             generate::<repository::Repository>(false),
