@@ -1326,7 +1326,14 @@
               "type": "string"
             },
             "value": {
-              "$ref": "#/$defs/LandingReview"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LandingReview"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -2179,20 +2186,6 @@
     },
     "LandingReview": {
       "properties": {
-        "votes": {
-          "items": {
-            "$ref": "#/$defs/LandingVote"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "votes"
-      ],
-      "type": "object"
-    },
-    "LandingVote": {
-      "properties": {
         "chain": {
           "items": {
             "format": "uint",
@@ -2201,18 +2194,12 @@
           },
           "type": "array"
         },
-        "patch_set": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
         "reviewer": {
           "type": "string"
         }
       },
       "required": [
         "chain",
-        "patch_set",
         "reviewer"
       ],
       "type": "object"

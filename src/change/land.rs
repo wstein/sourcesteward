@@ -1185,7 +1185,7 @@ fn land_checked(
         )?);
     }
 
-    let public_record =
+    let (public_record, mut review_evidence) =
         super::local_review::public_result(ctx, &change, options.changelog.entry())?;
     let changelog = public_record["changelog"].clone();
     // Without an entry or a verdict there is nothing to publish. The private
@@ -1278,7 +1278,6 @@ fn land_checked(
     let mut rebased: Vec<Value> = Vec::new();
     let mut ran = Vec::new();
     let mut checks_run = Vec::new();
-    let mut review_evidence = None;
     let mut moved = false;
     let mut moved_via = None;
     let mut removal = Some(removal);
@@ -1360,7 +1359,7 @@ fn land_checked(
                 if options.reviewed {
                     let (review_ref, review_meta, change_meta, evidence) =
                         super::local_review::reviewed_landing(ctx, cid, expected, head)?;
-                    review_evidence = Some(evidence);
+                    review_evidence = evidence;
                     // Lease all three saved values in the same transaction as the target.
                     updates.push((review_ref, Some(review_meta), Some(review_meta)));
                     updates.push((

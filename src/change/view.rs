@@ -653,38 +653,29 @@ pub(super) fn show(ctx: &Ctx, typed: &str, json: bool) -> Result<Report> {
     }
     if change.status() == "landed" {
         if let Some(closed) = change.facts("closed").last() {
-            match closed["review_evidence"]["votes"].as_array() {
-                Some(votes) if votes.is_empty() => {
-                    let _ = writeln!(text, "  {:<15} none used", "landing review");
-                }
-                Some(votes) => {
-                    for vote in votes {
-                        let reviewer = display_text(vote["reviewer"].as_str().unwrap_or("unknown"));
-                        let ps = vote["patch_set"].as_u64().unwrap_or(0);
-                        let chain = vote["chain"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter_map(Value::as_u64)
-                            .map(|n| n.to_string())
-                            .collect::<Vec<_>>()
-                            .join(" -> ");
-                        let suffix = if chain.contains(" -> ") {
-                            format!(" (carry {chain})")
-                        } else {
-                            String::new()
-                        };
-                        let _ = writeln!(
-                            text,
-                            "  {:<15} {reviewer} (patch set {ps}){suffix}",
-                            "landing review"
-                        );
+            let summary = match closed.get("review_evidence") {
+                None => "not recorded".to_owned(),
+                Some(Value::Null) => "none used".to_owned(),
+                Some(vote) => {
+                    let reviewer = display_text(vote["reviewer"].as_str().unwrap_or("unknown"));
+                    let chain = vote["chain"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_u64)
+                        .map(|n| n.to_string())
+                        .collect::<Vec<_>>();
+                    match chain.as_slice() {
+                        [] => "not recorded".to_owned(),
+                        [first] => format!("{reviewer} (patch set {first})"),
+                        [first, ..] => format!(
+                            "{reviewer} (patch set {first}) (carry {})",
+                            chain.join(" -> ")
+                        ),
                     }
                 }
-                None => {
-                    let _ = writeln!(text, "  {:<15} not recorded", "landing review");
-                }
-            }
+            };
+            let _ = writeln!(text, "  {:<15} {summary}", "landing review");
             match closed["checks"].as_array() {
                 Some(checks) if checks.is_empty() => {
                     let _ = writeln!(text, "  {:<15} none run", "landing checks");

@@ -253,7 +253,7 @@ fn examine(ctx: &Ctx, cid: &str, into: Option<&str>, dry_run: bool) -> Result<Ro
     }
     // what closing would refuse (uncommitted files, a process in the worktree) is known before anything moves
     let removal = close::preflight(ctx, &change, &place, false, false)?;
-    let record = super::local_review::public_result(ctx, &change, None)?;
+    let (record, _) = super::local_review::public_result(ctx, &change, None)?;
     let publish = record.get("changelog").is_some() || record.get("review").is_some();
     if publish {
         close::check_public(ctx, cid, &record)?;

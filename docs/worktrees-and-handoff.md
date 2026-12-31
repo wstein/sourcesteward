@@ -797,6 +797,19 @@ and never less than the newest 50 records). Read the plan first, above all the r
 changes one of the records (`change-busy`) or when a record moved after the plan (`moved-since`). One operation holds
 only so many records; more are refused (`too-many-refs`).
 
+## What a landing recorded
+
+`stw change show ID` lists the landing review and checks. When `land` moves the target,
+it records the selected CLEAR even without `--reviewed`. In `--json`, `data.change.landing.review.value`
+gives the original `reviewer` and the patch set numbers in `chain`, from the direct vote through
+each carry. A direct vote has one number. `none used` means the landing used no CLEAR
+(`value: null`). `landing.checks.value` lists the commands and commits checked.
+`none run` means the list is empty.
+
+`not recorded` means the evidence is unknown (`state: unknown`, `reason: not-recorded`).
+This applies to older records, reconciliation and a run that only closes work already on the
+target, including a retry after the move succeeded and closing failed.
+
 ## Preview a Change landing
 
 Use the full commit IDs of the reviewed work and the expected target, together

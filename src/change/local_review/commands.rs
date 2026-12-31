@@ -2039,36 +2039,67 @@ pub(super) fn proposal(history: &[Value]) -> Option<&Value> {
         .find_map(|row| row.get("changelog"))
 }
 
-/// Project only the public fields. The reviewer and verdict belong to the
+fn landing_review(review: &Review<'_>, ps: PatchSet) -> Value {
+    let mut current = ps;
+    let mut chain = Vec::new();
+    loop {
+        let assessment = review.overview(current).assessment;
+        let Some((reviewer, vote)) = assessment.selected_vote() else {
+            return Value::Null;
+        };
+        chain.push(current.number);
+        if !vote.carried {
+            chain.reverse();
+            return json!({"reviewer":reviewer,"chain":chain});
+        }
+        let from = review
+            .rows(current.head)
+            .into_iter()
+            .find(|row| row["seq"].as_u64() == Some(vote.sequence))
+            .map(|row| text(row, "from"));
+        let Some(previous) = review.subject.versions.iter().copied().find(|version| {
+            Some(version.head.to_string().as_str()) == from && version.position < current.position
+        }) else {
+            return Value::Null;
+        };
+        current = previous;
+    }
+}
+
+/// Return the public record and separate private landing evidence. The reviewer and verdict belong to the
 /// assessed patch set, even if land subsequently rebases the work.
 pub(in crate::change) fn public_result(
     ctx: &Ctx,
     change: &Change,
     decision: Option<Value>,
-) -> crate::change::Result<Value> {
+) -> crate::change::Result<(Value, Value)> {
     let fallback = decision.clone();
-    let checked = (|| -> Result<Value> {
+    let checked = (|| -> Result<_> {
         let history = store::read(&ctx.repo, &change.id, store::tip(ctx, &change.id)?)?;
         let proposal = proposal(&history);
         let mut record = json!({"v":1,"id":change.id});
         if let Some(entry) = decision.or_else(|| proposal.cloned()) {
             record["changelog"] = entry;
         }
+        let mut evidence = Value::Null;
         if !history.is_empty() {
             let subject = Subject::load(ctx, change.clone())?;
             let review = Review::from_subject(ctx, &subject, &history)?;
             if let Some(&ps) = subject.selected() {
                 let result = review.overview(ps).assessment;
+                if matches!(result.verdict, "clear" | "clear-carried") {
+                    evidence = landing_review(&review, ps);
+                }
                 if matches!(result.verdict, "clear" | "clear-carried" | "findings") {
                     record["review"] = json!({"verdict":result.verdict,
                         "reviewer":result.author,"head":ps.head.to_string()});
                 }
             }
         }
-        Ok(record)
+        Ok((record, evidence))
     })();
     if let (Err(_), Some(entry)) = (&checked, fallback) {
-        return Ok(json!({"v":1,"id":change.id,"changelog":entry}));
+        return Ok((json!({"v":1,"id":change.id,"changelog":entry}), Value::Null));
     }
     checked.map_err(|issue| {
         crate::change::Refusal::new(
@@ -2292,31 +2323,7 @@ pub(in crate::change) fn reviewed_landing(
             .change
             .meta_oid
             .ok_or_else(|| Issue::incomplete("missing saved Change metadata"))?;
-        let mut current = ps;
-        let mut chain = Vec::new();
-        let evidence = loop {
-            let assessment = review.overview(current).assessment;
-            let Some((reviewer, vote)) = assessment.selected_vote() else {
-                break Value::Null;
-            };
-            chain.push(current.number);
-            if !vote.carried {
-                chain.reverse();
-                break json!({"votes":[{"reviewer":reviewer,"patch_set":current.number,"chain":chain}]});
-            }
-            let from = review
-                .rows(current.head)
-                .into_iter()
-                .find(|row| row["seq"].as_u64() == Some(vote.sequence))
-                .map(|row| text(row, "from"));
-            let Some(previous) = subject.versions.iter().copied().find(|version| {
-                Some(version.head.to_string().as_str()) == from
-                    && version.position < current.position
-            }) else {
-                break Value::Null;
-            };
-            current = previous;
-        };
+        let evidence = landing_review(&review, ps);
         Ok((store::ref_name(cid), tip, meta, evidence))
     })();
     checked.map_err(|issue| {
