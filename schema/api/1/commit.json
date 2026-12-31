@@ -225,9 +225,6 @@
   "$id": "https://wstein.github.io/sourcesteward/schema/api/1/commit.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
-    "commit": {
-      "$ref": "#/$defs/WebCommit"
-    },
     "files": {
       "anyOf": [
         {
@@ -249,14 +246,17 @@
         "type": "string"
       },
       "type": "array"
+    },
+    "record": {
+      "$ref": "#/$defs/WebCommit"
     }
   },
   "required": [
-    "commit",
     "files",
     "message",
     "message_cut",
-    "parents"
+    "parents",
+    "record"
   ],
   "title": "WebCommitPage",
   "type": "object"

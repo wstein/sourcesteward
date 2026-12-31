@@ -43,6 +43,7 @@ export interface WebPush {
   action: string;
   branch: string;
   command: string | null;
+  command_copy: string | null;
   count: number;
   identity: PushIdentity;
 }
@@ -95,7 +96,7 @@ export interface WebWork {
   added: number | null;
   files: number | null;
   removed: number | null;
-  unrecorded: number | null;
+  unassigned: number | null;
   unsaved: number | null;
 }
 export interface Overview {
@@ -109,6 +110,7 @@ export interface WebTaskPage {
   base: WebCommit | null;
   branches: string[];
   checkout: string | null;
+  checkout_copy: string | null;
   description: string | null;
   files: WebFiles | null;
   predecessor: string | null;
@@ -116,22 +118,22 @@ export interface WebTaskPage {
   release: WebRelease | null;
   sync: WebSync | null;
   task: WebTask;
-  unrecorded: WebCommit[] | null;
+  unassigned: WebCommit[] | null;
 }
 export interface WebCommitPage {
-  commit: WebCommit;
   files: WebFiles | null;
   message: string;
   message_cut: boolean;
   parents: string[];
+  record: WebCommit;
 }
 export interface WebDiff {
-  commits: WebSubject[] | null;
   cut: boolean;
   kind: FileKind;
   lines: WebLine[];
   more: boolean;
-  new_commit: string | null;
-  old_commit: string | null;
+  new_record: string | null;
+  old_record: string | null;
   path: string;
+  records: WebSubject[] | null;
 }

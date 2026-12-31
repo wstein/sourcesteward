@@ -120,16 +120,6 @@
   "$id": "https://wstein.github.io/sourcesteward/schema/api/1/diff.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
-    "commits": {
-      "description": "The commits of a raised submodule, at most 20; absent when it is not read.",
-      "items": {
-        "$ref": "#/$defs/WebSubject"
-      },
-      "type": [
-        "array",
-        "null"
-      ]
-    },
     "cut": {
       "description": "Lines beyond the limit are left out, or a long line is shortened.",
       "type": "boolean"
@@ -146,14 +136,14 @@
     "more": {
       "type": "boolean"
     },
-    "new_commit": {
+    "new_record": {
       "type": [
         "string",
         "null"
       ]
     },
-    "old_commit": {
-      "description": "The commits of a submodule.",
+    "old_record": {
+      "description": "The Records of a submodule.",
       "type": [
         "string",
         "null"
@@ -161,17 +151,27 @@
     },
     "path": {
       "type": "string"
+    },
+    "records": {
+      "description": "The Records of a raised submodule, at most 20; absent when it is not read.",
+      "items": {
+        "$ref": "#/$defs/WebSubject"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
     }
   },
   "required": [
-    "commits",
     "cut",
     "kind",
     "lines",
     "more",
-    "new_commit",
-    "old_commit",
-    "path"
+    "new_record",
+    "old_record",
+    "path",
+    "records"
   ],
   "title": "WebDiff",
   "type": "object"

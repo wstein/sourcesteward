@@ -88,7 +88,7 @@
           "type": "string"
         },
         {
-          "description": "The checkout holds commits that are no Record.",
+          "description": "The checkout holds Records not assigned to the Task.",
           "examples": [
             "unsaved"
           ],
@@ -461,8 +461,8 @@
             "null"
           ]
         },
-        "unrecorded": {
-          "description": "Commits of the checkout that are no Record yet.",
+        "unassigned": {
+          "description": "Commits of the checkout not assigned to the Task yet.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -484,7 +484,7 @@
         "added",
         "files",
         "removed",
-        "unrecorded",
+        "unassigned",
         "unsaved"
       ],
       "type": "object"
@@ -515,6 +515,13 @@
     },
     "checkout": {
       "description": "The checkout of the claim in this clone, the one path that names this machine here.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "checkout_copy": {
+      "description": "The path for the clipboard; absent when it holds a control character.",
       "type": [
         "string",
         "null"
@@ -578,8 +585,8 @@
     "task": {
       "$ref": "#/$defs/WebTask"
     },
-    "unrecorded": {
-      "description": "Commits of the checkout that are no Record yet, at most 50; absent without a checkout.",
+    "unassigned": {
+      "description": "Commits of the checkout not assigned to the Task yet, at most 50; absent without a checkout.",
       "items": {
         "$ref": "#/$defs/WebCommit"
       },
@@ -594,6 +601,7 @@
     "base",
     "branches",
     "checkout",
+    "checkout_copy",
     "description",
     "files",
     "predecessor",
@@ -601,7 +609,7 @@
     "release",
     "sync",
     "task",
-    "unrecorded"
+    "unassigned"
   ],
   "title": "WebTaskPage",
   "type": "object"

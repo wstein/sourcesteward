@@ -199,10 +199,18 @@ fn diff(repo: &gix::Repository, entry: &Entry, top: Option<&Path>) -> WebDiff {
             out.old_record = old.map(|id| id.to_string());
             out.new_record = new.map(|id| id.to_string());
         }
+        // Equal lines side by side would say nothing.
+        Some(Sides::Text(old, new)) if old != new && without_cr(old) == without_cr(new) => {
+            out.lines.push(note("Only the line endings differ"));
+        }
         Some(Sides::Text(old, new)) => lines(old, new, &mut out),
         _ => {}
     }
     out
+}
+
+fn without_cr(data: &[u8]) -> Vec<u8> {
+    data.replace(b"\r\n", b"\n")
 }
 
 /// A line that says something about the diff and is none of the file.
@@ -525,6 +533,8 @@ pub(super) fn task(
             .flatten()
             .map(|id| release(&found.repo, *id, tip, deadline)),
         checkout: (found.task.worktree.as_ref()).map(|path| path.to_string_lossy().into_owned()),
+        checkout_copy: (found.task.worktree.as_ref())
+            .and_then(|path| super::shown::copyable(&path.to_string_lossy())),
         records: (found.task.state != State::Unknown && found.task.records.is_some())
             .then(|| list(&youngest, RECORDS)),
         unassigned: found.unassigned().map(|ids| list(&ids, UNASSIGNED)),

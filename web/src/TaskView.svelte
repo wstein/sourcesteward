@@ -99,7 +99,9 @@
             {/if}
         </p>
         {#if page.checkout}
-            <p class="task-place">Worktree <code>{page.checkout}</code> <Copy value={page.checkout} label="Copy path {page.checkout}" /></p>
+            <p class="task-place">Worktree <code>{page.checkout}</code>
+                {#if page.checkout_copy !== null}<Copy value={page.checkout_copy} label="Copy path {page.checkout}" />
+                {:else}<span class="wait-warning">No copy: the name holds a control character.</span>{/if}</p>
         {/if}
         {#if page.sync || page.branches.length}
             <p class="change-sync">
@@ -118,7 +120,8 @@
     </header>
     <div class="tabs" role="tablist" aria-label="Task details">
         {#each TABS as tab}
-            {const count = $derived(tab === "records" ? records : task!.work?.files ?? (planned ? 0 : null))}
+            {const count = $derived(tab === "records" ? records : task!.work?.files
+                ?? (planned ? 0 : task!.state === "landed" ? page!.files?.total ?? null : null))}
             {const extra = $derived(more(tab))}
             <button type="button" id="tab-{tab}" role="tab" aria-selected={route.tab === tab} aria-controls="task-tab"
                 tabindex={route.tab === tab ? 0 : -1} onkeydown={keys}

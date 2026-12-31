@@ -18,12 +18,13 @@
                     <div class="wait-line">
                         <b>{repo.name}</b>
                         <small>{push.count} unpushed Record{push.count === 1 ? "" : "s"}</small>
-                        {#if push.command}<Copy value={push.command} label="Copy command for {repo.name}" />{/if}
+                        {#if push.command_copy !== null}<Copy value={push.command_copy} label="Copy command for {repo.name}" />{/if}
                     </div>
                     {#if push.command}
                         <details>
                             <summary title="Show the complete command">{push.action}</summary>
                             <code>{push.command}</code>
+                            {#if push.command_copy === null}<span class="wait-warning">No copy: a name holds a control character.</span>{/if}
                         </details>
                     {:else}
                         <span class="wait-warning">{IDENTITY[push.identity] || "Check Git identity"}</span>

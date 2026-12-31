@@ -55,6 +55,7 @@ pub(super) fn push(root: &Path) -> Option<WebPush> {
         count,
         identity,
         action,
+        command_copy: command.as_deref().and_then(super::shown::copyable),
         command,
     })
 }

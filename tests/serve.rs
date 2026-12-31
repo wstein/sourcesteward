@@ -1424,3 +1424,21 @@ fn records_of_the_stream_and_of_other_tasks_are_no_work_of_this_one() {
     );
     assert_ne!(third, other);
 }
+
+#[test]
+fn a_change_of_line_endings_alone_is_said() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    std::fs::write(one.join("a"), "a\nb\n").unwrap();
+    git(&one, &["add", "."]);
+    git(&one, &["commit", "-q", "-m", "a"]);
+    stw(&one, &["init"]);
+    let (id, tree) = started(&one, "eol", "starter");
+    std::fs::write(tree.join("a"), "a\r\nb\r\n").unwrap();
+    let server = Server::start(&[&one]);
+    let address = server.task(&id);
+    let (at, _) = file_of(&server.get(&address).1["files"], "a");
+    let diff = server.get(&format!("{address}/diff/{at}")).1;
+    assert_eq!(texts(&diff, "note"), ["Only the line endings differ"]);
+    assert!(texts(&diff, "added").is_empty(), "{diff}");
+}

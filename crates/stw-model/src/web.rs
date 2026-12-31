@@ -72,7 +72,9 @@ record!(WebPush {
     /// The push, without the path and the identity check.
     action:String,
     /// The whole line to paste, only for the own identity. The one answer that names a path of this machine.
-    command:Option<String>
+    command:Option<String>,
+    /// The line for the clipboard, with the real names; absent when a name holds a control character.
+    command_copy:Option<String>
 });
 
 record!(WebTask {
@@ -252,6 +254,8 @@ record!(WebTaskPage {
     release:Option<WebRelease>,
     /// The checkout of the claim in this clone, the one path that names this machine here.
     checkout:Option<String>,
+    /// The path for the clipboard; absent when it holds a control character.
+    checkout_copy:Option<String>,
     /// The youngest first, at most 200; absent for a Task without Records or unreadable.
     records:Option<Vec<WebCommit>>,
     /// Commits of the checkout not assigned to the Task yet, at most 50; absent without a checkout.
