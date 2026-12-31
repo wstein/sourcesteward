@@ -566,3 +566,88 @@ fn replacing_a_record_with_unrelated_files_is_not_a_squash() {
     r.git(&["add", "file"]);
     r.refuse_tip(&format!("git reset --hard {old}"));
 }
+
+#[test]
+fn remote_replay_excludes_fetched_work_while_the_stream_lags() {
+    for mode in ["rebase", "configured", "quiet"] {
+        let mut r = Repo::new();
+        let (id, dir) = r.start();
+        let old = r.git(&["rev-parse", "HEAD"]);
+        r.git(&["branch", "upstream"]);
+        r.git(&["switch", "upstream"]);
+        std::fs::write(r.0.join("external"), "stream").unwrap();
+        r.git(&["add", "external"]);
+        r.git(&["commit", "-m", "external"]);
+        let upstream = r.git(&["rev-parse", "HEAD"]);
+        let main = r.0.clone();
+        r.0 = dir;
+        r.git(&["remote", "add", "origin", main.to_str().unwrap()]);
+        r.git(&[
+            "config",
+            "remote.origin.fetch",
+            "+refs/heads/upstream:refs/remotes/origin/main",
+        ]);
+        r.git(&["config", "branch.main.remote", "origin"]);
+        r.git(&["config", "branch.main.merge", "refs/heads/upstream"]);
+        std::fs::write(r.0.join("file"), "first").unwrap();
+        r.git(&["add", "file"]);
+        r.run(&["commit", "-m", "own"]);
+        match mode {
+            "configured" => {
+                r.git(&["config", "pull.rebase", "true"]);
+                r.git(&["pull", "origin", "upstream"]);
+            }
+            "quiet" => {
+                r.git(&["pull", "-q", "--rebase", "origin", "upstream"]);
+            }
+            _ => {
+                r.git(&["fetch", "origin"]);
+                r.git(&["rebase", "origin/main"]);
+            }
+        }
+        let replayed = r.git(&["rev-parse", "HEAD"]);
+        std::fs::write(r.0.join("file"), "next").unwrap();
+        r.run(&["commit", "-m", "after replay"]);
+        assert_eq!(r.git(&["rev-parse", "main"]), old);
+        assert!(r.contains(&id, &upstream));
+        assert!(
+            !r.contains(&id, &old),
+            "{mode} attributed the Stream to the Task"
+        );
+        assert!(r.contains(&id, &replayed));
+    }
+}
+
+#[test]
+fn unrecorded_rebase_target_and_fast_forward_cherry_pick_are_refused() {
+    for rebase in [true, false] {
+        let mut r = Repo::new();
+        let (owner, first) = r.start();
+        let (other, second) = r.start();
+        r.0 = first;
+        std::fs::write(r.0.join("foreign"), "owner").unwrap();
+        r.git(&["add", "foreign"]);
+        r.git(&["commit", "-m", "external owner"]);
+        let foreign = r.git(&["rev-parse", "HEAD"]);
+        let checkout = r.0.clone();
+        r.0 = second;
+        if rebase {
+            r.git(&["commit", "--allow-empty", "-m", "local"]);
+            r.git(&["rebase", &foreign]);
+        } else {
+            r.git(&["cherry-pick", "--ff", &foreign]);
+        }
+        std::fs::write(r.0.join("file"), "next").unwrap();
+        r.git(&["add", "file"]);
+        r.refuse_tip(if rebase {
+            "rebase target"
+        } else {
+            "fast-forward"
+        });
+        assert!(!r.contains(&other, &foreign));
+        r.0 = checkout;
+        std::fs::write(r.0.join("foreign"), "more").unwrap();
+        r.run(&["commit", "-m", "own"]);
+        assert!(r.contains(&owner, &foreign));
+    }
+}
