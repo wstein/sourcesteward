@@ -66,6 +66,14 @@ fn independent_bytes_round_trip_without_changing_their_meaning() {
 
 #[test]
 fn malformed_bytes_and_invalid_bindings_are_refused() {
+    // A later type/length check must not mask a duplicate carrying the same ID.
+    let mut duplicate = valid()["repo"].clone();
+    duplicate[0] += 1;
+    duplicate.extend_from_slice(&valid()["repo"][7..]);
+    assert!(matches!(
+        Document::read(&duplicate),
+        Err("duplicate or unordered map key")
+    ));
     let cases = examples(include_str!("fixtures/task_storage/invalid.json"));
     assert_eq!(cases.len(), 19);
     for (name, raw) in cases {
