@@ -664,7 +664,7 @@ fn execute(
     if args.release {
         let mut report = Report::new("done");
         if expected.is_some() {
-            ctx.update_refs_for(&[(target.key, expected, None)], "claim")?;
+            update_claim(&ctx, (target.key, expected, None))?;
             report.writes = vec!["local-refs"];
         }
         report.field("released", json!(expected.is_some()));
@@ -726,7 +726,7 @@ fn execute(
     claim.reference = input_field(args.reference.as_deref().unwrap_or_default())?;
     let oid = ctx.write_record(&serde_json::to_value(&claim)?)?;
     if let Err(mut refusal) =
-        ctx.update_refs_for(&[(target.key.clone(), expected, Some(oid))], "claim")
+        update_claim(&ctx, (target.key.clone(), expected, Some(oid)))
     {
         if let Some((_, winner)) =
             read_claim(&ctx.repo, &target.key).map_err(|err| incomplete(err.to_string()))?
@@ -764,4 +764,24 @@ fn claim_report(claim: &Claim, writes: Vec<&'static str>) -> Result<Report> {
     report.writes = writes;
     report.text = format!("{} claimed by {}.\n", claim.subject, claim.owner.agent);
     Ok(report)
+}
+
+/// Retry preparation with the original lease. Publication can have side effects
+/// even on failure, so call it only once.
+fn update_claim(ctx: &Ctx, update: super::store::RefUpdate) -> Result<()> {
+    use std::time::{Duration, Instant};
+
+    let started = Instant::now();
+    loop {
+        match ctx.prepare_updates(std::slice::from_ref(&update), "claim", None) {
+            Ok(publish) => return publish(),
+            Err(err) if err.code == "moved-since"
+                && started.elapsed() < Duration::from_secs(3)
+                && ctx.reference(&update.0)? == update.1 =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(err) => return Err(err),
+        }
+    }
 }
