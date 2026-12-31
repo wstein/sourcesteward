@@ -1,0 +1,19 @@
+{
+  "changelog": {
+    "text": "Ref deletions now tolerate a transient packed-refs lock in repositories without packed refs."
+  },
+  "commits": [
+    "f831b0c732c8031adb47ce4646acc21855c5a896",
+    "6e58c37456dcfbcdb7bd31d74dfafb80971a0edf",
+    "391d69f2b56b569c607bfd2f1a118f20b53b2ba9",
+    "9b50301dd258b1468090df4fd8dccf55755022db"
+  ],
+  "head": "f831b0c732c8031adb47ce4646acc21855c5a896",
+  "id": "QPPEBXEP3GRT7",
+  "review": {
+    "head": "f831b0c732c8031adb47ce4646acc21855c5a896",
+    "reviewer": "claude-rev-p1",
+    "verdict": "clear"
+  },
+  "v": 1
+}
