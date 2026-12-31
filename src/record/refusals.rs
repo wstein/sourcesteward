@@ -1,7 +1,6 @@
 //! What a command says when no record can be made of the worktree.
 use super::domain::Unready;
 use super::publish::Refusal;
-use crate::change::quoted;
 
 pub(crate) fn unready(why: Unready, paths: &[String]) -> Refusal {
     let paths: Vec<String> = paths.iter().map(|path| super::git::shown(path)).collect();
@@ -52,5 +51,15 @@ pub(crate) fn unready(why: Unready, paths: &[String]) -> Refusal {
             "The worktree, the index or HEAD changed since the plan. Make a new one.",
             "stw commit --dry-run --json",
         ),
+    }
+}
+
+/// `word` as one shell argument.
+pub(crate) fn quoted(word: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./~^@".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
     }
 }

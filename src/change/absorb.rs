@@ -9,6 +9,7 @@
 //! On a branch without a change the stack is the commits of the user that no remote-tracking branch and no other
 //! local branch contains (`absorb`). A default branch and a branch that Changes land in are never written, and nothing
 //! they reach, nor a landed commit of the records, is a target.
+pub(crate) use crate::record::refusals::quoted;
 use serde_json::Value;
 
 use super::defaults::{default_names, default_tips, named, Landed};
@@ -166,16 +167,6 @@ fn on_topic(ctx: &Ctx, request: &Request) -> Result<Report> {
         protected,
     };
     fold_or_plan(ctx, request, &opts, &["local-ref"])
-}
-
-/// `word` as one shell argument.
-pub(crate) fn quoted(word: &str) -> String {
-    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./~^@".contains(c);
-    if !word.is_empty() && word.chars().all(plain) {
-        word.to_string()
-    } else {
-        format!("'{}'", word.replace('\'', "'\\''"))
-    }
 }
 
 /// The command that folds the plan with the options it was made with.

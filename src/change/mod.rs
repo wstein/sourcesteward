@@ -41,7 +41,7 @@ mod publish;
 mod rebase;
 mod reconcile;
 pub(crate) mod record_store;
-pub(crate) use absorb::quoted;
+pub(crate) use crate::record::refusals::quoted;
 mod recover;
 mod repair;
 mod report;
