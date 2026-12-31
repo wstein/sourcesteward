@@ -1,3 +1,5 @@
+![Source Steward. Explainable version control for humans and AI agents.](docs/assets/banner.svg)
+
 # Source Steward (`stw`)
 
 **Explainable version control for humans and AI agents.**
@@ -32,13 +34,13 @@ Agents work autonomously. Humans stay in control.
 
 ## Development Status
 
-Holtwerk and Steenwerk are development codenames.
+Holtwerk and Steenwerk are internal development codenames, not product versions.
 
 | Status | Workflow |
 | --- | --- |
 | Legacy, not recommended · Holtwerk | v0.5.0–v0.7.0 are retained for historical reference. The last of these used Changes and patch sets. |
-| In development on `main` · Steenwerk | Register a Stream, pull updates, create and start a Task, commit changes and inspect Tasks in the browser. |
-| Planned | Finish a Task, save a Revision, review it and land the Task, alone or with others in a Topic. |
+| In development on `main` · Steenwerk | Register a Stream, pull updates, create and start a Task, commit changes, finish and save a Revision, and inspect Tasks in the browser. |
+| Planned | Review a Revision and land the Task, alone or with others in a Topic. |
 
 [Quick Start](#quick-start) · [Installation](#installation) · [Examples](docs/examples.md)
 
@@ -115,7 +117,7 @@ stw pull --recursive                                  # on main
 stw task create "Handle empty parser input" --start    # on main
 # Enter the new Task worktree, implement the fix and test it.
 stw commit -m "fix: handle empty parser input"         # on main
-stw task finish --save                                # planned
+stw task finish --save                                # on main
 
 # Independent reviewer
 stw review start "$REV"                               # planned for Tasks
