@@ -627,36 +627,44 @@ mod tests {
     #[test]
     fn the_release_is_the_oldest_tag_that_holds_the_record() {
         let temp = tempfile::tempdir().unwrap();
-        let git = |args: &[&str], date: &str| {
-            let out = std::process::Command::new("git")
-                .current_dir(temp.path())
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env("GIT_COMMITTER_DATE", date)
-                .args(["-c", "user.name=t", "-c", "user.email=t@example.test"])
-                .args(args)
-                .output()
+        let repo = gix::init(temp.path()).unwrap();
+        let tree = repo
+            .write_object(gix::objs::Tree::empty())
+            .unwrap()
+            .detach();
+        let commit = |seconds: i64, parent: Option<ObjectId>| {
+            let who = gix::actor::Signature {
+                name: "t".into(),
+                email: "t@example.test".into(),
+                time: gix::date::Time::new(seconds, 0),
+            };
+            let commit = gix::objs::Commit {
+                tree,
+                parents: parent.into_iter().collect(),
+                author: who.clone(),
+                committer: who,
+                encoding: None,
+                message: "c".into(),
+                extra_headers: Vec::new(),
+            };
+            repo.write_object(&commit).unwrap().detach()
+        };
+        let tag = |name: &str, at: ObjectId| {
+            let new = gix::refs::transaction::PreviousValue::MustNotExist;
+            repo.reference(format!("refs/tags/{name}"), at, new, "tag")
                 .unwrap();
-            assert!(out.status.success(), "{out:?}");
-            String::from_utf8(out.stdout).unwrap().trim().to_owned()
         };
-        let commit = |date: &str| {
-            git(&["commit", "-q", "--allow-empty", "-m", date], date);
-            ObjectId::from_hex(git(&["rev-parse", "HEAD"], date).as_bytes()).unwrap()
-        };
-        git(&["init", "-q", "-b", "main"], "");
-        let record = commit("2026-01-01T00:00:00Z");
-        let repo = || repo::open(temp.path()).unwrap();
+        let record = commit(1_000, None);
         let later = Instant::now() + BUDGET;
-        let found = release(&repo(), record, Some(record), later);
+        let found = release(&repo, record, Some(record), later);
         assert_eq!((found.known, found.tag), (true, None));
-        commit("2026-02-01T00:00:00Z");
-        git(&["tag", "v2"], "2026-02-01T00:00:00Z");
-        let tip = commit("2026-03-01T00:00:00Z");
+        let older = commit(2_000, Some(record));
+        tag("v2", older);
+        let tip = commit(3_000, Some(older));
         // Named to sort first; its commit is the younger one.
-        git(&["tag", "a-later"], "2026-03-01T00:00:00Z");
-        let found = release(&repo(), record, Some(tip), later);
+        tag("a-later", tip);
+        let found = release(&repo, record, Some(tip), later);
         assert_eq!(found.tag.as_deref(), Some("v2"));
-        assert!(!release(&repo(), tip, Some(record), later).known);
+        assert!(!release(&repo, tip, Some(record), later).known);
     }
 }
