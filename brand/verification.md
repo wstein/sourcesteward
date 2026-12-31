@@ -48,9 +48,10 @@ exports are provided; no installable web app or CLI release is introduced.
   and fonts. The changed PNGs are `banner.png` and `social-preview.png`.
   Other raster assets retain their bytes; SVG titles use “Source Steward”.
 - Compared old and new artwork at 1200, 600 and 300 pixels, including banner
-  versions with and without the pillars. The proposed banner leaves the pillars
-  out for legibility; the social preview includes them. Visual approval remains
-  with the owner.
+  versions with and without the pillars and both social layouts. The owner
+  approved the banner without pillars and the one-line social layout with
+  pillars (D-20261231-66). Both production PNGs match the approved files byte
+  for byte: `banner-without-pillars.png` and `social-one-line.png`.
 - Generated assets twice with the exact versions in `brand/requirements.txt`;
   the second run reproduced all checked SVG, PNG, ICO and checksum bytes.
   `sha256sum -c brand/SHA256SUMS` passed. Three focused asset checks passed;

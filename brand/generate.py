@@ -77,13 +77,13 @@ pillars = 'Git-native · AI-first · Review-driven · Trunk-first'
 letters,_ = wordmark(182,81,64,WHITE,ACCENT)
 tagline,_ = textpath(slogan,body_font,25,184,119,WHITE)
 svg('banner',1000,150,f'<rect width="1000" height="150" rx="18" fill="{NAVY}"/>\n<g transform="translate(42 27) scale(1.5)">{tile()}</g>\n'+letters+tagline,'Source Steward. '+slogan+' Wide tie logo and outlined wordmark.')
-size=78
-block_width = 154+38+width('SourceSteward',word,size)
+size=88
+block_width = 256+48+width('SourceSteward',word,size)
 x = (1280-block_width)/2
-letters,_ = wordmark(x+192,309,size,WHITE,ACCENT)
-tagline,_ = textpath(slogan,body_font,32,(1280-width(slogan,body_font,32))/2,394,WHITE)
-subline,_ = textpath(pillars,body_font,25,(1280-width(pillars,body_font,25))/2,444,ACCENT)
-svg('social-preview',1280,640,f'<rect width="1280" height="640" fill="{NAVY}"/>\n<g transform="translate({x} 201) scale(2.4)">{tile()}</g>\n'+letters+tagline+subline,'Source Steward. '+slogan+' '+pillars+'.')
+letters,_ = wordmark(x+304,304,size,WHITE,ACCENT)
+tagline,_ = textpath(slogan,body_font,26,x+307,365,WHITE)
+subline,_ = textpath(pillars,body_font,22,x+307,418,ACCENT)
+svg('social-preview',1280,640,f'<rect width="1280" height="640" fill="{NAVY}"/>\n<g transform="translate({x} 192) scale(4)">{tile()}</g>\n'+letters+tagline+subline,'Source Steward. '+slogan+' '+pillars+'.')
 
 
 
@@ -114,7 +114,14 @@ def write_raster(path, data):
 
 
 for name in ('logo','logo-mark','logo-light','logo-dark','banner','social-preview'):
-    write_raster(OUT / (name+'.png'), render(name))
+    raw = render(name)
+    if name == 'banner':
+        # Match the owner-approved PNG encoding as well as its pixels.
+        encoded = BytesIO()
+        Image.open(BytesIO(raw)).save(encoded,format='PNG')
+        (OUT / (name+'.png')).write_bytes(encoded.getvalue())
+    else:
+        write_raster(OUT / (name+'.png'), raw)
 for size in (16,24,32,48,64):
     write_raster(OUT / f'favicon-{size}.png', render('favicon',size))
 ico = BytesIO()
