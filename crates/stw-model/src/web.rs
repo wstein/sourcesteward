@@ -88,6 +88,10 @@ record!(WebTask {
     /// Since when the Task is in its state.
     since:Option<i64>,
     records:Option<u64>,
+    /// The youngest Record.
+    record:Option<String>, record_at:Option<i64>,
+    /// Of a landed or abandoned Task: when it ended, where the history tells it.
+    ended_at:Option<i64>,
     /// The tool that the youngest Record with a known co-author names.
     author:Option<AgentTool>,
     /// The tool of the holder: from its name, else from that co-author.

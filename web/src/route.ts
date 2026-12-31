@@ -1,4 +1,6 @@
-// The address of the page: which Task is open, on which tab, and which of its commits. Reload, back and a link work.
+import { LOG_STATES, type Filter } from "./log.ts";
+
+// The address of the page: the Task log and its filter, or which Task is open, on which tab, and which of its commits. Reload, back and a link work.
 export type Tab = "records" | "files";
 export interface Route { repo: string; task: string; tab: Tab; commit: string | null; split?: boolean }
 
@@ -22,6 +24,18 @@ export function format(route: Route): string {
     return "#task=" + route.repo + "/" + route.task + (route.tab === "files" ? "&tab=files" : "")
         + (route.commit ? "&record=" + route.commit : "") + (route.split ? "&split=1" : "");
 }
+
+/** The filter of the Task log; `null` for every other address. */
+export function parseLog(hash: string): Filter | null {
+    const [page, ...rest] = hash.replace(/^#/, "").split("&");
+    if (page !== "tasks") return null;
+    const found = new URLSearchParams(rest.join("&"));
+    const state = LOG_STATES.find(([key]) => key === found.get("state"))?.[0];
+    return { q: found.get("q") ?? "", state: state ?? "" };
+}
+
+export const formatLog = (filter: Filter) => "#tasks" + (filter.q ? "&q=" + encodeURIComponent(filter.q) : "")
+    + (filter.state ? "&state=" + filter.state : "");
 
 /** Where the server answers about this Task. */
 export const address = (route: Pick<Route, "repo" | "task">) => "/api/v1/tasks/" + route.repo + "/" + route.task;

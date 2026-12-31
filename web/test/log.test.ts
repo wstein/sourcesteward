@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Overview, WebRepository, WebTask } from "../src/api.gen.ts";
+import { dayTime, log, rows } from "../src/log.ts";
+import { formatLog, parseLog } from "../src/route.ts";
+
+const task = (id: string, state: WebTask["state"], more: Partial<WebTask> = {}): WebTask => ({
+    id, short: id, title: "Title " + id, state, since: null, holder: null, stream: "main", worktree: null,
+    created_at: null, claimed_at: null, records: null, record: null, record_at: null, ended_at: null,
+    activity: [], author: null, tool: null, work: null, ...more,
+});
+const repo = (name: string, tasks: WebTask[]): WebRepository => ({
+    key: name, id: name, name, registered: true, branch: "main", files: 0, upstream: null, ahead: null, behind: null,
+    fetched_at: null, problem: null, push: null, tasks,
+});
+const overview: Overview = {
+    api: "v1", version: "x", unavailable: [],
+    repositories: [
+        repo("a", [
+            task("A1", "in-work", { created_at: 10, record_at: 100, holder: "sol" }),
+            task("A2", "on-stream", { record_at: 300, record: "abc123" + "0".repeat(34) }),
+            task("A3", "landed", { record_at: 50, ended_at: 500 }),
+            task("A4", "abandoned", { created_at: 20 }),
+        ]),
+        repo("b", [task("B1", "landed", { record_at: 900, ended_at: 400 }), task("B2", "unreadable", { title: null })]),
+    ],
+};
+const ids = (filter: { q?: string; state?: string }) =>
+    log(overview, parseLog("#tasks&" + new URLSearchParams(filter))!)
+        .map(group => [group.key, group.entries.map(e => e.task.id).join(" ")]);
+
+test("the three groups, newest first; a Task on the Stream and not closed is open", () => {
+    assert.deepEqual(ids({}), [["open", "A2 A1 B2"], ["history", "A3 B1"], ["abandoned", "A4"]]);
+});
+test("the day of a row is its end, else its youngest Record, else its creation", () => {
+    assert.equal(dayTime(task("x", "landed", { ended_at: 3, record_at: 2, created_at: 1 })), 3);
+    assert.equal(dayTime(task("x", "landed", { record_at: 2, created_at: 1 })), 2);
+    assert.equal(dayTime(task("x", "planned", { created_at: 1 })), 1);
+    assert.equal(dayTime(task("x", "planned")), null);
+    // An open Task has not ended, whatever the history says of an older end.
+    assert.equal(dayTime(task("x", "in-work", { ended_at: 3, record_at: 2 })), 2);
+});
+test("the text filter reads title, ID, holder and the youngest Record", () => {
+    assert.deepEqual(ids({ q: "title a3" }), [["history", "A3"]]);
+    assert.deepEqual(ids({ q: "b1" }), [["history", "B1"]]);
+    assert.deepEqual(ids({ q: "SOL" }), [["open", "A1"]]);
+    assert.deepEqual(ids({ q: "abc12" }), [["open", "A2"]]);
+    assert.deepEqual(ids({ q: "bc123" }), []);
+});
+test("the state filter", () => {
+    assert.deepEqual(ids({ state: "open" }), [["open", "A1 B2"]]);
+    assert.deepEqual(ids({ state: "on-stream" }), [["open", "A2"]]);
+    assert.deepEqual(ids({ state: "landed" }), [["history", "A3 B1"]]);
+    assert.deepEqual(ids({ state: "abandoned" }), [["abandoned", "A4"]]);
+    assert.equal(rows(log(overview, { q: "", state: "" })), 6);
+});
+test("the address holds the filter; a foreign state is none", () => {
+    const filter = { q: "a b&c", state: "landed" as const };
+    assert.deepEqual(parseLog(formatLog(filter)), filter);
+    assert.equal(formatLog({ q: "", state: "" }), "#tasks");
+    assert.deepEqual(parseLog("#tasks&state=nothing"), { q: "", state: "" });
+    assert.equal(parseLog("#overview"), null);
+    assert.equal(parseLog("#tasksX"), null);
+    assert.equal(parseLog("#task=a/b"), null);
+});

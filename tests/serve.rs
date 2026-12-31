@@ -1536,3 +1536,28 @@ fn a_checkout_on_the_stream_does_not_speak_for_records_that_are_not_there() {
         "{page}"
     );
 }
+
+#[test]
+fn a_task_of_the_overview_names_its_youngest_record_and_when_it_ended() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    stw(&one, &["init"]);
+    let planned = stw(&one, &["task", "create", "planned"]);
+    let (id, tree) = started(&one, "work", "starter");
+    for name in ["a", "b"] {
+        std::fs::write(tree.join(name), "1\n").unwrap();
+        record(&tree, "starter", name, name);
+    }
+    let server = Server::start(&[&one]);
+    let found = server.overview();
+    let task = task_of(&found, &id);
+    assert_eq!(task["record"], git(&tree, &["rev-parse", "HEAD"]), "{task}");
+    let time: i64 = git(&tree, &["log", "-1", "--format=%ct"]).parse().unwrap();
+    assert_eq!(task["record_at"], time);
+    assert!(task["ended_at"].is_null());
+    let none = task_of(&found, &planned);
+    assert!(
+        none["record"].is_null() && none["record_at"].is_null(),
+        "{none}"
+    );
+}

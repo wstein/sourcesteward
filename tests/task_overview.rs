@@ -177,6 +177,36 @@ fn ended_tasks_keep_their_row_and_no_time_in_state() {
 }
 
 #[test]
+fn the_end_of_a_task_is_the_time_of_the_step_that_ended_it() {
+    let r = Repo::new();
+    let landed = r.run(&["task", "create", "done"]);
+    let open = r.run(&["task", "create", "open"]);
+    assert_eq!(row(&r, &landed).ended_at, None);
+    r.close(&landed, Lifecycle::Landed);
+    let now: i64 = r
+        .git(&["log", "-1", "--format=%ct", "refs/stw/v2/state"])
+        .parse()
+        .unwrap();
+    // Redated, so that it shares no second with the creation; a later step of nothing follows.
+    let step = |parent: &str, time: i64| {
+        let tree = r.git(&["rev-parse", "refs/stw/v2/state^{tree}"]);
+        let date = format!("{time} +0000");
+        let made = r.git_in(
+            &["commit-tree", &tree, "-p", parent, "-m", "x"],
+            &[("GIT_COMMITTER_DATE", Path::new(&date))],
+            None,
+        );
+        let made = String::from_utf8(made).unwrap();
+        r.git(&["update-ref", "refs/stw/v2/state", made.trim()]);
+    };
+    let closed = now + 100;
+    step("refs/stw/v2/state~1", closed);
+    step("refs/stw/v2/state", closed + 100);
+    assert_eq!(row(&r, &landed).ended_at, Some(closed));
+    assert_eq!(row(&r, &open).ended_at, None);
+}
+
+#[test]
 fn what_cannot_be_read_is_listed_as_unknown() {
     let r = Repo::new();
     let broken = r.run(&["task", "create", "broken"]);

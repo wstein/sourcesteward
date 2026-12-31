@@ -28,7 +28,6 @@
             "in-work",
             "planned",
             "elsewhere",
-            "finished",
             "landed",
             "abandoned",
             "unreadable"
@@ -253,9 +252,11 @@
             "null"
           ]
         },
-        "finished_by": {
+        "ended_at": {
+          "description": "Of a landed or abandoned Task: when it ended, where the history tells it.",
+          "format": "int64",
           "type": [
-            "string",
+            "integer",
             "null"
           ]
         },
@@ -267,6 +268,20 @@
         },
         "id": {
           "type": "string"
+        },
+        "record": {
+          "description": "The youngest Record.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "record_at": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "records": {
           "format": "uint64",
@@ -338,9 +353,11 @@
         "author",
         "claimed_at",
         "created_at",
-        "finished_by",
+        "ended_at",
         "holder",
         "id",
+        "record",
+        "record_at",
         "records",
         "short",
         "since",

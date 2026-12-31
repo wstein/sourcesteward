@@ -6,7 +6,7 @@ import { activity, age, entries, FOCUS_LIMIT, groups, number, numbers, partial, 
 const now = 1_000_000_000;
 const task = (id: string, state: WebTask["state"], since: number | null, holder: string | null = null): WebTask => ({
     id, short: id, title: id, state, since, holder, stream: "main", worktree: null, created_at: null,
-    claimed_at: null, records: null, activity: [], author: null, tool: null, work: null, finished_by: null,
+    claimed_at: null, records: null, record: null, record_at: null, ended_at: null, activity: [], author: null, tool: null, work: null, finished_by: null,
 });
 const repo = (name: string, tasks: WebTask[]): WebRepository => ({
     key: name, id: name, name, registered: true, branch: "main", files: 0, upstream: null, ahead: null, behind: null,

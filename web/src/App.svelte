@@ -1,12 +1,13 @@
-<!-- The overview on the left, the Task the address names on the right. The server says what is true. -->
+<!-- The overview on the left, the Task or the Task log the address names on the right. The server says what is true. -->
 <script lang="ts">
     import { onMount } from "svelte";
     import type { Overview } from "./api.gen.ts";
     import Fold from "./Fold.svelte";
     import { folds } from "./folds.svelte.ts";
+    import Log from "./Log.svelte";
     import { entries, groups, ORDERS, rowKey, unavailable, type Order } from "./model.ts";
     import Repos from "./Repos.svelte";
-    import { parse } from "./route.ts";
+    import { formatLog, parse, parseLog } from "./route.ts";
     import Row from "./Row.svelte";
     import TaskView from "./TaskView.svelte";
     import Waits from "./Waits.svelte";
@@ -27,6 +28,9 @@
     let now = $state(Date.now());
 
     let route = $state(parse(location.hash));
+    let filter = $state(parseLog(location.hash));
+    // The head line leads back to the filter that was last shown.
+    let logAddress = $state(formatLog(parseLog(location.hash) ?? { q: "", state: "" }));
     // How often the server told of a change: what is open reads again.
     let version = $state(0);
     const HIDDEN_KEY = "stw-overview-side-hidden";
@@ -39,6 +43,8 @@
     }
     function navigate() {
         route = parse(location.hash);
+        filter = parseLog(location.hash);
+        if (filter) logAddress = formatLog(filter);
         drawer = false;
     }
 
@@ -93,7 +99,11 @@
 
 <svelte:window onhashchange={navigate} onkeydown={event => { if (event.key === "Escape") drawer = false; }} />
 
-<div id="shell" data-task={route ? "open" : "none"} data-side={folded ? "folded" : "shown"} data-drawer={drawer ? "open" : "closed"}>
+<nav class="pages" aria-label="Pages">
+    <a href="#overview" aria-current={filter ? undefined : "page"}>Overview</a>
+    <a href={logAddress} aria-current={filter ? "page" : undefined}>Tasks</a>
+</nav>
+<div id="shell" data-task={route || filter ? "open" : "none"} data-side={folded ? "folded" : "shown"} data-drawer={drawer ? "open" : "closed"}>
 <nav id="side" aria-label="Overview">
 {#if trouble}
     <p class="side-note wait-warning" role="status">stw serve does not answer ({trouble}){overview ? "; this is what it said before" : ""}.</p>
@@ -163,6 +173,17 @@
                 {/snippet}
             </svelte:boundary>
         {/key}
+    {:else if filter}
+        {#if overview}
+            <svelte:boundary>
+                <Log {overview} {filter} />
+                {#snippet failed(error)}
+                    <p class="side-note wait-warning" role="alert">This page cannot show the answer of stw serve: {String(error)}</p>
+                {/snippet}
+            </svelte:boundary>
+        {:else}
+            <p class="side-note" role="status">{trouble ? "stw serve does not answer (" + trouble + ")." : "Reading…"}</p>
+        {/if}
     {:else}
         <p class="side-note">Choose a Task to see its Records and files.</p>
     {/if}

@@ -1,0 +1,72 @@
+// The Task log: which group a Task stands in, which day, and what the filter keeps. No state is derived here.
+import type { Overview, TaskState, WebTask } from "./api.gen.ts";
+import { SHOWN, type Entry } from "./model.ts";
+
+export const LOG_STATES = [["open", "Open"], ["on-stream", "On Stream"], ["landed", "Landed"], ["abandoned", "Abandoned"]] as const;
+export type LogState = (typeof LOG_STATES)[number][0];
+export interface Filter { q: string; state: LogState | "" }
+
+export type LogGroup = "open" | "history" | "abandoned";
+const GROUP_TITLES: Record<LogGroup, string> = { open: "Open", history: "History", abandoned: "Abandoned" };
+
+interface Logged { group: LogGroup; state: LogState; badge: string; label: string; tone: string }
+const active = (state: TaskState, filter: LogState = "open"): Logged => {
+    const { badge, label, tone } = SHOWN[state]!;
+    return { group: "open", state: filter, badge, label, tone };
+};
+
+/** Exhaustive: a new state does not build without its line here. */
+export const LOGGED: Record<TaskState, Logged> = {
+    "on-stream": active("on-stream", "on-stream"),
+    "not-started": active("not-started"),
+    unsaved: active("unsaved"),
+    "in-work": active("in-work"),
+    unread: active("unread"),
+    planned: active("planned"),
+    elsewhere: active("elsewhere"),
+    unreadable: active("unreadable"),
+    landed: { group: "history", state: "landed", badge: "Landed", label: "Landed", tone: "ready" },
+    abandoned: { group: "abandoned", state: "abandoned", badge: "Abandoned", label: "Abandoned", tone: "neutral" },
+};
+
+export const ended = (task: WebTask) => LOGGED[task.state].group !== "open";
+
+/** Unix seconds of the day a row stands under; `null` where the server knows none. */
+export const dayTime = (task: WebTask): number | null =>
+    (ended(task) ? task.ended_at : null) ?? task.record_at ?? task.created_at;
+
+function matches(task: WebTask, filter: Filter): boolean {
+    if (filter.state && LOGGED[task.state].state !== filter.state) return false;
+    const q = filter.q.trim().toLowerCase();
+    return !q || [task.title, task.id, task.holder].some(text => text?.toLowerCase().includes(q))
+        || !!task.record?.startsWith(q);
+}
+
+export interface Group { key: LogGroup; title: string; entries: Entry[] }
+
+/** The groups that have a row, each newest first; rows without a time last, then by ID. */
+export function log(overview: Overview, filter: Filter): Group[] {
+    const found = overview.repositories
+        .flatMap(repo => repo.tasks.map(task => ({ repo, task })))
+        .filter(entry => matches(entry.task, filter))
+        .sort((a, b) => (dayTime(b.task) ?? -1) - (dayTime(a.task) ?? -1) || a.task.id.localeCompare(b.task.id, "en"));
+    return (Object.keys(GROUP_TITLES) as LogGroup[])
+        .map(key => ({ key, title: GROUP_TITLES[key], entries: found.filter(e => LOGGED[e.task.state].group === key) }))
+        .filter(group => group.entries.length);
+}
+
+export const rows = (groups: Group[]) => groups.reduce((sum, group) => sum + group.entries.length, 0);
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const two = (n: number) => String(n).padStart(2, "0");
+/** "2026-12-31 · Thursday" and "19:05" in the time of this machine. */
+export function day(seconds: number | null): string {
+    if (seconds === null) return "Time unknown";
+    const at = new Date(seconds * 1000);
+    return at.getFullYear() + "-" + two(at.getMonth() + 1) + "-" + two(at.getDate()) + " · " + WEEKDAYS[at.getDay()];
+}
+export function clock(seconds: number | null): string {
+    if (seconds === null) return "–";
+    const at = new Date(seconds * 1000);
+    return two(at.getHours()) + ":" + two(at.getMinutes());
+}

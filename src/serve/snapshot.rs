@@ -329,6 +329,9 @@ fn tasks(found: Vec<overview::Task>, work: impl Fn(&str) -> Option<Work>) -> Vec
                 claimed_at: task.claimed_at,
                 since: task.since.filter(|_| state != TaskState::OnStream),
                 records: task.records.map(|n| n as u64),
+                record: task.history.last().map(ToString::to_string),
+                record_at: task.recorded_at,
+                ended_at: task.ended_at,
                 activity: task.activity,
             }
         })

@@ -4,7 +4,7 @@ use super::*;
 use crate::task::checkout;
 use crate::task::domain::{self, Life};
 use crate::task_storage::{Lifecycle, Task as Stored};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub use crate::task::domain::State;
@@ -53,6 +53,11 @@ pub struct Task {
     pub on_stream: bool,
     /// The tool that the youngest Record with a known co-author names.
     pub author: Option<Tool>,
+    /// The time of the youngest Record.
+    pub recorded_at: Option<i64>,
+    /// Of a landed or abandoned Task: the time of the youngest step that changed its file, where the history of the
+    /// metadata tells it.
+    pub ended_at: Option<i64>,
     /// When stw recorded something about the Task in the last hour, oldest first. Each recorded step counts once.
     /// Reviews and messages join this list when they are stored.
     pub activity: Vec<i64>,
@@ -61,6 +66,8 @@ pub struct Task {
 /// How far back activity is read, and over how many metadata commits at most.
 const ACTIVITY_SECONDS: i64 = 3600;
 const ACTIVITY_COMMITS: usize = 1000;
+/// How many metadata commits at most are compared to find when Tasks ended.
+const ENDED_COMMITS: usize = 10_000;
 
 /// `None` in a repository that `stw init` has not registered.
 pub fn tasks(dir: &Path) -> Result<Option<Overview>> {
@@ -85,7 +92,17 @@ pub fn tasks(dir: &Path) -> Result<Option<Overview>> {
         tasks.insert(id, row);
     }
     let now = gix::date::Time::now_local_or_utc().seconds;
-    let history = history(&repo, tip, tasks.len(), now - ACTIVITY_SECONDS).map_err(refusal)?;
+    let ending = (tasks.values())
+        .filter(|task| matches!(task.state, State::Landed | State::Abandoned))
+        .map(|task| task.id.clone())
+        .collect();
+    let history =
+        history(&repo, tip, tasks.len(), now - ACTIVITY_SECONDS, ending).map_err(refusal)?;
+    for (id, time) in history.ended {
+        if let Some(task) = tasks.get_mut(&id) {
+            task.ended_at = Some(time);
+        }
+    }
     for (id, time) in history.created {
         if let Some(task) = tasks.get_mut(&id) {
             task.created_at = Some(time);
@@ -171,6 +188,8 @@ fn read(
         predecessor: None,
         base: None,
         recorded: None,
+        recorded_at: None,
+        ended_at: None,
         on_stream: false,
         author: None,
         activity: Vec::new(),
@@ -190,6 +209,10 @@ fn read(
         .collect();
     row.base = (task.base).and_then(|base| gix::ObjectId::from_hex(base.hex().as_bytes()).ok());
     row.recorded = records.last().copied().or(row.base);
+    row.recorded_at = records.last().and_then(|record| {
+        let commit = repo.find_commit(*record).ok()?;
+        Some(commit.time().ok()?.seconds)
+    });
     row.author = author(repo, &records);
     row.predecessor = task.predecessor.as_ref().map(|before| key(before.task));
     row.on_stream = stream
@@ -248,20 +271,25 @@ struct History {
     /// From the metadata commit that says so.
     created: HashMap<String, i64>,
     activity: HashMap<String, Vec<i64>>,
+    ended: HashMap<String, i64>,
 }
 
-/// One walk over the metadata commits for all Tasks: back to the last missing creation time, and for activity back
-/// to the first commit older than `since`.
+/// One walk over the metadata commits for all Tasks: back to the last missing creation time, for activity back
+/// to the first commit older than `since`, and for the Tasks of `ending` back to the step that changed them last.
 fn history(
     repo: &gix::Repository,
     tip: gix::ObjectId,
     wanted: usize,
     since: i64,
+    mut ending: HashSet<String>,
 ) -> StoreResult<History> {
     let mut found = History::default();
     let mut recent = ACTIVITY_COMMITS;
+    let mut older = ENDED_COMMITS;
     let mut next = Some(tip);
-    while let Some(id) = next.filter(|_| recent > 0 || found.created.len() < wanted) {
+    while let Some(id) = next
+        .filter(|_| recent > 0 || found.created.len() < wanted || (older > 0 && !ending.is_empty()))
+    {
         // A shallow fetch leaves the older commits out: their Tasks have no known creation time.
         let Ok(commit) = repo.find_commit(id) else {
             break;
@@ -275,16 +303,24 @@ fn history(
         if time < since {
             recent = 0;
         }
-        if recent == 0 {
+        let counted = recent > 0;
+        let sought = older > 0 && !ending.is_empty();
+        if !counted && !sought {
             continue;
         }
-        recent -= 1;
+        recent = recent.saturating_sub(1);
+        older = older.saturating_sub(1);
         // Without its parent a commit does not tell what it changed.
         let Some(Ok(parent)) = next.map(|id| repo.find_commit(id)) else {
             continue;
         };
         for task in changed(&commit.tree()?, &parent.tree()?)? {
-            found.activity.entry(task).or_default().push(time);
+            if ending.remove(&task) {
+                found.ended.insert(task.clone(), time);
+            }
+            if counted {
+                found.activity.entry(task).or_default().push(time);
+            }
         }
     }
     for times in found.activity.values_mut() {
