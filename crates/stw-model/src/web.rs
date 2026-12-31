@@ -219,7 +219,7 @@ record!(WebSync {
     pushed:Option<bool>,
     /// Records of that head that the Stream lacks, and of the Stream that it lacks.
     ahead:u64, behind:u64,
-    /// The checkout is on the Stream and the Records are not: ahead and behind are the checkout's, pushed theirs.
+    /// The checkout is on the Stream and not all Records are: ahead and behind are the checkout's, pushed theirs.
     records_apart:bool
 });
 

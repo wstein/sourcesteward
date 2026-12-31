@@ -1561,3 +1561,19 @@ fn a_task_of_the_overview_names_its_youngest_record_and_when_it_ended() {
         "{none}"
     );
 }
+
+#[test]
+fn records_that_were_replayed_onto_the_stream_are_not_called_apart() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    stw(&one, &["init"]);
+    let (id, tree) = started(&one, "replayed", "starter");
+    write_record(&tree, "starter", "a");
+    git(&one, &["commit", "-q", "--allow-empty", "-m", "moved on"]);
+    git(&tree, &["rebase", "-q", "main"]);
+    let head = git(&tree, &["rev-parse", "HEAD"]);
+    git(&one, &["merge", "-q", "--ff-only", &head]);
+    let server = Server::start(&[&one]);
+    let (_, page) = server.get(&server.task(&id));
+    assert_eq!(page["sync"]["records_apart"], false, "{page}");
+}
