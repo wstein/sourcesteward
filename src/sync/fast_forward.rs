@@ -273,6 +273,21 @@ pub fn fast_forward_with(
     reflog_label: &str,
     before: &mut dyn FnMut(ObjectId, ObjectId) -> Result<(), String>,
 ) -> Result<(ObjectId, ObjectId), FfError> {
+    advance(repo, target, reflog_label, before, false)
+}
+
+/// Check the same local update as an actual run, stopping before the index lock.
+pub(super) fn check(repo: &gix::Repository, target: ObjectId) -> Result<(), FfError> {
+    advance(repo, target, "", &mut |_, _| Ok(()), true).map(|_| ())
+}
+
+fn advance(
+    repo: &gix::Repository,
+    target: ObjectId,
+    reflog_label: &str,
+    before: &mut dyn FnMut(ObjectId, ObjectId) -> Result<(), String>,
+    preview: bool,
+) -> Result<(ObjectId, ObjectId), FfError> {
     let workdir = repo
         .workdir()
         .ok_or_else(|| FfError::Other("bare repository".into()))?
@@ -459,6 +474,9 @@ pub fn fast_forward_with(
         )));
     }
 
+    if preview {
+        return Ok((head, target));
+    }
     // 4. the index lock, held until the index is committed: a held lock is refused before any write
     let lock = gix::lock::File::acquire_to_update_resource(
         repo.index_path(),
@@ -576,7 +594,15 @@ pub fn fast_forward_with(
                     c.path.as_bstr(),
                 );
             } else if let Some(e) = partial.entry_by_path(c.path.as_bstr()) {
-                let (stat, eid, flags, m) = (e.stat, e.id, e.flags, e.mode);
+                let (stat, eid, mut flags, m) = (e.stat, e.id, e.flags, e.mode);
+                // A present, clean skipped file participates in checkout. Restore its
+                // index policy only afterward so the new bytes are actually written.
+                if index
+                    .entry_by_path(c.path.as_bstr())
+                    .is_some_and(|old| old.flags.contains(Flags::SKIP_WORKTREE))
+                {
+                    flags.insert(Flags::SKIP_WORKTREE | Flags::EXTENDED);
+                }
                 real.dangerously_push_entry(stat, eid, flags, m, c.path.as_bstr());
             }
         }
