@@ -255,6 +255,13 @@ fn stream_name(repo: &gix::Repository, stream: Option<&str>) -> Result<String> {
     let origin = remote
         .as_deref()
         .and_then(|s| s.strip_prefix("refs/remotes/origin/"));
+    if let Some(name) = origin {
+        if !available(name)? {
+            return Err(Error::preflight(format!(
+                "origin's default Stream {name} has no local branch; choose a local branch with --stream NAME"
+            )));
+        }
+    }
     for candidate in [
         origin,
         configured.as_deref(),
