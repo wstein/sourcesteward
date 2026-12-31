@@ -86,7 +86,6 @@ macro_rules! integer {
         }
     };
 }
-integer!(i64);
 integer!(u64);
 
 fn closed(fields: Fields) -> Result<()> {
@@ -165,56 +164,6 @@ impl Wire for Oid {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-/// A name is a declaration, not a verified identity. Never derive an ID
-/// from it. The actor-ID discriminator remains reserved for later revisions.
-pub enum Actor {
-    Unknown,
-    Declared(String),
-}
-impl Wire for Actor {
-    fn value(&self) -> Value {
-        match self {
-            Self::Unknown => Value::Map(Fields::from([(0, 0u64.value())])),
-            Self::Declared(name) => {
-                Value::Map(Fields::from([(0, 1u64.value()), (1, name.value())]))
-            }
-        }
-    }
-    fn parse(value: Value) -> Result<Self> {
-        let mut m = value.fields()?;
-        let actor = match u64::field(&mut m, 0)? {
-            0 => Self::Unknown,
-            1 => {
-                let name = String::field(&mut m, 1)?;
-                if name.trim().is_empty() {
-                    return Err("blank declared name");
-                }
-                Self::Declared(name)
-            }
-            _ => return Err("unsupported actor kind"),
-        };
-        closed(m)?;
-        Ok(actor)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Origin;
-impl Wire for Origin {
-    fn value(&self) -> Value {
-        Value::Map(Fields::from([(0, 1u64.value())]))
-    }
-    fn parse(value: Value) -> Result<Self> {
-        let mut fields = value.fields()?;
-        if u64::field(&mut fields, 0)? != 1 {
-            return Err("unknown origin");
-        }
-        closed(fields)?;
-        Ok(Self)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkItemRef {
     pub scope: Scope,
     pub item: Id,
@@ -259,33 +208,6 @@ impl Wire for WorkItemRef {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RevisionRef {
-    pub task: Id,
-    pub digest: [u8; 32],
-}
-impl Wire for RevisionRef {
-    fn value(&self) -> Value {
-        Value::Map(Fields::from([
-            (0, self.task.value()),
-            (1, 2u64.value()),
-            (2, self.digest.value()),
-        ]))
-    }
-    fn parse(value: Value) -> Result<Self> {
-        let mut m = value.fields()?;
-        if u64::field(&mut m, 1)? != 2 {
-            return Err("expected SHA-256");
-        }
-        let result = Self {
-            task: Wire::field(&mut m, 0)?,
-            digest: Wire::field(&mut m, 2)?,
-        };
-        closed(m)?;
-        Ok(result)
-    }
-}
-
 macro_rules! embedded {
     ($($kind:ty),+) => {$(
         impl $kind {
@@ -294,7 +216,7 @@ macro_rules! embedded {
         }
     )+};
 }
-embedded!(Actor, WorkItemRef, RevisionRef, Oid);
+embedded!(WorkItemRef, Oid);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u64)]
@@ -337,10 +259,6 @@ fields!(TaskRef {
     0 repository: Id,
     1 task: Id,
 });
-fields!(Dependency {
-    0 repository: Id,
-    1 revision: RevisionRef,
-});
 fields!(Task {
     3 id: Id,
     4 title: String,
@@ -352,37 +270,11 @@ fields!(Task {
     10 predecessor: Option<TaskRef>,
     12 current: Option<Id>,
 });
-fields!(Manifest {
-    3 repository: Id,
-    4 task: Id,
-    5 base: Oid,
-    6 head: Oid,
-    7 records: Vec<Oid>,
-    8 dependencies: Vec<Dependency>,
-    9 target: Id,
-    10 authorship: Vec<Actor>,
-    11 origin: Origin,
-});
-fields!(Provenance {
-    0 kind: u64,
-    1 evidence: Id,
-});
-fields!(Occurrence {
-    3 id: Id,
-    4 task: Id,
-    5 revision: RevisionRef,
-    6 previous: Option<Id>,
-    7 provenance: Provenance,
-    8 saved_at: Option<i64>,
-    9 saved_by: Option<Actor>,
-});
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
     Repository(Repository),
     Stream(Stream),
     Task(Task),
-    Manifest(Manifest),
-    Occurrence(Occurrence),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -395,7 +287,7 @@ pub enum Document<'a> {
 impl<'a> Document<'a> {
     pub fn read(raw: &'a [u8]) -> Result<Self> {
         let [profile, kind, schema] = cbor::registry(raw)?;
-        if profile != 1 || !matches!(kind, 1 | 4..=7) || schema != if kind == 5 { 2 } else { 1 } {
+        if profile != 1 || !matches!(kind, 1 | 4..=5) || schema != if kind == 5 { 2 } else { 1 } {
             return Ok(Self::Opaque(raw));
         }
         let mut map = Value::read(raw)?.fields()?;
@@ -407,8 +299,6 @@ impl<'a> Document<'a> {
             1 => Entry::Repository(Repository::parse(body)?),
             4 => Entry::Stream(Stream::parse(body)?),
             5 => Entry::Task(Task::parse(body)?),
-            6 => Entry::Manifest(Manifest::parse(body)?),
-            7 => Entry::Occurrence(Occurrence::parse(body)?),
             _ => return Err("unsupported register entry"),
         };
         entry.validate()?;
@@ -428,7 +318,7 @@ fn ordered<T: Wire>(items: &[T]) -> Result<()> {
     }
 }
 
-fn chain(base: Oid, records: &[Oid]) -> Result<Oid> {
+fn chain(base: Oid, records: &[Oid]) -> Result<()> {
     let mut seen = BTreeSet::from([base]);
     for record in records {
         if std::mem::discriminant(&base) != std::mem::discriminant(record) || !seen.insert(*record)
@@ -436,7 +326,7 @@ fn chain(base: Oid, records: &[Oid]) -> Result<Oid> {
             return Err("invalid or repeated Git record");
         }
     }
-    Ok(records.last().copied().unwrap_or(base))
+    Ok(())
 }
 
 impl Entry {
@@ -445,8 +335,6 @@ impl Entry {
             Self::Repository(x) => (1u64, x.value()),
             Self::Stream(x) => (4, x.value()),
             Self::Task(x) => (5, x.value()),
-            Self::Manifest(x) => (6, x.value()),
-            Self::Occurrence(x) => (7, x.value()),
         };
         let mut map = body.fields()?;
         map.insert(0, 1u64.value());
@@ -455,7 +343,7 @@ impl Entry {
         // Writers normalize only sets. On read, reject noncanonical order on the original bytes.
         for key in match kind {
             5 => &[7][..],
-            6 => &[8, 10][..],
+
             _ => &[],
         } {
             if let Some(Value::Array(items)) = map.get_mut(key) {
@@ -481,64 +369,7 @@ impl Entry {
                     _ => return Err("partial task working state"),
                 }
             }
-            Self::Manifest(x) => {
-                if chain(x.base, &x.records)? != x.head {
-                    return Err("manifest head mismatch");
-                }
-                ordered(&x.dependencies)?;
-                ordered(&x.authorship)?;
-            }
-            Self::Occurrence(x) => {
-                if x.task != x.revision.task || x.previous == Some(x.id) {
-                    return Err("invalid occurrence binding");
-                }
-                if x.provenance.kind != 1
-                    || x.saved_at.is_none()
-                    || !matches!(x.saved_by, Some(Actor::Declared(_)))
-                {
-                    return Err("missing native save evidence or invalid provenance");
-                }
-            }
             _ => {}
-        }
-        Ok(())
-    }
-}
-
-impl Manifest {
-    /// Check the supplied repository's single-parent chain without loading or writing refs.
-    pub fn check_parents(&self, mut parents: impl FnMut(Oid) -> Option<Vec<Oid>>) -> Result<()> {
-        let mut previous = self.base;
-        for &oid in &self.records {
-            if parents(oid).as_deref() != Some(std::slice::from_ref(&previous)) {
-                return Err("record parent does not match");
-            }
-            previous = oid;
-        }
-        if previous != self.head {
-            return Err("manifest head mismatch");
-        }
-        Ok(())
-    }
-
-    pub fn revision(&self) -> Result<RevisionRef> {
-        let bytes = Entry::Manifest(self.clone()).bytes()?;
-        Ok(RevisionRef {
-            task: self.task,
-            digest: crate::sha256::digest(&bytes),
-        })
-    }
-}
-impl Occurrence {
-    pub fn check_manifest(&self, raw: &[u8]) -> Result<()> {
-        let Document::Known(Entry::Manifest(manifest)) = Document::read(raw)? else {
-            return Err("expected stored manifest");
-        };
-        if self.task != manifest.task
-            || self.revision.task != self.task
-            || self.revision.digest != crate::sha256::digest(raw)
-        {
-            return Err("wrong manifest or digest");
         }
         Ok(())
     }

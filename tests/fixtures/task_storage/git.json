@@ -1,5 +1,4 @@
 {
   "base": "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor ana <ana@example.invalid> 1700000000 +0000\ncommitter ana <ana@example.invalid> 1700000000 +0000\n\nbase\n",
-  "head": "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nparent c28e4f67c4a8fc4521096af2fcf5e54dd665a045\nauthor ana <ana@example.invalid> 1700000000 +0000\ncommitter ana <ana@example.invalid> 1700000000 +0000\n\nedit\n",
-  "manifest_sha256": "792ff523c50491303da1a50095ad38090f3b6e56646f640c2151f5c0d9667678"
+  "head": "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nparent c28e4f67c4a8fc4521096af2fcf5e54dd665a045\nauthor ana <ana@example.invalid> 1700000000 +0000\ncommitter ana <ana@example.invalid> 1700000000 +0000\n\nedit\n"
 }
