@@ -75,13 +75,11 @@ pub(super) fn show(args: ShowArgs) -> Result<u8> {
         println!("parent {parent}");
     }
     println!("author {}", escape(&record.author));
-    println!(
-        "author-time {} offset {}",
-        record.author_time, record.author_time_offset
-    );
+    println!("author-time {}", record.author_time);
     println!("committer {}", escape(&record.committer));
+    println!("committer-time {}", record.committer_time);
     if !record.text_exact {
-        println!("warning: commit text is not exact");
+        println!("warning: Record text is not exact");
     }
     println!();
     for line in record.message.lines() {
