@@ -12,6 +12,13 @@ spec = importlib.util.spec_from_file_location("build_pages", Path(__file__).with
 pages = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pages)
 
+installer_spec = importlib.util.spec_from_file_location(
+    "test_install", Path(__file__).with_name("test_install.py")
+)
+installer_tests = importlib.util.module_from_spec(installer_spec)
+installer_spec.loader.exec_module(installer_tests)
+DisabledInstallerTests = installer_tests.DisabledInstallerTests
+
 
 class ReferenceTests(unittest.TestCase):
     def test_reference_is_generated_by_selected_binary(self):
