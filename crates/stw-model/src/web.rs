@@ -13,6 +13,19 @@ pub enum TaskState {
     Unknown,
 }
 
+/// What the present viewer shows and no command records yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Unavailable {
+    Votes,
+    Findings,
+    NeedsOwner,
+    Author,
+    FilesAndLines,
+    Activity,
+    Focus,
+}
+
 record!(WebTask {
     id:String,
     /// The shortest prefix of the ID that is unique in its repository, at least four characters.
@@ -48,6 +61,6 @@ record!(Overview {
     /// Version of the answering `stw`.
     version:String,
     /// What the page shows elsewhere and this version does not record.
-    unavailable:Vec<String>,
+    unavailable:Vec<Unavailable>,
     repositories:Vec<WebRepository>
 });

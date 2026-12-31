@@ -1,5 +1,6 @@
 // Generated from crates/stw-model by tests/web_types.rs. Do not edit.
 export type TaskState = "created" | "active" | "elsewhere" | "landed" | "abandoned" | "unknown";
+export type Unavailable = "votes" | "findings" | "needs-owner" | "author" | "files-and-lines" | "activity" | "focus";
 export interface WebRepository {
   ahead: number | null;
   behind: number | null;
@@ -30,6 +31,6 @@ export interface WebTask {
 export interface Overview {
   api: string;
   repositories: WebRepository[];
-  unavailable: string[];
+  unavailable: Unavailable[];
   version: string;
 }

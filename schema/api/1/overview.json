@@ -11,6 +11,19 @@
       ],
       "type": "string"
     },
+    "Unavailable": {
+      "description": "What the present viewer shows and no command records yet.",
+      "examples": [
+        "votes",
+        "findings",
+        "needs-owner",
+        "author",
+        "files-and-lines",
+        "activity",
+        "focus"
+      ],
+      "type": "string"
+    },
     "WebRepository": {
       "properties": {
         "ahead": {
@@ -202,7 +215,7 @@
     "unavailable": {
       "description": "What the page shows elsewhere and this version does not record.",
       "items": {
-        "type": "string"
+        "$ref": "#/$defs/Unavailable"
       },
       "type": "array"
     },

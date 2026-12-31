@@ -1,5 +1,5 @@
 // Order, grouping and wording of what the server answered. No state is derived here.
-import type { Overview, TaskState, WebRepository, WebTask } from "./api.gen.ts";
+import type { Overview, TaskState, Unavailable, WebRepository, WebTask } from "./api.gen.ts";
 
 export type Order = "state" | "age" | "repo" | "agent";
 export const ORDERS: [Order, string][] = [["state", "State"], ["age", "Age"], ["repo", "Repo"], ["agent", "Agent"]];
@@ -101,9 +101,9 @@ export function series(key: string): { hue: number; lightness: number } {
     return { hue: HUES[slot], lightness: LIGHTNESS[slot] };
 }
 
-const WORDS: Record<string, string> = { "files-and-lines": "files and lines per Task", focus: "the focus star" };
-/** What the server names as not available, in words; a name this page does not know stands as it is. */
-export const unavailable = (ids: string[]) => ids.map(id => WORDS[id] ?? id).join(", ");
+const WORDS: Partial<Record<Unavailable, string>> = { "files-and-lines": "files and lines per Task", focus: "the focus star" };
+/** What the server names as not available, in words; a name without own words stands as it is. */
+export const unavailable = (ids: Unavailable[]) => ids.map(id => WORDS[id] ?? id).join(", ");
 
 const TOOLS: [string, string, RegExp][] = [
     ["claude", "Claude Code", /^(claude|opus|sonnet|haiku|fable)\b/i], ["codex", "Codex", /^(codex|gpt)\b/i],

@@ -4,17 +4,16 @@ use crate::task_storage::store::STATE;
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
-use stw_model::web::{Overview, TaskState, WebRepository, WebTask};
+use stw_model::web::{Overview, TaskState, Unavailable, WebRepository, WebTask};
 
-/// What the present viewer shows and no command records yet: identifiers, the page has the words.
-const UNAVAILABLE: [&str; 7] = [
-    "votes",
-    "findings",
-    "needs-owner",
-    "author",
-    "files-and-lines",
-    "activity",
-    "focus",
+const UNAVAILABLE: [Unavailable; 7] = [
+    Unavailable::Votes,
+    Unavailable::Findings,
+    Unavailable::NeedsOwner,
+    Unavailable::Author,
+    Unavailable::FilesAndLines,
+    Unavailable::Activity,
+    Unavailable::Focus,
 ];
 
 /// The main checkout (or bare Git directory) of the repository around `dir`.
@@ -30,7 +29,7 @@ pub(super) fn overview(roots: &[PathBuf]) -> Overview {
     Overview {
         api: "v1".into(),
         version: crate::version::full(),
-        unavailable: UNAVAILABLE.map(String::from).to_vec(),
+        unavailable: UNAVAILABLE.to_vec(),
         repositories: roots
             .iter()
             .zip(names(roots))
