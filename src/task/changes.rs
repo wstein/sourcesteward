@@ -62,8 +62,7 @@ pub(crate) fn between(
         if same(repo, head, top, &path)? {
             continue;
         }
-        let present =
-            std::fs::symlink_metadata(place(top, &path)?).is_ok_and(|meta| !meta.is_dir());
+        let present = found_on_disk(top, &path)?.is_some_and(|meta| !meta.is_dir());
         let untracked = index.entry_by_path(path.as_bstr()).is_none()
             && head.lookup_entry(path.split_str("/"))?.is_none();
         let old = tree_entry(base, &path)?;
@@ -271,9 +270,23 @@ fn place(top: &Path, path: &BString) -> Result<std::path::PathBuf> {
     Ok(top.join(relative.map_err(|why| Error::repository(why.to_string()))?))
 }
 
+/// What the checkout holds at `path`, a link itself. Nothing is there beyond a link in place of a folder, as for
+/// Git: what it leads to is no part of the checkout and is never read.
+fn found_on_disk(top: &Path, path: &BString) -> Result<Option<std::fs::Metadata>> {
+    let file = place(top, path)?;
+    let linked = file
+        .ancestors()
+        .skip(1)
+        .take_while(|folder| *folder != top)
+        .any(|folder| std::fs::symlink_metadata(folder).is_ok_and(|meta| meta.is_symlink()));
+    Ok((!linked)
+        .then(|| std::fs::symlink_metadata(file).ok())
+        .flatten())
+}
+
 fn on_disk(top: &Path, path: &BString) -> Result<Content> {
     let file = place(top, path)?;
-    let Ok(meta) = std::fs::symlink_metadata(&file) else {
+    let Some(meta) = found_on_disk(top, path)? else {
         return Ok(Content::Absent);
     };
     Ok(if meta.is_symlink() {
@@ -293,7 +306,7 @@ fn on_disk(top: &Path, path: &BString) -> Result<Content> {
 /// Whether the checkout holds at `path` what `tree` holds there.
 fn same(repo: &gix::Repository, tree: &gix::Tree<'_>, top: &Path, path: &BString) -> Result<bool> {
     let entry = tree.lookup_entry(path.split_str("/"))?;
-    let meta = std::fs::symlink_metadata(place(top, path)?).ok();
+    let meta = found_on_disk(top, path)?;
     let (Some(entry), Some(meta)) = (&entry, &meta) else {
         // A folder in place of nothing is no file.
         return Ok(entry.is_none() && meta.is_none_or(|meta| meta.is_dir()));

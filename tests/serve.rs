@@ -897,3 +897,52 @@ fn a_task_says_what_it_does_not_know_and_bounds_what_it_shows() {
         (3000, &true.into())
     );
 }
+
+#[test]
+fn a_task_reads_nothing_beyond_a_link_and_bounds_its_list() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    std::fs::create_dir(one.join("dir")).unwrap();
+    std::fs::write(one.join("dir/inner"), "mine\n").unwrap();
+    git(&one, &["add", "."]);
+    git(&one, &["commit", "-q", "-m", "dir"]);
+    let outside = temp.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("inner"), "OUTSIDE\n").unwrap();
+    stw(&one, &["init"]);
+    let (id, tree) = started(&one, "links", "starter");
+    std::fs::remove_dir_all(tree.join("dir")).unwrap();
+    std::os::unix::fs::symlink(&outside, tree.join("dir")).unwrap();
+    let (many, many_tree) = started(&one, "many", "other");
+    for i in 0..1001 {
+        std::fs::write(many_tree.join(format!("f{i:04}")), "x\n").unwrap();
+    }
+    let commit = git(&one, &["rev-parse", "HEAD"]);
+    let entry = format!("160000,{commit},sub");
+    git(
+        &many_tree,
+        &["update-index", "--add", "--cacheinfo", &entry],
+    );
+    git(&many_tree, &["commit", "-q", "-m", "gitlink"]);
+    std::fs::create_dir(many_tree.join("sub")).unwrap();
+
+    let server = Server::start(&[&one]);
+    let address = server.task(&id);
+    let (_, page) = server.get(&address);
+    let (at, file) = file_of(&page["files"], "dir/inner");
+    assert_eq!(file["status"], "deleted", "{page}");
+    let (_, diff) = server.get(&format!("{address}/diff/{at}"));
+    assert_eq!(texts(&diff, "removed"), ["mine"]);
+    assert!(texts(&diff, "added").is_empty(), "{diff}");
+
+    let address = server.task(&many);
+    let (_, page) = server.get(&address);
+    assert_eq!(page["files"]["total"], 1002);
+    assert_eq!(page["files"]["files"].as_array().unwrap().len(), 1000);
+    let commit = page["unrecorded"][0]["id"].as_str().unwrap().to_owned();
+    let found = server.get(&format!("{address}/commits/{commit}")).1;
+    let (at, file) = file_of(&found["files"], "sub");
+    assert_eq!(file["kind"], "submodule", "{found}");
+    let (_, diff) = server.get(&format!("{address}/commits/{commit}/diff/{at}"));
+    assert!(diff["new_commit"].is_string(), "{diff}");
+}
