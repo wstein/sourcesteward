@@ -280,11 +280,37 @@ pub enum Entry {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Document<'a> {
     Known(Entry),
+    /// Known values for reading only. Retain the complete original for historical reads.
+    Extended {
+        entry: Entry,
+        original: &'a [u8],
+    },
     /// Preserve the original blob for an unsupported profile, type or schema. No write API.
     Opaque(&'a [u8]),
 }
 
 impl<'a> Document<'a> {
+    pub fn entry(&self) -> Result<&Entry> {
+        match self {
+            Self::Known(entry) | Self::Extended { entry, .. } => Ok(entry),
+            Self::Opaque(_) => Err("unsupported object semantics"),
+        }
+    }
+
+    pub fn original(&self) -> Option<&'a [u8]> {
+        match self {
+            Self::Known(_) => None,
+            Self::Extended { original, .. } | Self::Opaque(original) => Some(original),
+        }
+    }
+
+    pub fn write(&self) -> Result<Vec<u8>> {
+        match self {
+            Self::Known(entry) => entry.bytes(),
+            _ => Err("cannot rewrite unknown fields or schema"),
+        }
+    }
+
     pub fn read(raw: &'a [u8]) -> Result<Self> {
         let [profile, kind, schema] = cbor::registry(raw)?;
         if profile != 1 || !matches!(kind, 1 | 4..=5) || schema != if kind == 5 { 2 } else { 1 } {
@@ -294,6 +320,9 @@ impl<'a> Document<'a> {
         for key in 0..=2 {
             map.remove(&key);
         }
+        // Reserving top-level keys >= 128 for optional extensions keeps ordinary
+        // field numbers compact and makes an unknown lower key fail closed.
+        let extended = !map.split_off(&128).is_empty();
         let body = Value::Map(map);
         let entry = match kind {
             1 => Entry::Repository(Repository::parse(body)?),
@@ -302,7 +331,14 @@ impl<'a> Document<'a> {
             _ => return Err("unsupported register entry"),
         };
         entry.validate()?;
-        Ok(Self::Known(entry))
+        Ok(if extended {
+            Self::Extended {
+                entry,
+                original: raw,
+            }
+        } else {
+            Self::Known(entry)
+        })
     }
 }
 

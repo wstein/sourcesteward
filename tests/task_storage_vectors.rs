@@ -181,3 +181,39 @@ fn unsupported_types_are_preserved_without_registering_their_payloads() {
         assert_eq!(Document::read(&bytes).unwrap(), Document::Opaque(&bytes));
     }
 }
+
+#[test]
+fn optional_extensions_are_readable_but_never_rewritten() {
+    let mut repo = valid()["repo"].clone();
+    repo[0] += 1;
+    repo.extend([0x18, 128, 0x82, 1, 2]);
+    let document = Document::read(&repo).unwrap();
+    assert_eq!(document.entry().unwrap(), &object("repo"));
+    assert_eq!(document.original(), Some(repo.as_slice()));
+    assert!(document.write().is_err());
+    assert_eq!(
+        Document::Known(object("repo")).write().unwrap(),
+        valid()["repo"]
+    );
+    let key = repo.len() - 4;
+    repo[key] = 127;
+    assert!(Document::read(&repo).is_err());
+    repo.pop();
+    assert!(Document::read(&repo).is_err());
+}
+
+#[test]
+fn extension_values_follow_the_profile_and_known_fields_stay_checked() {
+    let mut raw = valid()["repo"].clone();
+    raw[0] += 1;
+    raw.extend([0x18, 128, 0xf5]);
+    let doc = Document::read(&raw).unwrap();
+    assert_eq!(doc.entry().unwrap(), &object("repo"));
+    assert_eq!(doc.original(), Some(raw.as_slice()));
+    let end = raw.len() - 1;
+    raw[end] = 0xf6;
+    assert!(Document::read(&raw).is_err());
+    raw[end] = 0xf4;
+    raw[7] = 8;
+    assert!(Document::read(&raw).is_err());
+}

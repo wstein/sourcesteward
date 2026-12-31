@@ -1,4 +1,4 @@
-//! Profile 1 uses only integers, byte/text strings, ordered arrays and numeric maps.
+//! Profile 1 uses only booleans, integers, byte/text strings, ordered arrays and numeric maps.
 //! Validate the original map order before collecting entries and never allocate from
 //! an unchecked length. The deepest known document fits within eight containers.
 use super::Result;
@@ -8,6 +8,7 @@ pub(super) type Fields = BTreeMap<u64, Value>;
 
 #[derive(Debug)]
 pub(super) enum Value {
+    Boolean(bool),
     Integer(i128),
     Bytes(Vec<u8>),
     Text(String),
@@ -38,6 +39,7 @@ impl Value {
     }
     fn write(&self, out: &mut Vec<u8>) {
         match self {
+            Self::Boolean(value) => out.push(0xf4 + u8::from(*value)),
             Self::Integer(n) if *n < 0 => prefix(out, 32, (!n) as u64),
             Self::Integer(n) => prefix(out, 0, *n as u64),
             Self::Bytes(b) => {
@@ -116,6 +118,7 @@ impl<'a> Reader<'a> {
         let (major, n) = self.header()?;
         let size = || usize::try_from(n).map_err(|_| "length out of range");
         Ok(match major {
+            7 if matches!(n, 20 | 21) => Value::Boolean(n == 21),
             0 => Value::Integer(n.into()),
             1 => Value::Integer(!i128::from(n)),
             2 => Value::Bytes(self.take(size()?)?.to_vec()),
