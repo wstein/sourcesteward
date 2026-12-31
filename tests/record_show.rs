@@ -67,6 +67,12 @@ fn show_reads_the_requested_git_commit_without_a_task() {
         let error: serde_json::Value = serde_json::from_slice(&refused.stdout).unwrap();
         assert!(error["data"].is_null());
         assert!(error["error"]["code"].is_string());
+        if bad == "HEAD" {
+            assert_eq!(
+                error["error"]["message"],
+                "expected a Record OID in hex, or a prefix of at least four characters"
+            );
+        }
     }
 }
 
@@ -86,10 +92,17 @@ fn show_reports_prefix_encoding_and_commit_identity() {
     };
     run(&["init", "-q"]);
     let tree = run(&["mktree"]);
-    let raw = format!("tree {tree}\nauthor Alice <a@example.invalid> 1700000000 +0000\ncommitter Bob <b@example.invalid> 1700000001 +0000\nencoding ISO-8859-1\n\n");
+    let raw = format!("tree {tree}\nauthor Alice <a@example.invalid> -1 -0330\ncommitter Bob <b@example.invalid> 1700000001 +0530\nencoding ISO-8859-1\n\n");
     let mut child = Command::new("git")
         .current_dir(dir.path())
-        .args(["hash-object", "-t", "commit", "-w", "--stdin"])
+        .args([
+            "hash-object",
+            "--literally",
+            "-t",
+            "commit",
+            "-w",
+            "--stdin",
+        ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -121,12 +134,17 @@ fn show_reports_prefix_encoding_and_commit_identity() {
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["data"]["oid"], oid);
     assert_eq!(doc["data"]["committer"], "Bob <b@example.invalid>");
-    assert_eq!(doc["data"]["author_time"], 1700000000);
+    assert_eq!(doc["data"]["author_time"], "1969-12-31T20:29:59-03:30");
+    assert_eq!(doc["data"]["committer_time"], "2023-11-15T03:43:21+05:30");
+    assert!(doc["data"].get("author_time_offset").is_none());
     assert_eq!(doc["data"]["message_exact"], false);
     let text = show(&oid[..8], false);
     let text = String::from_utf8_lossy(&text.stdout);
     assert!(
-        text.contains("committer Bob") && text.contains("1700000000") && text.contains("not exact"),
+        text.contains("committer Bob")
+            && text.contains("1969-12-31T20:29:59-03:30")
+            && text.contains("2023-11-15T03:43:21+05:30")
+            && text.contains("warning: Record text is not exact"),
         "{text}"
     );
 }
@@ -148,6 +166,63 @@ fn sha256_repository_is_named_explicitly() {
     assert!(!result.status.success());
     let text = String::from_utf8_lossy(&result.stdout);
     assert!(text.contains("SHA-256"), "{text}");
+}
+
+#[test]
+fn show_refuses_times_that_cannot_be_expressed_in_rfc3339() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let dir = tempfile::tempdir().unwrap();
+    assert!(Command::new("git")
+        .current_dir(dir.path())
+        .args(["init", "-q"])
+        .status()
+        .unwrap()
+        .success());
+    for (author, committer) in [
+        ("1 +053005", "1 +0000"),
+        ("-62198755200 +0000", "1 +0000"),
+        ("1 +1260", "1 +0000"),
+        ("1 +0000", "1 +1260"),
+    ] {
+        let raw = format!("tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@example.invalid> {author}\ncommitter B <b@example.invalid> {committer}\n\nrecord\n");
+        let mut child = Command::new("git")
+            .current_dir(dir.path())
+            .args([
+                "hash-object",
+                "--literally",
+                "-t",
+                "commit",
+                "-w",
+                "--stdin",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(raw.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let oid = String::from_utf8(output.stdout).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(dir.path())
+            .args(["record", "show", oid.trim(), "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{author}, {committer}");
+        let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(doc["outcome"], "failed");
+        assert_eq!(doc["writes"], serde_json::json!([]));
+        assert!(doc["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("RFC 3339"));
+    }
 }
 
 #[test]
@@ -200,6 +275,8 @@ fn show_marks_legacy_encoding_and_invalid_bytes_independently() {
 
 #[test]
 fn ambiguous_prefix_lists_all_matching_objects() {
+    use std::io::Write;
+    use std::process::Stdio;
     let dir = tempfile::tempdir().unwrap();
     assert!(Command::new("git")
         .current_dir(dir.path())
@@ -211,10 +288,29 @@ fn ambiguous_prefix_lists_all_matching_objects() {
     std::fs::create_dir(&objects).unwrap();
     let first = format!("aaaa{}", "0".repeat(36));
     let second = format!("aaaa{}", "1".repeat(36));
-    // Prefix enumeration only uses object names. These deliberately fake loose
-    // entries let the test exercise ambiguity without generating collisions.
-    std::fs::write(objects.join(&first[2..]), []).unwrap();
-    std::fs::write(objects.join(&second[2..]), []).unwrap();
+    // Copy valid loose objects under synthetic names to exercise ambiguity.
+    let git_object = |kind: &str, data: &[u8]| {
+        let mut child = Command::new("git")
+            .current_dir(dir.path())
+            .args(["hash-object", "-t", kind, "-w", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(data).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let oid = String::from_utf8(output.stdout).unwrap();
+        let oid = oid.trim();
+        dir.path()
+            .join(".git/objects")
+            .join(&oid[..2])
+            .join(&oid[2..])
+    };
+    let commit = git_object("commit", b"tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@example.invalid> 1 +0000\ncommitter A <a@example.invalid> 1 +0000\n\nrecord\n");
+    let blob = git_object("blob", b"blob fixture");
+    std::fs::copy(commit, objects.join(&first[2..])).unwrap();
+    std::fs::copy(blob, objects.join(&second[2..])).unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(dir.path())
         .args(["record", "show", "aaaa", "--json"])
@@ -225,7 +321,8 @@ fn ambiguous_prefix_lists_all_matching_objects() {
     assert_eq!(doc["writes"], serde_json::json!([]));
     let message = doc["error"]["message"].as_str().unwrap();
     assert!(
-        message.contains(&first) && message.contains(&second),
+        message.contains(&format!("{first} (commit)"))
+            && message.contains(&format!("{second} (blob)")),
         "{message}"
     );
 }
