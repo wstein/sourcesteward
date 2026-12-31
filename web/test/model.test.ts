@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Overview, WebRepository, WebTask } from "../src/api.gen.ts";
-import { age, entries, groups, repoTone, tone, unavailable } from "../src/model.ts";
+import { age, entries, groups, repoTone, tone, toolOf, unavailable } from "../src/model.ts";
 
 const now = 1_000_000_000;
 const task = (id: string, state: WebTask["state"], since: number | null, holder: string | null = null): WebTask => ({
@@ -53,4 +53,10 @@ test("the light of a repository", () => {
 });
 test("the page has the words for what is not available", () => {
     assert.equal(unavailable(["votes", "files-and-lines", "new-thing"]), "votes, files and lines per Task, new-thing");
+});
+test("a sign only for a known agent name", () => {
+    assert.equal(toolOf("claude-rev-ws")?.[0], "claude");
+    assert.equal(toolOf("sonnet")?.[0], "claude");
+    assert.equal(toolOf("codex")?.[0], "codex");
+    assert.equal(toolOf("sol"), undefined);
 });

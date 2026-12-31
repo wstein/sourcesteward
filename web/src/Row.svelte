@@ -1,11 +1,13 @@
 <!-- One open Task in the three lines of the present viewer. -->
 <script lang="ts">
-    import { age, series, STATES, tone, type Entry } from "./model.ts";
+    import { age, series, STATES, tone, toolOf, type Entry } from "./model.ts";
 
     let { entry, now }: { entry: Entry; now: number } = $props();
     const task = $derived(entry.task);
     const state = $derived(STATES.find(([name]) => name === task.state)!);
     const colour = $derived(series(task.id));
+    const tool = $derived(task.holder ? toolOf(task.holder) : undefined);
+    const held = $derived(task.holder ? "held by " + task.holder + (tool ? " (" + tool[1] + ")" : "") : "held by nobody");
     const shown = $derived(age(task.since, now));
     const title = $derived(task.title ?? "Not readable");
     const stated = (seconds: number | null) => seconds === null ? "unknown" : new Date(seconds * 1000).toLocaleString();
@@ -25,11 +27,12 @@
             <span class="change-id" data-series>{task.short}</span>
             <span class="side-person">
                 <span class="side-signs">
-                    <span class="side-face side-wrote" title="Author not available yet">
-                        <span class="side-author" data-unknown>?</span>
-                    </span>
-                    <span class={["side-face", task.holder ? "side-works" : "side-nobody"]} title={task.holder ? "held by " + task.holder : "held by nobody"}>
-                        {#if task.holder}<span class="side-author side-initial">{task.holder[0].toUpperCase()}</span>{/if}
+                    <span class={["side-face", task.holder ? "side-works" : "side-nobody"]} title={held}>
+                        {#if tool}
+                            <span class="side-author claim-tool" data-tool={tool[0]}></span>
+                        {:else if task.holder}
+                            <span class="side-author" data-unknown>?</span>
+                        {/if}
                     </span>
                 </span>
                 <span class="side-agent">{task.holder ?? ""}</span>

@@ -77,7 +77,10 @@
 {:else}
     <section class="waits">
         <Fold id="waits" title="Waits for you">
-            <p class="side-note">Not available yet: stw records no needs-owner, votes or findings for Tasks.</p>
+            <details class="side-note">
+                <summary>Some data is not available yet</summary>
+                <p>stw records none of this for Tasks: {unavailable(overview.unavailable)}.</p>
+            </details>
         </Fold>
     </section>
     <Fold id="work" title="Active Work · {work.length}">
@@ -110,7 +113,6 @@
                 <li class="side-group"><span class="side-note">No open Tasks.</span></li>
             {/each}
         </ul>
-        <p class="side-note">Not available yet: {unavailable(overview.unavailable)}.</p>
     </Fold>
     <Fold id="repos" title="Repositories" count={overview.repositories.length}>
         <Repos repos={overview.repositories} />

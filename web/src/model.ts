@@ -102,6 +102,13 @@ const WORDS: Record<string, string> = { "files-and-lines": "files and lines per 
 /** What the server names as not available, in words; a name this page does not know stands as it is. */
 export const unavailable = (ids: string[]) => ids.map(id => WORDS[id] ?? id).join(", ");
 
+const TOOLS: [string, string, RegExp][] = [
+    ["claude", "Claude Code", /^(claude|opus|sonnet|haiku|fable)\b/i], ["codex", "Codex", /^(codex|gpt)\b/i],
+    ["grok", "Grok", /^grok\b/i], ["agy", "AGY (Antigravity)", /^(agy|gemini)\b/i],
+];
+/** The sign an agent's name stands for, as in the present viewer; unknown names have none. */
+export const toolOf = (name: string) => TOOLS.find(([, , names]) => names.test(name));
+
 /** The light of a repository line. */
 export function repoTone(repo: WebRepository): "bad" | "local" | "pending" | "clean" {
     const tracked = repo.ahead !== null && repo.behind !== null;
