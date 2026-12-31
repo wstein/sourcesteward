@@ -680,3 +680,18 @@ fn a_refused_amend_names_its_own_commands() {
     next(&["amend", "-m", "again"], "commit-landed");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
 }
+
+#[test]
+fn an_execute_bit_that_the_repository_ignores_does_not_stop_a_commit() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_fx, ws) = replaceable();
+    git(&ws, &["config", "core.filemode", "false"]);
+    fs::write(ws.join("a"), "new\n").unwrap();
+    fs::set_permissions(ws.join("a"), fs::Permissions::from_mode(0o755)).unwrap();
+    record(&ws, &["commit", "-m", "m"], 0);
+    assert!(git(&ws, &["ls-tree", "HEAD", "a"]).starts_with("100644"));
+    assert_eq!(git(&ws, &["show", "HEAD:a"]), "new");
+    // the bit alone is no change there
+    let doc = record(&ws, &["commit", "-m", "m"], 2);
+    assert_eq!(doc["error"]["code"], "nothing-to-commit", "{doc}");
+}

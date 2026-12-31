@@ -107,7 +107,7 @@ impl GitFiles {
             .write(true)
             .open(&copy)?
             .set_modified(time)?;
-        Ok(names(&self.git(WorktreeOp::WorktreeChanges(copy))?))
+        Ok(names(&self.git(WorktreeOp::RecordChanges(copy))?))
     }
 }
 

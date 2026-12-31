@@ -563,6 +563,8 @@ pub enum WorktreeOp {
     },
     IndexChanges(Hex40),
     WorktreeChanges(PathBuf),
+    /// The same for a record: as the repository sets `core.fileMode`, which is how the record writes.
+    RecordChanges(PathBuf),
     LocalCommits(Hex40),
     Publish {
         task: String,
@@ -753,6 +755,15 @@ impl WorktreeOp {
                 index.as_str(),
                 "--",
             ]),
+            Self::RecordChanges(_) => v(&[
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-renames",
+                "--name-only",
+                "-z",
+                "--",
+            ]),
             Self::WorktreeChanges(_) => {
                 let mut args = Vec::new();
                 if cfg!(unix) {
@@ -880,6 +891,7 @@ impl WorktreeOp {
             | Self::IndexInfo { index }
             | Self::DiffWorktreeU0(index)
             | Self::WorktreeChanges(index)
+            | Self::RecordChanges(index)
             | Self::CommitChange { index, .. }
             | Self::Capture { index, .. }
             | Self::Materialize { index, .. }
