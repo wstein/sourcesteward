@@ -17,6 +17,7 @@ pub(crate) type Refusal = crate::error::Refusal<serde_json::Value, (serde_json::
 pub(crate) type Result<T> = std::result::Result<T, Refusal>;
 
 const MARKER: &str = "stw-commit-pending";
+const MODULE: u32 = 0o160000;
 /// The index that `git commit` gets. The runner keeps the marker leased while Git holds this file.
 const COMMITTED: &str = "stw-commit-index";
 /// What becomes the real index.
@@ -87,6 +88,15 @@ fn entries(index: &Path) -> Result<gix::index::File> {
         gix::index::decode::Options::default(),
     )
     .map_err(failed)
+}
+
+/// Whether the worktree has what `entry` tracks at `path`: a file or link, or the folder of a
+/// submodule. Another folder is not taken: all below it would come along, ignored files too.
+fn on_disk(top: &Path, path: &str, entry: &Listed) -> bool {
+    !super::git::linked(top, path)
+        && super::git::place(top, path)
+            .symlink_metadata()
+            .is_ok_and(|meta| !meta.is_dir() || entry.mode == MODULE)
 }
 
 /// The files of the index at `path`, without conflicts, by path.
@@ -316,26 +326,15 @@ impl CommitIndex {
                 for path in paths {
                     let name = super::git::name(path);
                     let place = super::git::place(&self.top, path);
-                    let on_disk = match super::git::linked(&self.top, path) {
-                        true => None,
-                        false => place.symlink_metadata().ok(),
-                    };
-                    let module = |entry: &Listed| entry.mode == 0o160000;
                     match tracked.get(&name) {
-                        // `git add` passes over a submodule that is not checked out
-                        Some(entry)
-                            if module(entry) && !place.join(".git").exists() && place.is_dir() =>
-                        {
-                            lines.extend(line(entry, &name));
-                        }
-                        // never a folder: `git add` would take all below it, ignored files too
-                        Some(entry)
-                            if on_disk
-                                .as_ref()
-                                .is_some_and(|meta| !meta.is_dir() || module(entry)) =>
-                        {
-                            present.extend(name);
-                            present.push(0);
+                        Some(entry) if on_disk(&self.top, path, entry) => {
+                            // `git update-index` cannot read a submodule that is not checked out
+                            if entry.mode == MODULE && !place.join(".git").exists() {
+                                lines.extend(line(entry, &name));
+                            } else {
+                                present.extend(name);
+                                present.push(0);
+                            }
                         }
                         _ => lines.extend(removal(&name)),
                     }
@@ -370,6 +369,20 @@ impl CommitIndex {
     /// After the commit: a hook may have added to it.
     pub(crate) fn settle(&self) -> Result<()> {
         self.take(self.changed()?)
+    }
+
+    /// Whether the index for `git commit` holds each of `paths` just when the real index tracks it
+    /// and the worktree has it.
+    pub(crate) fn complete(&self, paths: &[String]) -> Result<bool> {
+        let tracked = files(&self.top, &self.index)?;
+        let committed = files(&self.top, &self.committed)?;
+        Ok(paths.iter().all(|path| {
+            let name = super::git::name(path);
+            let wanted = tracked
+                .get(&name)
+                .is_some_and(|entry| on_disk(&self.top, path, entry));
+            committed.contains_key(&name) == wanted
+        }))
     }
 
     /// The paths that the index for `git commit` holds otherwise than the last commit.

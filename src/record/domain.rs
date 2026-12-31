@@ -333,7 +333,16 @@ pub(crate) fn commit<S: RecordStore>(
             sum: planned,
         });
     }
-    let prepared = store.prepare(&paths).map_err(NoRecord::Store)?;
+    let prepared = match store.prepare(&paths) {
+        Ok(prepared) => prepared,
+        // a file that changed meanwhile can also stop the preparation
+        Err(error) => {
+            return Err(match store.plan_sum(&paths) {
+                Ok(sum) if sum == planned => NoRecord::Store(error),
+                _ => NoRecord::Unready(Unready::Changed, paths),
+            })
+        }
+    };
     // files may have changed since: what gets written must be what was planned
     let held = store.holds(&prepared, &paths).map_err(NoRecord::Store)?;
     let now = store.inspect(&paths).map_err(NoRecord::Store)?;

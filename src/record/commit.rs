@@ -204,7 +204,8 @@ impl<L: Ledger> RecordStore for GitRecord<L> {
     fn holds(&mut self, (_, index): &Self::Prepared, paths: &[String]) -> Result<bool> {
         let names: std::collections::BTreeSet<_> =
             paths.iter().map(|path| super::git::name(path)).collect();
-        if index.changed()?.iter().any(|name| !names.contains(name)) {
+        // both ways: nothing more than planned, and nothing planned left out
+        if index.changed()?.iter().any(|name| !names.contains(name)) || !index.complete(paths)? {
             return Ok(false);
         }
         // parts of files are exactly the chosen patches; a submodule may hold uncommitted files

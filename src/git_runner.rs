@@ -543,7 +543,8 @@ pub enum WorktreeOp {
         sign: bool,
     },
     ResolveCommit(String),
-    /// `git add --force` of the paths on standard input, NUL separated, into a private index.
+    /// The files named on standard input, NUL separated, into a private index under exactly these names. Not `git add`:
+    /// it looks for the names on disk, and where the disk ignores case it passes over a file renamed by case.
     AddListed {
         index: PathBuf,
     },
@@ -667,12 +668,7 @@ impl WorktreeOp {
             }
             Self::TreeEntries(id) => v(&["ls-tree", "-r", "-z", id.as_str()]),
             Self::WriteTree(_) => v(&["write-tree"]),
-            Self::AddListed { .. } => v(&[
-                "add",
-                "--force",
-                "--pathspec-from-file=-",
-                "--pathspec-file-nul",
-            ]),
+            Self::AddListed { .. } => v(&["update-index", "--add", "-z", "--stdin"]),
             Self::IndexInfo { .. } => v(&["update-index", "-z", "--index-info"]),
             Self::Capture { paths, .. } if paths.is_empty() => v(&["add", "-u", "--", "."]),
             Self::Capture {

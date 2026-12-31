@@ -464,7 +464,7 @@ fn a_plan_sum_of_files_holds_only_for_what_was_planned() {
 /// Commit with a `git` that runs `before` once, when the record reads the files.
 fn commit_meanwhile(ws: &Path, before: &str, args: &[&str]) -> Value {
     let bin = tempfile::tempdir().unwrap();
-    let body = format!("case \"$*\" in *\"add --force\"*) {before} ;; esac");
+    let body = format!("case \"$*\" in *\"update-index --add\"*) {before} ;; esac");
     let path = fake_git(bin.path(), &body);
     let args = [&["commit", "-m", "m", "--json"], args].concat();
     let out = Command::new(env!("CARGO_BIN_EXE_stw"))
@@ -562,7 +562,8 @@ fn killed_at(args: &[&str], point: Kill) {
     let real = super::change::real_git().display().to_string();
     let body = match point {
         Kill::Reading => {
-            "case \"$*\" in *' add --force'*|*' apply '*) kill -9 $PPID; exit 1;; esac".into()
+            "case \"$*\" in *' update-index --add'*|*' apply '*) kill -9 $PPID; exit 1;; esac"
+                .into()
         }
         Kill::BeforeCommit => {
             "case \"$*\" in *' commit '*) kill -9 $PPID; exit 1;; esac".to_string()
@@ -612,4 +613,26 @@ fn a_refused_argument_is_reported_as_json() {
         assert_eq!(refused(&ws, &args), "file-required", "{args:?}");
     }
     drop(fx);
+}
+
+/// Meant for a disk that ignores case (macOS): there the file keeps one name on disk for both.
+#[test]
+fn a_rename_that_changes_only_the_case_is_committed_whole() {
+    for by_git in [true, false] {
+        let fx = repo();
+        let (_, ws) = start(&fx.path);
+        if by_git {
+            git(&ws, &["mv", "a", "A"]);
+        } else {
+            ok(&ws, &["rm", "a"]);
+            fs::write(ws.join("A"), "a\n").unwrap();
+            ok(&ws, &["add", "A"]);
+        }
+        let plan = record(&ws, &["commit", "--dry-run"], 0);
+        assert_eq!(plan["items"], serde_json::json!(["A", "a"]), "{by_git}");
+        record(&ws, &["commit", "-m", "m"], 0);
+        assert_eq!(changed(&ws), "A\tA\nD\ta", "{by_git}");
+        assert_eq!(git(&ws, &["show", "HEAD:A"]), "a", "{by_git}");
+        assert_eq!(status(&ws), "", "{by_git}");
+    }
 }
