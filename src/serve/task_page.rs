@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use stw_model::web::{
     FileKind, FileStatus, LineKind, WebCommit, WebCommitPage, WebDiff, WebFile, WebFiles, WebLine,
-    WebTaskPage,
+    WebRelease, WebSubject, WebSync, WebTaskPage,
 };
 
 const BUDGET: Duration = Duration::from_secs(10);
@@ -24,6 +24,9 @@ const LINES: usize = 3000;
 const TEXT: usize = 256 * 1024;
 const LINE: usize = 2000;
 const MESSAGE: usize = 4000;
+const BRANCHES: usize = 20;
+const TAGS: usize = 500;
+const RAISED: usize = 20;
 
 struct Found {
     root: PathBuf,
@@ -175,6 +178,8 @@ fn diff(repo: &gix::Repository, entry: &Entry, top: Option<&Path>) -> WebDiff {
         cut: false,
         old_commit: None,
         new_commit: None,
+        commits: None,
+        more: false,
     };
     match &sides {
         Some(Sides::Submodule(old, new)) => {
@@ -314,6 +319,134 @@ fn shortened(text: &str) -> (String, bool) {
     }
 }
 
+/// The commits between the two ids of a submodule, read from its clone in `folder`. The path is one of the tree of
+/// the repository, and no part of it may be a link.
+fn raised(folder: &Path, path: &gix::bstr::BStr, out: &mut WebDiff) {
+    let (Some(old), Some(new)) = (&out.old_commit, &out.new_commit) else {
+        return;
+    };
+    let id = |text: &String| ObjectId::from_hex(text.as_bytes()).ok();
+    let (Some(old), Some(new)) = (id(old), id(new)) else {
+        return;
+    };
+    let Ok(relative) = gix::path::from_bstr(path) else {
+        return;
+    };
+    let dir = folder.join(&relative);
+    let linked = dir
+        .ancestors()
+        .take_while(|part| *part != folder)
+        .any(|part| std::fs::symlink_metadata(part).is_ok_and(|meta| meta.is_symlink()));
+    // Without its own `.git` the folder is no clone, and opening it would find the repository around it.
+    if linked || !dir.join(".git").exists() {
+        return;
+    }
+    let Ok(repo) = repo::open(&dir) else {
+        return;
+    };
+    let Ok(walk) = repo.rev_walk([new]).with_hidden([old]).all() else {
+        return;
+    };
+    let mut commits = Vec::new();
+    for info in walk.take(RAISED + 1) {
+        let Ok(info) = info else { return };
+        let Ok(commit) = repo.find_commit(info.id) else {
+            return;
+        };
+        let Ok(message) = commit.message_raw() else {
+            return;
+        };
+        let message = message.to_str_lossy();
+        commits.push(WebSubject {
+            id: info.id.to_string(),
+            subject: message.lines().next().unwrap_or_default().to_owned(),
+        });
+    }
+    out.more = commits.len() > RAISED;
+    commits.truncate(RAISED);
+    out.commits = Some(commits);
+}
+
+fn branches(repo: &gix::Repository, record: ObjectId, deadline: Instant) -> Vec<String> {
+    repo::local_branches(repo)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, tip)| {
+            Instant::now() < deadline && repo::is_ancestor(repo, record, *tip).unwrap_or(false)
+        })
+        .map(|(name, _)| name)
+        .take(BRANCHES)
+        .collect()
+}
+
+fn sync(repo: &gix::Repository, branch: &str, record: ObjectId) -> Option<WebSync> {
+    let tip = repo::resolve(repo, branch)?;
+    let stream = branch.strip_prefix("refs/heads/").unwrap_or(branch);
+    let count = |include, exclude| {
+        repo::count_range(repo, include, exclude)
+            .ok()
+            .map(|n| n as u64)
+    };
+    Some(WebSync {
+        pushed: repo::resolve(repo, &format!("refs/remotes/origin/{stream}"))
+            .and_then(|there| repo::is_ancestor(repo, record, there).ok()),
+        ahead: count(record, tip)?,
+        behind: count(tip, record)?,
+    })
+}
+
+/// The oldest tag, by the time of its commit, that holds the Record.
+fn release(
+    repo: &gix::Repository,
+    record: ObjectId,
+    stream: Option<ObjectId>,
+    deadline: Instant,
+) -> WebRelease {
+    let unknown = WebRelease {
+        known: false,
+        tag: None,
+    };
+    if !stream.is_some_and(|tip| repo::is_ancestor(repo, record, tip).unwrap_or(false)) {
+        return unknown;
+    }
+    let Ok(references) = repo.references() else {
+        return unknown;
+    };
+    let Ok(tags) = references.tags() else {
+        return unknown;
+    };
+    let mut dated = Vec::new();
+    for (at, tag) in tags.enumerate() {
+        if at >= TAGS || Instant::now() >= deadline {
+            return unknown;
+        }
+        let Ok(mut tag) = tag else { return unknown };
+        let name = tag.name().shorten().to_str_lossy().into_owned();
+        // A tag of a tree or a blob holds no commit.
+        let Ok(commit) = tag.peel_to_commit() else {
+            continue;
+        };
+        let Ok(time) = commit.time() else { continue };
+        dated.push((time.seconds, name, commit.id));
+    }
+    dated.sort();
+    for (_, name, id) in dated {
+        if Instant::now() >= deadline {
+            return unknown;
+        }
+        if repo::is_ancestor(repo, record, id).unwrap_or(false) {
+            return WebRelease {
+                known: true,
+                tag: Some(name),
+            };
+        }
+    }
+    WebRelease {
+        known: true,
+        tag: None,
+    }
+}
+
 fn stream_tip(found: &Found) -> Option<ObjectId> {
     repo::resolve(&found.repo, found.task.branch.as_deref()?)
 }
@@ -355,6 +488,24 @@ pub(super) fn task(
             .base
             .and_then(|id| commit(&found.repo, id, tip, deadline)),
         predecessor: found.task.predecessor.clone(),
+        branches: found
+            .task
+            .history
+            .last()
+            .map(|id| branches(&found.repo, *id, deadline))
+            .unwrap_or_default(),
+        sync: match (found.task.history.last(), &found.task.branch) {
+            (Some(id), Some(branch))
+                if !matches!(found.task.state, State::Landed | State::Abandoned) =>
+            {
+                sync(&found.repo, branch, *id)
+            }
+            _ => None,
+        },
+        release: (found.task.state == State::Landed)
+            .then(|| found.task.history.last())
+            .flatten()
+            .map(|id| release(&found.repo, *id, tip, deadline)),
         checkout: (found.task.worktree.as_ref()).map(|path| path.to_string_lossy().into_owned()),
         records: (found.task.state != State::Unknown && found.task.records.is_some())
             .then(|| list(&youngest, RECORDS)),
@@ -370,7 +521,13 @@ pub(super) fn task(
 pub(super) fn net_diff(roots: &[PathBuf], key: &str, id: &str, file: usize) -> Option<WebDiff> {
     let found = find(roots, key, id)?;
     let (repo, entries, top) = found.net(Instant::now() + BUDGET)?;
-    Some(diff(repo, entries.get(file)?, top.as_deref()))
+    let entry = entries.get(file)?;
+    let mut out = diff(repo, entry, top.as_deref());
+    if out.kind == FileKind::Submodule {
+        let folder = top.as_deref().unwrap_or(&found.root);
+        raised(folder, entry.path.as_ref(), &mut out);
+    }
+    Some(out)
 }
 
 /// The checked commit of a Task, from the text of the address.
@@ -410,5 +567,51 @@ pub(super) fn commit_diff(
     let found = find(roots, key, id)?;
     let oid = member(&found, oid)?;
     let entries = of_commit(&found.repo, oid, Instant::now() + BUDGET)?;
-    Some(diff(&found.repo, entries.get(file)?, None))
+    let entry = entries.get(file)?;
+    let mut out = diff(&found.repo, entry, None);
+    if out.kind == FileKind::Submodule {
+        raised(&found.root, entry.path.as_ref(), &mut out);
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_release_is_the_oldest_tag_that_holds_the_record() {
+        let temp = tempfile::tempdir().unwrap();
+        let git = |args: &[&str], date: &str| {
+            let out = std::process::Command::new("git")
+                .current_dir(temp.path())
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_COMMITTER_DATE", date)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.test"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        let commit = |date: &str| {
+            git(&["commit", "-q", "--allow-empty", "-m", date], date);
+            ObjectId::from_hex(git(&["rev-parse", "HEAD"], date).as_bytes()).unwrap()
+        };
+        git(&["init", "-q", "-b", "main"], "");
+        let record = commit("2026-01-01T00:00:00Z");
+        let repo = || repo::open(temp.path()).unwrap();
+        let later = Instant::now() + BUDGET;
+        let found = release(&repo(), record, Some(record), later);
+        assert_eq!((found.known, found.tag), (true, None));
+        commit("2026-02-01T00:00:00Z");
+        git(&["tag", "v2"], "2026-02-01T00:00:00Z");
+        let tip = commit("2026-03-01T00:00:00Z");
+        // Named to sort first; its commit is the younger one.
+        git(&["tag", "a-later"], "2026-03-01T00:00:00Z");
+        let found = release(&repo(), record, Some(tip), later);
+        assert_eq!(found.tag.as_deref(), Some("v2"));
+        assert!(!release(&repo(), tip, Some(record), later).known);
+    }
 }

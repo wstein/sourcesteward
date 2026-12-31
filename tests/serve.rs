@@ -437,7 +437,7 @@ fn record(worktree: &PathBuf, actor: &str, file: &str, message: &str) {
 }
 
 #[test]
-fn files_and_lines_from_the_base_to_the_checkout_each_file_once() {
+fn files_the_commits_change_and_uncommitted_files_are_counted_as_the_present_viewer_does() {
     let temp = tempfile::tempdir().unwrap();
     let one = repository(&temp, "one");
     std::fs::write(one.join("kept"), "a\nb\nc\n").unwrap();
@@ -457,10 +457,11 @@ fn files_and_lines_from_the_base_to_the_checkout_each_file_once() {
     let index = std::fs::read(one.join(".git/index")).ok();
     let server = Server::start(&[&one]);
     let found = counted(&server);
-    // saved: committed; both, kept, new, binary: not committed. +2 +2 +3 lines, -2 of `kept`.
+    // saved, both: changed by commits; both, kept, new, binary: not committed, so `both` counts on both sides.
+    // Lines from the base to the checkout, each file once: +2 +2 +3, -2 of `kept`.
     assert_eq!(
         task_of(&found, &id)["work"],
-        serde_json::json!({"files": 1, "unsaved": 4, "added": 7, "removed": 2, "unrecorded": 0}),
+        serde_json::json!({"files": 2, "unsaved": 4, "added": 7, "removed": 2, "unrecorded": 0}),
         "{found}"
     );
     assert_eq!(
@@ -757,6 +758,15 @@ fn a_task_opens_with_its_records_files_and_diffs() {
     assert_eq!(page["unrecorded"][0]["subject"], "by hand");
     let files = &page["files"];
     assert_eq!(files["total"], 6, "{files}");
+    // A file that is committed and changed again counts on both sides, as in the present viewer: .env and kept.
+    assert_eq!(
+        (
+            &page["task"]["work"]["files"],
+            &page["task"]["work"]["unsaved"]
+        ),
+        (&4.into(), &4.into()),
+        "{page}"
+    );
     let kept = file_of(files, "kept").1;
     assert_eq!(
         (
@@ -1261,4 +1271,61 @@ fn a_landed_and_an_unreadable_task_open() {
     for absent in ["base", "files", "records", "checkout", "unrecorded"] {
         assert!(page[absent].is_null(), "{absent}: {page}");
     }
+}
+
+#[test]
+fn a_task_says_where_its_youngest_record_stands() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    stw(&one, &["init"]);
+    let (id, tree) = started(&one, "stands", "starter");
+    std::fs::write(tree.join("a"), "a\n").unwrap();
+    record(&tree, "starter", "a", "feat: a");
+    git(&one, &["update-ref", "refs/remotes/origin/main", "main"]);
+    git(&one, &["commit", "-q", "--allow-empty", "-m", "moved on"]);
+    let head = git(&tree, &["rev-parse", "HEAD"]);
+    git(&one, &["branch", "kept", &head]);
+    let server = Server::start(&[&one]);
+    let address = server.task(&id);
+
+    let (_, page) = server.get(&address);
+    assert_eq!(
+        page["sync"],
+        serde_json::json!({"pushed": false, "ahead": 1, "behind": 1}),
+        "{page}"
+    );
+    assert_eq!(page["branches"], serde_json::json!(["kept"]));
+    assert!(page["release"].is_null(), "an open Task has no release");
+
+    git(&one, &["update-ref", "refs/remotes/origin/main", &head]);
+    assert_eq!(server.get(&address).1["sync"]["pushed"], true);
+}
+
+#[test]
+fn a_raised_gitlink_lists_the_commits_between() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    let sub = repository(&temp, "one/sub");
+    git(&sub, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    let old = git(&sub, &["rev-parse", "HEAD"]);
+    git(&sub, &["commit", "-q", "--allow-empty", "-m", "second"]);
+    let new = git(&sub, &["rev-parse", "HEAD"]);
+    let link = |id: &str| format!("160000,{id},sub");
+    git(&one, &["update-index", "--add", "--cacheinfo", &link(&old)]);
+    git(&one, &["commit", "-q", "-m", "add sub"]);
+    stw(&one, &["init"]);
+    let (id, tree) = started(&one, "raise", "starter");
+    git(&tree, &["update-index", "--cacheinfo", &link(&new)]);
+    git(&tree, &["commit", "-q", "-m", "raise sub"]);
+    let raised = git(&tree, &["rev-parse", "HEAD"]);
+
+    let server = Server::start(&[&one]);
+    let commit = format!("{}/commits/{raised}", server.task(&id));
+    let (at, _) = file_of(&server.get(&commit).1["files"], "sub");
+    let (_, diff) = server.get(&format!("{commit}/diff/{at}"));
+    assert_eq!(diff["old_commit"], old.as_str(), "{diff}");
+    let between = diff["commits"].as_array().unwrap();
+    assert_eq!(between.len(), 1);
+    assert_eq!(between[0]["subject"], "second");
+    assert_eq!(diff["more"], false);
 }

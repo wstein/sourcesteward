@@ -6,8 +6,9 @@ use gix::ObjectId;
 use std::path::Path;
 use std::time::Instant;
 
-/// `None` is unknown. Each file counts once: in `unsaved` when the checkout differs from its last commit, else in
-/// `files`. Lines are the net change from the base to the checkout.
+/// `None` is unknown. `files` are those the commits change, `unsaved` those in which the checkout differs from its
+/// last commit: a file can be both, as the present viewer counts. Lines are the net change from the base to the
+/// checkout.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Work {
     pub files: Option<u64>,
@@ -71,7 +72,7 @@ fn read(
         return Ok(found);
     }
     let unsaved = entries.iter().filter(|entry| entry.unsaved).count();
-    found.files = Some((entries.len() - unsaved) as u64);
+    found.files = Some(entries.iter().filter(|entry| entry.committed).count() as u64);
     found.unsaved = checkout.then_some(unsaved as u64);
     let mut disk = top.map(|top| Disk::new(&repo, top)).transpose()?;
     // Whether a file behind a filter program differs from its commit is not known.

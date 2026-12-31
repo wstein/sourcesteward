@@ -100,11 +100,36 @@
         "text"
       ],
       "type": "object"
+    },
+    "WebSubject": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "subject"
+      ],
+      "type": "object"
     }
   },
   "$id": "https://wstein.github.io/sourcesteward/schema/api/1/diff.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
+    "commits": {
+      "description": "The commits of a raised submodule, at most 20; absent when it is not read.",
+      "items": {
+        "$ref": "#/$defs/WebSubject"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
     "cut": {
       "description": "Lines beyond the limit are left out, or a long line is shortened.",
       "type": "boolean"
@@ -117,6 +142,9 @@
         "$ref": "#/$defs/WebLine"
       },
       "type": "array"
+    },
+    "more": {
+      "type": "boolean"
     },
     "new_commit": {
       "type": [
@@ -136,9 +164,11 @@
     }
   },
   "required": [
+    "commits",
     "cut",
     "kind",
     "lines",
+    "more",
     "new_commit",
     "old_commit",
     "path"

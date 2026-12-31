@@ -201,6 +201,26 @@ record!(WebLine {
     text:String
 });
 
+record!(WebSubject {
+    id: String,
+    subject: String
+});
+
+// Where the youngest Record of an open Task stands.
+record!(WebSync {
+    /// Absent without `origin/<stream>`.
+    pushed:Option<bool>,
+    /// Commits of the Record that the Stream lacks, and of the Stream that it lacks.
+    ahead:u64, behind:u64
+});
+
+record!(WebRelease {
+    /// False when the Record is not on the Stream or the tags were not read in time.
+    known:bool,
+    /// The oldest tag that holds the Record.
+    tag:Option<String>
+});
+
 record!(WebDiff {
     path:String,
     kind:FileKind,
@@ -208,7 +228,9 @@ record!(WebDiff {
     /// Lines beyond the limit are left out, or a long line is shortened.
     cut:bool,
     /// The commits of a submodule.
-    old_commit:Option<String>, new_commit:Option<String>
+    old_commit:Option<String>, new_commit:Option<String>,
+    /// The commits of a raised submodule, at most 20; absent when it is not read.
+    commits:Option<Vec<WebSubject>>, more:bool
 });
 
 record!(WebCommitPage {
@@ -223,6 +245,11 @@ record!(WebTaskPage {
     task:WebTask,
     base:Option<WebCommit>,
     predecessor:Option<String>,
+    /// Local branches that hold the youngest Record, at most 20.
+    branches:Vec<String>,
+    sync:Option<WebSync>,
+    /// Of a landed Task.
+    release:Option<WebRelease>,
     /// The checkout of the claim in this clone, the one path that names this machine here.
     checkout:Option<String>,
     /// The youngest first, at most 200; absent for a Task without Records or unreadable.

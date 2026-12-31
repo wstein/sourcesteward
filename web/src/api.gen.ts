@@ -46,6 +46,10 @@ export interface WebPush {
   count: number;
   identity: PushIdentity;
 }
+export interface WebRelease {
+  known: boolean;
+  tag: string | null;
+}
 export interface WebRepository {
   ahead: number | null;
   behind: number | null;
@@ -60,6 +64,15 @@ export interface WebRepository {
   registered: boolean;
   tasks: WebTask[];
   upstream: string | null;
+}
+export interface WebSubject {
+  id: string;
+  subject: string;
+}
+export interface WebSync {
+  ahead: number;
+  behind: number;
+  pushed: boolean | null;
 }
 export interface WebTask {
   activity: number[];
@@ -94,11 +107,14 @@ export interface Overview {
 export interface WebTaskPage {
   api: string;
   base: WebCommit | null;
+  branches: string[];
   checkout: string | null;
   description: string | null;
   files: WebFiles | null;
   predecessor: string | null;
   records: WebCommit[] | null;
+  release: WebRelease | null;
+  sync: WebSync | null;
   task: WebTask;
   unrecorded: WebCommit[] | null;
 }
@@ -110,9 +126,11 @@ export interface WebCommitPage {
   parents: string[];
 }
 export interface WebDiff {
+  commits: WebSubject[] | null;
   cut: boolean;
   kind: FileKind;
   lines: WebLine[];
+  more: boolean;
   new_commit: string | null;
   old_commit: string | null;
   path: string;

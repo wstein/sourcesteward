@@ -32,6 +32,8 @@ pub(crate) struct Entry {
     pub(crate) similarity: Option<u64>,
     pub(crate) old: Stored,
     pub(crate) new: New,
+    /// The last commit differs from the base.
+    pub(crate) committed: bool,
     /// The checkout differs from its last commit.
     pub(crate) unsaved: bool,
     pub(crate) untracked: bool,
@@ -73,6 +75,7 @@ pub(crate) fn between(
             similarity: None,
             old,
             new: New::Gone,
+            committed: false,
             unsaved: true,
             untracked,
         });
@@ -111,6 +114,7 @@ fn committed(repo: &gix::Repository, files: Vec<FileChange>) -> Result<Vec<Entry
         similarity: None,
         old,
         new: new(after),
+        committed: true,
         unsaved: false,
         untracked: false,
     };

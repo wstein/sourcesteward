@@ -258,6 +258,54 @@
       ],
       "type": "object"
     },
+    "WebRelease": {
+      "properties": {
+        "known": {
+          "description": "False when the Record is not on the Stream or the tags were not read in time.",
+          "type": "boolean"
+        },
+        "tag": {
+          "description": "The oldest tag that holds the Record.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "known",
+        "tag"
+      ],
+      "type": "object"
+    },
+    "WebSync": {
+      "properties": {
+        "ahead": {
+          "description": "Commits of the Record that the Stream lacks, and of the Stream that it lacks.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "behind": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pushed": {
+          "description": "Absent without `origin/<stream>`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ahead",
+        "behind",
+        "pushed"
+      ],
+      "type": "object"
+    },
     "WebTask": {
       "properties": {
         "activity": {
@@ -458,6 +506,13 @@
         }
       ]
     },
+    "branches": {
+      "description": "Local branches that hold the youngest Record, at most 20.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "checkout": {
       "description": "The checkout of the claim in this clone, the one path that names this machine here.",
       "type": [
@@ -499,6 +554,27 @@
         "null"
       ]
     },
+    "release": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WebRelease"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Of a landed Task."
+    },
+    "sync": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WebSync"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "task": {
       "$ref": "#/$defs/WebTask"
     },
@@ -516,11 +592,14 @@
   "required": [
     "api",
     "base",
+    "branches",
     "checkout",
     "description",
     "files",
     "predecessor",
     "records",
+    "release",
+    "sync",
     "task",
     "unrecorded"
   ],
