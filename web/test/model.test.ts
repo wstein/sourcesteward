@@ -52,7 +52,8 @@ test("the light of a repository", () => {
     assert.equal(repoTone({ ...base, problem: "cannot read the checkout" }), "bad");
 });
 test("the page has the words for what is not available", () => {
-    assert.equal(unavailable(["votes", "files-and-lines", "new-thing"]), "votes, files and lines per Task, new-thing");
+    assert.equal(unavailable(["votes", "files-and-lines", "focus", "new-thing"]),
+        "votes, files and lines per Task, the focus star, new-thing");
 });
 test("a sign only for a known agent name", () => {
     assert.equal(toolOf("claude-rev-ws")?.[0], "claude");

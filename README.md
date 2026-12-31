@@ -218,7 +218,8 @@ stw serve path/to/repo another/repo
 
 `stw serve` shows the Tasks of the named repositories (default: the current
 one) at `http://127.0.0.1:8780/`: what waits for you, the open Tasks and the
-repositories. It only reads: it answers GET requests on this machine, under
+repositories. Folders of the same name are shown with their parent folder. The
+page names what it does not have yet, the focus star among it. It only reads: it answers GET requests on this machine, under
 the names `127.0.0.1` and `localhost`. The data is at `/api/v1/overview`, and
 `/api/v1/events` says when to read it again. Answers carry no local paths.
 

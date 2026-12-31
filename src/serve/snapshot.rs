@@ -7,13 +7,14 @@ use std::sync::Mutex;
 use stw_model::web::{Overview, TaskState, WebRepository, WebTask};
 
 /// What the present viewer shows and no command records yet: identifiers, the page has the words.
-const UNAVAILABLE: [&str; 6] = [
+const UNAVAILABLE: [&str; 7] = [
     "votes",
     "findings",
     "needs-owner",
     "author",
     "files-and-lines",
     "activity",
+    "focus",
 ];
 
 /// The main checkout (or bare Git directory) of the repository around `dir`.

@@ -132,6 +132,10 @@ fn the_overview_has_version_repositories_and_tasks_and_changes_nothing() {
         .as_array()
         .unwrap()
         .contains(&"needs-owner".into()));
+    assert!(found["unavailable"]
+        .as_array()
+        .unwrap()
+        .contains(&"focus".into()));
     for id in found["unavailable"].as_array().unwrap() {
         let id = id.as_str().unwrap();
         assert!(
