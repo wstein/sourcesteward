@@ -30,6 +30,20 @@ pub(crate) fn head_stand(
 
 fn read(top: &Path) -> Result<HeadStand> {
     let ctx = Ctx::open(top)?;
+    use crate::task_storage::store::{commit, STATE};
+    if ctx.repo.try_find_reference(STATE)?.is_some() {
+        let refuse =
+            |e: crate::error::Error| Refusal::new("task-required", e.to_string(), "git status");
+        let cid = commit::binding(&ctx.repo).map_err(refuse)?;
+        let lock = ctx.lock(&cid)?;
+        let head = super::trailer::detached_head(&ctx, ctx.repo.git_dir())?;
+        commit::active(&ctx.repo, &ctx.top, &cid, head).map_err(refuse)?;
+        return Ok(HeadStand {
+            cid,
+            saved: Vec::new(),
+            _lock: lock,
+        });
+    }
     let cid = current_id(&ctx)?;
     let lock = ctx.lock(&cid)?;
     let change = ctx.load(&cid)?;

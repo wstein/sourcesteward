@@ -7,6 +7,11 @@ use serde_json::json;
 
 use super::report::{render_report, Refusal, Report, Result};
 use super::shortid;
+use crate::task_storage::store::{commit as native, STATE};
+
+fn task_error(error: impl std::fmt::Display) -> Refusal {
+    Refusal::new("task-required", error.to_string(), "git status")
+}
 use super::store::Ctx;
 use super::trailer::{self, AdviceAt, REVIEW_LIMIT};
 use crate::record::commit::{self, GitRecord, Ledger};
@@ -85,6 +90,44 @@ pub(crate) fn record(cwd: &Path, ask: Ask, json: bool) -> u8 {
 
 fn commit(ctx: &Ctx, ask: Ask) -> Result<Report> {
     super::require_readable_refs(ctx, &[])?;
+    if ctx
+        .repo
+        .try_find_reference(STATE)
+        .map_err(task_error)?
+        .is_some()
+    {
+        if ask.amend {
+            return Err(task_error("native amend is unavailable"));
+        }
+        let cid = native::binding(&ctx.repo).map_err(task_error)?;
+        let _lock = ctx.lock(&cid)?;
+        crate::signals::arm_stop().map_err(Refusal::failed)?;
+        let admin = ctx.repo.git_dir().canonicalize().map_err(task_error)?;
+        if ask.dry_run {
+            publish::require_none_waiting(&admin)?;
+        } else {
+            publish::recover(&ctx.top, &admin)?;
+        }
+        let before = trailer::detached_head(ctx, &admin)?;
+        let task = native::active(&ctx.repo, &ctx.top, &cid, before).map_err(task_error)?;
+        let prepared = if ask.dry_run {
+            Vec::new()
+        } else {
+            let message = ask
+                .message
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| {
+                    Refusal::usage(
+                        "empty-message",
+                        "provide a commit subject",
+                        "stw commit --help",
+                    )
+                })?;
+            line_ended(message.trim_end_matches('\n').as_bytes().to_vec())
+        };
+        return write(ctx, &cid, &admin, before, ask, prepared, Some(task));
+    }
     let cid = trailer::selected_id(ctx, None, shortid::Access::Write).map_err(|refusal| {
         if refusal.code != "usage" {
             return refusal;
@@ -133,16 +176,29 @@ fn commit(ctx: &Ctx, ask: Ask) -> Result<Report> {
             }
         };
     }
-    trailer::require_same_head(ctx, &admin, before)?;
-    let ledger = V1Ledger {
+    write(ctx, &cid, &admin, before, ask, prepared, None)
+}
+
+fn write(
+    ctx: &Ctx,
+    cid: &str,
+    admin: &Path,
+    before: ObjectId,
+    ask: Ask,
+    prepared: Vec<u8>,
+    task: Option<native::Active>,
+) -> Result<Report> {
+    trailer::require_same_head(ctx, admin, before)?;
+    let ledger = RecordLedger {
         ctx,
-        cid: &cid,
-        admin: &admin,
+        cid,
+        admin,
         before,
         journal: None,
+        task,
     };
     let (mut store, hunks) = GitRecord::new(
-        &ctx.top, &admin, before, ask.amend, ask.hunks, prepared, ledger,
+        &ctx.top, admin, before, ask.amend, ask.hunks, prepared, ledger,
     )?;
     let request = Request {
         named: ask.named,
@@ -198,18 +254,23 @@ fn kept_message(ctx: &Ctx, cid: &str, head: ObjectId) -> Result<Vec<u8>> {
     Ok(line_ended(trailer::prepared_message(ctx, cid, body)?))
 }
 
-struct V1Ledger<'a> {
+struct RecordLedger<'a> {
     ctx: &'a Ctx,
     cid: &'a str,
     admin: &'a Path,
     before: ObjectId,
     journal: Option<CommitRecord>,
+    task: Option<native::Active>,
 }
 
-impl Ledger for V1Ledger<'_> {
+impl Ledger for RecordLedger<'_> {
     type Receipt = Report;
 
     fn require_same_head(&self) -> Result<()> {
+        if let Some(task) = &self.task {
+            task.check(&self.ctx.repo, &self.ctx.top)
+                .map_err(task_error)?;
+        }
         trailer::require_same_head(self.ctx, self.admin, self.before)
     }
 
@@ -232,12 +293,23 @@ impl Ledger for V1Ledger<'_> {
     fn receipt(&mut self, head: ObjectId) -> Result<Report> {
         let (ctx, cid) = (self.ctx, self.cid);
         let writes = vec!["worktree-head", "index"];
-        if let Err(mut failure) = trailer::verify(ctx, cid, head) {
+        let native = self.task.is_some();
+        let result = if let Some(task) = self.task.take() {
+            trailer::require_same_head(ctx, self.admin, head).and_then(|_| {
+                task.advance(&ctx.repo, &ctx.top, self.before, head)
+                    .map_err(task_error)
+            })
+        } else {
+            trailer::verify(ctx, cid, head)
+        };
+        if let Err(mut failure) = result {
             failure.message = format!("git commit wrote {head}: {}", failure.message);
             failure.writes = writes;
             return Err(failure);
         }
-        trailer::advise(ctx, head, AdviceAt::Commit);
+        if !native {
+            trailer::advise(ctx, head, AdviceAt::Commit);
+        }
         let mut report = Report::new("done");
         report.writes = writes;
         report.field("id", json!(cid));
@@ -247,6 +319,10 @@ impl Ledger for V1Ledger<'_> {
             let undo = format!("stw undo {}", record.journal.id());
             report.field("operation", json!(record.journal.id()));
             report.field("undo", json!(undo));
+        }
+        if native {
+            report.writes.push("task");
+            return Ok(report);
         }
         report.next.push((
             format!("stw change save {cid}"),
