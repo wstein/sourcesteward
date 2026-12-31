@@ -432,7 +432,8 @@ fn the_landing_keeps_the_transition_and_the_checks_that_ran() {
     assert!(closing.get("before").is_none(), "{closing}");
     assert!(closing.get("after").is_none(), "{closing}");
     assert!(closing.get("by").is_none(), "{closing}");
-    assert_eq!(closing["checks"], json!([]), "{closing}");
+    assert!(closing.get("checks").is_none(), "{closing}");
+    assert!(closing.get("review_evidence").is_none(), "{closing}");
     assert_eq!(facts_of(&again, "closed").next(), Some(landing));
 }
 
@@ -484,5 +485,6 @@ fn closing_after_a_manual_fast_forward_does_not_claim_the_later_tip() {
     assert!(closed.get("before").is_none(), "{closed}");
     assert!(closed.get("after").is_none(), "{closed}");
     assert_eq!(closed["by"], "closer", "{closed}");
-    assert_eq!(closed["checks"], json!([]), "{closed}");
+    assert!(closed.get("checks").is_none(), "{closed}");
+    assert!(closed.get("review_evidence").is_none(), "{closed}");
 }
