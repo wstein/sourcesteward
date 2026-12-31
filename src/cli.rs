@@ -84,6 +84,9 @@ use sync_cmd::*;
 #[path = "cli/attach.rs"]
 mod attach_cmd;
 
+#[path = "cli/files.rs"]
+mod files_cmd;
+
 #[path = "cli/inspect.rs"]
 mod inspect_cmd;
 use inspect_cmd::*;
@@ -137,6 +140,15 @@ enum Command {
     /// Fast-forward every repository to its upstream (--plan or --dry-run only shows what it would do)
     #[command(after_help = EXIT_CODES)]
     Sync(SyncArgs),
+    /// Changes the index: track new files, their contents are read at commit
+    #[command(after_help = EXIT_CODES)]
+    Add(files_cmd::FileArgs),
+    /// Changes the index: stop tracking files and keep them
+    #[command(after_help = EXIT_CODES)]
+    Forget(files_cmd::FileArgs),
+    /// Changes the worktree and index: delete tracked files whose contents a commit holds
+    #[command(visible_alias = "rm", after_help = EXIT_CODES)]
+    Remove(files_cmd::RemoveArgs),
     /// The tested commits of the default branch with their CI runs, jobs and change (read-only)
     Ci(CiArgs),
     /// Check the read-only preconditions for marking a pull request ready
@@ -288,6 +300,9 @@ fn git_command_label(command: &Command) -> &'static str {
         Command::Worktree { .. } => "worktree",
         Command::Change(_) => "change",
         Command::Edits(_) => "edits",
+        Command::Add(_) => "add",
+        Command::Forget(_) => "forget",
+        Command::Remove(_) => "remove",
         Command::Claim(_) => "claim",
         Command::Data(_) => "data",
         Command::Push(_) => "push",
@@ -352,6 +367,9 @@ fn run(command: Command) -> Result<u8> {
     match command {
         Command::Status(a) => run_status(a),
         Command::ReadyCheck(a) => run_ready_check(a),
+        Command::Add(args) => files_cmd::add(args),
+        Command::Forget(args) => files_cmd::forget(args),
+        Command::Remove(args) => files_cmd::remove(args),
         Command::Ci(a) => run_ci(a),
         Command::Topic { command } => run_topic(command),
         Command::Tidy {

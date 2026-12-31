@@ -38,6 +38,7 @@ pub mod patch_id;
 pub mod patch_rename;
 pub mod prove;
 pub mod ready_check;
+pub(crate) mod record;
 mod ref_health;
 pub mod replay;
 pub mod repo;

@@ -262,6 +262,7 @@ mod code_registry_tests {
                 "restack_plan.rs",
                 "error.rs",
                 "commit_write.rs",
+                "cli/files.rs",
                 "absorb.rs",
                 "absorb_apply.rs",
             ]

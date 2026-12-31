@@ -545,6 +545,11 @@ pub enum WorktreeOp {
     },
     ResolveCommit(String),
     MissingForCommit,
+    /// One step of `stw add`, `forget` or `remove` on the index of the worktree.
+    Files {
+        step: crate::record::domain::Step,
+        paths: Vec<String>,
+    },
     DirtyForCommit(PathBuf),
     StagedForCommit {
         head: Hex40,
@@ -755,6 +760,18 @@ impl WorktreeOp {
                 &format!("{revision}^{{commit}}"),
             ]),
             Self::MissingForCommit => v(&["ls-files", "--deleted", "-z"]),
+            Self::Files { step, paths } => {
+                use crate::record::domain::Step;
+                let mut args = v(match step {
+                    Step::Intent => &["add", "--intent-to-add"],
+                    Step::Restore => &["reset", "--quiet", "HEAD"],
+                    Step::Untrack => &["rm", "--cached", "--quiet"],
+                    Step::Delete => &["rm", "--quiet"],
+                });
+                args.push("--".into());
+                args.extend(paths.iter().cloned());
+                args
+            }
             Self::DirtyForCommit(_) => v(&[
                 "diff",
                 "--no-ext-diff",

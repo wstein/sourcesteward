@@ -40,6 +40,7 @@ mod proof;
 mod publish;
 mod rebase;
 mod reconcile;
+pub(crate) mod record_store;
 mod recover;
 mod repair;
 mod report;

@@ -11,6 +11,9 @@ Commands:
   status       Where am I in every repository (read-only)
   tidy         Branch cleanup: `plan` shows it, `apply` carries it out, `restore` undoes it
   sync         Fast-forward every repository to its upstream (--plan or --dry-run only shows what it would do)
+  add          Changes the index: track new files, their contents are read at commit
+  forget       Changes the index: stop tracking files and keep them
+  remove       Changes the worktree and index: delete tracked files whose contents a commit holds [alias: rm]
   ci           The tested commits of the default branch with their CI runs, jobs and change (read-only)
   ready-check  Check the read-only preconditions for marking a pull request ready
   review       Review saved Changes locally or compare pull-request heads

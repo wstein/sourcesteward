@@ -18,6 +18,9 @@ Commands:
   status       Where am I in every repository (read-only)
   tidy         Branch cleanup: `plan` shows it, `apply` carries it out, `restore` undoes it
   sync         Fast-forward every repository to its upstream (--plan or --dry-run only shows what it would do)
+  add          Changes the index: track new files, their contents are read at commit
+  forget       Changes the index: stop tracking files and keep them
+  remove       Changes the worktree and index: delete tracked files whose contents a commit holds [alias: rm]
   ci           The tested commits of the default branch with their CI runs, jobs and change (read-only)
   ready-check  Check the read-only preconditions for marking a pull request ready
   review       Review saved Changes locally or compare pull-request heads
@@ -527,6 +530,108 @@ Options:
 
       --root <PATH>
           Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Exit codes:
+  0  everything asked for worked
+  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
+     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
+
+--json prints one JSON object with "schema_version" (see README.md).
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw add`
+
+```text
+Changes the index: track new files, their contents are read at commit
+
+Usage: stw add [OPTIONS] <FILE>...
+
+Arguments:
+  <FILE>...
+          Files, relative to the current directory
+
+Options:
+      --dry-run
+          Show what would happen and write nothing
+
+      --json
+          Print one JSON object instead of text
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Exit codes:
+  0  everything asked for worked
+  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
+     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
+
+--json prints one JSON object with "schema_version" (see README.md).
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw forget`
+
+```text
+Changes the index: stop tracking files and keep them
+
+Usage: stw forget [OPTIONS] <FILE>...
+
+Arguments:
+  <FILE>...
+          Files, relative to the current directory
+
+Options:
+      --dry-run
+          Show what would happen and write nothing
+
+      --json
+          Print one JSON object instead of text
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Exit codes:
+  0  everything asked for worked
+  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
+     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
+
+--json prints one JSON object with "schema_version" (see README.md).
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw remove`
+
+```text
+Changes the worktree and index: delete tracked files whose contents a commit holds
+
+Usage: stw remove [OPTIONS] <FILE>...
+
+Arguments:
+  <FILE>...
+          Files, relative to the current directory
+
+Options:
+      --dry-run
+          Show what would happen and write nothing
+
+      --json
+          Print one JSON object instead of text
+
+      --after
+          The files are already missing: register their removal
 
   -h, --help
           Print help (see a summary with '-h')

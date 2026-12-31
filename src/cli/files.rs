@@ -1,0 +1,241 @@
+//! `stw add`, `forget` and `remove`.
+use std::path::PathBuf;
+
+use stw_model::{Envelope, Outcome};
+
+use crate::error::exit;
+use crate::record::domain::{self, Action, Blocked, Failure, Plan, Step};
+use crate::record::git::{self, GitFiles};
+
+#[derive(clap::Args)]
+pub(super) struct FileArgs {
+    /// Files, relative to the current directory
+    #[arg(required = true, value_name = "FILE")]
+    paths: Vec<String>,
+    /// Show what would happen and write nothing
+    #[arg(long)]
+    dry_run: bool,
+    /// Print one JSON object instead of text
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(clap::Args)]
+pub(super) struct RemoveArgs {
+    #[command(flatten)]
+    files: FileArgs,
+    /// The files are already missing: register their removal
+    #[arg(long)]
+    after: bool,
+}
+
+struct Refused {
+    code: String,
+    message: String,
+    next: String,
+    exit: u8,
+}
+
+fn refuse(code: &str, message: impl Into<String>, next: impl Into<String>) -> Refused {
+    Refused {
+        code: code.into(),
+        message: message.into(),
+        next: next.into(),
+        exit: exit::USAGE,
+    }
+}
+
+fn blocked(why: Blocked, path: &str) -> Refused {
+    let mut r = match why {
+        Blocked::Unresolved => refuse(
+            "unresolved-path",
+            "has an unresolved conflict",
+            "git status",
+        ),
+        Blocked::Folder => refuse(
+            "file-required",
+            "is a directory or submodule; name files",
+            "git status",
+        ),
+        Blocked::Missing => refuse(
+            "missing-paths",
+            "is missing; stw rm --after registers its removal",
+            "stw rm --after",
+        ),
+        Blocked::Present => refuse(
+            "file-present",
+            "still exists; leave out --after to delete it",
+            "stw rm",
+        ),
+        Blocked::Ignored => refuse(
+            "ignored-path",
+            "is ignored; change the ignore rule to track it",
+            "git check-ignore -v",
+        ),
+        Blocked::NotTracked => refuse("not-tracked", "is not tracked", "git status"),
+        Blocked::Staged => refuse(
+            "staged-changes",
+            "has staged contents that would be lost",
+            "git diff --cached",
+        ),
+        Blocked::Edited => refuse(
+            "uncommitted-work",
+            "has edits that no commit holds; stw forget keeps the file",
+            "git diff",
+        ),
+        Blocked::OnlyAdded => refuse(
+            "only-added",
+            "was never committed; stw forget stops tracking it and keeps the file",
+            "stw forget",
+        ),
+    };
+    r.message = format!("{path} {}", r.message);
+    r.next = format!("{} -- {path}", r.next);
+    r
+}
+
+fn execute(action: Action, args: &FileArgs) -> Result<Plan, Refused> {
+    let cwd = std::env::current_dir()
+        .and_then(|cwd| cwd.canonicalize())
+        .map_err(|e| refuse("file-required", e.to_string(), "stw --help"))?;
+    let (top, admin): (PathBuf, PathBuf) = crate::change::record_store::repaired_worktree(&cwd)
+        .map_err(|[code, message, next]| Refused {
+            code,
+            message,
+            next,
+            exit: exit::USAGE,
+        })?;
+    let paths = args
+        .paths
+        .iter()
+        .map(|arg| {
+            git::inside(&top, &cwd, arg).ok_or_else(|| {
+                refuse(
+                    "file-required",
+                    format!("{arg} is not a file inside this worktree"),
+                    "git status",
+                )
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if !args.dry_run && admin.join("index.lock").exists() {
+        return Err(refuse(
+            "index-locked",
+            "the index of the worktree is locked by another Git process",
+            "git status",
+        ));
+    }
+    let mut store = GitFiles::new(top);
+    domain::run(&mut store, action, &paths, args.dry_run).map_err(|failure| match failure {
+        Failure::Blocked(why, path) => blocked(why, &path),
+        Failure::Store(e) => Refused {
+            code: "failed".into(),
+            message: e.to_string(),
+            next: "git status".into(),
+            exit: exit::FAILED,
+        },
+    })
+}
+
+fn said(action: Action, path: &str, step: Option<Step>, dry_run: bool) -> String {
+    let would = if dry_run { "would " } else { "" };
+    match step {
+        None => format!("{path}: nothing to do"),
+        Some(Step::Intent) => {
+            format!("{would}track {path}; its contents are read at commit")
+        }
+        Some(Step::Restore) => format!("{would}track {path} again"),
+        Some(Step::Untrack) if matches!(action, Action::Remove { .. }) => {
+            format!("{would}register the removal of {path}")
+        }
+        Some(Step::Untrack) => format!(
+            "{would}stop tracking {path}; the file, if present, stays. A recorded file leaves with the \
+             next commit and is untracked from then on: ignore it, or commit with --tracked."
+        ),
+        Some(Step::Delete) => {
+            format!("{would}delete {path}; the next commit records the removal")
+        }
+    }
+}
+
+pub(super) fn add(args: FileArgs) -> crate::error::Result<u8> {
+    Ok(report("add", Action::Add, args))
+}
+
+pub(super) fn forget(args: FileArgs) -> crate::error::Result<u8> {
+    Ok(report("forget", Action::Forget, args))
+}
+
+pub(super) fn remove(args: RemoveArgs) -> crate::error::Result<u8> {
+    let action = Action::Remove { after: args.after };
+    Ok(report("remove", action, args.files))
+}
+
+fn report(command: &str, action: Action, args: FileArgs) -> u8 {
+    let result = execute(action, &args);
+    let mut doc = Envelope::<serde_json::Value> {
+        schema_version: 5,
+        command: command.into(),
+        outcome: if args.dry_run {
+            Outcome::Planned
+        } else {
+            Outcome::Done
+        },
+        data: None,
+        writes: vec![],
+        operation: None,
+        next: vec![],
+        notices: vec![],
+        error: None,
+    };
+    let status = match result {
+        Ok(plan) => {
+            if !args.dry_run {
+                if plan.iter().any(|(_, step)| step.is_some()) {
+                    doc.writes.push("index".into());
+                }
+                if plan.iter().any(|(_, step)| *step == Some(Step::Delete)) {
+                    doc.writes.push("worktree".into());
+                }
+            }
+            if !args.json {
+                for (path, step) in &plan {
+                    println!("{}", said(action, path, *step, args.dry_run));
+                }
+            }
+            let items: Vec<_> = plan
+                .iter()
+                .map(|(path, step)| {
+                    serde_json::json!({
+                        "path": path,
+                        "step": step.map(|s| format!("{s:?}").to_lowercase()),
+                    })
+                })
+                .collect();
+            doc.data = Some(serde_json::json!({ "items": items }));
+            exit::OK
+        }
+        Err(r) => {
+            eprintln!("stw: {}; try `{}`", r.message, r.next);
+            doc.outcome = if r.exit == exit::USAGE {
+                Outcome::Refused
+            } else {
+                Outcome::Failed
+            };
+            doc.error = Some(stw_model::Error {
+                code: r.code,
+                message: r.message,
+                repo: None,
+                next: vec![stw_model::Next {
+                    command: r.next,
+                    why: "see the state of the file".into(),
+                }],
+            });
+            r.exit
+        }
+    };
+    if args.json {
+        crate::output::print_report(&doc);
+    }
+    status
+}
