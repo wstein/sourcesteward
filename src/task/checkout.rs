@@ -25,6 +25,10 @@ pub(crate) struct Checkout {
 }
 
 fn worktree_lock(git_dir: &Path) -> Result<std::fs::File> {
+    worktree_lock_for(git_dir, std::time::Duration::from_secs(60))
+}
+
+fn worktree_lock_for(git_dir: &Path, wait: std::time::Duration) -> Result<std::fs::File> {
     let path = git_dir.join("stw-task-worktree.flock");
     // Keep this file: removing it after unlocking would allow waiters to lock different inodes.
     let lock = std::fs::OpenOptions::new()
@@ -32,21 +36,73 @@ fn worktree_lock(git_dir: &Path) -> Result<std::fs::File> {
         .truncate(false)
         .write(true)
         .open(&path)?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let started = std::time::Instant::now();
+    let mut announced = false;
     loop {
         match lock.try_lock() {
             Ok(()) => return Ok(lock),
-            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+            Err(std::fs::TryLockError::WouldBlock) if started.elapsed() < wait => {
+                if !announced && started.elapsed() >= std::time::Duration::from_secs(2) {
+                    eprintln!(
+                        "stw: another start is adding or removing a worktree; waiting for {}",
+                        path.display()
+                    );
+                    announced = true;
+                }
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
             Err(std::fs::TryLockError::WouldBlock) => {
                 return Err(Error::preflight(format!(
-                    "another start is adding or removing a worktree; timed out waiting for {}",
+                    "another start is adding or removing a worktree; timed out waiting for {}; retry the start, and if it stays blocked, stop the hung process holding the lock",
                     path.display()
                 )));
             }
             Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn busy_worktree_lock_times_out_with_its_path_and_can_be_reacquired() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = worktree_lock_for(dir.path(), std::time::Duration::from_millis(100)).unwrap();
+        let error =
+            worktree_lock_for(dir.path(), std::time::Duration::from_millis(100)).unwrap_err();
+        let text = error.to_string();
+        assert!(
+            text.contains("timed out")
+                && text.contains("stw-task-worktree.flock")
+                && text.contains("retry the start")
+                && text.contains("stop the hung process"),
+            "{text}"
+        );
+        drop(held);
+        worktree_lock_for(dir.path(), std::time::Duration::from_millis(100)).unwrap();
+    }
+
+    #[test]
+    fn a_cleanup_lock_timeout_names_the_worktree_and_removal_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = worktree_lock_for(dir.path(), std::time::Duration::from_millis(100)).unwrap();
+        let checkout = Checkout {
+            root: dir.path().to_path_buf(),
+            git_dir: dir.path().to_path_buf(),
+            path: "-owner's checkout".into(),
+        };
+        let text = checkout
+            .remove_with_wait(std::time::Duration::from_millis(100))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            text.contains("-owner's checkout")
+                && text.contains("git worktree remove -- '-owner'\\''s checkout'"),
+            "{text}"
+        );
+        drop(held);
     }
 }
 
@@ -129,8 +185,17 @@ impl Checkout {
     }
 
     pub fn remove(&self) -> Result<()> {
-        let _lock = worktree_lock(&self.git_dir)
-            .map_err(|e| Error::repository(format!("start failed; inspect {}: {e}", self.path)))?;
+        self.remove_with_wait(std::time::Duration::from_secs(60))
+    }
+
+    fn remove_with_wait(&self, wait: std::time::Duration) -> Result<()> {
+        let _lock = worktree_lock_for(&self.git_dir, wait).map_err(|e| {
+            Error::repository(format!(
+                "start failed; worktree remains at {}; after the lock is free, run git worktree remove -- {}: {e}",
+                self.path,
+                crate::oplog::undo_plan::shell_word(&self.path)
+            ))
+        })?;
         git_runner::shared()
             .run(
                 &self.root,

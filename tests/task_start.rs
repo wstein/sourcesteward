@@ -154,7 +154,7 @@ fn parallel_starts_do_not_overlap_git_worktree_add() {
     let quote =
         |path: &std::path::Path| format!("'{}'", path.display().to_string().replace('\'', "'\\''"));
     let wrapper = format!(
-        "#!/bin/sh\ngate={gate}\ncase \" $* \" in *\" worktree add \"*)\n  if ! mkdir \"$gate\"; then echo 'overlapping worktree add' >&2; exit 1; fi\n  trap 'rmdir \"$gate\"' EXIT\n  sleep 0.1\n  {git} \"$@\"\n  exit $?\n  ;;\nesac\nexec {git} \"$@\"\n",
+        "#!/bin/sh\ngate={gate}\ncase \" $* \" in *\" worktree add \"*)\n  if ! mkdir \"$gate\"; then echo 'overlapping worktree add' >&2; exit 1; fi\n  trap 'rmdir \"$gate\"' EXIT\n  sleep 0.3\n  {git} \"$@\"\n  exit $?\n  ;;\nesac\nexec {git} \"$@\"\n",
         gate = quote(&root.join("git-add-active")),
         git = quote(&git),
     );
@@ -185,7 +185,8 @@ fn parallel_starts_do_not_overlap_git_worktree_add() {
 }
 
 #[test]
-fn a_busy_worktree_lock_is_bounded_and_leaves_no_directory() {
+fn a_busy_worktree_lock_reports_waiting_and_leaves_no_directory_on_interrupt() {
+    use std::io::BufRead;
     let r = Repo::new();
     let id = r.run(&["task", "create", "busy"]);
     let path = r.0.join(".git/stw-task-worktree.flock");
@@ -202,21 +203,24 @@ fn a_busy_worktree_lock_is_bounded_and_leaves_no_directory() {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        if child.try_wait().unwrap().is_some() {
-            break;
-        }
-        if std::time::Instant::now() >= deadline {
-            child.kill().unwrap();
-            child.wait().unwrap();
-            panic!("start did not stop waiting for the worktree lock");
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
+    let stderr = child.stderr.take().unwrap();
+    let (send, receive) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let mut line = String::new();
+        std::io::BufReader::new(stderr)
+            .read_line(&mut line)
+            .unwrap();
+        let _ = send.send(line);
+    });
+    let line = receive.recv_timeout(std::time::Duration::from_secs(8));
+    let running = child.try_wait().unwrap().is_none();
+    if running {
+        child.kill().unwrap();
     }
-    let out = child.wait_with_output().unwrap();
-    assert!(!out.status.success(), "{out:?}");
-    let text = String::from_utf8_lossy(&out.stdout);
+    child.wait().unwrap();
+    reader.join().unwrap();
+    let text = line.expect("no progress message while waiting for the worktree lock");
+    assert!(running, "start stopped instead of waiting: {text}");
     assert!(
         text.contains("another start") && text.contains(path.to_str().unwrap()),
         "{text}"
