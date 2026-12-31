@@ -770,7 +770,7 @@ Show a Record by its OID or edit the current Task’s Records
 Usage: stw record <COMMAND>
 
 Commands:
-  copy    Apply a Record to the active Task for further editing
+  copy    Copy a Record to the active Task, or leave its changes editable
   show    Show a Record by its OID
   commit  Changes the Task: commit the current contents of its tracked files
   amend   Changes the Task: replace your own head commit; without -m or -F its message stays
@@ -786,9 +786,9 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw record copy`
 
 ```text
-Apply a Record to the active Task for further editing
+Copy a Record to the active Task, or leave its changes editable
 
-Usage: stw record copy [OPTIONS] --no-commit <OID>
+Usage: stw record copy [OPTIONS] <OID>
 
 Arguments:
   <OID>

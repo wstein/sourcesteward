@@ -9,13 +9,19 @@ fn failed(error: impl std::fmt::Display) -> Error {
     Error::repository(error.to_string())
 }
 
-pub(crate) fn apply(checkout: &Checkout, source: ObjectId) -> Result<ObjectId> {
+pub(crate) struct Applied {
+    pub tree: ObjectId,
+    pub head: Option<ObjectId>,
+    pub operation: Option<String>,
+}
+
+pub(crate) fn apply(mut checkout: Checkout, source: ObjectId, no_commit: bool) -> Result<Applied> {
     let repo = &checkout.repo;
     let top = &checkout.top;
     let head = repo.head_id()?.detach();
     let task = checkout
         .task
-        .as_ref()
+        .take()
         .ok_or_else(|| Error::preflight("copy requires an active Task"))?;
     if !GitFiles::new(top.clone()).changes(&[])?.is_empty() {
         return Err(Error::preflight(
@@ -23,7 +29,12 @@ pub(crate) fn apply(checkout: &Checkout, source: ObjectId) -> Result<ObjectId> {
         ));
     }
     let mut memory = crate::replay::sandbox(repo).map_err(failed)?;
-    let author = repo.find_commit(source)?.author()?.to_owned()?;
+    let author = if no_commit {
+        repo.find_commit(source)?.author()?.to_owned()?
+    } else {
+        crate::replay::configured_committer(repo, gix::date::Time::now_local_or_utc())
+            .map_err(failed)?
+    };
     let step = crate::replay::replay_commit(&memory, source, head, &author).map_err(failed)?;
     let result = step.new.ok_or_else(|| {
         Error::preflight("the Record conflicts with the Task or adds no changes; run git status")
@@ -68,21 +79,52 @@ pub(crate) fn apply(checkout: &Checkout, source: ObjectId) -> Result<ObjectId> {
             ));
         }
     }
+    let replacement = if source != result && !no_commit {
+        let signed = crate::commit_write::Signer::load(repo)?.seal(&memory, &[result])?;
+        signed.get(&result).copied().unwrap_or(result)
+    } else {
+        result
+    };
     if let Some(mut objects) = memory.objects.take_object_memory() {
         for (_, (kind, data)) in objects.drain() {
-            if kind != gix::objs::Kind::Commit {
+            if !no_commit || kind != gix::objs::Kind::Commit {
                 repo.objects.write_buf(kind, &data).map_err(failed)?;
             }
         }
     }
-    task.check(repo, top)?;
+    if no_commit {
+        task.check(repo, top)?;
+    } else {
+        task.check_copy(repo, top, replacement, source)?;
+    }
     if !repo.head()?.is_detached() || repo.head_id()?.detach() != head {
         return Err(Error::preflight("Task HEAD moved during copy"));
     }
     let hex = |id: ObjectId| {
         Hex40::parse(&id.to_string()).ok_or_else(|| Error::preflight("expected a SHA-1 object"))
     };
-    git_runner::shared()
+    let mut op = if no_commit {
+        None
+    } else {
+        let id = crate::journal::new_id("commit");
+        let mut log = crate::journal::Journal::begin(repo, id, "commit", top, "");
+        log.rec.change = crate::task_storage::store::commit::binding(repo)?;
+        log.rec
+            .notes
+            .push(format!("Record {replacement} copied from {source}"));
+        let entry = log
+            .prepare_ref(
+                repo,
+                "HEAD",
+                Some(head),
+                Some(replacement),
+                false,
+                &crate::output::p2s(top),
+            )
+            .map_err(failed)?;
+        Some((log, entry))
+    };
+    let checkout_result = git_runner::shared()
         .run(
             top,
             Op::LandCheckout {
@@ -90,7 +132,32 @@ pub(crate) fn apply(checkout: &Checkout, source: ObjectId) -> Result<ObjectId> {
                 after: hex(tree)?,
             },
         )
-        .map_err(failed)?;
+        .map_err(failed);
+    if let Some((mut journal, entry)) = op.take() {
+        let result = checkout_result.and_then(|_| move_tip(repo, head, replacement, source));
+        let (state, after) = if result.is_ok() {
+            (crate::journal::STATE_COMPLETED, Some(replacement))
+        } else {
+            (crate::journal::STATE_FAILED, None)
+        };
+        journal
+            .finish_ref(repo, entry, state, after)
+            .and_then(|_| journal.finish())
+            .map_err(failed)?;
+        result?;
+        task.advance_from(repo, top, head, replacement, Some(source))
+            .map_err(|e| {
+                Error::repository(format!(
+                    "HEAD moved to {replacement}; keep it and check git status: {e}"
+                ))
+            })?;
+        return Ok(Applied {
+            tree,
+            head: Some(replacement),
+            operation: Some(journal.id().to_owned()),
+        });
+    }
+    checkout_result?;
     // Keep removals registered, but do not freeze editable contents in the index.
     let mut store = GitFiles::new(top.clone());
     if !changed.is_empty() {
@@ -100,5 +167,36 @@ pub(crate) fn apply(checkout: &Checkout, source: ObjectId) -> Result<ObjectId> {
         store.apply(Step::Untrack, &added)?;
         store.apply(Step::Intent, &added)?;
     }
-    Ok(tree)
+    Ok(Applied {
+        tree,
+        head: None,
+        operation: None,
+    })
+}
+
+/// Match the detached tip itself, never a branch it may have switched to.
+fn move_tip(repo: &gix::Repository, old: ObjectId, new: ObjectId, source: ObjectId) -> Result<()> {
+    use gix::refs::{
+        transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog},
+        Target,
+    };
+    let update = RefEdit {
+        name: "HEAD".try_into()?,
+        deref: false,
+        change: Change::Update {
+            log: LogChange {
+                mode: RefLog::AndReference,
+                force_create_reflog: true,
+                message: format!("commit: copy {source}").into(),
+            },
+            expected: PreviousValue::MustExistAndMatch(Target::Object(old)),
+            new: Target::Object(new),
+        },
+    };
+    repo.edit_reference(update).map_err(|e| {
+        Error::repository(format!(
+            "files applied, but HEAD changed or is locked: {e}; inspect git status"
+        ))
+    })?;
+    Ok(())
 }

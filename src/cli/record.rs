@@ -12,7 +12,7 @@ pub(super) const AMEND_HELP: &str =
 
 #[derive(clap::Subcommand)]
 pub(super) enum RecordAction {
-    /// Apply a Record to the active Task for further editing
+    /// Copy a Record to the active Task, or leave its changes editable
     #[command(after_help = super::EXIT_CODES)]
     Copy(CopyArgs),
     /// Show a Record by its OID
@@ -194,7 +194,7 @@ pub(super) struct CopyArgs {
     /// Record OID, full or a unique prefix
     oid: String,
     /// Apply to files without creating a Record or a Revision
-    #[arg(long, required = true, action=clap::ArgAction::SetTrue)]
+    #[arg(long)]
     no_commit: bool,
     /// Print one JSON object instead of text
     #[arg(long)]
@@ -209,20 +209,33 @@ fn apply(args: CopyArgs) -> Result<u8> {
     let source = crate::record::show::read(&args.oid)?;
     let source = gix::ObjectId::from_hex(source.oid.as_bytes())?;
     let checkout = git::Checkout::open(&std::env::current_dir()?, true, true)?;
-    let tree = crate::record::copy::apply(&checkout, source)?;
+    let done = crate::record::copy::apply(checkout, source, args.no_commit)?;
     if args.json {
         use stw_model::{Envelope, Outcome};
         crate::output::print_report(&Envelope {
             schema_version: 5,
             command: "record copy".into(),
             outcome: Outcome::Done,
-            data: Some(serde_json::json!({"source":source.to_string(),"tree":tree.to_string()})),
-            writes: vec!["worktree".into(), "index".into()],
-            operation: None,
+            data: Some(
+                serde_json::json!({"source":source.to_string(),"tree":done.tree.to_string(),"head":done.head.map(|id| id.to_string())}),
+            ),
+            writes: if args.no_commit {
+                vec!["worktree".into(), "index".into()]
+            } else {
+                vec![
+                    "worktree".into(),
+                    "index".into(),
+                    "HEAD".into(),
+                    "Task".into(),
+                ]
+            },
+            operation: done.operation.map(stw_model::OperationId),
             next: vec![],
             notices: vec![],
             error: None,
         });
+    } else if let Some(head) = done.head {
+        println!("copied {source} as {head}");
     } else {
         println!("applied {source} to the worktree; edit the files and run stw commit");
     }

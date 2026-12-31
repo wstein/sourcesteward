@@ -344,3 +344,28 @@ fn a_copy_of_a_copy_names_its_immediate_source_across_tasks() {
         source = result;
     }
 }
+
+#[test]
+fn copying_an_object_owned_by_another_task_refuses_before_changing_files() {
+    let mut r = Repo::new();
+    let start = |title: &str| {
+        let id = r.run(&["task", "create", title]);
+        let started: serde_json::Value =
+            serde_json::from_str(&r.run(&["task", "start", &id, "--json"])).unwrap();
+        std::path::PathBuf::from(started["worktree"].as_str().unwrap())
+    };
+    let first = start("owner");
+    let second = start("recipient");
+    r.0 = first;
+    r.file("foreign", "external");
+    r.run(&["add", "foreign"]);
+    r.run(&["commit", "-m", "original"]);
+    let source = r.git(&["rev-parse", "HEAD"]);
+    r.0 = second;
+    let before = r.git(&["rev-parse", "HEAD"]);
+    let state = r.git(&["rev-parse", "refs/stw/v2/state"]);
+    r.reject(&["record", "copy", &source]);
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), before);
+    assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    assert!(!r.0.join("foreign").exists());
+}

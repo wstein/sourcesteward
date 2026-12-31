@@ -966,12 +966,64 @@ impl Active {
         Err(contention(repo))
     }
 
+    /// Check the exact proposed owner before touching the checkout. The State
+    /// transaction repeats both checks on its latest snapshot after moving HEAD.
+    pub(crate) fn check_copy(
+        &self,
+        repo: &gix::Repository,
+        top: &Path,
+        head: ObjectId,
+        source: ObjectId,
+    ) -> Result<()> {
+        let tree = repo.find_commit(self.latest(repo, top)?)?.tree()?;
+        if let Some(owner) = foreign_records(repo, &tree, &self.path)?.get(&oid(head)?) {
+            return Err(Error::preflight(format!(
+                "Record {head} belongs to another Task {owner}; copy onto a different parent"
+            )));
+        }
+        self.copy_origin(&tree, head, source)?;
+        Ok(())
+    }
+
+    fn copy_origin(
+        &self,
+        tree: &gix::Tree<'_>,
+        head: ObjectId,
+        source: ObjectId,
+    ) -> Result<(String, Vec<u8>)> {
+        let path = format!("origins/{}/{head}.json", self.id);
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "kind": "copied from",
+            "source": source.to_string(),
+        }))
+        .map_err(refusal)?;
+        if tree.lookup_entry_by_path(&path).map_err(refusal)?.is_some()
+            && blob(tree, &path).map_err(refusal)? != bytes
+        {
+            return Err(Error::preflight(
+                "different origin already recorded for this Record",
+            ));
+        }
+        Ok((path, bytes))
+    }
+
     pub(crate) fn advance(
+        self,
+        repo: &gix::Repository,
+        top: &Path,
+        before: ObjectId,
+        head: ObjectId,
+    ) -> Result<()> {
+        self.advance_from(repo, top, before, head, None)
+    }
+
+    pub(crate) fn advance_from(
         mut self,
         repo: &gix::Repository,
         top: &Path,
         before: ObjectId,
         head: ObjectId,
+        source: Option<ObjectId>,
     ) -> Result<()> {
         self.check(repo, top)?;
         if !repo
@@ -993,16 +1045,27 @@ impl Active {
         for attempt in 0..32 {
             let current = self.latest(repo, top)?;
             let tree = repo.find_commit(current)?.tree()?;
-            if publish(
-                repo,
-                Some(current),
-                &tree,
-                [
-                    (self.path.clone(), data.clone()),
-                    (format!("claims/{}.json", self.id), binding.clone()),
-                ],
-                "record Task work",
-            )? {
+            let task = (self.path.clone(), data.clone());
+            let claim = (format!("claims/{}.json", self.id), binding.clone());
+            let published = if let Some(source) = source {
+                let origin = self.copy_origin(&tree, head, source)?;
+                publish(
+                    repo,
+                    Some(current),
+                    &tree,
+                    [task, claim, origin],
+                    "copy Record",
+                )
+            } else {
+                publish(
+                    repo,
+                    Some(current),
+                    &tree,
+                    [task, claim],
+                    "record Task work",
+                )
+            }?;
+            if published {
                 return Ok(());
             }
             std::thread::sleep(std::time::Duration::from_millis(2 + attempt));
