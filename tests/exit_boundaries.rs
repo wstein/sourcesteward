@@ -36,25 +36,6 @@ fn restore_unreadable_journal_is_a_failure() {
     );
 }
 #[test]
-fn invalid_commit_plan_is_a_refusal() {
-    let fx = Fx::new();
-    let plan = fx.path.join("bad.json");
-    fs::write(&plan, "{").unwrap();
-    let out = stw(
-        &fx.path,
-        &[
-            "worktree",
-            "commit-apply",
-            plan.to_str().unwrap(),
-            "--message",
-            "test",
-            "--json",
-        ],
-    );
-    let doc = json(&out, 2);
-    assert_eq!(doc["outcome"], "refused", "{doc}");
-}
-#[test]
 fn missing_default_branch_is_a_refusal() {
     let fx = Fx::new();
     let dir = tempfile::tempdir().unwrap();
@@ -136,43 +117,6 @@ fn cyclic_topic_plan_is_a_read_failure() {
         .unwrap();
     let doc = json(&out, 1);
     assert_eq!(doc["error"]["code"], "plan-unreadable", "{doc}");
-}
-#[test]
-fn missing_commit_plan_refuses_without_writes() {
-    let fx = Fx::new();
-    let out = stw(
-        &fx.path,
-        &[
-            "worktree",
-            "commit-apply",
-            "absent.json",
-            "--message",
-            "test",
-            "--json",
-        ],
-    );
-    let doc = json(&out, 2);
-    assert_eq!(doc["outcome"], "refused", "{doc}");
-}
-#[cfg(unix)]
-#[test]
-fn unreadable_commit_plan_is_a_failure() {
-    use std::os::unix::fs::symlink;
-    let fx = Fx::new();
-    symlink("loop.json", fx.path.join("loop.json")).unwrap();
-    let out = stw(
-        &fx.path,
-        &[
-            "worktree",
-            "commit-apply",
-            "loop.json",
-            "--message",
-            "test",
-            "--json",
-        ],
-    );
-    let doc = json(&out, 1);
-    assert_eq!(doc["outcome"], "refused", "{doc}");
 }
 #[cfg(unix)]
 #[test]

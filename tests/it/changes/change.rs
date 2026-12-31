@@ -2137,7 +2137,7 @@ fn worktree_commit_syncs_the_index_and_leaves_other_files_alone() {
     let refused = stw(&ws, &["commit", "-m", "tracked"]);
     assert_eq!(refused.status.code(), Some(2), "{refused:?}");
     let reason = String::from_utf8_lossy(&refused.stderr);
-    for hint in ["new", "git add -N", "--tracked", "-- new"] {
+    for hint in ["new", "stw add", "--tracked", "-- new"] {
         assert!(reason.contains(hint), "{reason}");
     }
     assert_eq!(fs::read(admin.join("index")).unwrap(), before);
@@ -2152,6 +2152,7 @@ fn worktree_commit_syncs_the_index_and_leaves_other_files_alone() {
     assert_eq!(git(&ws, &["show", "HEAD:a"]), "changed");
     fs::write(ws.join("a"), "later").unwrap();
     fs::write(ws.join("named"), "first").unwrap();
+    git(&ws, &["add", "-N", "named"]);
     assert!(stw(&ws, &["commit", "-m", "selected", "--", "named"])
         .status
         .success());
@@ -2194,6 +2195,7 @@ fn worktree_commit_uses_git_attributes_and_literal_paths() {
     fs::write(ws.join(".gitattributes"), "*.txt text eol=crlf\n").unwrap();
     fs::write(ws.join("*.txt"), "one\r\ntwo\r\n").unwrap();
     fs::write(ws.join("other.txt"), "not selected\n").unwrap();
+    git(&ws, &["add", "-N", ":(literal)*.txt", ".gitattributes"]);
     json(
         &ws,
         &[
@@ -2244,17 +2246,16 @@ fn worktree_commit_ignores_excluded_files_and_requires_a_named_removal() {
 }
 
 #[test]
-fn worktree_commit_refuses_an_unnamed_new_file_even_with_a_named_one() {
+fn worktree_commit_of_named_files_needs_them_tracked_and_ignores_other_new_ones() {
     let fx = fixture();
     let (_, ws) = start(&fx.path);
     fs::write(ws.join("named"), "first").unwrap();
     fs::write(ws.join("another"), "left").unwrap();
     let doc = json(&ws, &["commit", "-m", "select", "--", "named"], 2);
-    assert_eq!(doc["error"]["code"], "untracked-files");
-    let reason = doc["error"]["message"].as_str().unwrap();
-    assert!(reason.contains("another"), "{reason}");
-    assert!(!reason.contains("named"), "{reason}");
-    assert_eq!(git(&ws, &["ls-files"]), "a");
+    assert_eq!(doc["error"]["code"], "not-tracked");
+    git(&ws, &["add", "-N", "named"]);
+    json(&ws, &["commit", "-m", "select", "--", "named"], 0);
+    assert_eq!(git(&ws, &["ls-files"]), "a\nnamed");
 }
 
 #[test]
@@ -2301,7 +2302,7 @@ fn worktree_commit_amend_takes_tracked_edits_and_reword_is_named_in_help() {
     fs::write(ws.join("a"), "updated").unwrap();
     fs::write(ws.join("new"), "new").unwrap();
     let refused = json(&ws, &["commit", "--amend", "-m", "fix: edit"], 2);
-    assert_eq!(refused["error"]["next"], "git add -N -- new");
+    assert_eq!(refused["error"]["next"], "stw add -- new");
     git(&ws, &["add", "-N", "--", "new"]);
     json(&ws, &["commit", "--amend", "-m", "fix: edit"], 0);
     assert_eq!(git(&ws, &["show", "HEAD:a"]), "updated");
@@ -2315,18 +2316,26 @@ fn worktree_commit_amend_takes_tracked_edits_and_reword_is_named_in_help() {
     );
 }
 
+/// A removal from tracking is deliberate, whether or not the file is still or again there.
 #[test]
-fn worktree_commit_refuses_a_recreated_staged_removal_and_keeps_the_index_exact() {
-    let fx = fixture();
-    let (_, ws) = start(&fx.path);
-    git(&ws, &["rm", "a"]);
-    fs::write(ws.join("a"), "separate").unwrap();
-    let index = PathBuf::from(git(&ws, &["rev-parse", "--absolute-git-dir"])).join("index");
-    let bytes = fs::read(&index).unwrap();
-    let doc = json(&ws, &["commit", "-m", "refuse", "--", "a"], 2);
-    assert_eq!(doc["error"]["code"], "staged-changes");
-    assert_eq!(fs::read(index).unwrap(), bytes);
-    assert_eq!(fs::read(ws.join("a")).unwrap(), b"separate");
+fn worktree_commit_takes_a_removal_from_tracking_and_keeps_the_file() {
+    for how in [&["rm", "-q", "a"][..], &["rm", "-q", "--cached", "a"]] {
+        for named in [false, true] {
+            let fx = fixture();
+            fs::write(fx.path.join(".git/info/exclude"), "a\n").unwrap();
+            let (_, ws) = start(&fx.path);
+            git(&ws, how);
+            fs::write(ws.join("a"), "local").unwrap();
+            let mut args = vec!["commit", "-m", "untrack a"];
+            if named {
+                args.extend(["--", "a"]);
+            }
+            json(&ws, &args, 0);
+            assert_eq!(git(&ws, &["ls-tree", "--name-only", "HEAD"]), "");
+            assert_eq!(git(&ws, &["ls-files"]), "");
+            assert_eq!(fs::read(ws.join("a")).unwrap(), b"local");
+        }
+    }
 }
 
 #[test]

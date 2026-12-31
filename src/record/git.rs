@@ -1,10 +1,43 @@
 //! File tracking in the index of a plain Git worktree.
+use std::collections::BTreeSet;
 use std::fs;
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Component, Path, PathBuf};
 
 use super::domain::{Disk, File, FileStore, Step, Tracked};
 use crate::error::{Error, Result};
 use crate::git_runner::{self, WorktreeOp};
+
+// The core takes a path as an opaque key. A name that is not UTF-8 is carried as NUL, which no
+// path holds, and its bytes in hex.
+pub(crate) fn key(name: Vec<u8>) -> String {
+    String::from_utf8(name).unwrap_or_else(|name| {
+        let hex = name.as_bytes().iter().map(|b| format!("{b:02x}"));
+        std::iter::once("\0".to_owned()).chain(hex).collect()
+    })
+}
+
+/// The name of a `key` as the file system and Git know it.
+pub(crate) fn name(key: &str) -> Vec<u8> {
+    let Some(hex) = key.strip_prefix('\0') else {
+        return key.as_bytes().to_vec();
+    };
+    let byte = |at| {
+        hex.get(at..at + 2)
+            .and_then(|h| u8::from_str_radix(h, 16).ok())
+    };
+    (0..hex.len()).step_by(2).filter_map(byte).collect()
+}
+
+/// A `key` for messages.
+pub(crate) fn shown(key: &str) -> String {
+    String::from_utf8_lossy(&name(key)).into_owned()
+}
+
+/// Where the file of a `key` is.
+pub(crate) fn place(top: &Path, key: &str) -> PathBuf {
+    top.join(std::ffi::OsString::from_vec(name(key)))
+}
 
 pub(crate) struct GitFiles {
     top: PathBuf,
@@ -71,6 +104,29 @@ impl GitFiles {
     }
 }
 
+/// Mode and object of every file in the last commit; nothing before the first one.
+pub(crate) fn recorded(
+    repo: &gix::Repository,
+) -> Result<std::collections::BTreeMap<Vec<u8>, (u32, gix::ObjectId)>> {
+    let mut found = std::collections::BTreeMap::new();
+    if repo.head()?.is_unborn() {
+        return Ok(found);
+    }
+    let tree = repo.head_tree()?;
+    let files = tree
+        .traverse()
+        .breadthfirst
+        .files()
+        .map_err(|e| Error::repository(e.to_string()))?;
+    for entry in files.into_iter().filter(|entry| !entry.mode.is_tree()) {
+        found.insert(
+            entry.filepath.to_vec(),
+            (u32::from(entry.mode.value()), entry.oid),
+        );
+    }
+    Ok(found)
+}
+
 fn names(listed: &[u8]) -> Vec<Vec<u8>> {
     listed
         .split(|b| *b == 0)
@@ -82,46 +138,59 @@ fn names(listed: &[u8]) -> Vec<Vec<u8>> {
 impl FileStore for GitFiles {
     type Error = Error;
 
+    fn changes(&mut self, named: &[String]) -> Result<Vec<File>> {
+        let repo = crate::repo::open(&self.top)?;
+        let recorded = recorded(&repo)?;
+        let index = repo
+            .index_or_empty()
+            .map_err(|e| Error::repository(e.to_string()))?;
+        let mut staged = recorded.clone();
+        let mut paths: BTreeSet<Vec<u8>> = named.iter().map(|path| name(path)).collect();
+        for entry in index.entries() {
+            let path = entry.path(&index).to_vec();
+            let same = staged.remove(&path) == Some((entry.mode.bits(), entry.id));
+            if !same {
+                paths.insert(path);
+            }
+        }
+        paths.extend(staged.into_keys());
+        paths.extend(self.edited(&repo.index_path())?);
+        paths.extend(names(&self.git(WorktreeOp::Untracked { ignored: false })?));
+        let paths: Vec<String> = paths.into_iter().map(key).collect();
+        self.inspect(&paths)
+    }
+
     fn inspect(&mut self, paths: &[String]) -> Result<Vec<File>> {
         use gix::index::entry::{Flags, Stage};
         let repo = crate::repo::open(&self.top)?;
         let index = repo
             .index_or_empty()
             .map_err(|e| Error::repository(e.to_string()))?;
-        let head = match repo.head()?.is_unborn() {
-            true => None,
-            false => Some(repo.head_tree()?),
-        };
-        let untracked = names(&self.git(WorktreeOp::Untracked { ignored: false })?);
-        let edited = self.edited(&repo.index_path())?;
+        let head = recorded(&repo)?;
+        let untracked: BTreeSet<_> = names(&self.git(WorktreeOp::Untracked { ignored: false })?)
+            .into_iter()
+            .collect();
+        let edited: BTreeSet<_> = self.edited(&repo.index_path())?.into_iter().collect();
         paths
             .iter()
             .map(|path| {
-                let name = path.as_bytes();
-                let record = match &head {
-                    Some(tree) => tree.clone().peel_to_entry_by_path(path)?,
-                    None => None,
-                }
-                .filter(|entry| !entry.mode().is_tree());
-                let entry = index.entry_by_path_and_stage(name.into(), Stage::Unconflicted);
+                let bytes = name(path);
+                let bytes = bytes.as_slice();
+                let record = head.get(bytes);
+                let entry = index.entry_by_path_and_stage(bytes.into(), Stage::Unconflicted);
                 let conflicted = [Stage::Base, Stage::Ours, Stage::Theirs]
                     .into_iter()
-                    .any(|stage| index.entry_by_path_and_stage(name.into(), stage).is_some());
+                    .any(|stage| index.entry_by_path_and_stage(bytes.into(), stage).is_some());
                 let tracked = match entry {
                     _ if conflicted => Tracked::Unresolved,
                     None => Tracked::No,
                     Some(e) if e.flags.contains(Flags::INTENT_TO_ADD) => Tracked::Intent,
-                    Some(e) => match &record {
-                        Some(r)
-                            if r.object_id() == e.id
-                                && u32::from(r.mode().value()) == e.mode.bits() =>
-                        {
-                            Tracked::Clean
-                        }
-                        _ => Tracked::Staged,
-                    },
+                    Some(e) if record == Some(&(e.mode.bits(), e.id)) => Tracked::Clean,
+                    Some(_) => Tracked::Staged,
                 };
-                let disk = match self.top.join(path).symlink_metadata() {
+                let module = entry.map(|e| e.mode.bits()).or(record.map(|r| r.0)) == Some(0o160000);
+                let disk = match place(&self.top, path).symlink_metadata() {
+                    Ok(meta) if meta.is_dir() && module => Disk::Module,
                     Ok(meta) if meta.is_dir() => Disk::Folder,
                     Ok(_) => Disk::File,
                     Err(_) => Disk::Missing,
@@ -133,8 +202,8 @@ impl FileStore for GitFiles {
                     disk,
                     ignored: tracked == Tracked::No
                         && disk == Disk::File
-                        && !untracked.iter().any(|u| u == name),
-                    edited: edited.iter().any(|e| e == name),
+                        && !untracked.contains(bytes),
+                    edited: edited.contains(bytes),
                 })
             })
             .collect()

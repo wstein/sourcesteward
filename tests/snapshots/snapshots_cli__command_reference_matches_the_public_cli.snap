@@ -21,6 +21,8 @@ Commands:
   add          Changes the index: track new files, their contents are read at commit
   forget       Changes the index: stop tracking files and keep them
   remove       Changes the worktree and index: delete tracked files whose contents a commit holds [alias: rm]
+  record       Commits of the current Task: `record commit`
+  commit       Changes the Task: exact alias of `record commit`
   ci           The tested commits of the default branch with their CI runs, jobs and change (read-only)
   ready-check  Check the read-only preconditions for marking a pull request ready
   review       Review saved Changes locally or compare pull-request heads
@@ -632,6 +634,126 @@ Options:
 
       --after
           The files are already missing: register their removal
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Exit codes:
+  0  everything asked for worked
+  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
+     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
+
+--json prints one JSON object with "schema_version" (see README.md).
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw record`
+
+```text
+Commits of the current Task: `record commit`
+
+Usage: stw record <COMMAND>
+
+Commands:
+  commit  Changes the Task: commit the current contents of its tracked files
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw record commit`
+
+```text
+Changes the Task: commit the current contents of its tracked files
+
+Usage: stw record commit [OPTIONS] [FILE]...
+
+Arguments:
+  [FILE]...
+          Commit only these files, relative to the current directory
+
+Options:
+  -m, --message <TEXT>
+          Message; repeat for further paragraphs
+
+  -F, --message-file <PATH>
+          Read the message from a file, "-" for standard input
+
+      --tracked
+          Leave untracked files out instead of refusing them
+
+      --list-hunks
+          List the hunks of the tracked files as JSON and write nothing
+
+      --hunk <ID>
+          Commit this hunk of --list-hunks, repeatable
+
+      --dry-run
+          Show what the commit would take, with its plan sum, and write nothing
+
+      --plan-sum <SUM>
+          Commit only if the plan still has this sum
+
+      --json
+          Print one JSON object instead of text
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Exit codes:
+  0  everything asked for worked
+  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
+     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
+
+--json prints one JSON object with "schema_version" (see README.md).
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw commit`
+
+```text
+Changes the Task: exact alias of `record commit`
+
+Usage: stw commit [OPTIONS] [FILE]...
+
+Arguments:
+  [FILE]...
+          Commit only these files, relative to the current directory
+
+Options:
+  -m, --message <TEXT>
+          Message; repeat for further paragraphs
+
+  -F, --message-file <PATH>
+          Read the message from a file, "-" for standard input
+
+      --tracked
+          Leave untracked files out instead of refusing them
+
+      --list-hunks
+          List the hunks of the tracked files as JSON and write nothing
+
+      --hunk <ID>
+          Commit this hunk of --list-hunks, repeatable
+
+      --dry-run
+          Show what the commit would take, with its plan sum, and write nothing
+
+      --plan-sum <SUM>
+          Commit only if the plan still has this sum
+
+      --json
+          Print one JSON object instead of text
 
   -h, --help
           Print help (see a summary with '-h')
@@ -4492,8 +4614,6 @@ Commands:
   retirement-plan  Preview whether a checkpoint covers the worktree before retirement
   add-plan         Plan a detached linked worktree at a local revision
   add-apply        Create a detached linked worktree from a saved plan
-  commit-plan      Preview a commit made from selected index or worktree content
-  commit-apply     Apply a saved selective commit plan after revalidating its inputs
   resume           Restore a checkpoint into a new linked worktree
   help             Print this message or the help of the given subcommand(s)
 
@@ -4623,71 +4743,6 @@ Arguments:
           File containing the JSON plan object
 
 Options:
-      --repo <REPO>
-          Repository or worktree path (default: discover from the working directory)
-
-      --json
-          Emit one versioned JSON document
-
-  -h, --help
-          Print help (see a summary with '-h')
-
-For AI agents: https://wstein.github.io/sourcesteward/agents/
-```
-
-## `stw worktree commit-plan`
-
-```text
-Preview a commit made from selected index or worktree content
-
-Usage: stw worktree commit-plan [OPTIONS] [PATHS]...
-
-Arguments:
-  [PATHS]...
-          Existing regular files relative to the worktree root
-
-Options:
-      --source <SOURCE>
-          Source for the selected paths. Hunk selection requires `worktree`
-
-          [possible values: index, worktree]
-
-      --list-hunks
-          List work-tree hunks against HEAD. Optional PATHS limit the list
-
-      --hunk <HUNK>
-          Hunk id from `--list-hunks`, repeatable. Plans those hunks and refuses PATHS
-
-      --repo <REPO>
-          Repository or worktree path (default: discover from the working directory)
-
-      --json
-          Emit one versioned JSON document
-
-  -h, --help
-          Print help (see a summary with '-h')
-
-For AI agents: https://wstein.github.io/sourcesteward/agents/
-```
-
-## `stw worktree commit-apply`
-
-```text
-Apply a saved selective commit plan after revalidating its inputs
-
-Usage: stw worktree commit-apply [OPTIONS] --message <MESSAGE> <PLAN>
-
-Arguments:
-  <PLAN>
-          Saved JSON output from commit-plan
-
-Options:
-      --message <MESSAGE>
-          Message for the selective commit
-
-      --plan-sum <PLAN_SUM>
-          Expected plan_sum of a hunk plan. The stored sum is always checked
-
       --repo <REPO>
           Repository or worktree path (default: discover from the working directory)
 

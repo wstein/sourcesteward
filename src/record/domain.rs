@@ -30,6 +30,8 @@ pub(crate) enum Disk {
     Missing,
     File,
     Folder,
+    /// A submodule: a record can take it, the file commands cannot.
+    Module,
 }
 
 /// What the storage knows about one path.
@@ -76,6 +78,8 @@ pub(crate) enum Blocked {
 
 pub(crate) trait FileStore {
     type Error;
+    /// Every path that differs from the last record or from what is tracked, and the `named` ones.
+    fn changes(&mut self, named: &[String]) -> Result<Vec<File>, Self::Error>;
     fn inspect(&mut self, paths: &[String]) -> Result<Vec<File>, Self::Error>;
     fn apply(&mut self, step: Step, paths: &[String]) -> Result<(), Self::Error>;
 }
@@ -95,7 +99,7 @@ fn step(action: Action, file: &File) -> Result<Option<Step>, Blocked> {
     if file.tracked == Unresolved {
         return Err(Blocked::Unresolved);
     }
-    if file.disk == Disk::Folder {
+    if matches!(file.disk, Disk::Folder | Disk::Module) {
         return Err(Blocked::Folder);
     }
     let missing = file.disk == Disk::Missing;
@@ -168,4 +172,158 @@ pub(crate) fn run<S: FileStore>(
         }
     }
     Ok(plan)
+}
+
+/// Why no record can be made of the worktree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unready {
+    Unresolved,
+    Untracked,
+    Missing,
+    Staged,
+    NotTracked,
+    Folder,
+    Nothing,
+    Changed,
+}
+
+/// What a new record is asked to take.
+#[derive(Debug, Default)]
+pub(crate) struct Request {
+    /// Only these paths; empty: every tracked change.
+    pub(crate) named: Vec<String>,
+    /// Only parts of files: the paths of the chosen hunks.
+    pub(crate) hunks: Option<Vec<String>>,
+    /// Leave untracked files out instead of refusing them.
+    pub(crate) tracked: bool,
+    /// The record may take no path (a new message only).
+    pub(crate) empty: bool,
+    pub(crate) dry_run: bool,
+    /// The sum of the plan the user has seen.
+    pub(crate) expected: Option<String>,
+}
+
+pub(crate) trait RecordStore: FileStore {
+    type Receipt;
+    /// The sum over everything a record of these paths would take.
+    fn plan_sum(&mut self, paths: &[String]) -> Result<String, Self::Error>;
+    fn write(&mut self, paths: &[String]) -> Result<Self::Receipt, Self::Error>;
+}
+
+#[derive(Debug)]
+pub(crate) enum Recorded<R> {
+    Planned { paths: Vec<String>, sum: String },
+    Written(R),
+}
+
+#[derive(Debug)]
+pub(crate) enum NoRecord<E> {
+    /// Nothing was written.
+    Unready(Unready, Vec<String>),
+    Store(E),
+}
+
+enum Change {
+    Take,
+    Same,
+    Missing,
+    Untracked,
+    Staged,
+    Unknown,
+}
+
+fn change(file: &File) -> Change {
+    match file.tracked {
+        // tracking was stopped or the removal is staged: the file may stay
+        Tracked::No if file.recorded => Change::Take,
+        Tracked::No if file.disk == Disk::Missing || file.ignored => Change::Unknown,
+        Tracked::No => Change::Untracked,
+        Tracked::Staged if file.edited => Change::Staged,
+        _ if file.disk == Disk::Missing => Change::Missing,
+        Tracked::Intent | Tracked::Staged => Change::Take,
+        _ if file.edited => Change::Take,
+        _ => Change::Same,
+    }
+}
+
+/// The paths whose contents or removal the next record takes.
+fn select(files: &[File], request: &Request) -> Result<Vec<String>, (Unready, Vec<String>)> {
+    let all = |wanted: fn(&File) -> bool| -> Vec<String> {
+        files
+            .iter()
+            .filter(|f| wanted(f))
+            .map(|f| f.path.clone())
+            .collect()
+    };
+    let refuse = |why, paths: Vec<String>| match paths.is_empty() {
+        true => Ok(()),
+        false => Err((why, paths)),
+    };
+    refuse(
+        Unready::Unresolved,
+        all(|f| f.tracked == Tracked::Unresolved),
+    )?;
+    let plain = request.named.is_empty() && request.hunks.is_none();
+    if plain && !request.tracked {
+        refuse(
+            Unready::Untracked,
+            all(|f| matches!(change(f), Change::Untracked)),
+        )?;
+    }
+    if plain {
+        refuse(
+            Unready::Missing,
+            all(|f| matches!(change(f), Change::Missing)),
+        )?;
+    }
+    refuse(
+        Unready::Staged,
+        all(|f| matches!(change(f), Change::Staged)),
+    )?;
+    if let Some(paths) = &request.hunks {
+        return Ok(paths.clone());
+    }
+    let mut taken = Vec::new();
+    for file in files {
+        if !plain && !request.named.contains(&file.path) {
+            continue;
+        }
+        match change(file) {
+            // a named missing file: its removal is acknowledged
+            Change::Take | Change::Missing => taken.push(file.path.clone()),
+            _ if plain => {}
+            Change::Same => {}
+            _ if file.disk == Disk::Folder => {
+                return Err((Unready::Folder, vec![file.path.clone()]))
+            }
+            _ => return Err((Unready::NotTracked, vec![file.path.clone()])),
+        }
+    }
+    Ok(taken)
+}
+
+/// Plan the record, compare it with the plan the user has seen, and write it.
+pub(crate) fn commit<S: RecordStore>(
+    store: &mut S,
+    request: &Request,
+) -> Result<Recorded<S::Receipt>, NoRecord<S::Error>> {
+    let named = request.hunks.as_ref().unwrap_or(&request.named);
+    let files = store.changes(named).map_err(NoRecord::Store)?;
+    let paths = select(&files, request).map_err(|(why, paths)| NoRecord::Unready(why, paths))?;
+    if paths.is_empty() && !request.empty {
+        return Err(NoRecord::Unready(Unready::Nothing, paths));
+    }
+    if request.dry_run || request.expected.is_some() {
+        let sum = store.plan_sum(&paths).map_err(NoRecord::Store)?;
+        if request.expected.as_ref().is_some_and(|seen| *seen != sum) {
+            return Err(NoRecord::Unready(Unready::Changed, paths));
+        }
+        if request.dry_run {
+            return Ok(Recorded::Planned { paths, sum });
+        }
+    }
+    store
+        .write(&paths)
+        .map(Recorded::Written)
+        .map_err(NoRecord::Store)
 }

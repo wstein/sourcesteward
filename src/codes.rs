@@ -291,6 +291,7 @@ pub const ALL: &[(&str, &str)] = &[
     ("file-present", "… still exists; leave out --after to delete it"),
     ("ignored-path", "… is ignored; change the ignore rule to track it"),
     ("not-tracked", "… is not tracked"),
+    ("nothing-to-commit", "no tracked file differs from the last commit"),
     ("only-added", "… was never committed; stw forget stops tracking it and keeps the file"),
     ("unresolved-path", "… has an unresolved conflict"),
     ("staged-changes", "the staged version differs from the worktree"),

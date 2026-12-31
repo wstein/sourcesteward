@@ -168,6 +168,7 @@ fn a_checkout_of_the_base_and_a_new_commit_are_no_replacement() {
     let (fx, id, ws, _old) = saved(1);
     git(&ws, &["checkout", "-q", "--detach", "HEAD~1"]);
     fs::write(ws.join("g"), "other\n").unwrap();
+    git(&ws, &["add", "-N", "g"]);
     json(&ws, &["commit", "-m", "other", "--", "g"], 0);
     json(&ws, &["save"], 0);
     let refused = json(&fx.path, &["land", &id, "--dry-run"], 2);
@@ -207,6 +208,7 @@ fn a_checkout_of_the_base_and_a_commit_that_misses_a_commit_is_no_replacement() 
     git(&ws, &["checkout", "-q", "--detach", "HEAD~2"]);
     git(&ws, &["cherry-pick", commits.lines().next().unwrap()]);
     fs::write(ws.join("g"), "instead\n").unwrap();
+    git(&ws, &["add", "-N", "g"]);
     json(
         &ws,
         &["commit", "-m", "instead of the second", "--", "g"],

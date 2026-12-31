@@ -1,18 +1,15 @@
-//! Selected work-tree hunks for `stw worktree commit-plan`.
+//! Hunks of the worktree for `stw record commit --list-hunks` and `--hunk`.
 //!
-//! The list, plan and apply documents follow the spike `spikes/stw/hunk-select/`
-//! (sourcesteward#39). Git runs only through `git_runner`.
+//! The list and the hunk ids follow the spike `spikes/stw/hunk-select/` (sourcesteward#39). Git runs
+//! only through `git_runner`.
 
 use std::collections::BTreeMap;
-use std::fs;
-use std::io::{Read, Write};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
 use crate::error::exit;
-use crate::git_runner::{self, BlamePath, BranchRef, GitError, Hex40, Op, WorktreeOp};
+use crate::git_runner::{self, GitError, Op, WorktreeOp};
 
 const SCHEMA: u8 = 1;
 const COMMAND: &str = "hunk-select";
@@ -57,32 +54,15 @@ impl Fail {
 }
 
 fn git(root: &Path, op: WorktreeOp) -> Result<Vec<u8>, Fail> {
-    git_in(root, op, None)
-}
-
-fn git_in(root: &Path, op: WorktreeOp, input: Option<&[u8]>) -> Result<Vec<u8>, Fail> {
-    match git_runner::shared().run_with_stdin(root, Op::Worktree(op), input) {
+    match git_runner::shared().run(root, Op::Worktree(op)) {
         Ok(out) => Ok(out.stdout),
         Err(GitError::Exit { stderr, .. }) => Err(Fail::new("git", stderr, 1)),
         Err(error) => Err(Fail::new("git", error.to_string(), 1)),
     }
 }
 
-fn git_missing(root: &Path, op: WorktreeOp) -> Result<Option<Vec<u8>>, Fail> {
-    match git_runner::shared().run(root, Op::Worktree(op)) {
-        Ok(out) => Ok(Some(out.stdout)),
-        Err(GitError::Exit { .. }) => Ok(None),
-        Err(error) => Err(Fail::new("git", error.to_string(), 1)),
-    }
-}
-
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
-}
-
-fn path_arg(path: &str) -> Result<BlamePath, Fail> {
-    BlamePath::parse(path.as_bytes())
-        .ok_or_else(|| Fail::new("bad-path", format!("refused path {path}"), 1))
 }
 
 fn unquote_token(token: &[u8]) -> Vec<u8> {
@@ -185,21 +165,6 @@ fn short_hash(body: &[u8]) -> String {
     crate::sha256::hex(body)[..8].to_string()
 }
 
-/// The hunk id ends with the 8 hex digits of `short_hash` over its `text`.
-fn hunk_text_matches_id(hunk: &Value) -> bool {
-    let Some(id) = hunk["id"].as_str() else {
-        return false;
-    };
-    let Some((_, hash)) = id.rsplit_once(':') else {
-        return false;
-    };
-    if hash.len() != 8 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return false;
-    }
-    let text = hunk["text"].as_str().unwrap_or("");
-    hash == short_hash(text.as_bytes())
-}
-
 fn hunk_id(
     path: &str,
     old_start: u32,
@@ -284,110 +249,8 @@ pub fn plan_sum_of(doc: &Value) -> String {
     crate::sha256::hex(canonical_json(&copy).as_bytes())
 }
 
-fn emit(doc: &Value) {
-    println!(
-        "{}",
-        serde_json::to_string_pretty(doc).unwrap_or_else(|_| "{}".into())
-    );
-}
-
 fn effects() -> Value {
     json!({"writes": [], "network": false, "hooks": false, "prompts": false})
-}
-
-fn head_state(root: &Path) -> Result<(String, String), Fail> {
-    let head = text(&git(root, WorktreeOp::RevParseHead)?)
-        .trim()
-        .to_string();
-    let symbolic = git_missing(root, WorktreeOp::SymbolicRefHead)?;
-    let Some(symbolic) = symbolic else {
-        return Err(Fail::new("detached-head", "HEAD is detached", 1));
-    };
-    let reference = text(&symbolic).trim().to_string();
-    if reference.is_empty() {
-        return Err(Fail::new("detached-head", "HEAD is detached", 1));
-    }
-    Ok((head, reference))
-}
-
-fn index_entry_for(root: &Path, path: &str) -> Result<Option<String>, Fail> {
-    let out = git(
-        root,
-        WorktreeOp::LsFilesStage {
-            path: path_arg(path)?,
-        },
-    )?;
-    let rec = out.split(|b| *b == 0).next().unwrap_or_default();
-    if rec.is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(text(rec)))
-    }
-}
-
-/// `git add -N` sets the intent-to-add bit (`0x20000000` in `ls-files --debug`).
-fn intent_to_add(root: &Path, path: &str) -> Result<bool, Fail> {
-    let out = text(&git(
-        root,
-        WorktreeOp::LsFilesDebug {
-            path: path_arg(path)?,
-        },
-    )?);
-    // The path line is not indented and may contain `flags:`; the stat line is indented.
-    for line in out
-        .lines()
-        .filter(|line| line.starts_with(char::is_whitespace))
-    {
-        let Some((_, flags)) = line.split_once("flags:") else {
-            continue;
-        };
-        let flags = u32::from_str_radix(flags.trim(), 16).unwrap_or(0);
-        return Ok(flags & 0x2000_0000 != 0);
-    }
-    Ok(false)
-}
-
-fn blob_hash_bytes(root: &Path, data: &[u8]) -> Result<String, Fail> {
-    Ok(text(&git_in(root, WorktreeOp::HashObject, Some(data))?)
-        .trim()
-        .to_string())
-}
-
-fn worktree_metadata(full: &Path) -> Result<Option<std::fs::Metadata>, Fail> {
-    match fs::symlink_metadata(full) {
-        Ok(meta) => Ok(Some(meta)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(Fail::new("worktree", error.to_string(), 1)),
-    }
-}
-
-fn worktree_blob(root: &Path, path: &str) -> Result<Option<String>, Fail> {
-    let full = root.join(path);
-    let Some(meta) = worktree_metadata(&full)? else {
-        return Ok(None);
-    };
-    // `is_file` and `fs::read` follow a link and would hash a file outside the repository.
-    if meta.file_type().is_symlink() {
-        return Err(Fail::new("symlink", format!("refusing symlink {path}"), 1));
-    }
-    if !meta.is_file() {
-        return Ok(None);
-    }
-    let data = fs::read(&full).map_err(|e| Fail::new("worktree", e.to_string(), 1))?;
-    Ok(Some(blob_hash_bytes(root, &data)?))
-}
-
-fn head_blob(root: &Path, path: &str) -> Result<Option<String>, Fail> {
-    let Some(out) = git_missing(
-        root,
-        WorktreeOp::RevParseHeadPath {
-            path: path_arg(path)?,
-        },
-    )?
-    else {
-        return Ok(None);
-    };
-    Ok(Some(text(&out).trim().to_string()))
 }
 
 struct RawHunk {
@@ -904,106 +767,14 @@ fn diff_metas(diff: &[u8]) -> Vec<Value> {
     metas
 }
 
-fn untracked_hunk(root: &Path, path: &str) -> Result<Option<Value>, Fail> {
-    let full = root.join(path);
-    let Some(meta) = worktree_metadata(&full)? else {
-        return Ok(None);
-    };
-    if meta.file_type().is_symlink() {
-        return Ok(Some(json!({
-            "refused": true,
-            "path": path,
-            "reason": "symlink",
-            "message": "untracked symlink refused",
-        })));
-    }
-    if !meta.is_file() {
-        return Ok(None);
-    }
-    let data = fs::read(&full).map_err(|e| Fail::new("worktree", e.to_string(), 1))?;
-    if data.iter().take(8000).any(|b| *b == 0) {
-        return Ok(Some(json!({
-            "refused": true,
-            "path": path,
-            "reason": "binary",
-            "message": "untracked binary file refused",
-        })));
-    }
-    if std::str::from_utf8(&data).is_err() {
-        return Ok(Some(json!({
-            "refused": true,
-            "path": path,
-            "reason": "non-utf8-text",
-            "message": path_message("non-utf8-text"),
-        })));
-    }
-    let lines = split_keep(&data);
-    let (new_count, body) = if data.is_empty() {
-        // `@@ -0,0 +0,0 @@` is a corrupt patch. Git's empty-file diff has no hunk.
-        (0u32, Vec::new())
-    } else {
-        let new_count = lines.len() as u32;
-        let mut body = format!("@@ -0,0 +1,{new_count} @@\n").into_bytes();
-        for line in &lines {
-            body.push(b'+');
-            body.extend_from_slice(line);
-        }
-        // The marker is its own patch line. The added line keeps a newline
-        // here so `git apply` can strip it; without that newline the marker
-        // is committed as file content. A lone CR is not a newline, so it
-        // takes this path too.
-        if !data.ends_with(b"\n") {
-            body.push(b'\n');
-            body.extend_from_slice(b"\\ No newline at end of file\n");
-        }
-        (new_count, body)
-    };
-    let mode = if meta.permissions().mode() & 0o111 == 0 {
-        "100644"
-    } else {
-        "100755"
-    };
-    let header = format!(
-        "diff --git a/{path} b/{path}\nnew file mode {mode}\n--- /dev/null\n+++ b/{path}\n"
-    );
-    let new_start = if new_count == 0 { 0 } else { 1 };
-    Ok(Some(json!({
-        "id": hunk_id(path, 0, 0, new_start, new_count, &body),
-        "path": path,
-        "old_start": 0,
-        "old_count": 0,
-        "new_start": new_start,
-        "new_count": new_count,
-        "text": text(&body),
-        "kind": "untracked",
-        "file_header": header,
-        "note": "untracked counts as one whole-file hunk",
-    })))
-}
-
-fn split_keep(data: &[u8]) -> Vec<Vec<u8>> {
-    if data.is_empty() {
-        return Vec::new();
-    }
-    let mut lines = Vec::new();
-    let mut rest = data;
-    while !rest.is_empty() {
-        if let Some(pos) = rest.iter().position(|b| *b == b'\n') {
-            lines.push(rest[..=pos].to_vec());
-            rest = &rest[pos + 1..];
-        } else {
-            lines.push(rest.to_vec());
-            break;
-        }
-    }
-    lines
-}
-
-pub fn list_hunks(root: &Path, only: &[String]) -> Result<Value, Fail> {
-    let (head, reference) = head_state(root)?;
+/// The hunks of the tracked files against HEAD. `index` is a private copy: `git diff` rewrites it.
+pub fn list_hunks(root: &Path, index: PathBuf, only: &[String]) -> Result<Value, Fail> {
+    let head = text(&git(root, WorktreeOp::RevParseHead)?)
+        .trim()
+        .to_string();
     let mut refused = Vec::new();
     let mut hunks = Vec::new();
-    let diff = git(root, WorktreeOp::DiffWorktreeU0)?;
+    let diff = git(root, WorktreeOp::DiffWorktreeU0(index))?;
     for raw in parse_diff_hunks(&diff) {
         if let Some(reason) = raw.fault {
             refused.push(json!({
@@ -1094,33 +865,6 @@ pub fn list_hunks(root: &Path, only: &[String]) -> Result<Value, Fail> {
             hunks.push(meta);
         }
     }
-    let others = git(root, WorktreeOp::LsFilesOthers)?;
-    for raw_path in others.split(|b| *b == 0) {
-        if raw_path.is_empty() {
-            continue;
-        }
-        if let Err((reason, shown)) = classify_path(raw_path.to_vec()) {
-            refused.push(json!({
-                "path": shown,
-                "reason": reason,
-                "message": path_message(reason),
-            }));
-            continue;
-        }
-        let path = std::str::from_utf8(raw_path).unwrap_or("").to_string();
-        let Some(item) = untracked_hunk(root, &path)? else {
-            continue;
-        };
-        if item.get("refused").and_then(Value::as_bool) == Some(true) {
-            refused.push(json!({
-                "path": path,
-                "reason": item["reason"],
-                "message": item["message"],
-            }));
-            continue;
-        }
-        hunks.push(item);
-    }
     if !only.is_empty() {
         hunks.retain(|h| only.iter().any(|p| h["path"] == p.as_str()));
         refused.retain(|h| only.iter().any(|p| h["path"] == p.as_str()));
@@ -1129,84 +873,11 @@ pub fn list_hunks(root: &Path, only: &[String]) -> Result<Value, Fail> {
         "schema_version": SCHEMA,
         "command": format!("{COMMAND} list"),
         "head": head,
-        "ref": reference,
         "context": 0,
         "hunks": hunks,
         "refused": refused,
         "effects": effects(),
     }))
-}
-
-fn index_blob(entry: Option<&str>) -> Option<String> {
-    let entry = entry?;
-    entry.split_whitespace().nth(1).map(str::to_string)
-}
-
-fn classify_index(root: &Path, path: &str) -> Result<&'static str, Fail> {
-    let entry = index_entry_for(root, path)?;
-    let ib = index_blob(entry.as_deref());
-    let hb = head_blob(root, path)?;
-    let wb = worktree_blob(root, path)?;
-    Ok(match (ib, hb, wb) {
-        (None, _, _) => "absent",
-        (Some(ib), Some(hb), _) if ib == hb => "clean",
-        (Some(ib), _, Some(wb)) if ib == wb => "staged-full",
-        _ => "staged-unrelated",
-    })
-}
-
-pub fn make_plan(root: &Path, ids: &[String]) -> Result<Value, Fail> {
-    if ids.is_empty() {
-        return Err(Fail::new("usage", "plan requires at least one --hunk", 2));
-    }
-    let listed = list_hunks(root, &[])?;
-    let mut by_id = BTreeMap::new();
-    for hunk in listed["hunks"].as_array().cloned().unwrap_or_default() {
-        if let Some(id) = hunk["id"].as_str() {
-            by_id.insert(id.to_string(), hunk);
-        }
-    }
-    let mut selected = Vec::new();
-    for id in ids {
-        let Some(mut hunk) = by_id.get(id).cloned() else {
-            return Err(Fail::new(
-                "unknown-hunk",
-                format!("hunk id not in the current list: {id}"),
-                1,
-            ));
-        };
-        let path = hunk["path"].as_str().unwrap_or("").to_string();
-        let state = classify_index(root, &path)?;
-        if state == "staged-unrelated" {
-            if intent_to_add(root, &path)? {
-                return Err(Fail::new(
-                    "intent-to-add",
-                    format!("selected path {path} is recorded with git add -N"),
-                    1,
-                ));
-            }
-            return Err(Fail::new(
-                "unrelated-staged",
-                format!("selected path {path} has unrelated staged changes"),
-                1,
-            ));
-        }
-        hunk["worktree_blob"] = json!(worktree_blob(root, &path)?);
-        hunk["index_entry"] = json!(index_entry_for(root, &path)?);
-        hunk["head_blob"] = json!(head_blob(root, &path)?);
-        hunk["index_state"] = json!(state);
-        selected.push(hunk);
-    }
-    let mut doc = json!({
-        "schema_version": SCHEMA,
-        "command": format!("{COMMAND} plan"),
-        "head": listed["head"],
-        "ref": listed["ref"],
-        "selected": selected,
-        "effects": effects(),
-    });
-    doc["plan_sum"] = json!(plan_sum_of(&doc));
-    Ok(doc)
 }
 
 fn rewrite_header(
@@ -1392,533 +1063,42 @@ fn build_patch(hunk: &Value) -> Vec<u8> {
     out
 }
 
-fn tree_entry(root: &Path, commit: &str, path: &str) -> Result<Option<(String, String)>, Fail> {
-    let treeish =
-        Hex40::parse(commit).ok_or_else(|| Fail::new("bad-plan", "commit id is not 40 hex", 1))?;
-    let out = git(
-        root,
-        WorktreeOp::LsTreePath {
-            treeish,
-            path: path_arg(path)?,
-        },
-    )?;
-    let rec = out.split(|b| *b == 0).next().unwrap_or_default();
-    if rec.is_empty() {
-        return Ok(None);
-    }
-    let meta = rec.split(|b| *b == b'\t').next().unwrap_or_default();
-    let text_meta = text(meta);
-    let mut words = text_meta.split_whitespace();
-    let mode = words.next().unwrap_or("").to_string();
-    let _kind = words.next();
-    let oid = words.next().unwrap_or("").to_string();
-    if mode.is_empty() || oid.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some((mode, oid)))
-}
-
-fn plan_index_actions(root: &Path, plan: &Value, new_commit: &str) -> Result<Vec<Value>, Fail> {
-    let mut by_path = BTreeMap::new();
-    for hunk in plan["selected"].as_array().cloned().unwrap_or_default() {
-        let path = hunk["path"].as_str().unwrap_or("").to_string();
-        by_path.insert(path, hunk);
-    }
-    let mut actions = Vec::new();
-    for (path, hunk) in by_path {
-        let state = hunk["index_state"].as_str().unwrap_or("");
-        let entry = tree_entry(root, new_commit, &path)?;
-        match state {
-            "clean" => {
-                if let Some((mode, oid)) = entry {
-                    actions.push(json!({"path": path, "action": "set-to-new-head", "reason": "was-clean", "mode": mode, "oid": oid}));
-                } else {
-                    actions.push(json!({"path": path, "action": "remove", "reason": "was-clean"}));
-                }
-            }
-            "absent" => {
-                if let Some((mode, oid)) = entry {
-                    actions.push(json!({"path": path, "action": "add", "reason": "was-absent", "mode": mode, "oid": oid}));
-                } else {
-                    actions.push(
-                        json!({"path": path, "action": "none", "reason": "absent-and-deleted"}),
-                    );
-                }
-            }
-            "staged-full" => {
-                // The index holds the new blob but maybe the old mode (`git mv`, then `chmod`).
-                let index_mode = hunk["index_entry"]
-                    .as_str()
-                    .and_then(|entry| entry.split_whitespace().next());
-                match entry {
-                    Some((mode, oid)) if index_mode.is_some_and(|m| m != mode) => {
-                        actions.push(json!({"path": path, "action": "set-to-new-head", "reason": "staged-full-mode", "mode": mode, "oid": oid}));
-                    }
-                    _ => actions
-                        .push(json!({"path": path, "action": "leave", "reason": "staged-full"})),
-                }
-            }
-            _ => {
-                return Err(Fail::new(
-                    "unrelated-staged",
-                    format!("selected path {path} has unrelated staged changes"),
-                    1,
-                ));
-            }
-        }
-    }
-    Ok(actions)
-}
-
-fn git_dir(root: &Path) -> Result<PathBuf, Fail> {
-    let raw = text(&git(root, WorktreeOp::GitDir)?).trim().to_string();
-    let path = PathBuf::from(&raw);
-    if path.is_absolute() {
-        Ok(path)
-    } else {
-        Ok(root.join(path))
-    }
-}
-
-fn recheck(root: &Path, plan: &Value) -> Result<(), Fail> {
-    let (head, reference) = head_state(root)?;
-    if head != plan["head"].as_str().unwrap_or("")
-        || reference != plan["ref"].as_str().unwrap_or("")
-    {
-        return Err(Fail::new(
-            "stale-branch",
-            "branch tip moved since the plan",
-            1,
-        ));
-    }
-    for hunk in plan["selected"].as_array().cloned().unwrap_or_default() {
-        let path = hunk["path"].as_str().unwrap_or("");
-        let wb = worktree_blob(root, path)?;
-        if wb.as_deref() != hunk["worktree_blob"].as_str()
-            && !(wb.is_none() && hunk["worktree_blob"].is_null())
-        {
-            return Err(Fail::new(
-                "stale-worktree",
-                format!("work tree of {path} changed since the plan"),
-                1,
-            ));
-        }
-        let ie = index_entry_for(root, path)?;
-        let planned = hunk["index_entry"].as_str().map(str::to_string);
-        if ie != planned {
-            return Err(Fail::new(
-                "stale-index",
-                format!("index entry of {path} changed since the plan"),
-                1,
-            ));
-        }
-        if classify_index(root, path)? == "staged-unrelated" {
-            return Err(Fail::new(
-                "unrelated-staged",
-                format!("selected path {path} has unrelated staged changes"),
-                1,
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// Copy the index and keep the source timestamp. `fs::copy` stamps the copy
-/// with "now", so a same-size edit in the source's racy window no longer looks
-/// racy and Git trusts the stale stat. Read the bytes and the timestamp from
-/// the same open file, then set the timestamp before Git reads the copy.
-fn copy_index_preserving_mtime(src: &Path, dst: &Path) -> Result<(), Fail> {
-    let mut file = fs::File::open(src).map_err(|e| Fail::new("index", e.to_string(), 1))?;
-    let modified = file
-        .metadata()
-        .and_then(|meta| meta.modified())
-        .map_err(|e| {
-            Fail::new(
-                "index-mtime",
-                format!("could not read the index timestamp: {e}"),
-                1,
-            )
-        })?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)
-        .map_err(|e| Fail::new("index", e.to_string(), 1))?;
-    fs::write(dst, &bytes).map_err(|e| Fail::new("index", e.to_string(), 1))?;
-    fs::File::options()
-        .write(true)
-        .open(dst)
-        .and_then(|out| out.set_modified(modified))
-        .map_err(|e| {
-            Fail::new(
-                "index-mtime",
-                format!("could not keep the index timestamp: {e}"),
-                1,
-            )
-        })?;
-    Ok(())
-}
-
-fn build_prepared_index(
+/// The paths of the hunks `ids` and, in the order to apply them, one patch each.
+pub fn patches(
     root: &Path,
-    real_index: &Path,
-    actions: &[Value],
-    scratch: &Path,
-) -> Result<Vec<u8>, Fail> {
-    let prepared = scratch.join("prepared-index");
-    copy_index_preserving_mtime(real_index, &prepared)?;
-    for action in actions {
-        let path = action["path"].as_str().unwrap_or("");
-        match action["action"].as_str().unwrap_or("") {
-            "remove" => {
-                git(
-                    root,
-                    WorktreeOp::UpdateIndexRemove {
-                        index: prepared.clone(),
-                        path: path_arg(path)?,
-                    },
-                )?;
-            }
-            "set-to-new-head" | "add" => {
-                let mode = action["mode"].as_str().unwrap_or("").to_string();
-                let oid = Hex40::parse(action["oid"].as_str().unwrap_or(""))
-                    .ok_or_else(|| Fail::new("bad-index-action", "oid is not 40 hex", 1))?;
-                let op = if action["action"] == "add" {
-                    WorktreeOp::UpdateIndexAdd {
-                        index: prepared.clone(),
-                        mode,
-                        oid,
-                        path: path_arg(path)?,
-                    }
-                } else {
-                    WorktreeOp::UpdateIndexCacheinfo {
-                        index: prepared.clone(),
-                        mode,
-                        oid,
-                        path: path_arg(path)?,
-                    }
-                };
-                git(root, op)?;
-            }
-            "leave" | "none" => {}
-            other => {
-                return Err(Fail::new(
-                    "bad-index-action",
-                    format!("unknown index action {other}"),
-                    1,
-                ))
-            }
+    index: PathBuf,
+    ids: &[String],
+) -> Result<(Vec<String>, Vec<Vec<u8>>), Fail> {
+    let listed = list_hunks(root, index, &[])?;
+    let mut selected = Vec::new();
+    for id in ids {
+        let hunk = listed["hunks"]
+            .as_array()
+            .and_then(|hunks| hunks.iter().find(|hunk| hunk["id"] == id.as_str()));
+        let Some(hunk) = hunk else {
+            return Err(Fail::new(
+                "unknown-hunk",
+                format!("hunk id not in the current list: {id}"),
+                1,
+            ));
+        };
+        selected.push(hunk.clone());
+    }
+    let mut paths = std::collections::BTreeSet::new();
+    for hunk in &selected {
+        for key in ["path", "old_path"] {
+            paths.extend(hunk[key].as_str().map(str::to_owned));
         }
     }
-    fs::read(&prepared).map_err(|e| Fail::new("index", e.to_string(), 1))
-}
-
-/// `leave` and `none` do not change an index entry. Rewriting those same bytes
-/// would give the real index a new timestamp and hide a racy edit this commit
-/// did not select.
-fn index_entries_stay(actions: &[Value]) -> bool {
-    actions
+    // a link in the worktree would leave its replaced file committed as deleted
+    if let Some(path) = paths.iter().find(|path| root.join(path).is_symlink()) {
+        return Err(Fail::new("symlink", format!("refusing symlink {path}"), 1));
+    }
+    let patches = renumber_selected_for_apply(&selected)
         .iter()
-        .all(|action| matches!(action["action"].as_str(), Some("leave") | Some("none")))
-}
-
-/// `commit`, signed where Git signs.
-fn sealed(root: &Path, commit: &str) -> Result<String, Fail> {
-    let fail = |message: String| Fail::new("git", message, 1);
-    let repo = crate::repo::open_for_commit(root).map_err(|e| fail(e.to_string()))?;
-    let id = gix::ObjectId::from_hex(commit.as_bytes()).map_err(|e| fail(e.to_string()))?;
-    let sealed = crate::commit_write::Signer::load(&repo)
-        .and_then(|signer| signer.seal(&repo, &[id]))
-        .map_err(|e| Fail::new(e.code, format!("{}; try `{}`", e.message, e.next), 1))?;
-    Ok(sealed.get(&id).copied().unwrap_or(id).to_string())
-}
-
-fn publish(
-    root: &Path,
-    plan: &Value,
-    reference: &str,
-    old_head: &str,
-    commit: &str,
-    actions: &[Value],
-    scratch: &Path,
-) -> Result<(), Fail> {
-    let git_dir = git_dir(root)?;
-    let index_path = git_dir.join("index");
-    if !index_path.is_file() {
-        return Err(Fail::new(
-            "missing-index",
-            "repository has no index file",
-            1,
-        ));
-    }
-    let lock_path = git_dir.join("index.lock");
-    let mut lock = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&lock_path)
-        .map_err(|_| Fail::new("index-locked", "the real index is locked", 1))?;
-    let result = (|| {
-        recheck(root, plan)?;
-        let tip = text(&git(root, WorktreeOp::RevParseHead)?)
-            .trim()
-            .to_string();
-        if tip != old_head {
-            return Err(Fail::new(
-                "stale-branch",
-                "branch tip moved before publication",
-                1,
-            ));
-        }
-        let branch = BranchRef::parse(reference)
-            .ok_or_else(|| Fail::new("bad-ref", "ref is not a branch", 1))?;
-        let new = Hex40::parse(commit)
-            .ok_or_else(|| Fail::new("bad-plan", "commit id is not 40 hex", 1))?;
-        let expected = Hex40::parse(old_head)
-            .ok_or_else(|| Fail::new("bad-plan", "old head is not 40 hex", 1))?;
-        if index_entries_stay(actions) {
-            git(
-                root,
-                WorktreeOp::MoveBranch {
-                    reference: branch,
-                    new,
-                    expected,
-                },
-            )?;
-            return Ok(());
-        }
-        let prepared = build_prepared_index(root, &index_path, actions, scratch)?;
-        lock.write_all(&prepared)
-            .map_err(|e| Fail::new("index", e.to_string(), 1))?;
-        lock.sync_all()
-            .map_err(|e| Fail::new("index", e.to_string(), 1))?;
-        git(
-            root,
-            WorktreeOp::MoveBranch {
-                reference: branch.clone(),
-                new,
-                expected,
-            },
-        )?;
-        if let Err(error) = fs::rename(&lock_path, &index_path) {
-            let rollback = git(
-                root,
-                WorktreeOp::MoveBranch {
-                    reference: branch,
-                    new: expected,
-                    expected: new,
-                },
-            );
-            let detail = if rollback.is_ok() {
-                format!("branch restored to {old_head}")
-            } else {
-                format!(
-                    "branch rollback failed; previous head {old_head}, attempted commit {commit}"
-                )
-            };
-            return Err(Fail::new(
-                "index-publish-failed",
-                format!("could not publish the index ({error}); {detail}"),
-                1,
-            ));
-        }
-        Ok(())
-    })();
-    if lock_path.exists() {
-        let _ = fs::remove_file(&lock_path);
-    }
-    result
-}
-
-pub fn apply_plan(
-    root: &Path,
-    plan: &Value,
-    message: &str,
-    expected_sum: Option<&str>,
-) -> Result<Value, Fail> {
-    if plan["schema_version"].as_u64() != Some(SCHEMA as u64) {
-        return Err(Fail::new("bad-plan", "unsupported plan schema_version", 1));
-    }
-    if plan["command"].as_str() != Some(&format!("{COMMAND} plan")) {
-        return Err(Fail::new(
-            "bad-plan",
-            "plan command field is not hunk-select plan",
-            1,
-        ));
-    }
-    if message.trim().is_empty() {
-        return Err(Fail::new("empty-message", "commit message is empty", 2));
-    }
-    let Some(got_sum) = plan["plan_sum"].as_str() else {
-        return Err(Fail::new(
-            "plan-sum-required",
-            "plan_sum is missing or not a string",
-            1,
-        ));
-    };
-    if expected_sum.is_some_and(|sum| sum != got_sum) || plan_sum_of(plan) != got_sum {
-        return Err(Fail::new("plan-sum-mismatch", "plan_sum does not match", 1));
-    }
-    for hunk in plan["selected"].as_array().cloned().unwrap_or_default() {
-        if !hunk_text_matches_id(&hunk) {
-            return Err(Fail::new(
-                "hunk-id-mismatch",
-                "hunk text does not match the id hash",
-                1,
-            ));
-        }
-    }
-    recheck(root, plan)?;
-    let head = plan["head"].as_str().unwrap_or("").to_string();
-    let reference = plan["ref"].as_str().unwrap_or("").to_string();
-    let tmp = tempfile::tempdir().map_err(|e| Fail::new("temp", e.to_string(), 1))?;
-    if tmp
-        .path()
-        .to_string_lossy()
-        .to_ascii_lowercase()
-        .contains("hint")
-    {
-        return Err(Fail::new(
-            "path-contains-hint",
-            "temp path must not contain 'hint'",
-            1,
-        ));
-    }
-    let index_file = tmp.path().join("index");
-    git(
-        root,
-        WorktreeOp::ReadTreeHead {
-            index: index_file.clone(),
-        },
-    )?;
-    let selected = plan["selected"].as_array().cloned().unwrap_or_default();
-    for hunk in renumber_selected_for_apply(&selected) {
-        let patch = build_patch(&hunk);
-        let patch_path = tmp
-            .path()
-            .join(format!("hunk-{}.patch", short_hash(&patch)));
-        fs::write(&patch_path, &patch).map_err(|e| Fail::new("patch", e.to_string(), 1))?;
-        git(
-            root,
-            WorktreeOp::ApplyCached {
-                index: index_file.clone(),
-                patch: patch_path,
-            },
-        )?;
-    }
-    let tree = text(&git(root, WorktreeOp::WriteTree(index_file))?)
-        .trim()
-        .to_string();
-    (|| {
-        let head_tree = text(&git(root, WorktreeOp::RevParseHeadTree)?)
-            .trim()
-            .to_string();
-        if tree == head_tree {
-            return Err(Fail::new(
-                "empty-commit",
-                "selected hunks would make an empty commit",
-                1,
-            ));
-        }
-        let tree_id = Hex40::parse(&tree)
-            .ok_or_else(|| Fail::new("git", "write-tree did not return a sha", 1))?;
-        let parent =
-            Hex40::parse(&head).ok_or_else(|| Fail::new("bad-plan", "head is not 40 hex", 1))?;
-        let mut message_bytes = message.as_bytes().to_vec();
-        if !message_bytes.ends_with(b"\n") {
-            message_bytes.push(b'\n');
-        }
-        let commit = text(&git_in(
-            root,
-            WorktreeOp::CommitTree {
-                tree: tree_id,
-                parents: vec![parent],
-            },
-            Some(&message_bytes),
-        )?)
-        .trim()
-        .to_string();
-        // Git wrote the commit unsigned: sign it before anything names it
-        let commit = sealed(root, &commit)?;
-        let actions = plan_index_actions(root, plan, &commit)?;
-        publish(root, plan, &reference, &head, &commit, &actions, tmp.path())?;
-        Ok(json!({
-            "schema_version": SCHEMA,
-            "command": format!("{COMMAND} apply"),
-            "old_head": head,
-            "commit": commit,
-            "ref": reference,
-            "tree": tree,
-            "selected": selected.iter().map(|h| h["id"].clone()).collect::<Vec<_>>(),
-            "index_actions": actions,
-            "plan_sum": got_sum,
-            "outcome": "ok",
-        }))
-    })()
-    .map_err(|mut fail: Fail| {
-        fail.status = exit::FAILED;
-        fail
-    })
-}
-
-fn refused(command: &str, fail: &Fail) -> Value {
-    json!({
-        "schema_version": SCHEMA,
-        "command": format!("{COMMAND} {command}"),
-        "error": {"code": fail.code, "message": fail.message},
-        "outcome": "refused",
-    })
-}
-
-pub fn print_list(root: &Path, paths: &[String]) -> u8 {
-    match list_hunks(root, paths) {
-        Ok(doc) => {
-            emit(&doc);
-            exit::OK
-        }
-        Err(fail) => {
-            emit(&refused("list", &fail));
-            eprintln!("stw worktree commit-plan: {}: {}", fail.code, fail.message);
-            fail.status
-        }
-    }
-}
-
-pub fn print_plan(root: &Path, ids: &[String]) -> u8 {
-    match make_plan(root, ids) {
-        Ok(doc) => {
-            emit(&doc);
-            exit::OK
-        }
-        Err(fail) => {
-            emit(&refused("plan", &fail));
-            eprintln!("stw worktree commit-plan: {}: {}", fail.code, fail.message);
-            fail.status
-        }
-    }
-}
-
-pub fn print_apply(root: &Path, plan: &Value, message: &str, expected: Option<&str>) -> u8 {
-    match apply_plan(root, plan, message, expected) {
-        Ok(doc) => {
-            emit(&doc);
-            exit::OK
-        }
-        Err(fail) => {
-            emit(&refused("apply", &fail));
-            eprintln!("stw worktree commit-apply: {}: {}", fail.code, fail.message);
-            fail.status
-        }
-    }
-}
-
-pub fn is_hunk_plan(doc: &Value) -> bool {
-    doc["command"].as_str() == Some("hunk-select plan")
-        || doc.get("plan").and_then(|p| p["command"].as_str()) == Some("hunk-select plan")
-}
-
-pub fn plan_body(doc: &Value) -> Value {
-    doc.get("plan")
-        .filter(|p| p["command"].as_str() == Some("hunk-select plan"))
-        .cloned()
-        .unwrap_or_else(|| doc.clone())
+        .map(build_patch)
+        .collect();
+    Ok((paths.into_iter().collect(), patches))
 }
 
 #[cfg(test)]

@@ -51,7 +51,6 @@ fn worktree_files() -> Vec<PathBuf> {
     for name in [
         "git_runner",
         "hunk_select",
-        "selective_commit",
         "check_runner",
         "worktree",
         "workspace",
@@ -130,8 +129,6 @@ const OLD_PHRASES: &[&str] = &[
     "workspace inspect",
     "workspace retirement-plan",
     "workspace resume",
-    "workspace commit-plan",
-    "workspace commit-apply",
     "workspace worktree-",
     "worktree-plan",
     "worktree-apply",
@@ -213,8 +210,6 @@ fn the_help_of_change_and_worktree_says_worktree() {
         "retirement-plan",
         "add-plan",
         "add-apply",
-        "commit-plan",
-        "commit-apply",
         "resume",
     ] {
         assert!(

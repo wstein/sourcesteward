@@ -1,6 +1,4 @@
 //! Explicit authoring and review checks for the Stw-Id commit trailer.
-pub(super) mod index;
-use index::CommitIndex;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -14,9 +12,13 @@ use super::{
 };
 use crate::git_runner::{self, Op, WorktreeOp};
 
-const REVIEW_LIMIT: usize = 200;
+pub(super) const REVIEW_LIMIT: usize = 200;
 
-fn selected_id(ctx: &Ctx, typed: Option<&str>, access: shortid::Access) -> Result<String> {
+pub(super) fn selected_id(
+    ctx: &Ctx,
+    typed: Option<&str>,
+    access: shortid::Access,
+) -> Result<String> {
     typed.map_or_else(|| current_id(ctx), |typed| ctx.resolve_for(typed, access))
 }
 
@@ -673,214 +675,7 @@ pub(super) fn advise(ctx: &Ctx, oid: ObjectId, at: AdviceAt) {
     }
 }
 
-pub(super) fn commit(
-    ctx: &Ctx,
-    typed: Option<&str>,
-    message: &str,
-    amend: bool,
-    tracked: bool,
-    paths: Vec<String>,
-) -> Result<Report> {
-    super::require_readable_refs(ctx, &[])?;
-    let cid = selected_id(ctx, typed, shortid::Access::Write)?;
-    let _lock = ctx.lock(&cid)?;
-    crate::signals::arm_stop().map_err(Refusal::failed)?;
-    let admin = worktree(ctx, &cid)?;
-    index::recover(ctx, &ctx.top, &admin)?;
-    let before = detached_head(ctx, &admin)?;
-    if amend {
-        require_amendable(ctx, &cid, before)?;
-    }
-    if amend
-        && candidates(ctx.repo.find_commit(before)?.message_raw()?)
-            .next()
-            .is_some()
-    {
-        // A head without any Stw-Id line is repaired by the amend; a foreign or malformed one is refused.
-        verify(ctx, &cid, before)?;
-    }
-
-    let message = message.trim_end_matches('\n');
-    if message.trim().is_empty() {
-        return Err(Refusal::usage(
-            "empty-message",
-            "provide a commit subject",
-            "stw change commit --help",
-        ));
-    }
-    let mut prepared = prepared_message(ctx, &cid, message.as_bytes())?;
-    prepared.push(b'\n');
-
-    require_same_head(ctx, &admin, before)?;
-    // `git commit` signs here: the same refusals as for stw's own commits, before anything is written
-    let signer = crate::repo::open_for_commit(&ctx.top)
-        .map_err(|e| Refusal::failed(e.to_string()))
-        .and_then(|repo| Ok(crate::commit_write::Signer::load(&repo)?))?;
-    let mut index = CommitIndex::capture(ctx, &admin, before, tracked, &paths)?;
-    require_same_head(ctx, &admin, before)?;
-    let mut record = CommitRecord::prepare(ctx, &cid, before)?;
-    let result = git_runner::shared().run_with_stdin(
-        &ctx.top,
-        Op::Worktree(WorktreeOp::CommitChange {
-            amend,
-            index: index.pending.clone(),
-            paths,
-            sign: signer.on(),
-        }),
-        Some(&prepared),
-    );
-    let (after, branch) = ctx.head_of(&admin).inspect_err(|_| index.keep = true)?;
-    if after != Some(before) || result.is_ok() {
-        index.publish()?;
-    }
-    record.finish(
-        ctx,
-        after.filter(|after| branch.is_none() && *after != before),
-    );
-    let writes = vec!["worktree-head", "index"];
-    if let Err(error) = result {
-        let mut failure = if after == Some(before) {
-            commit_failure(&signer, &error)
-        } else {
-            Refusal::failed(error.to_string())
-        };
-        if let Some(after) = after.filter(|after| *after != before) {
-            failure.message = format!("HEAD moved to {after}: {}", failure.message);
-            failure.writes = writes;
-        }
-        return Err(failure);
-    }
-    let head = after.filter(|_| branch.is_none()).ok_or_else(|| {
-        let mut failure =
-            Refusal::failed("git commit finished but the worktree HEAD is no longer detached");
-        failure.writes = writes.clone();
-        failure
-    })?;
-    if let Err(mut failure) = verify(ctx, &cid, head) {
-        failure.message = format!("git commit wrote {head}: {}", failure.message);
-        failure.writes = writes;
-        return Err(failure);
-    }
-    advise(ctx, head, AdviceAt::Commit);
-    let mut report = Report::new("done");
-    report.writes = writes;
-    report.field("id", json!(cid));
-    report.field("head", json!(head.to_string()));
-    report.text = format!("{head}\n");
-    let undo = format!("stw undo {}", record.journal.id());
-    report.field("operation", json!(record.journal.id()));
-    report.field("undo", json!(undo));
-    report.next.push((
-        format!("stw change save {cid}"),
-        "record the new worktree head".into(),
-    ));
-    Ok(report)
-}
-
-/// Why a `git commit` that left HEAD where it was failed. The signer is not started a second time to find out (it may
-/// ask for a passphrase or a touch of a key), so this reads Git's own words and stays with `failed` where in doubt.
-fn commit_failure(signer: &crate::commit_write::Signer, error: &git_runner::GitError) -> Refusal {
-    let mut failure = Refusal::failed(error.to_string());
-    if !signer.on() {
-        return failure;
-    }
-    if matches!(error, git_runner::GitError::Timeout { .. }) {
-        // a hook can hang as well: the code stays
-        failure.message = format!(
-            "{}; Git signs this commit, and a signer that waits for a passphrase or a touch of a key holds it up",
-            failure.message
-        );
-        failure.next = signer.next().to_string();
-        return failure;
-    }
-    if matches!(
-        error,
-        git_runner::GitError::Exit {
-            code: Some(128),
-            ..
-        }
-    ) && crate::commit_write::git_could_not_sign(&failure.message)
-    {
-        failure.code = "signing-failed";
-        failure.message = format!(
-            "the commit could not be signed; nothing was changed: {}",
-            failure.message
-        );
-        failure.next = signer.next().to_string();
-    } else {
-        failure.message = format!("{} (signing was on)", failure.message);
-    }
-    failure
-}
-
-/// The journal record of a `change commit`: `stw undo` moves the HEAD back. It is written before git runs, so a
-/// killed command leaves a `prepared` record.
-struct CommitRecord {
-    journal: crate::journal::Journal,
-    entry: usize,
-}
-
-impl CommitRecord {
-    fn prepare(ctx: &Ctx, cid: &str, before: ObjectId) -> Result<CommitRecord> {
-        let id = crate::journal::new_id("commit");
-        let mut journal = crate::journal::Journal::begin(&ctx.repo, id, "commit", &ctx.top, "");
-        journal.rec.change = cid.to_string();
-        let worktree = crate::output::p2s(&ctx.top);
-        let entry = journal
-            .prepare_ref(&ctx.repo, "HEAD", Some(before), None, false, &worktree)
-            .map_err(|e| Refusal::failed(format!("journal: {e}; nothing was committed")))?;
-        Ok(CommitRecord { journal, entry })
-    }
-
-    /// `after` is the new HEAD, `None` when git did not move it. The commit stands also when the record cannot be
-    /// finished, so that is only a note.
-    fn finish(&mut self, ctx: &Ctx, after: Option<ObjectId>) {
-        let state = match after {
-            Some(_) => crate::journal::STATE_COMPLETED,
-            None => crate::journal::STATE_FAILED,
-        };
-        let done = self
-            .journal
-            .finish_ref(&ctx.repo, self.entry, state, after)
-            .and_then(|()| self.journal.finish());
-        if let Err(e) = done {
-            eprintln!("warning: the journal record of this commit stays unfinished: {e}");
-        }
-        crate::journal::retain(&ctx.repo, crate::journal::now_secs());
-    }
-}
-
-/// `--amend` replaces a commit of this Change: above its base, never the base itself or a commit
-/// that does not descend from it.
-fn require_amendable(ctx: &Ctx, cid: &str, head: ObjectId) -> Result<()> {
-    let base = ctx.load(cid)?.base()?;
-    let outside = || {
-        Refusal::new(
-            "amend-outside-change",
-            format!("commit {head} is not a commit of change {cid} above its base {base}; amend only your own commits"),
-            "stw change commit --help",
-        )
-    };
-    let mut cursor = head;
-    for _ in 0..=REVIEW_LIMIT {
-        if cursor == base {
-            return if cursor == head {
-                Err(outside())
-            } else {
-                Ok(())
-            };
-        }
-        let commit = ctx.repo.find_commit(cursor)?;
-        let parent = commit.parent_ids().next().map(gix::Id::detach);
-        match parent {
-            Some(parent) => cursor = parent,
-            None => break,
-        }
-    }
-    Err(outside())
-}
-
-fn require_same_head(ctx: &Ctx, admin: &Path, expected: ObjectId) -> Result<()> {
+pub(super) fn require_same_head(ctx: &Ctx, admin: &Path, expected: ObjectId) -> Result<()> {
     if detached_head(ctx, admin)? != expected {
         return Err(Refusal::new(
             "worktree-head-moved",
@@ -965,28 +760,5 @@ mod tests {
             b"s\n\nStw-Id: K7M39QW2X4TB\nStw-Id: K7M39QW2X4TB0\n",
             "K7M39QW2X4TB0"
         ));
-    }
-}
-
-#[cfg(test)]
-mod signing_tests {
-    use super::*;
-
-    #[test]
-    fn a_commit_that_times_out_while_git_signs_names_the_signer() {
-        let dir = tempfile::tempdir().unwrap();
-        gix::init(dir.path()).unwrap();
-        let config = dir.path().join(".git/config");
-        let mut text = std::fs::read_to_string(&config).unwrap();
-        text.push_str("[commit]\n\tgpgsign = true\n[gpg]\n\tformat = ssh\n");
-        std::fs::write(&config, text).unwrap();
-        let repo = crate::repo::open(dir.path()).unwrap();
-        let signer = crate::commit_write::Signer::load(&repo)
-            .ok()
-            .expect("the setting is read");
-        let timeout = git_runner::GitError::Timeout { secs: 120 };
-        let said = commit_failure(&signer, &timeout);
-        assert!(said.message.contains("signer"), "{}", said.message);
-        assert_eq!((said.code, said.next.as_str()), ("failed", "ssh-add"));
     }
 }

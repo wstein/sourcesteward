@@ -326,7 +326,17 @@ fn execute(
             amend,
             tracked,
             paths,
-        }) => trailer::commit(&ctx, id.as_deref(), &message, amend, tracked, paths),
+        }) => record_store::commit(
+            &ctx,
+            id.as_deref(),
+            record_store::Ask {
+                named: paths,
+                tracked,
+                amend,
+                message,
+                ..Default::default()
+            },
+        ),
         Some(ChangeCommand::Absorb {
             apply,
             plan_sum,

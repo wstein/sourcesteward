@@ -164,16 +164,17 @@ records available to the next person or agent. `undo-plan` checks whether
 one local branch can return to an older reflog value. Applying the undo
 checks the branch's expected current SHA and saves a backup ref.
 
-### Save a handoff or review only the selected changes
+### Commit selected changes and save a handoff
 
 ```sh
+stw commit -m "fix: render the empty list" -- src/lib.rs
 stw worktree checkpoint --task renderer-fix --plan --json
-stw worktree commit-plan --source index src/lib.rs --json
 ```
 
+`stw commit` commits the tracked files of a Task, or only the named files or
+hunks; `--dry-run --json` shows what it would take.
 A checkpoint preserves the staged index and working-tree contents separately.
-`stw worktree resume` restores them into a fresh linked worktree.
-`commit-plan` previews a commit limited to the selected paths. For a published
+`stw worktree resume` restores them into a fresh linked worktree. For a published
 pull request, `stw inspect github OWNER/REPO PR` reads the changed paths and
 comparison context without checking out the branch.
 

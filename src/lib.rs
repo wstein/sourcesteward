@@ -46,7 +46,6 @@ pub mod restack_apply;
 pub mod restack_plan;
 pub mod review;
 mod review_body;
-pub mod selective_commit;
 pub mod sha256;
 pub mod signals;
 pub mod status;

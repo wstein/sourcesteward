@@ -157,7 +157,7 @@ pub(super) fn save_reporting(
             ));
         }
     }
-    super::trailer::index::recover(ctx, &path, &admin)?;
+    crate::record::publish::recover(&path, &admin)?;
     let (head, branch) = ctx.head_of(&admin)?;
     if let Some(branch) = branch {
         return Err(Refusal::new(

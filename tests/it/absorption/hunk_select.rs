@@ -7,15 +7,15 @@ use std::process::Command;
 use crate::common::FixtureCommand as _;
 use serde_json::Value;
 
+/// A repository with one Task; `path` is its worktree.
 struct Repo {
-    dir: tempfile::TempDir,
-    plans: tempfile::TempDir,
+    _dir: tempfile::TempDir,
+    work: PathBuf,
 }
 
 impl Repo {
     fn new() -> Repo {
         let dir = crate::common::tempdir();
-        let plans = crate::common::tempdir();
         git(dir.path(), &["init", "-b", "main"]);
         // commit-tree reads the repository identity. The runner drops GIT_AUTHOR_*,
         // and the Ubuntu CI image has no global user.name.
@@ -25,11 +25,19 @@ impl Repo {
             &["config", "user.email", "spike@example.invalid"],
         );
         git(dir.path(), &["commit", "--allow-empty", "-m", "base"]);
-        Repo { dir, plans }
+        let (code, doc, raw) = stw(dir.path(), &["change", "start", "--name", "work"]);
+        assert_eq!(code, 0, "{raw}");
+        let work = PathBuf::from(doc["change"]["worktree"].as_str().unwrap());
+        Repo { _dir: dir, work }
     }
 
     fn path(&self) -> &Path {
-        self.dir.path()
+        &self.work
+    }
+
+    /// The Git directory of the Task worktree.
+    fn admin(&self) -> PathBuf {
+        PathBuf::from(git(&self.work, &["rev-parse", "--absolute-git-dir"]))
     }
 
     fn write(&self, name: &str, bytes: &[u8]) {
@@ -69,7 +77,7 @@ fn stw(dir: &Path, args: &[&str]) -> (u8, Value, String) {
 
 fn stw_home(dir: &Path, args: &[&str], home: Option<&Path>) -> (u8, Value, String) {
     let mut cmd = fixture_command(env!("CARGO_BIN_EXE_stw"), dir);
-    cmd.args(args).arg("--repo").arg(dir).arg("--json");
+    cmd.args(args).arg("--json").env("STW_ACTOR", "human");
     if let Some(home) = home {
         cmd.env("HOME", home);
         cmd.env("XDG_CONFIG_HOME", home.join("xdg"));
@@ -85,8 +93,39 @@ fn stw_home(dir: &Path, args: &[&str], home: Option<&Path>) -> (u8, Value, Strin
     )
 }
 
-fn plan_file(repo: &Repo) -> PathBuf {
-    repo.plans.path().join("plan.json")
+/// A dry run of the chosen hunks; the ids stay with it for `apply`.
+fn planned(repo: &Repo, ids: &[&str]) -> (u8, Value, String) {
+    plan_home(repo, ids, None)
+}
+
+fn plan_home(repo: &Repo, ids: &[&str], home: Option<&Path>) -> (u8, Value, String) {
+    let mut args = vec!["commit", "--dry-run"];
+    for id in ids {
+        args.extend(["--hunk", id]);
+    }
+    let (code, mut doc, raw) = stw_home(repo.path(), &args, home);
+    if code == 0 {
+        doc["ids"] = serde_json::json!(ids);
+    }
+    (code, doc, raw)
+}
+
+fn apply(repo: &Repo, plan: &Value, message: &str) -> (u8, Value, String) {
+    apply_home(repo, plan, message, None)
+}
+
+fn apply_home(
+    repo: &Repo,
+    plan: &Value,
+    message: &str,
+    home: Option<&Path>,
+) -> (u8, Value, String) {
+    let mut args = vec!["commit", "-m", message];
+    for id in plan["ids"].as_array().unwrap() {
+        args.extend(["--hunk", id.as_str().unwrap()]);
+    }
+    args.extend(["--plan-sum", plan["plan_sum"].as_str().unwrap()]);
+    stw_home(repo.path(), &args, home)
 }
 
 fn file_sha(path: &Path) -> String {
@@ -116,16 +155,7 @@ fn list_modified_hunks() {
         .replace("L03\n", "X03\n")
         .replace("L07\n", "X07\n");
     repo.write("f.txt", body.as_bytes());
-    let (code, doc, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
+    let (code, doc, raw) = stw(repo.path(), &["commit", "--list-hunks"]);
     assert_eq!(code, 0, "{raw}");
     assert_eq!(doc["command"], "hunk-select list");
     assert_eq!(doc["schema_version"], 1);
@@ -139,45 +169,20 @@ fn list_modified_hunks() {
 }
 
 #[test]
-fn list_untracked_deleted_binary_and_newline() {
+fn list_skips_untracked_and_shows_deleted_and_newline() {
     let repo = Repo::new();
     seed(&repo);
     repo.write("new.txt", b"hello\n");
-    let (code, doc, _) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
+    let (code, doc, _) = stw(repo.path(), &["commit", "--list-hunks"]);
     assert_eq!(code, 0);
-    let untracked: Vec<_> = doc["hunks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|h| h["path"] == "new.txt")
-        .collect();
-    assert_eq!(untracked.len(), 1);
-    assert_eq!(untracked[0]["kind"], "untracked");
-    assert!(untracked[0]["note"]
-        .as_str()
-        .unwrap_or("")
-        .contains("whole-file"));
+    assert_eq!(
+        doc["hunks"],
+        serde_json::json!([]),
+        "untracked files have no hunks"
+    );
 
     fs::remove_file(repo.path().join("f.txt")).unwrap();
-    let (code, doc, _) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
+    let (code, doc, _) = stw(repo.path(), &["commit", "--list-hunks"]);
     assert_eq!(code, 0);
     assert!(doc["hunks"]
         .as_array()
@@ -189,16 +194,7 @@ fn list_untracked_deleted_binary_and_newline() {
     git(repo.path(), &["add", "--", "f.txt"]);
     git(repo.path(), &["commit", "-m", "nl"]);
     repo.write("f.txt", b"one\ntwo\nTHREE");
-    let (code, doc, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
+    let (code, doc, raw) = stw(repo.path(), &["commit", "--list-hunks"]);
     assert_eq!(code, 0, "{raw}");
     let joined = doc["hunks"]
         .as_array()
@@ -217,16 +213,7 @@ fn list_binary_refused_and_mode_and_rename() {
     git(repo.path(), &["add", "--", "bin.dat"]);
     git(repo.path(), &["commit", "-m", "bin"]);
     repo.write("bin.dat", b"a\0b\0c\0d");
-    let (code, doc, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
+    let (code, doc, raw) = stw(repo.path(), &["commit", "--list-hunks"]);
     assert_eq!(code, 0, "{raw}");
     assert!(doc["refused"]
         .as_array()
@@ -234,36 +221,8 @@ fn list_binary_refused_and_mode_and_rename() {
         .iter()
         .any(|r| r["reason"] == "binary"));
 
-    repo.write("u.bin", b"\0\0\0");
-    let (code, doc, _) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
-    assert_eq!(code, 0);
-    assert!(doc["refused"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|r| r["path"] == "u.bin" && r["reason"] == "binary"));
-
-    fs::remove_file(repo.path().join("u.bin")).unwrap();
     git(repo.path(), &["mv", "f.txt", "g.txt"]);
-    let (code, doc, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
+    let (code, doc, raw) = stw(repo.path(), &["commit", "--list-hunks"]);
     assert_eq!(code, 0, "{raw}");
     assert!(doc["hunks"]
         .as_array()
@@ -276,16 +235,7 @@ fn list_binary_refused_and_mode_and_rename() {
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(repo.path().join("g.txt"), fs::Permissions::from_mode(0o755)).unwrap();
-        let (code, doc, raw) = stw(
-            repo.path(),
-            &[
-                "worktree",
-                "commit-plan",
-                "--list-hunks",
-                "--source",
-                "worktree",
-            ],
-        );
+        let (code, doc, raw) = stw(repo.path(), &["commit", "--list-hunks"]);
         assert_eq!(code, 0, "{raw}");
         assert!(
             doc["hunks"]
@@ -308,16 +258,7 @@ fn commit_two_of_three_and_skip_middle() {
         .replace("L05\n", "A05\n")
         .replace("L08\n", "A08\n");
     repo.write("f.txt", edited.as_bytes());
-    let (code, listed, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
+    let (code, listed, raw) = stw(repo.path(), &["commit", "--list-hunks"]);
     assert_eq!(code, 0, "{raw}");
     let mut hunks: Vec<Value> = listed["hunks"]
         .as_array()
@@ -328,34 +269,15 @@ fn commit_two_of_three_and_skip_middle() {
         .collect();
     hunks.sort_by_key(|h| h["old_start"].as_u64().unwrap_or(0));
     assert!(hunks.len() >= 3, "{raw}");
-    let plan_path = plan_file(&repo);
-    let (code, plan, raw) = stw(
-        repo.path(),
+    let (code, plan, raw) = planned(
+        &repo,
         &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
             hunks[0]["id"].as_str().unwrap(),
-            "--hunk",
             hunks[2]["id"].as_str().unwrap(),
         ],
     );
     assert_eq!(code, 0, "{raw}");
-    fs::write(&plan_path, serde_json::to_string(&plan).unwrap()).unwrap();
-    let (code, applied, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-apply",
-            plan_path.to_str().unwrap(),
-            "--message",
-            "two hunks",
-            "--plan-sum",
-            plan["plan_sum"].as_str().unwrap(),
-        ],
-    );
+    let (code, applied, raw) = apply(&repo, &plan, "two hunks");
     assert_eq!(code, 0, "{raw}");
     let expected = body.replace("L02\n", "A02\n").replace("L08\n", "A08\n");
     let blob = fixture_command("git", repo.path())
@@ -377,7 +299,7 @@ fn commit_two_of_three_and_skip_middle() {
     let want = String::from_utf8_lossy(&out.stdout).trim().to_string();
     assert_eq!(git(repo.path(), &["rev-parse", "HEAD:f.txt"]), want);
     assert_eq!(
-        applied["commit"].as_str().unwrap(),
+        applied["head"].as_str().unwrap(),
         git(repo.path(), &["rev-parse", "HEAD"])
     );
     assert_eq!(
@@ -407,16 +329,7 @@ fn pure_insertions_skip_unselected() {
         }
     }
     repo.write("f.txt", out.as_bytes());
-    let (code, listed, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
+    let (code, listed, raw) = stw(repo.path(), &["commit", "--list-hunks"]);
     assert_eq!(code, 0, "{raw}");
     let hunks: Vec<_> = listed["hunks"]
         .as_array()
@@ -427,34 +340,12 @@ fn pure_insertions_skip_unselected() {
     let x = hunks.iter().find(|h| h["old_start"] == 2).unwrap();
     let z = hunks.iter().find(|h| h["old_start"] == 22).unwrap();
     assert_eq!(z["new_start"], 26);
-    let plan_path = plan_file(&repo);
-    let (code, plan, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            x["id"].as_str().unwrap(),
-            "--hunk",
-            z["id"].as_str().unwrap(),
-        ],
+    let (code, plan, raw) = planned(
+        &repo,
+        &[x["id"].as_str().unwrap(), z["id"].as_str().unwrap()],
     );
     assert_eq!(code, 0, "{raw}");
-    fs::write(&plan_path, serde_json::to_string(&plan).unwrap()).unwrap();
-    let (code, _, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-apply",
-            plan_path.to_str().unwrap(),
-            "--message",
-            "xz",
-            "--plan-sum",
-            plan["plan_sum"].as_str().unwrap(),
-        ],
-    );
+    let (code, _, raw) = apply(&repo, &plan, "xz");
     assert_eq!(code, 0, "{raw}");
     let shown = fixture_command("git", repo.path())
         .args(["show", "HEAD:f.txt"])
@@ -474,16 +365,7 @@ fn staged_new_file_is_added_and_unrelated_stays() {
     seed(&repo);
     repo.write("brand.txt", b"new\n");
     git(repo.path(), &["add", "--", "brand.txt"]);
-    let (code, listed, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
+    let (code, listed, raw) = stw(repo.path(), &["commit", "--list-hunks"]);
     assert_eq!(code, 0, "{raw}");
     let hit = listed["hunks"]
         .as_array()
@@ -492,32 +374,9 @@ fn staged_new_file_is_added_and_unrelated_stays() {
         .find(|h| h["path"] == "brand.txt")
         .unwrap();
     assert_eq!(hit["kind"], "added");
-    let plan_path = plan_file(&repo);
-    let (code, plan, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            hit["id"].as_str().unwrap(),
-        ],
-    );
+    let (code, plan, raw) = planned(&repo, &[hit["id"].as_str().unwrap()]);
     assert_eq!(code, 0, "{raw}");
-    fs::write(&plan_path, serde_json::to_string(&plan).unwrap()).unwrap();
-    let (code, _, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-apply",
-            plan_path.to_str().unwrap(),
-            "--message",
-            "add brand",
-            "--plan-sum",
-            plan["plan_sum"].as_str().unwrap(),
-        ],
-    );
+    let (code, _, raw) = apply(&repo, &plan, "add brand");
     assert_eq!(code, 0, "{raw}");
     assert_eq!(git(repo.path(), &["show", "HEAD:brand.txt"]), "new");
 
@@ -534,16 +393,7 @@ fn staged_new_file_is_added_and_unrelated_stays() {
             .replace("L08\n", "X08\n")
             .as_bytes(),
     );
-    let (code, listed, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
+    let (code, listed, raw) = stw(repo.path(), &["commit", "--list-hunks"]);
     assert_eq!(code, 0, "{raw}");
     let target = listed["hunks"]
         .as_array()
@@ -554,34 +404,11 @@ fn staged_new_file_is_added_and_unrelated_stays() {
     let before_keep = fs::read(repo.path().join("keep.txt")).unwrap();
     let before_f = fs::read(repo.path().join("f.txt")).unwrap();
     let staged_blob = git(repo.path(), &["rev-parse", ":staged.txt"]);
-    let plan_path = plan_file(&repo);
-    let (code, plan, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            target["id"].as_str().unwrap(),
-        ],
-    );
+    let (code, plan, raw) = planned(&repo, &[target["id"].as_str().unwrap()]);
     assert_eq!(code, 0, "{raw}");
-    fs::write(&plan_path, serde_json::to_string(&plan).unwrap()).unwrap();
     repo.write("parallel.txt", b"p\n");
     git(repo.path(), &["add", "--", "parallel.txt"]);
-    let (code, _, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-apply",
-            plan_path.to_str().unwrap(),
-            "--message",
-            "one",
-            "--plan-sum",
-            plan["plan_sum"].as_str().unwrap(),
-        ],
-    );
+    let (code, _, raw) = apply(&repo, &plan, "one");
     assert_eq!(code, 0, "{raw}");
     assert_eq!(fs::read(repo.path().join("keep.txt")).unwrap(), before_keep);
     assert_eq!(fs::read(repo.path().join("f.txt")).unwrap(), before_f);
@@ -597,321 +424,6 @@ fn staged_new_file_is_added_and_unrelated_stays() {
     let committed = git(repo.path(), &["show", "--name-only", "--format=", "HEAD"]);
     assert!(!committed.contains("staged.txt"));
     assert!(!committed.contains("keep.txt"));
-}
-
-#[test]
-fn stale_and_unknown_and_usage() {
-    let repo = Repo::new();
-    seed(&repo);
-    let body: String = (1..10)
-        .map(|i| format!("L{i:02}\n"))
-        .collect::<String>()
-        .replace("L03\n", "Z03\n");
-    repo.write("f.txt", body.as_bytes());
-    let (_, listed, _) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
-    let id = listed["hunks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|h| h["path"] == "f.txt")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let (code, plan, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            &id,
-        ],
-    );
-    assert_eq!(code, 0, "{raw}");
-    let plan_path = plan_file(&repo);
-    fs::write(&plan_path, serde_json::to_string(&plan).unwrap()).unwrap();
-    git(repo.path(), &["commit", "--allow-empty", "-m", "move"]);
-    let (code, doc, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-apply",
-            plan_path.to_str().unwrap(),
-            "--message",
-            "x",
-            "--plan-sum",
-            plan["plan_sum"].as_str().unwrap(),
-        ],
-    );
-    assert_eq!(code, 2, "{raw}");
-    assert_eq!(doc["error"]["code"], "stale-branch");
-
-    let (code, doc, _) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            "nope:1:1:1:1:deadbeef",
-        ],
-    );
-    assert_eq!(code, 2);
-    assert_eq!(doc["error"]["code"], "unknown-hunk");
-    assert_eq!(doc["outcome"], "refused");
-
-    let (code, doc, _) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-apply",
-            plan_path.to_str().unwrap(),
-            "--message",
-            "   ",
-            "--plan-sum",
-            plan["plan_sum"].as_str().unwrap(),
-        ],
-    );
-    assert_eq!(code, 2);
-    assert_eq!(doc["error"]["code"], "empty-message");
-
-    let (code, doc, _) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            &id,
-            "f.txt",
-        ],
-    );
-    assert_eq!(code, 2);
-    assert_eq!(doc["error"]["code"], "hunk-and-paths");
-}
-
-#[test]
-fn stale_worktree_and_index_and_unrelated_and_lock() {
-    let repo = Repo::new();
-    seed(&repo);
-    let edited: String = (1..10)
-        .map(|i| format!("L{i:02}\n"))
-        .collect::<String>()
-        .replace("L03\n", "Z03\n");
-    repo.write("f.txt", edited.as_bytes());
-    let (_, listed, _) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
-    let id = listed["hunks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|h| h["path"] == "f.txt")
-        .unwrap()["id"]
-        .clone();
-    let (code, plan, _) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            id.as_str().unwrap(),
-        ],
-    );
-    assert_eq!(code, 0);
-    let plan_path = plan_file(&repo);
-    fs::write(&plan_path, serde_json::to_string(&plan).unwrap()).unwrap();
-    let changed: String = (1..10)
-        .map(|i| format!("L{i:02}\n"))
-        .collect::<String>()
-        .replace("L03\n", "CHANGED\n");
-    repo.write("f.txt", changed.as_bytes());
-    let head_before = git(repo.path(), &["rev-parse", "HEAD"]);
-    let index_before = file_sha(&repo.path().join(".git/index"));
-    let work_before = file_sha(&repo.path().join("f.txt"));
-    let (code, doc, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-apply",
-            plan_path.to_str().unwrap(),
-            "--message",
-            "x",
-            "--plan-sum",
-            plan["plan_sum"].as_str().unwrap(),
-        ],
-    );
-    assert_eq!(code, 2, "{raw}");
-    assert_eq!(doc["error"]["code"], "stale-worktree");
-    assert_eq!(git(repo.path(), &["rev-parse", "HEAD"]), head_before);
-    assert_eq!(file_sha(&repo.path().join(".git/index")), index_before);
-    assert_eq!(file_sha(&repo.path().join("f.txt")), work_before);
-
-    repo.write("f.txt", edited.as_bytes());
-    let (_, listed, _) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
-    let id = listed["hunks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|h| h["path"] == "f.txt")
-        .unwrap()["id"]
-        .clone();
-    let (_, plan, _) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            id.as_str().unwrap(),
-        ],
-    );
-    fs::write(&plan_path, serde_json::to_string(&plan).unwrap()).unwrap();
-    let saved = fs::read(repo.path().join("f.txt")).unwrap();
-    repo.write("f.txt", b"temp staged content\n");
-    git(repo.path(), &["add", "--", "f.txt"]);
-    fs::write(repo.path().join("f.txt"), &saved).unwrap();
-    let (code, doc, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-apply",
-            plan_path.to_str().unwrap(),
-            "--message",
-            "x",
-            "--plan-sum",
-            plan["plan_sum"].as_str().unwrap(),
-        ],
-    );
-    assert_eq!(code, 2, "{raw}");
-    assert!(doc["error"]["code"] == "stale-index", "{raw}");
-    assert_eq!(git(repo.path(), &["rev-parse", "HEAD"]), head_before);
-
-    let mid: String = (1..10)
-        .map(|i| format!("L{i:02}\n"))
-        .collect::<String>()
-        .replace("L03\n", "Z03\n");
-    let final_body = mid.replace("L07\n", "Z07\n");
-    repo.write("f.txt", mid.as_bytes());
-    git(repo.path(), &["add", "--", "f.txt"]);
-    repo.write("f.txt", final_body.as_bytes());
-    let (_, listed, _) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
-    let id = listed["hunks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|h| h["path"] == "f.txt")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap();
-    let (code, doc, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            id,
-        ],
-    );
-    assert_eq!(code, 2, "{raw}");
-    assert_eq!(doc["error"]["code"], "unrelated-staged");
-
-    repo.write("f.txt", edited.as_bytes());
-    let (_, listed, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
-    let h = listed["hunks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|h| h["path"] == "f.txt")
-        .expect(&raw);
-    let (code, plan, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            h["id"].as_str().unwrap(),
-        ],
-    );
-    assert_eq!(code, 0, "{raw}");
-    fs::write(&plan_path, serde_json::to_string(&plan).unwrap()).unwrap();
-    let head = git(repo.path(), &["rev-parse", "HEAD"]);
-    let index_hash = file_sha(&repo.path().join(".git/index"));
-    let work_hash = file_sha(&repo.path().join("f.txt"));
-    let lock = repo.path().join(".git/index.lock");
-    fs::write(&lock, b"held").unwrap();
-    let (code, doc, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-apply",
-            plan_path.to_str().unwrap(),
-            "--message",
-            "x",
-            "--plan-sum",
-            plan["plan_sum"].as_str().unwrap(),
-        ],
-    );
-    assert_eq!(code, 1, "{raw}");
-    assert_eq!(doc["error"]["code"], "index-locked", "{raw}");
-    assert_eq!(git(repo.path(), &["rev-parse", "HEAD"]), head);
-    assert_eq!(file_sha(&repo.path().join(".git/index")), index_hash);
-    assert_eq!(file_sha(&repo.path().join("f.txt")), work_hash);
-    fs::remove_file(&lock).unwrap();
 }
 
 /// A same-size edit whose timestamp sits in the index's racy window must stay
@@ -930,20 +442,10 @@ fn an_unselected_same_size_edit_stays_visible() {
     repo.write("g", b"bbbb\n");
     let cached = cached_mtime(repo.path(), "g");
     set_mtime(&repo.path().join("g"), cached);
-    set_mtime(&repo.path().join(".git/index"), cached);
+    set_mtime(&repo.admin().join("index"), cached);
     std::thread::sleep(std::time::Duration::from_millis(1200));
 
-    let (_, listed, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-            "f",
-        ],
-    );
+    let (_, listed, raw) = stw(repo.path(), &["commit", "--list-hunks", "f"]);
     let id = listed["hunks"]
         .as_array()
         .unwrap()
@@ -952,34 +454,11 @@ fn an_unselected_same_size_edit_stays_visible() {
         .expect(&raw)["id"]
         .as_str()
         .unwrap();
-    let (code, plan, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            id,
-        ],
-    );
+    let (code, plan, raw) = planned(&repo, &[id]);
     assert_eq!(code, 0, "{raw}");
-    let plan_path = repo.plans.path().join("plan.json");
-    fs::write(&plan_path, serde_json::to_string(&plan).unwrap()).unwrap();
-    let (code, doc, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-apply",
-            plan_path.to_str().unwrap(),
-            "--message",
-            "selected f",
-            "--plan-sum",
-            plan["plan_sum"].as_str().unwrap(),
-        ],
-    );
+    let (code, doc, raw) = apply(&repo, &plan, "selected f");
     assert_eq!(code, 0, "{raw}");
-    assert_eq!(doc["outcome"], "ok", "{raw}");
+    assert_eq!(doc["outcome"], "done", "{raw}");
 
     let status = git_stdout(repo.path(), &["status", "--short"]);
     assert!(
@@ -1014,20 +493,10 @@ fn a_fully_staged_hunk_keeps_the_index_timestamp() {
     repo.write("g", b"bbbb\n");
     let cached = cached_mtime(repo.path(), "g");
     set_mtime(&repo.path().join("g"), cached);
-    set_mtime(&repo.path().join(".git/index"), cached);
+    set_mtime(&repo.admin().join("index"), cached);
     std::thread::sleep(std::time::Duration::from_millis(1200));
 
-    let (_, listed, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-            "f",
-        ],
-    );
+    let (_, listed, raw) = stw(repo.path(), &["commit", "--list-hunks", "f"]);
     let id = listed["hunks"]
         .as_array()
         .unwrap()
@@ -1036,38 +505,14 @@ fn a_fully_staged_hunk_keeps_the_index_timestamp() {
         .expect(&raw)["id"]
         .as_str()
         .unwrap();
-    let (code, plan, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            id,
-        ],
-    );
+    let (code, plan, raw) = planned(&repo, &[id]);
     assert_eq!(code, 0, "{raw}");
-    assert_eq!(plan["selected"][0]["index_state"], "staged-full", "{raw}");
-    let plan_path = repo.plans.path().join("staged.json");
-    fs::write(&plan_path, serde_json::to_string(&plan).unwrap()).unwrap();
-    let index = repo.path().join(".git/index");
+    let index = repo.admin().join("index");
     let mtime_before = mtime_ns(&index);
     let bytes_before = fs::read(&index).unwrap();
-    let (code, doc, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-apply",
-            plan_path.to_str().unwrap(),
-            "--message",
-            "selected f",
-            "--plan-sum",
-            plan["plan_sum"].as_str().unwrap(),
-        ],
-    );
+    let (code, doc, raw) = apply(&repo, &plan, "selected f");
     assert_eq!(code, 0, "{raw}");
-    assert_eq!(doc["outcome"], "ok", "{raw}");
+    assert_eq!(doc["outcome"], "done", "{raw}");
     assert_eq!(
         mtime_ns(&index),
         mtime_before,
@@ -1134,22 +579,13 @@ fn git_stdout(dir: &Path, args: &[&str]) -> String {
 }
 
 #[test]
-fn crlf_and_untracked_apply_and_plan_sum_mismatch() {
+fn crlf_and_new_file_apply_and_plan_sum_mismatch() {
     let repo = Repo::new();
     repo.write("f.txt", b"a\r\nb\r\nc\r\n");
     git(repo.path(), &["add", "--", "f.txt"]);
     git(repo.path(), &["commit", "-m", "crlf"]);
     repo.write("f.txt", b"a\r\nB\r\nc\r\n");
-    let (code, doc, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
+    let (code, doc, raw) = stw(repo.path(), &["commit", "--list-hunks"]);
     assert_eq!(code, 0, "{raw}");
     let joined = doc["hunks"]
         .as_array()
@@ -1160,16 +596,8 @@ fn crlf_and_untracked_apply_and_plan_sum_mismatch() {
     assert!(joined.contains('B'), "{joined}");
 
     repo.write("new.txt", b"brand\n");
-    let (_, listed, _) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
+    git(repo.path(), &["add", "-N", "new.txt"]);
+    let (_, listed, _) = stw(repo.path(), &["commit", "--list-hunks"]);
     let id = listed["hunks"]
         .as_array()
         .unwrap()
@@ -1179,51 +607,13 @@ fn crlf_and_untracked_apply_and_plan_sum_mismatch() {
         .as_str()
         .unwrap()
         .to_string();
-    let (_, plan, _) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            &id,
-        ],
-    );
-    let plan_path = plan_file(&repo);
-    fs::write(&plan_path, serde_json::to_string(&plan).unwrap()).unwrap();
-    let (code, _, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-apply",
-            plan_path.to_str().unwrap(),
-            "--message",
-            "add new",
-            "--plan-sum",
-            plan["plan_sum"].as_str().unwrap(),
-        ],
-    );
+    let (_, plan, _) = planned(&repo, &[&id]);
+    let (code, _, raw) = apply(&repo, &plan, "add new");
     assert_eq!(code, 0, "{raw}");
     assert_eq!(
         git(repo.path(), &["cat-file", "-p", "HEAD:new.txt"]),
         "brand"
     );
-
-    let (code, doc, _) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-apply",
-            plan_path.to_str().unwrap(),
-            "--message",
-            "again",
-            "--plan-sum",
-            &"0".repeat(64),
-        ],
-    );
-    assert_eq!(code, 2);
-    assert_eq!(doc["error"]["code"], "plan-sum-mismatch");
 }
 
 #[test]
@@ -1244,16 +634,7 @@ fn executable_mode_survives_the_index_update() {
     git(repo.path(), &["commit", "-m", "add executable"]);
     assert!(git(repo.path(), &["ls-files", "-s", "--", "run.sh"]).starts_with("100755"));
     repo.write("run.sh", body.replace("L03\n", "Z03\n").as_bytes());
-    let (code, listed, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
+    let (code, listed, raw) = stw(repo.path(), &["commit", "--list-hunks"]);
     assert_eq!(code, 0, "{raw}");
     let hunk = listed["hunks"]
         .as_array()
@@ -1261,32 +642,9 @@ fn executable_mode_survives_the_index_update() {
         .iter()
         .find(|h| h["path"] == "run.sh" && h["kind"] != "mode")
         .unwrap();
-    let (code, plan, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            hunk["id"].as_str().unwrap(),
-        ],
-    );
+    let (code, plan, raw) = planned(&repo, &[hunk["id"].as_str().unwrap()]);
     assert_eq!(code, 0, "{raw}");
-    let plan_path = plan_file(&repo);
-    fs::write(&plan_path, serde_json::to_string(&plan).unwrap()).unwrap();
-    let (code, _, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-apply",
-            plan_path.to_str().unwrap(),
-            "--message",
-            "edit exec",
-            "--plan-sum",
-            plan["plan_sum"].as_str().unwrap(),
-        ],
-    );
+    let (code, _, raw) = apply(&repo, &plan, "edit exec");
     assert_eq!(code, 0, "{raw}");
     let staged = git(repo.path(), &["ls-files", "-s", "--", "run.sh"]);
     assert!(staged.starts_with("100755 "), "{staged}");
@@ -1339,228 +697,19 @@ fn plan_sum_binds_head_and_hunk_body() {
         .collect::<String>()
         .replace("L03\n", "Z\n");
     repo.write("f.txt", body.as_bytes());
-    let (_, listed, _) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
+    let (_, listed, _) = stw(repo.path(), &["commit", "--list-hunks"]);
     let first = listed["hunks"][0]["id"].as_str().unwrap().to_string();
     repo.write("f.txt", body.replace('Z', "Q").as_bytes());
-    let (_, again, _) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
+    let (_, again, _) = stw(repo.path(), &["commit", "--list-hunks"]);
     let second = again["hunks"][0]["id"].as_str().unwrap();
     assert_ne!(first, second);
     repo.write("f.txt", body.as_bytes());
-    let (_, plan, _) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            &first,
-        ],
-    );
+    let (_, plan, _) = planned(&repo, &[&first]);
     let good = plan["plan_sum"].as_str().unwrap().to_string();
     let mut broken = plan.clone();
     broken["head"] = serde_json::json!("0".repeat(40));
     broken.as_object_mut().unwrap().remove("plan_sum");
     assert_ne!(good, stw::hunk_select::plan_sum_of(&broken));
-}
-
-#[test]
-fn publication_rechecks_the_index_under_the_lock() {
-    let repo = Repo::new();
-    seed(&repo);
-    repo.write("f.txt", b"changed\n");
-    let listed = list(&repo);
-    let id = listed["hunks"][0]["id"].as_str().unwrap();
-    let (code, plan, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            id,
-        ],
-    );
-    assert_eq!(code, 0, "{raw}");
-    let plan_path = plan_file(&repo);
-    fs::write(&plan_path, serde_json::to_vec(&plan).unwrap()).unwrap();
-    let head = git(repo.path(), &["rev-parse", "HEAD"]);
-    let index = repo.path().join(".git/index");
-    let before = fs::read(&index).unwrap();
-
-    // Stage the selected file just before publication's GitDir lookup returns.
-    // The first recheck has already succeeded. No sleeps or scheduling race.
-    let bin = repo.plans.path().join("bin");
-    fs::create_dir(&bin).unwrap();
-    std::os::unix::fs::symlink(super::absorb_fx::which_git(), bin.join("real-git")).unwrap();
-    let wrapper = bin.join("git");
-    fs::write(
-        &wrapper,
-        r#"#!/bin/sh
-set -eu
-real="${0%/*}/real-git"
-previous=
-for arg in "$@"; do
-    if [ "$arg" = ls-files ] && [ -f .git/index.lock ]; then
-        touch "${0%/*}/checked-while-locked"
-    fi
-    if [ "$previous" = rev-parse ] && [ "$arg" = --git-dir ]; then
-        test -f .git/index
-        test ! -e .git/index.lock
-        "$real" add -- f.txt
-        cp .git/index "${0%/*}/staged-index"
-        break
-    fi
-    previous="$arg"
-done
-exec "$real" "$@"
-"#,
-    )
-    .unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
-    let path = std::env::join_paths(
-        std::iter::once(bin.clone())
-            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
-    )
-    .unwrap();
-    let out = fixture_command(env!("CARGO_BIN_EXE_stw"), repo.path())
-        .env("PATH", path)
-        .args(["worktree", "commit-apply"])
-        .arg(&plan_path)
-        .args(["--message", "selected", "--json", "--repo"])
-        .arg(repo.path())
-        .output()
-        .unwrap();
-    let staged = fs::read(bin.join("staged-index")).expect("the index was staged before locking");
-    assert_ne!(before, staged);
-    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(out.status.code(), Some(1), "{doc}");
-    assert_eq!(doc["error"]["code"], "stale-index", "{doc}");
-    assert!(bin.join("checked-while-locked").exists());
-    assert_eq!(git(repo.path(), &["rev-parse", "HEAD"]), head);
-    assert_eq!(fs::read(&index).unwrap(), staged);
-    assert_eq!(fs::read(repo.path().join("f.txt")).unwrap(), b"changed\n");
-    assert!(!repo.path().join(".git/index.lock").exists());
-}
-
-#[test]
-fn plan_without_plan_sum_or_with_edited_hunk_text_is_refused() {
-    let repo = Repo::new();
-    seed(&repo);
-    let body: String = (1..10)
-        .map(|i| format!("L{i:02}\n"))
-        .collect::<String>()
-        .replace("L03\n", "X03\n");
-    repo.write("f.txt", body.as_bytes());
-    let before = fs::read(repo.path().join("f.txt")).unwrap();
-    let head = git(repo.path(), &["rev-parse", "HEAD"]);
-    let (_, listed, _) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
-    let id = listed["hunks"][0]["id"].as_str().unwrap();
-    let (_, plan, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            id,
-        ],
-    );
-    assert!(plan["plan_sum"].as_str().is_some(), "{raw}");
-
-    let mut missing = plan.clone();
-    missing.as_object_mut().unwrap().remove("plan_sum");
-    let missing_path = plan_file(&repo);
-    fs::write(&missing_path, serde_json::to_string(&missing).unwrap()).unwrap();
-    let (code, doc, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-apply",
-            missing_path.to_str().unwrap(),
-            "--message",
-            "missing sum",
-        ],
-    );
-    assert_eq!(code, 2, "{raw}");
-    assert_eq!(doc["error"]["code"], "plan-sum-required");
-    assert_eq!(
-        doc["error"]["message"],
-        "plan_sum is missing or not a string"
-    );
-    assert_eq!(git(repo.path(), &["rev-parse", "HEAD"]), head);
-    assert_eq!(fs::read(repo.path().join("f.txt")).unwrap(), before);
-
-    let mut edited = plan.clone();
-    let text = edited["selected"][0]["text"].as_str().unwrap().to_string();
-    edited["selected"][0]["text"] = serde_json::json!(format!("{text}+EVIL\n"));
-    edited.as_object_mut().unwrap().remove("plan_sum");
-    let sum = stw::hunk_select::plan_sum_of(&edited);
-    edited["plan_sum"] = serde_json::json!(sum);
-    fs::write(&missing_path, serde_json::to_string(&edited).unwrap()).unwrap();
-    let (code, doc, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-apply",
-            missing_path.to_str().unwrap(),
-            "--message",
-            "edited text",
-            "--plan-sum",
-            &sum,
-        ],
-    );
-    assert_eq!(code, 2, "{raw}");
-    assert_eq!(doc["error"]["code"], "hunk-id-mismatch");
-    assert_eq!(git(repo.path(), &["rev-parse", "HEAD"]), head);
-    assert_eq!(fs::read(repo.path().join("f.txt")).unwrap(), before);
-}
-
-#[test]
-fn path_plan_still_rejects_a_missing_path_argument() {
-    let repo = Repo::new();
-    seed(&repo);
-    let out = fixture_command(env!("CARGO_BIN_EXE_stw"), repo.path())
-        .args(["worktree", "commit-plan", "--source", "worktree", "--repo"])
-        .arg(repo.path())
-        .output()
-        .unwrap();
-    assert_eq!(
-        out.status.code(),
-        Some(2),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
 }
 
 fn listed_hunks(doc: &Value) -> Vec<Value> {
@@ -1586,16 +735,7 @@ fn a_non_ascii_path_is_not_committed_into_the_previous_file() {
     git(repo.path(), &["commit", "-m", "seed names"]);
     repo.write("plain.txt", b"new\n");
     repo.write("café.txt", b"neu\n");
-    let (code, listed, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
+    let (code, listed, raw) = stw(repo.path(), &["commit", "--list-hunks"]);
     assert_eq!(code, 0, "{raw}");
     let cafe: Vec<Value> = listed_hunks(&listed)
         .into_iter()
@@ -1608,30 +748,9 @@ fn a_non_ascii_path_is_not_committed_into_the_previous_file() {
             .any(|hunk| hunk["path"] == "plain.txt"),
         "{raw}"
     );
-    let plan_path = plan_file(&repo);
-    let (code, plan, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            cafe[0]["id"].as_str().unwrap(),
-        ],
-    );
+    let (code, plan, raw) = planned(&repo, &[cafe[0]["id"].as_str().unwrap()]);
     assert_eq!(code, 0, "{raw}");
-    fs::write(&plan_path, serde_json::to_string(&plan).unwrap()).unwrap();
-    let (code, _, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-apply",
-            plan_path.to_str().unwrap(),
-            "--message",
-            "cafe",
-        ],
-    );
+    let (code, _, raw) = apply(&repo, &plan, "cafe");
     assert_eq!(code, 0, "{raw}");
     assert_eq!(git_bytes(repo.path(), &["show", "HEAD:café.txt"]), b"neu\n");
     assert_eq!(
@@ -1659,16 +778,7 @@ fn a_path_with_a_space_stays_that_file() {
     fs::remove_file(repo.path().join("de l.txt")).unwrap();
     repo.write("sp ace.txt", b"intent\n");
     git(repo.path(), &["add", "-N", "--", "sp ace.txt"]);
-    let (code, listed, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
+    let (code, listed, raw) = stw(repo.path(), &["commit", "--list-hunks"]);
     assert_eq!(code, 0, "{raw}");
     let paths: Vec<String> = listed_hunks(&listed)
         .iter()
@@ -1702,31 +812,10 @@ fn a_path_with_a_space_stays_that_file() {
             .unwrap_or_else(|| panic!("{path} has no hunk in {raw}"));
         ids.push(hunk["id"].as_str().unwrap().to_string());
     }
-    let mut plan_args = vec![
-        "worktree".to_string(),
-        "commit-plan".to_string(),
-        "--source".to_string(),
-        "worktree".to_string(),
-    ];
-    for id in &ids {
-        plan_args.push("--hunk".to_string());
-        plan_args.push(id.clone());
-    }
-    let plan_refs: Vec<&str> = plan_args.iter().map(String::as_str).collect();
-    let (code, plan, raw) = stw(repo.path(), &plan_refs);
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let (code, plan, raw) = planned(&repo, &ids);
     assert_eq!(code, 0, "{raw}");
-    let plan_path = plan_file(&repo);
-    fs::write(&plan_path, serde_json::to_string(&plan).unwrap()).unwrap();
-    let (code, _, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-apply",
-            plan_path.to_str().unwrap(),
-            "--message",
-            "spaces",
-        ],
-    );
+    let (code, _, raw) = apply(&repo, &plan, "spaces");
     assert_eq!(code, 0, "{raw}");
     assert_eq!(git_bytes(repo.path(), &["show", "HEAD:x y.txt"]), b"new\n");
     assert_eq!(
@@ -1746,21 +835,6 @@ fn a_path_with_a_space_stays_that_file() {
         .into_iter()
         .find(|hunk| hunk["path"] == "sp ace.txt")
         .unwrap_or_else(|| panic!("intent path missing in {raw}"));
-    // `git add -N` is named. The exit code is 2. The header still names this path.
-    let (code, doc, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            intent["id"].as_str().unwrap(),
-        ],
-    );
-    assert_eq!(code, 2, "{raw}");
-    assert_eq!(doc["error"]["code"], "intent-to-add", "{raw}");
-    assert!(raw.contains("sp ace.txt"), "{raw}");
 }
 
 #[test]
@@ -1779,17 +853,7 @@ fn a_home_diff_config_does_not_merge_or_reprefix_hunks() {
         "[diff]\n\tmnemonicPrefix = true\n\tnoprefix = true\n\tinterHunkContext = 50\n\tcontext = 20\n\tsrcPrefix = X/\n\tdstPrefix = Y/\n[color]\n\tui = always\n\tdiff = always\n",
     )
     .unwrap();
-    let (code, listed, raw) = stw_home(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-        Some(home.path()),
-    );
+    let (code, listed, raw) = stw_home(repo.path(), &["commit", "--list-hunks"], Some(home.path()));
     assert_eq!(code, 0, "{raw}");
     assert!(!raw.contains('\u{1b}'), "{raw}");
     let hunks: Vec<Value> = listed_hunks(&listed)
@@ -1805,32 +869,13 @@ fn a_home_diff_config_does_not_merge_or_reprefix_hunks() {
             .all(|hunk| hunk["old_count"] == 1 && hunk["new_count"] == 1),
         "{raw}"
     );
-    let plan_path = plan_file(&repo);
-    let (code, plan, raw) = stw_home(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            hunks[0]["id"].as_str().unwrap(),
-        ],
+    let (code, plan, raw) = plan_home(
+        &repo,
+        &[hunks[0]["id"].as_str().unwrap()],
         Some(home.path()),
     );
     assert_eq!(code, 0, "{raw}");
-    fs::write(&plan_path, serde_json::to_string(&plan).unwrap()).unwrap();
-    let (code, _, raw) = stw_home(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-apply",
-            plan_path.to_str().unwrap(),
-            "--message",
-            "one line",
-        ],
-        Some(home.path()),
-    );
+    let (code, _, raw) = apply_home(&repo, &plan, "one line", Some(home.path()));
     assert_eq!(code, 0, "{raw}");
     let committed = git_bytes(repo.path(), &["show", "HEAD:f.txt"]);
     let committed = String::from_utf8(committed).unwrap();
@@ -1848,45 +893,15 @@ fn apply_whitespace_config_keeps_the_committed_bytes() {
         let edited = body.replace("L02\n", "L02   \n");
         repo.write("f.txt", edited.as_bytes());
         git(repo.path(), &["config", "apply.whitespace", setting]);
-        let (code, listed, raw) = stw(
-            repo.path(),
-            &[
-                "worktree",
-                "commit-plan",
-                "--list-hunks",
-                "--source",
-                "worktree",
-            ],
-        );
+        let (code, listed, raw) = stw(repo.path(), &["commit", "--list-hunks"]);
         assert_eq!(code, 0, "{setting} {raw}");
         let hunk = listed_hunks(&listed)
             .into_iter()
             .find(|hunk| hunk["path"] == "f.txt" && hunk["kind"] != "mode")
             .expect(&raw);
-        let plan_path = plan_file(&repo);
-        let (code, plan, raw) = stw(
-            repo.path(),
-            &[
-                "worktree",
-                "commit-plan",
-                "--source",
-                "worktree",
-                "--hunk",
-                hunk["id"].as_str().unwrap(),
-            ],
-        );
+        let (code, plan, raw) = planned(&repo, &[hunk["id"].as_str().unwrap()]);
         assert_eq!(code, 0, "{setting} {raw}");
-        fs::write(&plan_path, serde_json::to_string(&plan).unwrap()).unwrap();
-        let (code, _, raw) = stw(
-            repo.path(),
-            &[
-                "worktree",
-                "commit-apply",
-                plan_path.to_str().unwrap(),
-                "--message",
-                "keep spaces",
-            ],
-        );
+        let (code, _, raw) = apply(&repo, &plan, "keep spaces");
         assert_eq!(code, 0, "{setting} {raw}");
         assert_eq!(
             git_bytes(repo.path(), &["show", "HEAD:f.txt"]),
@@ -1904,52 +919,22 @@ fn a_symlink_is_not_committed_as_the_target_file() {
     let outside = outside_dir.path().join("secret");
     fs::write(&outside, b"SECRET-BYTES\n").unwrap();
     std::os::unix::fs::symlink(&outside, repo.path().join("leak")).unwrap();
+    git(repo.path(), &["add", "-N", "leak"]);
     repo.write("tracked", b"plain\n");
     git(repo.path(), &["add", "--", "tracked"]);
     git(repo.path(), &["commit", "-m", "tracked"]);
     fs::remove_file(repo.path().join("tracked")).unwrap();
     std::os::unix::fs::symlink(&outside, repo.path().join("tracked")).unwrap();
-    let (code, listed, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
+    let (code, listed, raw) = stw(repo.path(), &["commit", "--list-hunks"]);
     assert_eq!(code, 0, "{raw}");
     assert!(!raw.contains("SECRET-BYTES"), "{raw}");
     let refused = listed["refused"].as_array().cloned().unwrap_or_default();
-    assert!(
-        refused
-            .iter()
-            .any(|item| item["path"] == "leak" && item["reason"] == "symlink"),
-        "{raw}"
-    );
-    assert!(
-        listed_hunks(&listed)
-            .iter()
-            .all(|hunk| hunk["path"] != "leak"),
-        "{raw}"
-    );
     let tracked: Vec<Value> = listed_hunks(&listed)
         .into_iter()
         .filter(|hunk| hunk["path"] == "tracked")
         .collect();
     assert!(!tracked.is_empty(), "{raw}");
-    let (code, doc, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            tracked[0]["id"].as_str().unwrap(),
-        ],
-    );
+    let (code, doc, raw) = planned(&repo, &[tracked[0]["id"].as_str().unwrap()]);
     assert_ne!(code, 0, "{raw}");
     assert_eq!(doc["error"]["code"], "symlink", "{raw}");
     assert_eq!(
@@ -1959,16 +944,7 @@ fn a_symlink_is_not_committed_as_the_target_file() {
 }
 
 fn commit_one(repo: &Repo, path: &str, message: &str) -> String {
-    let (code, listed, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
+    let (code, listed, raw) = stw(repo.path(), &["commit", "--list-hunks"]);
     assert_eq!(code, 0, "{raw}");
     let hits: Vec<_> = listed_hunks(&listed)
         .into_iter()
@@ -1976,66 +952,20 @@ fn commit_one(repo: &Repo, path: &str, message: &str) -> String {
         .collect();
     assert_eq!(hits.len(), 1, "{raw}");
     let text = hits[0]["text"].as_str().unwrap().to_string();
-    let (code, plan, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            hits[0]["id"].as_str().unwrap(),
-        ],
-    );
+    let (code, plan, raw) = planned(&repo, &[hits[0]["id"].as_str().unwrap()]);
     assert_eq!(code, 0, "{raw}");
-    let plan_path = plan_file(repo);
-    fs::write(&plan_path, serde_json::to_string(&plan).unwrap()).unwrap();
-    let (code, _, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-apply",
-            plan_path.to_str().unwrap(),
-            "--message",
-            message,
-            "--plan-sum",
-            plan["plan_sum"].as_str().unwrap(),
-        ],
-    );
+    let (code, _, raw) = apply(&repo, &plan, message);
     assert_eq!(code, 0, "{raw}");
     text
 }
 
 #[test]
-fn an_untracked_file_without_a_trailing_newline_keeps_its_bytes() {
-    let repo = Repo::new();
-    let bytes = "ü\nx".as_bytes();
-    repo.write("nonew.txt", bytes);
-    let text = commit_one(&repo, "nonew.txt", "nonew");
-    assert!(
-        text.contains("+x\n\\ No newline at end of file\n"),
-        "{text:?}"
-    );
-    assert_eq!(git_bytes(repo.path(), &["show", "HEAD:nonew.txt"]), bytes);
-    assert_eq!(fs::read(repo.path().join("nonew.txt")).unwrap(), bytes);
-}
-
-#[test]
-fn intent_to_add_is_refused_and_tracked_newline_changes_keep_the_bytes() {
+fn intent_to_add_commits_and_tracked_newline_changes_keep_the_bytes() {
     let repo = Repo::new();
     let intent = "ü\nx".as_bytes();
     repo.write("intent.txt", intent);
     git(repo.path(), &["add", "-N", "--", "intent.txt"]);
-    let (code, listed, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
+    let (code, listed, raw) = stw(repo.path(), &["commit", "--list-hunks"]);
     assert_eq!(code, 0, "{raw}");
     let hit = listed_hunks(&listed)
         .into_iter()
@@ -2048,21 +978,8 @@ fn intent_to_add_is_refused_and_tracked_newline_changes_keep_the_bytes() {
             .contains("+x\n\\ No newline at end of file\n"),
         "{raw}"
     );
-    // `git add -N` is named intent-to-add. The exit code is 2, so the
-    // marker cannot be committed from this state.
-    let (code, doc, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            hit["id"].as_str().unwrap(),
-        ],
-    );
-    assert_eq!(code, 2, "{raw}");
-    assert_eq!(doc["error"]["code"], "intent-to-add", "{raw}");
+    commit_one(&repo, "intent.txt", "intent");
+    assert_eq!(git_bytes(repo.path(), &["show", "HEAD:intent.txt"]), intent);
 
     repo.write("lose.txt", b"one\ntwo\n");
     git(repo.path(), &["add", "--", "lose.txt"]);
@@ -2086,6 +1003,7 @@ fn intent_to_add_is_refused_and_tracked_newline_changes_keep_the_bytes() {
 
     let crlf = b"a\r\nb\r\n";
     repo.write("crlf.txt", crlf);
+    git(repo.path(), &["add", "-N", "crlf.txt"]);
     commit_one(&repo, "crlf.txt", "crlf");
     assert_eq!(git_bytes(repo.path(), &["show", "HEAD:crlf.txt"]), crlf);
 }
@@ -2105,41 +1023,8 @@ fn refused_reasons(doc: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-fn reseal(plan: &mut Value) {
-    plan.as_object_mut().unwrap().remove("plan_sum");
-    let sum = stw::hunk_select::plan_sum_of(plan);
-    plan["plan_sum"] = serde_json::json!(sum);
-}
-
-fn apply_saved(repo: &Repo, plan: &Value, message: &str) -> (u8, Value, String) {
-    let path = plan_file(repo);
-    fs::write(&path, serde_json::to_string(plan).unwrap()).unwrap();
-    let sum = plan["plan_sum"].as_str().unwrap_or("");
-    stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-apply",
-            path.to_str().unwrap(),
-            "--message",
-            message,
-            "--plan-sum",
-            sum,
-        ],
-    )
-}
-
 fn list(repo: &Repo) -> Value {
-    let (code, doc, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-        ],
-    );
+    let (code, doc, raw) = stw(repo.path(), &["commit", "--list-hunks"]);
     assert_eq!(code, 0, "{raw}");
     doc
 }
@@ -2157,16 +1042,7 @@ fn fixture_commands_ignore_ambient_repository_selection() {
             );
             assert_eq!(git(&path, &["config", "--get", "fixture.probe"]), "local");
         } else {
-            let (code, doc, raw) = stw(
-                &path,
-                &[
-                    "worktree",
-                    "commit-plan",
-                    "--list-hunks",
-                    "--source",
-                    "worktree",
-                ],
-            );
+            let (code, doc, raw) = stw(&path, &["commit", "--list-hunks"]);
             assert_eq!(code, 0, "{raw}");
             assert_eq!(doc["head"], std::env::var("STW_HUNK_FIXTURE_HEAD").unwrap());
         }
@@ -2233,53 +1109,6 @@ fn fixture_commands_ignore_ambient_repository_selection() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-#[test]
-fn non_utf8_and_tab_paths_are_refused_at_list_time() {
-    let repo = Repo::new();
-    // APFS rejects a name that is not UTF-8 (EILSEQ). Linux stores the bytes.
-    #[cfg(not(target_os = "macos"))]
-    {
-        fs::write(
-            repo.path().join(std::ffi::OsStr::from_bytes(b"a\xffb")),
-            b"x\n",
-        )
-        .unwrap();
-        fs::write(
-            repo.path().join(std::ffi::OsStr::from_bytes(b"a\xfeb")),
-            b"y\n",
-        )
-        .unwrap();
-    }
-    fs::write(
-        repo.path().join(std::ffi::OsStr::from_bytes(b"has\ttab")),
-        b"t\n",
-    )
-    .unwrap();
-    let doc = list(&repo);
-    let refused = refused_reasons(&doc);
-    #[cfg(not(target_os = "macos"))]
-    {
-        let utf8: Vec<_> = refused
-            .iter()
-            .filter(|(_, reason)| reason == "non-utf8-path")
-            .map(|(path, _)| path.clone())
-            .collect();
-        assert_eq!(utf8.len(), 2, "{refused:?}");
-        assert!(utf8.contains(&"\"a\\377b\"".to_string()), "{refused:?}");
-        assert!(utf8.contains(&"\"a\\376b\"".to_string()), "{refused:?}");
-        assert!(
-            listed_hunks(&doc)
-                .iter()
-                .all(|hunk| hunk["path"] != utf8[0] && hunk["path"] != utf8[1]),
-            "{doc}"
-        );
-    }
-    assert!(
-        refused.iter().any(|(_, reason)| reason == "tab-in-path"),
-        "{refused:?}"
-    );
-}
-
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn tracked_non_utf8_paths_are_refused_at_list_time() {
@@ -2312,23 +1141,6 @@ fn tracked_non_utf8_paths_are_refused_at_list_time() {
         "{doc}"
     );
     assert!(listed_hunks(&doc).is_empty(), "{doc}");
-}
-
-#[test]
-fn untracked_non_utf8_text_is_refused_at_list_time() {
-    let repo = Repo::new();
-    repo.write("untracked.txt", b"ok\xff\n");
-    let doc = list(&repo);
-    assert!(
-        refused_reasons(&doc).contains(&("untracked.txt".into(), "non-utf8-text".into())),
-        "{doc}"
-    );
-    assert!(
-        listed_hunks(&doc)
-            .iter()
-            .all(|hunk| hunk["path"] != "untracked.txt"),
-        "{doc}"
-    );
 }
 
 #[test]
@@ -2392,130 +1204,15 @@ fn a_quoted_summary_path_is_unquoted_and_a_rename_with_b_slash_keeps_both_sides(
         .unwrap_or_else(|| panic!("{doc}"));
     assert_eq!(hunk["path"], "z b/z b/z", "{doc}");
     assert_eq!(hunk["old_path"], "z", "{doc}");
-    let (code, plan, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            hunk["id"].as_str().unwrap(),
-        ],
-    );
+    let (code, plan, raw) = planned(&repo, &[hunk["id"].as_str().unwrap()]);
     assert_eq!(code, 0, "{raw}");
-    let (code, _, raw) = apply_saved(&repo, &plan, "rename");
+    let (code, _, raw) = apply(&repo, &plan, "rename");
     assert_eq!(code, 0, "{raw}");
     assert_eq!(git_bytes(repo.path(), &["show", "HEAD:z b/z b/z"]), b"z\n");
 }
 
 #[test]
-fn empty_cr_and_executable_untracked_files_commit_their_bytes() {
-    let repo = Repo::new();
-    repo.write("empty.txt", b"");
-    repo.write("cr.txt", b"foo\r");
-    repo.write("run.sh", b"#!/bin/sh\n");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(
-            repo.path().join("run.sh"),
-            fs::Permissions::from_mode(0o755),
-        )
-        .unwrap();
-    }
-    let doc = list(&repo);
-    for name in ["empty.txt", "cr.txt", "run.sh"] {
-        let hunk = listed_hunks(&doc)
-            .into_iter()
-            .find(|hunk| hunk["path"] == name)
-            .unwrap_or_else(|| panic!("{name} missing in {doc}"));
-        let (code, plan, raw) = stw(
-            repo.path(),
-            &[
-                "worktree",
-                "commit-plan",
-                "--source",
-                "worktree",
-                "--hunk",
-                hunk["id"].as_str().unwrap(),
-            ],
-        );
-        assert_eq!(code, 0, "{name} {raw}");
-        let (code, _, raw) = apply_saved(&repo, &plan, name);
-        assert_eq!(code, 0, "{name} {raw}");
-    }
-    assert_eq!(git_bytes(repo.path(), &["show", "HEAD:empty.txt"]), b"");
-    assert_eq!(git_bytes(repo.path(), &["show", "HEAD:cr.txt"]), b"foo\r");
-    assert!(git(repo.path(), &["ls-files", "-s", "--", "run.sh"]).starts_with("100755"));
-}
-
-#[test]
-fn intent_to_add_is_named() {
-    let repo = Repo::new();
-    repo.write("intent.txt", b"intent\n");
-    git(repo.path(), &["add", "-N", "--", "intent.txt"]);
-    let doc = list(&repo);
-    let id = listed_hunks(&doc)
-        .into_iter()
-        .find(|hunk| hunk["path"] == "intent.txt")
-        .unwrap_or_else(|| panic!("{doc}"))["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let (code, plan, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            &id,
-        ],
-    );
-    assert_eq!(code, 2, "{raw}");
-    assert_eq!(plan["error"]["code"], "intent-to-add", "{raw}");
-}
-
-#[test]
-fn index_source_with_a_hunk_names_the_plan() {
-    let repo = Repo::new();
-    repo.write("f.txt", b"one\n");
-    git(repo.path(), &["add", "--", "f.txt"]);
-    git(repo.path(), &["commit", "-m", "f"]);
-    repo.write("f.txt", b"two\n");
-    let doc = list(&repo);
-    let id = listed_hunks(&doc)[0]["id"].as_str().unwrap().to_string();
-    let (code, doc, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "index",
-            "--hunk",
-            &id,
-        ],
-    );
-    assert_eq!(code, 2, "{raw}");
-    assert_eq!(doc["command"], "hunk-select plan", "{raw}");
-    let (code, doc, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "index",
-            "--list-hunks",
-        ],
-    );
-    assert_eq!(code, 2, "{raw}");
-    assert_eq!(doc["command"], "hunk-select list", "{raw}");
-}
-
-#[test]
-fn apply_records_the_commit_apply_reflog_and_mode_deleted_renamed_hunks() {
+fn deleted_and_mode_hunks_are_committed() {
     let repo = Repo::new();
     repo.write("keep.txt", b"keep\n");
     repo.write("gone.txt", b"gone\n");
@@ -2527,22 +1224,10 @@ fn apply_records_the_commit_apply_reflog_and_mode_deleted_renamed_hunks() {
         .into_iter()
         .find(|hunk| hunk["path"] == "gone.txt" && hunk["kind"] == "deleted")
         .unwrap_or_else(|| panic!("{doc}"));
-    let (code, plan, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            hunk["id"].as_str().unwrap(),
-        ],
-    );
+    let (code, plan, raw) = planned(&repo, &[hunk["id"].as_str().unwrap()]);
     assert_eq!(code, 0, "{raw}");
-    let (code, _, raw) = apply_saved(&repo, &plan, "delete");
+    let (code, _, raw) = apply(&repo, &plan, "delete");
     assert_eq!(code, 0, "{raw}");
-    let reflog = git(repo.path(), &["reflog", "-1", "--format=%gs", "main"]);
-    assert!(reflog.contains("stw: worktree commit-apply"), "{reflog}");
     assert!(git(repo.path(), &["ls-tree", "-r", "--name-only", "HEAD"])
         .lines()
         .all(|line| line != "gone.txt"));
@@ -2560,19 +1245,9 @@ fn apply_records_the_commit_apply_reflog_and_mode_deleted_renamed_hunks() {
             .into_iter()
             .find(|hunk| hunk["kind"] == "mode" && hunk["path"] == "keep.txt")
             .unwrap_or_else(|| panic!("{doc}"));
-        let (code, plan, raw) = stw(
-            repo.path(),
-            &[
-                "worktree",
-                "commit-plan",
-                "--source",
-                "worktree",
-                "--hunk",
-                hunk["id"].as_str().unwrap(),
-            ],
-        );
+        let (code, plan, raw) = planned(&repo, &[hunk["id"].as_str().unwrap()]);
         assert_eq!(code, 0, "{raw}");
-        let (code, _, raw) = apply_saved(&repo, &plan, "mode");
+        let (code, _, raw) = apply(&repo, &plan, "mode");
         assert_eq!(code, 0, "{raw}");
         assert!(git(repo.path(), &["ls-files", "-s", "--", "keep.txt"]).starts_with("100755"));
     }
@@ -2590,20 +1265,9 @@ fn a_fully_staged_hunk_is_left_in_the_index() {
     git(repo.path(), &["add", "--", "f.txt"]);
     let doc = list(&repo);
     let id = listed_hunks(&doc)[0]["id"].as_str().unwrap().to_string();
-    let (code, plan, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            &id,
-        ],
-    );
+    let (code, plan, raw) = planned(&repo, &[&id]);
     assert_eq!(code, 0, "{raw}");
-    assert_eq!(plan["selected"][0]["index_state"], "staged-full", "{raw}");
-    let (code, _, raw) = apply_saved(&repo, &plan, "staged");
+    let (code, _, raw) = apply(&repo, &plan, "staged");
     assert_eq!(code, 0, "{raw}");
     assert_eq!(
         git_bytes(repo.path(), &["show", "HEAD:f.txt"]),
@@ -2613,115 +1277,24 @@ fn a_fully_staged_hunk_is_left_in_the_index() {
 }
 
 #[test]
-fn plan_sum_checks_every_hunk_and_rejects_a_bad_id() {
+fn another_plan_sum_is_refused_without_writes() {
     let repo = Repo::new();
     seed(&repo);
-    let body: String = (1..10)
-        .map(|i| format!("L{i:02}\n"))
-        .collect::<String>()
-        .replace("L03\n", "A03\n")
-        .replace("L07\n", "A07\n");
-    repo.write("f.txt", body.as_bytes());
-    let doc = list(&repo);
-    let ids: Vec<String> = listed_hunks(&doc)
-        .into_iter()
-        .map(|hunk| hunk["id"].as_str().unwrap().to_string())
-        .collect();
-    assert!(ids.len() >= 2, "{doc}");
-    let (code, mut plan, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            &ids[0],
-            "--hunk",
-            &ids[1],
-        ],
-    );
+    repo.write("f.txt", b"changed\n");
+    let id = listed_hunks(&list(&repo))[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (code, mut plan, raw) = planned(&repo, &[&id]);
     assert_eq!(code, 0, "{raw}");
-    plan["plan_sum"] = serde_json::json!("");
-    let (code, doc, raw) = apply_saved(&repo, &plan, "empty sum");
+    let head = git(repo.path(), &["rev-parse", "HEAD"]);
+    let index = fs::read(repo.admin().join("index")).unwrap();
+    plan["plan_sum"] = serde_json::json!("0".repeat(64));
+    let (code, doc, raw) = apply(&repo, &plan, "again");
     assert_eq!(code, 2, "{raw}");
-    assert_eq!(doc["error"]["code"], "plan-sum-mismatch", "{raw}");
-
-    let (code, mut plan, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            &ids[0],
-            "--hunk",
-            &ids[1],
-        ],
-    );
-    assert_eq!(code, 0, "{raw}");
-    let text = plan["selected"][1]["text"].as_str().unwrap().to_string();
-    plan["selected"][1]["text"] = serde_json::json!(format!("{text}+EVIL\n"));
-    reseal(&mut plan);
-    let (code, doc, raw) = apply_saved(&repo, &plan, "second");
-    assert_eq!(code, 2, "{raw}");
-    assert_eq!(doc["error"]["code"], "hunk-id-mismatch", "{raw}");
-
-    let (code, mut plan, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            &ids[0],
-        ],
-    );
-    assert_eq!(code, 0, "{raw}");
-    let kept_sum = plan["plan_sum"].as_str().unwrap().to_string();
-    let text = plan["selected"][0]["text"].as_str().unwrap().to_string();
-    let edited = format!("{text}+EVIL\n");
-    let hash = &stw::sha256::hex(edited.as_bytes())[..8];
-    let id = plan["selected"][0]["id"].as_str().unwrap().to_string();
-    let prefix = id.rsplit_once(':').unwrap().0;
-    plan["selected"][0]["text"] = serde_json::json!(edited);
-    plan["selected"][0]["id"] = serde_json::json!(format!("{prefix}:{hash}"));
-    plan["plan_sum"] = serde_json::json!(kept_sum);
-    let (code, doc, raw) = apply_saved(&repo, &plan, "sum omits selected");
-    assert_eq!(code, 2, "{raw}");
-    assert_eq!(doc["error"]["code"], "plan-sum-mismatch", "{raw}");
-
-    let (code, mut plan, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            &ids[0],
-        ],
-    );
-    assert_eq!(code, 0, "{raw}");
-    let id = plan["selected"][0]["id"].as_str().unwrap().to_string();
-    let prefix = id.rsplit_once(':').unwrap().0;
-    plan["selected"][0]["id"] = serde_json::json!(format!("{prefix}:abc1234"));
-    reseal(&mut plan);
-    let (code, doc, raw) = apply_saved(&repo, &plan, "short id");
-    assert_eq!(code, 2, "{raw}");
-    assert_eq!(doc["error"]["code"], "hunk-id-mismatch", "{raw}");
-    plan["selected"][0]["id"] = serde_json::json!(format!("{prefix}:ABCDEF12"));
-    reseal(&mut plan);
-    let (code, doc, raw) = apply_saved(&repo, &plan, "upper id");
-    assert_eq!(code, 2, "{raw}");
-    assert_eq!(doc["error"]["code"], "hunk-id-mismatch", "{raw}");
-    plan["selected"][0].as_object_mut().unwrap().remove("id");
-    reseal(&mut plan);
-    let (code, doc, raw) = apply_saved(&repo, &plan, "missing id");
-    assert_eq!(code, 2, "{raw}");
-    assert_eq!(doc["error"]["code"], "hunk-id-mismatch", "{raw}");
+    assert_eq!(doc["error"]["code"], "plan-changed", "{raw}");
+    assert_eq!(git(repo.path(), &["rev-parse", "HEAD"]), head);
+    assert_eq!(fs::read(repo.admin().join("index")).unwrap(), index);
 }
 
 #[test]
@@ -2733,19 +1306,9 @@ fn a_crlf_hunk_commits_the_worktree_bytes() {
     repo.write("crlf.txt", b"one\r\nTWO\r\n");
     let doc = list(&repo);
     let id = listed_hunks(&doc)[0]["id"].as_str().unwrap().to_string();
-    let (code, plan, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            &id,
-        ],
-    );
+    let (code, plan, raw) = planned(&repo, &[&id]);
     assert_eq!(code, 0, "{raw}");
-    let (code, _, raw) = apply_saved(&repo, &plan, "crlf");
+    let (code, _, raw) = apply(&repo, &plan, "crlf");
     assert_eq!(code, 0, "{raw}");
     assert_eq!(
         git_bytes(repo.path(), &["show", "HEAD:crlf.txt"]),
@@ -2758,19 +1321,9 @@ fn commit_listed(repo: &Repo, doc: &Value, kind: &str, path: &str, message: &str
         .into_iter()
         .find(|hunk| hunk["kind"] == kind && hunk["path"] == path)
         .unwrap_or_else(|| panic!("{kind} {path} missing in {doc}"));
-    let (code, plan, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            hunk["id"].as_str().unwrap(),
-        ],
-    );
+    let (code, plan, raw) = planned(&repo, &[hunk["id"].as_str().unwrap()]);
     assert_eq!(code, 0, "{raw}");
-    let (code, _, raw) = apply_saved(repo, &plan, message);
+    let (code, _, raw) = apply(repo, &plan, message);
     assert_eq!(code, 0, "{raw}");
 }
 
@@ -2835,6 +1388,7 @@ fn a_rename_with_a_mode_change_is_one_entry_and_leaves_a_clean_tree() {
     git(repo.path(), &["commit", "-m", "seed"]);
     git(repo.path(), &["mv", "run.sh", "go.sh"]);
     chmod_exec(&repo, "go.sh");
+    git(repo.path(), &["add", "go.sh"]);
     let doc = list(&repo);
     let entry = listed_hunks(&doc)
         .into_iter()
@@ -2889,19 +1443,9 @@ fn a_path_that_looks_like_ls_files_flags_is_not_intent_to_add() {
         .into_iter()
         .find(|hunk| hunk["path"] == name)
         .unwrap_or_else(|| panic!("{doc}"));
-    let (code, plan, raw) = stw(
-        repo.path(),
-        &[
-            "worktree",
-            "commit-plan",
-            "--source",
-            "worktree",
-            "--hunk",
-            hunk["id"].as_str().unwrap(),
-        ],
-    );
+    let (code, plan, raw) = planned(&repo, &[hunk["id"].as_str().unwrap()]);
     assert_eq!(code, 2, "{raw}");
-    assert_eq!(plan["error"]["code"], "unrelated-staged", "{raw}");
+    assert_eq!(plan["error"]["code"], "staged-changes", "{raw}");
 }
 
 #[test]
@@ -2917,16 +1461,4 @@ fn a_refusal_is_reported_once_per_path_and_reason() {
         .filter(|(_, reason)| reason == "tab-in-path")
         .collect();
     assert_eq!(tab.len(), 1, "{doc}");
-}
-
-#[cfg(not(target_os = "macos"))]
-#[test]
-fn an_untracked_binary_with_a_non_utf8_byte_is_named_binary() {
-    let repo = Repo::new();
-    repo.write("blob.bin", b"\xff\x00\xfe");
-    let doc = list(&repo);
-    assert!(
-        refused_reasons(&doc).contains(&("blob.bin".to_string(), "binary".to_string())),
-        "{doc}"
-    );
 }

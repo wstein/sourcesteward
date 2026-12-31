@@ -501,7 +501,7 @@ or a tree, or another trailer, does not carry.
 
 **Signing.** With `commit.gpgsign` these commits are signed with Git's own setting: those that the stamp of `save`,
 `absorb`, `change rewrite reword`, `change rebase`, `change resolve --done`, `prepare`, `land`, `restack prepare`,
-`worktree commit-apply` and `repo attach` write, and the copy that `stw undo` or `redo` makes of a saved stand. The setting is: `gpg.format` (openpgp, x509, ssh), `user.signingkey`,
+`repo attach` write, and the copy that `stw undo` or `redo` makes of a saved stand. The setting is: `gpg.format` (openpgp, x509, ssh), `user.signingkey`,
 `gpg.program`, `gpg.<format>.program` and `gpg.ssh.defaultKeyCommand`. stw builds the commit and runs only the signer.
 A signing program of any format named in the repository's own config (also through an include) is never started (`refused`). A signing setting (`commit.gpgsign`, `user.signingkey`, `gpg.format`, `gpg.program`, `gpg.<format>.*`) given in `GIT_CONFIG_COUNT` or `GIT_CONFIG_PARAMETERS` is `refused` by every command that signs or has Git sign, because Git does not get these variables from stw; write it into the Git config or into a file named by `GIT_CONFIG_GLOBAL`. A
 passphrase is asked at a terminal; without one `ssh-agent` or `gpg-agent` must hold the key. A signature that fails
@@ -1185,77 +1185,34 @@ repository, the jj and GitButler refusal (decision 8), the exit status 3 (incomp
 gix engine, not `git merge-tree`: the kinds agree with git, the paths of `rename/rename`, `rename/delete`, `file/directory` and
 `directory-rename` differ (header of `src/replay.rs`); (4) exit codes: 0 only for `plan: clean` (Go: 0 for every complete plan); (5) own output and JSON layout (Go: its own schema).
 
-## Prepare a review handoff
+## Commit: `stw record commit`
 
-Use `stw worktree commit-plan --source index|worktree PATH... --json`
-to preview which version of each selected file enters the commit. Save the
-JSON outside the worktree and apply it with
-`stw worktree commit-apply PLAN --message MESSAGE --json`. Use
-`--repo PATH` when running outside the worktree. Apply rechecks the branch,
-index, and selected contents, keeps unrelated staged changes, and leaves
-worktree bytes alone. It handles existing regular files. The worktree source
-commits raw file bytes using the index mode, without applying Git's content
-filters. The ref and index
-are separate updates with guarded rollback on an index publication error.
-An interruption between the updates can leave the new ref with the old
-index. Inspect the branch and index before retrying after such an interruption.
+`stw record commit` (alias `stw commit`) commits the current contents of the tracked files of a Change. It runs in
+the worktree of that Change. Without `FILE` it takes all tracked changes and refuses new untracked files
+(`untracked-files`, `--tracked` leaves them out) and missing files (`missing-paths`). With `FILE`, relative to the
+current directory, it commits only those files; naming a missing file records its removal. A file that stopped being
+tracked (`stw forget`, `git rm --cached`) is committed as removed and stays in the worktree. A staged content that
+differs from the worktree refuses the commit (`staged-changes`). Give the message with `-m` (repeat it for further
+paragraphs) or `-F FILE` (`-` reads standard input). There is no `--addremove` and no `-e` yet.
 
-### Hunks from the work tree
+`--dry-run --json` writes nothing and names the files with a `plan_sum`. `--plan-sum SUM` commits only if the plan
+still has that sum (`plan-sum-mismatch`); the sum covers the head, the message is not part of it.
 
-`stw worktree commit-plan --list-hunks --source worktree` lists the work tree
-against HEAD as one JSON document (`command` is `hunk-select list`). Optional
-paths limit that list. `--source index` is refused: hunk selection reads the
-work tree. Repeat `--hunk ID` to bind a plan to the branch tip, the work-tree
-blob, the index entry and the HEAD blob. `--hunk` together with paths is
-refused (`hunk-and-paths`). Apply that plan with the existing
-`stw worktree commit-apply PLAN --message MESSAGE`. The apply builds the
-commit in a temporary index, moves the branch by compare-and-swap, and updates
-the real index only for the selected paths. The plan's `plan_sum` is required
-(`plan-sum-required`). A hunk whose text does not match the 8 hex digits in its
-id is refused (`hunk-id-mismatch`). A stale plan is refused and leaves
-the branch, the index and the work tree unchanged (`stale-branch`,
-`stale-worktree`, `stale-index`, and the other reasons named in the JSON).
-A symbolic link is refused (`symlink`) and its target is not read. Git-quoted
-UTF-8 paths, including non-ASCII names, are decoded from the `diff --git` header
-for a mode change and from `rename from` and `rename to` for a pure rename.
-Mode changes use `old mode` and `new mode`. The compact summary form
-(`d/{a => b}`) is not parsed, so a name that contains ` => ` keeps its path.
-A rename with a mode change is one entry that carries both. A path that is
-not UTF-8 is refused (`non-utf8-path`). A path that contains a tab is refused
-(`tab-in-path`). Hunk text that is not UTF-8 is refused at
-list time (`non-utf8-text`), so a plan never stores a lossy copy. An empty
-untracked file is committed with no hunk body. A file that ends in a lone CR
-keeps that byte. An untracked executable is committed as mode 100755. A path
-recorded with `git add -N` is refused (`intent-to-add`). Apply runs no hooks
-and writes no backup ref and no oplog entry. The branch reflog line is
-`stw: worktree commit-apply`. A missing `plan_sum`, or one that is not a
-string, is refused with `plan_sum is missing or not a string`.
+### Hunks
 
-Worked example, in a disposable repository. `ID1` and `ID2` are the first and
-the third hunk of `f.txt` from the `--list-hunks` command in the example below (the edits of `L02` and `L08`):
+`stw commit --list-hunks` lists the tracked changes against HEAD as one JSON document; paths limit the list.
+`stw commit --hunk ID ... -m MESSAGE` commits exactly these hunks (no `FILE` together with `--hunk`). The other
+edits stay in the worktree. An id that the current list does not have is refused (`unknown-hunk`), so an edit between
+listing and committing cannot go unnoticed. Git-quoted UTF-8 paths are decoded from the `diff --git` header for a
+mode change and from `rename from` and `rename to` for a pure rename. A rename with a mode change is one entry. A
+path that is not UTF-8 or contains a tab, a symbolic link and hunk text that is not UTF-8 are listed under
+`refused`. Untracked files have no hunks: `stw add` them first.
 
 ```text
-git init -b main
-git commit --allow-empty -m base
-printf 'L01\nL02\nL03\nL04\nL05\nL06\nL07\nL08\nL09\n' > f.txt
-git add f.txt && git commit -m 'add f'
-printf 'L01\nA02\nL03\nL04\nA05\nL06\nL07\nA08\nL09\n' > f.txt
-printf 'staged\n' > staged.txt
-git add staged.txt
-printf 'keep\n' > keep.txt
-git add keep.txt && git commit -m keep -- keep.txt
-printf 'keep\nedited\n' > keep.txt
-stw worktree commit-plan --list-hunks --source worktree --json
-stw worktree commit-plan --source worktree --hunk ID1 --hunk ID2 --json > /tmp/hs-plan.json
-printf 'p\n' > parallel.txt && git add parallel.txt
-stw worktree commit-apply /tmp/hs-plan.json --message 'two hunks' --json
+stw commit --list-hunks
+stw commit --dry-run --json --hunk ID1 --hunk ID2
+stw commit --hunk ID1 --hunk ID2 -m 'two hunks'
 ```
-
-`git commit -m keep -- keep.txt` commits only `keep.txt`. Without the path,
-the staged `staged.txt` would be committed as well. After apply, `f.txt` and
-`keep.txt` bytes are unchanged, `staged.txt` and `parallel.txt` stay staged,
-and the selected hunks are not a staged reversal against the new HEAD. The
-unselected edit of `f.txt` remains in the work tree.
 
 Use `stw restack conflict-report --repo REPO --store DIR --onto REV BRANCH...`
 to save a conflicting restack plan and its available blob versions. The

@@ -16,7 +16,7 @@ impl Refusal {
         }
     }
 
-    pub(super) fn new(
+    pub(crate) fn new(
         code: &'static str,
         message: impl Into<String>,
         next: impl Into<String>,
@@ -72,7 +72,7 @@ impl Refusal {
         }
     }
 
-    pub(super) fn failed(message: impl Into<String>) -> Refusal {
+    pub(crate) fn failed(message: impl Into<String>) -> Refusal {
         Refusal {
             failed: true,
             exit: exit::FAILED,
@@ -123,7 +123,7 @@ pub(crate) struct Report {
 }
 
 impl Report {
-    pub(super) fn new(outcome: &'static str) -> Report {
+    pub(crate) fn new(outcome: &'static str) -> Report {
         Report {
             outcome,
             writes: Vec::new(),

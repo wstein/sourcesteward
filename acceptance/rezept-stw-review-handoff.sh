@@ -15,27 +15,28 @@ printf 'base\n' > selected
 printf 'other base\n' > other
 git add selected other
 git commit -qm base
-printf 'staged\n' > selected
-printf 'other staged\n' > other
-git add selected other
-printf 'worktree\n' > selected
-"$stw" worktree commit-plan --source index selected --json >"$scratch/plan.json"
-"$stw" worktree commit-apply "$scratch/plan.json" --message 'selected' --json
-test "$(git show HEAD:selected)" = staged
-test "$(git diff --cached --name-only)" = other
-test "$(cat selected)" = worktree
-"$stw" worktree commit-plan --source worktree selected --json >"$scratch/stale.json"
+export STW_ACTOR=recipe
+"$stw" change start --name handoff --json >"$scratch/start.json"
+cd "$(jq -er .change.worktree "$scratch/start.json")"
+printf 'selected\n' > selected
+printf 'other edit\n' > other
+"$stw" commit -m 'selected' --json -- selected >/dev/null
+test "$(git show HEAD:selected)" = selected
+test "$(git diff --name-only)" = other
+printf 'planned\n' > selected
+sum=$("$stw" commit --dry-run --json -- selected | jq -er .plan_sum)
 before=$(git rev-parse HEAD)
-cp .git/index "$scratch/index-before"
+index=$(git rev-parse --absolute-git-dir)/index
+cp "$index" "$scratch/index-before"
 printf 'newer\n' > selected
 code=0
-"$stw" worktree commit-apply "$scratch/stale.json" --message 'stale' --json >"$scratch/refusal.json" || code=$?
-test "$code" = 1
-jq -e '.schema_version == 1 and .outcome == "refused"' "$scratch/refusal.json" >/dev/null
+"$stw" commit -m 'stale' --plan-sum "$sum" --json -- selected >"$scratch/refusal.json" || code=$?
+test "$code" = 2
+jq -e '.outcome == "refused" and .error.code == "plan-changed"' "$scratch/refusal.json" >/dev/null
 test "$(git rev-parse HEAD)" = "$before"
-cmp .git/index "$scratch/index-before"
+cmp "$index" "$scratch/index-before"
 test "$(cat selected)" = newer
-printf '%s\n' 'PASS: selective commit and stale refusal preserve unrelated staging'
+printf '%s\n' 'PASS: selective commit and stale refusal'
 
 repo="$scratch/conflict"
 git init -qb main "$repo"

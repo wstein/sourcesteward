@@ -1,0 +1,422 @@
+//! The commit of a record. Git commits a private index while the real one stays locked, and the
+//! new real index is prepared beside it, to replace the old one once HEAD moved. The marker doubles
+//! as the lock of the real index, so it remains attributable across SIGKILL even if someone unlinks
+//! the lock.
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+use gix::ObjectId;
+
+use crate::git_runner::{self, Hex40, Op, WorktreeOp};
+
+type Refusal = crate::error::Refusal<serde_json::Value, (serde_json::Value, String)>;
+type Result<T> = std::result::Result<T, Refusal>;
+
+const MARKER: &str = "stw-commit-pending";
+/// The index that `git commit` gets. The runner keeps the marker leased while Git holds this file.
+const COMMITTED: &str = "stw-commit-index";
+/// What becomes the real index.
+const PENDING: &str = "stw-commit-publish";
+
+/// Where the contents of the record come from.
+pub(crate) enum Content<'a> {
+    /// The files as they are in the worktree.
+    Files,
+    /// Chosen parts of files, one patch per part.
+    Patches(&'a [Vec<u8>]),
+}
+
+pub(crate) struct CommitIndex {
+    top: PathBuf,
+    index: PathBuf,
+    lock: PathBuf,
+    /// The index for `git commit`.
+    pub(crate) committed: PathBuf,
+    pending: PathBuf,
+    marker: PathBuf,
+    /// Leave marker and lock in place: the outcome is unknown.
+    pub(crate) keep: bool,
+    original: String,
+    /// What the last commit held, by path.
+    recorded: std::collections::BTreeMap<Vec<u8>, (u32, ObjectId)>,
+    _lease: fs::File,
+}
+
+fn failed(error: impl std::fmt::Display) -> Refusal {
+    Refusal::failed(error.to_string())
+}
+
+fn git(top: &Path, op: WorktreeOp) -> Result<Vec<u8>> {
+    Ok(git_runner::shared().run_sync_pin(top, op)?.stdout)
+}
+
+/// An operation that reads paths on standard input; none with nothing to read.
+fn feed(top: &Path, op: WorktreeOp, input: &[u8]) -> Result<()> {
+    if !input.is_empty() {
+        git_runner::shared().run_sync_pin_with(top, op, input)?;
+    }
+    Ok(())
+}
+
+/// The `--index-info` line that gives `path` this entry.
+fn line(entry: &gix::index::Entry, path: &[u8]) -> Vec<u8> {
+    let head = format!("{:06o} {}\t", entry.mode.bits(), entry.id);
+    [head.as_bytes(), path, b"\0"].concat()
+}
+
+/// The `--index-info` line that removes `path`.
+fn removal(path: &[u8]) -> Vec<u8> {
+    [b"0 0000000000000000000000000000000000000000\t", path, b"\0"].concat()
+}
+
+/// HEAD of the worktree when it is detached.
+fn detached(admin: &Path) -> Option<ObjectId> {
+    let text = fs::read_to_string(admin.join("HEAD")).ok()?;
+    ObjectId::from_hex(text.trim().as_bytes()).ok()
+}
+
+fn entries(index: &Path) -> Result<gix::index::File> {
+    gix::index::File::at(
+        index,
+        gix::hash::Kind::Sha1,
+        false,
+        gix::index::decode::Options::default(),
+    )
+    .map_err(failed)
+}
+
+fn interrupted(admin: &Path) -> Refusal {
+    Refusal::new(
+        "commit-interrupted",
+        format!(
+            "A Git process is still committing or recovery cannot verify HEAD and the index. Wait for Git and retry. If still blocked, inspect the history and both indexes in {}. Only after reconciling and backing up the changes, remove {COMMITTED}, {PENDING} and {MARKER} there. See docs/cleanup-and-recovery.md.",
+            admin.display()
+        ),
+        "git diff --cached --name-status HEAD",
+    )
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    fs::symlink_metadata(a).is_ok_and(|left| {
+        fs::symlink_metadata(b).is_ok_and(|right| {
+            left.ino() == right.ino() && left.dev() == right.dev() && left.is_file()
+        })
+    })
+}
+
+/// The rows of the staged changes against `head`; intents do not count.
+fn staged(top: &Path, head: ObjectId, index: Option<PathBuf>) -> Result<Vec<u8>> {
+    let head = Hex40::parse(&head.to_string()).ok_or_else(|| Refusal::failed("expected SHA-1"))?;
+    Ok(git_runner::shared()
+        .run(
+            top,
+            Op::Worktree(WorktreeOp::StagedForCommit { head, index }),
+        )?
+        .stdout)
+}
+
+/// A commit left something that `recover` has to settle.
+pub(crate) fn waiting(admin: &Path) -> bool {
+    admin.join(MARKER).exists()
+}
+
+/// Finish or drop what a killed commit left, when HEAD and both indexes prove which.
+pub(crate) fn recover(top: &Path, admin: &Path) -> Result<()> {
+    let marker = admin.join(MARKER);
+    if !marker.try_exists()? {
+        return Ok(());
+    }
+    let lease = git_runner::open_owner_marker(&marker)?;
+    lease.try_lock().map_err(|_| interrupted(admin))?;
+    let text = fs::read_to_string(&marker)?;
+    let [base, original, remaining] = *text.split_whitespace().collect::<Vec<_>>().as_slice()
+    else {
+        return Err(interrupted(admin));
+    };
+    let Some(head) = detached(admin) else {
+        return Err(interrupted(admin));
+    };
+    let mut state = CommitIndex {
+        top: top.to_owned(),
+        index: admin.join("index"),
+        lock: admin.join("index.lock"),
+        committed: admin.join(COMMITTED),
+        pending: admin.join(PENDING),
+        marker,
+        keep: true,
+        original: original.into(),
+        recorded: Default::default(),
+        _lease: lease,
+    };
+    let locked = same_file(&state.marker, &state.lock);
+    if state.lock.try_exists()? && !locked {
+        return Err(interrupted(admin));
+    }
+    let holds = |index: &Path| -> Result<bool> {
+        Ok(crate::sha256::hex(&staged(top, head, Some(index.to_owned()))?) == remaining)
+    };
+    if same_file(&state.index, &state.pending) {
+        if !holds(&state.pending)? {
+            return Err(interrupted(admin));
+        }
+    } else {
+        state.check_index().map_err(|_| interrupted(admin))?;
+        if head.to_string() != base {
+            if !state.pending.is_file() || !holds(&state.pending)? {
+                return Err(interrupted(admin));
+            }
+            if !locked {
+                // Somebody followed Git's lock-removal advice. Reacquire without replacing an
+                // intervening writer, then recheck HEAD and the original index under the lock.
+                fs::hard_link(&state.marker, &state.lock).map_err(|_| interrupted(admin))?;
+                if detached(admin) != Some(head) {
+                    return Err(interrupted(admin));
+                }
+            }
+            state.publish()?;
+            return Ok(());
+        }
+    }
+    state.keep = false;
+    Ok(())
+}
+
+impl CommitIndex {
+    /// Lock the real index, which holds `original`, and prepare both private ones: the last commit
+    /// plus `paths`, and the real index with these paths as committed.
+    pub(crate) fn capture(
+        top: &Path,
+        admin: &Path,
+        before: ObjectId,
+        original: &[u8],
+        paths: &[String],
+        content: Content<'_>,
+    ) -> Result<Self> {
+        let marker = admin.join(MARKER);
+        let index = admin.join("index");
+        let lock = admin.join("index.lock");
+        let committed = admin.join(COMMITTED);
+        let pending = admin.join(PENDING);
+        for file in [&committed, &pending] {
+            if file.try_exists()?
+                || file.with_extension("lock").try_exists()?
+                || file.with_extension("ready").try_exists()?
+            {
+                return Err(interrupted(admin));
+            }
+        }
+        // what is staged outside the record stays staged
+        let delta = staged(top, before, None)?;
+        let mut preserved = Vec::new();
+        let mut rows = delta.split(|b| *b == 0);
+        while let Some(header) = rows.next().filter(|row| !row.is_empty()) {
+            let name = rows.next().ok_or_else(|| interrupted(admin))?;
+            if !paths.iter().any(|path| super::git::name(path) == name) {
+                preserved.extend_from_slice(header);
+                preserved.push(0);
+                preserved.extend_from_slice(name);
+                preserved.push(0);
+            }
+        }
+        let digest = crate::sha256::hex(original);
+        let mut temp = tempfile::NamedTempFile::new_in(admin)?;
+        temp.as_file().try_lock_shared()?;
+        writeln!(temp, "{before} {digest} {}", crate::sha256::hex(&preserved))?;
+        let lease = temp.persist_noclobber(&marker).map_err(failed)?;
+        let mut guard = Self {
+            top: top.to_owned(),
+            index,
+            lock,
+            committed,
+            pending,
+            marker,
+            keep: false,
+            original: digest,
+            recorded: Default::default(),
+            _lease: lease,
+        };
+        fs::hard_link(&guard.marker, &guard.lock).map_err(|e| {
+            Refusal::new(
+                "index-locked",
+                format!("cannot lock {}: {e}", guard.index.display()),
+                "git status",
+            )
+        })?;
+        guard.check_index()?;
+        let repo = crate::repo::open(top).map_err(failed)?;
+        guard.recorded = super::git::recorded(&repo).map_err(failed)?;
+        guard.fill(paths, content)?;
+        // keep the file time, so that Git still sees which entries are racy
+        fs::copy(&guard.index, &guard.pending)?;
+        let time = fs::metadata(&guard.index)?.modified()?;
+        fs::File::options()
+            .write(true)
+            .open(&guard.pending)?
+            .set_modified(time)?;
+        guard.take(paths.iter().map(|path| super::git::name(path)).collect())?;
+        guard.check_index()?;
+        Ok(guard)
+    }
+
+    /// The last commit plus the record, in the index that Git commits.
+    fn fill(&self, paths: &[String], content: Content<'_>) -> Result<()> {
+        let index = self.committed.clone();
+        git(
+            &self.top,
+            WorktreeOp::ReadTreeHead {
+                index: index.clone(),
+            },
+        )?;
+        match content {
+            Content::Patches(patches) => {
+                let dir = tempfile::tempdir()?;
+                for (number, patch) in patches.iter().enumerate() {
+                    let file = dir.path().join(format!("{number}.patch"));
+                    fs::write(&file, patch)?;
+                    git(
+                        &self.top,
+                        WorktreeOp::ApplyCached {
+                            index: index.clone(),
+                            patch: file,
+                        },
+                    )?;
+                }
+            }
+            Content::Files => {
+                // a path the real index lacks was removed on purpose, whether or not the file is there
+                let tracked = entries(&self.index)?;
+                let (mut present, mut lines) = (Vec::new(), Vec::new());
+                for path in paths {
+                    let name = super::git::name(path);
+                    let place = super::git::place(&self.top, path);
+                    match tracked.entry_by_path(name.as_slice().into()) {
+                        // `git add` passes over a submodule that is not checked out
+                        Some(entry)
+                            if entry.mode == gix::index::entry::Mode::COMMIT
+                                && !place.join(".git").exists()
+                                && place.is_dir() =>
+                        {
+                            lines.extend(line(entry, &name));
+                        }
+                        Some(_) if place.symlink_metadata().is_ok() => {
+                            present.extend(name);
+                            present.push(0);
+                        }
+                        _ => lines.extend(removal(&name)),
+                    }
+                }
+                // removals first: an added file can stand where a removed entry was
+                let info = WorktreeOp::IndexInfo {
+                    index: index.clone(),
+                };
+                feed(&self.top, info, &lines)?;
+                feed(&self.top, WorktreeOp::AddListed { index }, &present)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Give the pending index the entries that the committed one has for `paths`.
+    fn take(&self, paths: Vec<Vec<u8>>) -> Result<()> {
+        let committed = entries(&self.committed)?;
+        // removals first, as in `fill`
+        let (mut lines, mut added) = (Vec::new(), Vec::new());
+        for path in paths {
+            match committed.entry_by_path(path.as_slice().into()) {
+                Some(entry) => added.extend(line(entry, &path)),
+                None => lines.extend(removal(&path)),
+            }
+        }
+        lines.extend(added);
+        let index = self.pending.clone();
+        feed(&self.top, WorktreeOp::IndexInfo { index }, &lines)
+    }
+
+    /// After the commit: a hook may have added to it.
+    pub(crate) fn settle(&self) -> Result<()> {
+        let committed = entries(&self.committed)?;
+        let mut before = self.recorded.clone();
+        let mut changed = Vec::new();
+        for entry in committed.entries() {
+            let path = entry.path(&committed).to_vec();
+            if before.remove(&path) != Some((entry.mode.bits(), entry.id)) {
+                changed.push(path);
+            }
+        }
+        changed.extend(before.into_keys());
+        self.take(changed)
+    }
+
+    fn check_index(&self) -> Result<()> {
+        if crate::sha256::hex(&fs::read(&self.index)?) != self.original {
+            return Err(Refusal::new(
+                "index-changed",
+                "The index changed during the commit. Inspect the worktree and staged paths.",
+                "git diff --cached --name-status HEAD",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn publish(&mut self) -> Result<()> {
+        self.keep = true;
+        self.check_index()?;
+        if !same_file(&self.lock, &self.marker) {
+            return Err(interrupted(
+                self.index.parent().expect("worktree index has a parent"),
+            ));
+        }
+        // An index rewritten without a change gets a new timestamp, which would hide an unselected
+        // edit of the same second.
+        if said(&self.pending)? == said(&self.index)? {
+            self.keep = false;
+            return Ok(());
+        }
+        // Keep the candidate linked until publication is observable after a crash.
+        let ready = self.pending.with_extension("ready");
+        if !same_file(&self.pending, &ready) {
+            fs::hard_link(&self.pending, &ready)?;
+        }
+        fs::rename(&ready, &self.index)?;
+        let _ = fs::remove_file(&self.committed);
+        self.keep = false;
+        Ok(())
+    }
+}
+
+/// What an index says, without its stat data.
+fn said(index: &Path) -> Result<Vec<(Vec<u8>, u32, gix::ObjectId, u32)>> {
+    let file = entries(index)?;
+    let intent = gix::index::entry::Flags::INTENT_TO_ADD;
+    Ok(file
+        .entries()
+        .iter()
+        .map(|e| {
+            let path = e.path(&file).to_vec();
+            (path, e.mode.bits(), e.id, (e.flags & intent).bits())
+        })
+        .collect())
+}
+
+impl Drop for CommitIndex {
+    fn drop(&mut self) {
+        if self.keep {
+            return;
+        }
+        if same_file(&self.lock, &self.marker) {
+            let _ = fs::remove_file(&self.lock);
+        }
+        for file in [
+            self.committed.with_extension("lock"),
+            self.committed.clone(),
+            self.pending.with_extension("lock"),
+            self.pending.with_extension("ready"),
+            self.pending.clone(),
+            self.marker.clone(),
+        ] {
+            let _ = fs::remove_file(file);
+        }
+    }
+}

@@ -87,6 +87,9 @@ mod attach_cmd;
 #[path = "cli/files.rs"]
 mod files_cmd;
 
+#[path = "cli/record.rs"]
+mod record_cmd;
+
 #[path = "cli/inspect.rs"]
 mod inspect_cmd;
 use inspect_cmd::*;
@@ -149,6 +152,12 @@ enum Command {
     /// Changes the worktree and index: delete tracked files whose contents a commit holds
     #[command(visible_alias = "rm", after_help = EXIT_CODES)]
     Remove(files_cmd::RemoveArgs),
+    /// Commits of the current Task: `record commit`
+    #[command(subcommand)]
+    Record(record_cmd::RecordAction),
+    /// Changes the Task: exact alias of `record commit`
+    #[command(after_help = EXIT_CODES)]
+    Commit(record_cmd::CommitArgs),
     /// The tested commits of the default branch with their CI runs, jobs and change (read-only)
     Ci(CiArgs),
     /// Check the read-only preconditions for marking a pull request ready
@@ -303,6 +312,7 @@ fn git_command_label(command: &Command) -> &'static str {
         Command::Add(_) => "add",
         Command::Forget(_) => "forget",
         Command::Remove(_) => "remove",
+        Command::Record(_) | Command::Commit(_) => "record commit",
         Command::Claim(_) => "claim",
         Command::Data(_) => "data",
         Command::Push(_) => "push",
@@ -370,6 +380,9 @@ fn run(command: Command) -> Result<u8> {
         Command::Add(args) => files_cmd::add(args),
         Command::Forget(args) => files_cmd::forget(args),
         Command::Remove(args) => files_cmd::remove(args),
+        Command::Record(record_cmd::RecordAction::Commit(args)) | Command::Commit(args) => {
+            record_cmd::commit(args)
+        }
         Command::Ci(a) => run_ci(a),
         Command::Topic { command } => run_topic(command),
         Command::Tidy {
@@ -1108,19 +1121,11 @@ pub(crate) mod next_command_tests {
                                 | "stw restack apply"
                                 | "stw restack undo"
                         ))
-                    || (path.ends_with("selective_commit.rs")
-                        && matches!(
-                            s.as_str(),
-                            "stw worktree commit-apply" | "stw worktree commit-apply rollback"
-                        ))
                     || (path.ends_with("journal.rs") && s == "stw journal hold")
                     || (path.ends_with("oplog/undo.rs") && s == "stw oplog undo")
                     || (path.ends_with("sync/journal.rs") && s == "stw sync {run}")
                     || (path.ends_with("output.rs") && s == "stw {}")
                     || (path.ends_with("git_runner.rs") && s.starts_with("stw needs Git "))
-                    || (path.ends_with("hunk_select.rs")
-                        && s.starts_with("stw worktree ")
-                        && s.contains(':'))
                     || (path.ends_with("oplog/timeline.rs")
                         && s.starts_with("stw oplog timeline  git-dir="))
                     || (path.ends_with("cli/watch.rs") && s.starts_with("stw watch:"))

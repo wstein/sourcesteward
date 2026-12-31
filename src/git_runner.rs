@@ -538,19 +538,24 @@ pub enum WorktreeOp {
     InterpretChangeTrailers,
     CommitChange {
         index: PathBuf,
-        paths: Vec<String>,
         amend: bool,
         /// Whether Git signs: said on its command line, which its hooks do not inherit.
         sign: bool,
     },
     ResolveCommit(String),
-    MissingForCommit,
+    /// `git add --force` of the paths on standard input, NUL separated, into a private index.
+    AddListed {
+        index: PathBuf,
+    },
+    /// `git update-index -z --index-info`: entries `<mode> <oid>\t<path>\0` on standard input; mode 0 removes.
+    IndexInfo {
+        index: PathBuf,
+    },
     /// One step of `stw add`, `forget` or `remove` on the index of the worktree.
     Files {
         step: crate::record::domain::Step,
         paths: Vec<String>,
     },
-    DirtyForCommit(PathBuf),
     StagedForCommit {
         head: Hex40,
         index: Option<PathBuf>,
@@ -622,58 +627,14 @@ pub enum WorktreeOp {
         index: Option<PathBuf>,
     },
     /// `git diff -U0 --find-renames --exit-code HEAD`. Exit 1 (differences) is success.
-    DiffWorktreeU0,
-    LsFilesStage {
-        path: BlamePath,
-    },
-    /// `git ls-files --debug -- <path>`. The flags line names intent-to-add.
-    LsFilesDebug {
-        path: BlamePath,
-    },
-    LsFilesOthers,
-    /// `git hash-object --stdin`. The caller passes the bytes.
-    HashObject,
-    SymbolicRefHead,
+    DiffWorktreeU0(PathBuf),
     RevParseHead,
-    RevParseHeadTree,
-    RevParseHeadPath {
-        path: BlamePath,
-    },
-    GitDir,
     ApplyCached {
         index: PathBuf,
         patch: PathBuf,
     },
     ReadTreeHead {
         index: PathBuf,
-    },
-    UpdateIndexRemove {
-        index: PathBuf,
-        path: BlamePath,
-    },
-    /// `git update-index --add --cacheinfo <mode>,<oid>,<path>`.
-    UpdateIndexAdd {
-        index: PathBuf,
-        mode: String,
-        oid: Hex40,
-        path: BlamePath,
-    },
-    /// `git update-index --cacheinfo <mode>,<oid>,<path>` without `--add`.
-    UpdateIndexCacheinfo {
-        index: PathBuf,
-        mode: String,
-        oid: Hex40,
-        path: BlamePath,
-    },
-    LsTreePath {
-        treeish: Hex40,
-        path: BlamePath,
-    },
-    /// `git update-ref --no-deref -m <message> <ref> <new> <expected>`.
-    MoveBranch {
-        reference: BranchRef,
-        new: Hex40,
-        expected: Hex40,
     },
 }
 
@@ -706,6 +667,13 @@ impl WorktreeOp {
             }
             Self::TreeEntries(id) => v(&["ls-tree", "-r", "-z", id.as_str()]),
             Self::WriteTree(_) => v(&["write-tree"]),
+            Self::AddListed { .. } => v(&[
+                "add",
+                "--force",
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+            ]),
+            Self::IndexInfo { .. } => v(&["update-index", "-z", "--index-info"]),
             Self::Capture { paths, .. } if paths.is_empty() => v(&["add", "-u", "--", "."]),
             Self::Capture {
                 paths, ignored_too, ..
@@ -733,9 +701,7 @@ impl WorktreeOp {
                 "--parse",
                 "--no-divider",
             ]),
-            Self::CommitChange {
-                amend, sign, paths, ..
-            } => {
+            Self::CommitChange { amend, sign, .. } => {
                 let mut args = v(&[
                     "--literal-pathspecs",
                     "commit",
@@ -747,10 +713,6 @@ impl WorktreeOp {
                 if *amend {
                     args.push("--amend".into());
                 }
-                if !paths.is_empty() {
-                    args.extend(v(&["--only", "--"]));
-                    args.extend(paths.iter().cloned());
-                }
                 args
             }
             Self::ResolveCommit(revision) => v(&[
@@ -759,7 +721,6 @@ impl WorktreeOp {
                 "--end-of-options",
                 &format!("{revision}^{{commit}}"),
             ]),
-            Self::MissingForCommit => v(&["ls-files", "--deleted", "-z"]),
             Self::Files { step, paths } => {
                 use crate::record::domain::Step;
                 let mut args = v(match step {
@@ -772,15 +733,6 @@ impl WorktreeOp {
                 args.extend(paths.iter().cloned());
                 args
             }
-            Self::DirtyForCommit(_) => v(&[
-                "diff",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--no-renames",
-                "--name-only",
-                "-z",
-                "--",
-            ]),
             Self::StagedForCommit { head, .. } => v(&[
                 "diff",
                 "--cached",
@@ -899,7 +851,7 @@ impl WorktreeOp {
                 v(&["read-tree", "--reset", "-u", checkpoint.as_str()])
             }
             Self::LoadIndex { tree, .. } => v(&["read-tree", tree.as_str()]),
-            Self::DiffWorktreeU0 => v(&[
+            Self::DiffWorktreeU0(_) => v(&[
                 "diff",
                 "--no-color",
                 "--src-prefix=a/",
@@ -911,20 +863,7 @@ impl WorktreeOp {
                 "--exit-code",
                 "HEAD",
             ]),
-            Self::LsFilesStage { path } => v(&["ls-files", "-s", "-z", "--", path.as_str()]),
-            Self::LsFilesDebug { path } => v(&["ls-files", "--debug", "--", path.as_str()]),
-            Self::LsFilesOthers => v(&["ls-files", "--others", "--exclude-standard", "-z"]),
-            Self::HashObject => v(&["hash-object", "--stdin"]),
-            Self::SymbolicRefHead => v(&["symbolic-ref", "-q", "HEAD"]),
             Self::RevParseHead => v(&["rev-parse", "--verify", "HEAD"]),
-            Self::RevParseHeadTree => v(&["rev-parse", "--verify", "HEAD^{tree}"]),
-            Self::RevParseHeadPath { path } => v(&[
-                "rev-parse",
-                "--verify",
-                "--end-of-options",
-                &format!("HEAD:{}", path.as_str()),
-            ]),
-            Self::GitDir => v(&["rev-parse", "--git-dir"]),
             Self::ApplyCached { patch, .. } => v(&[
                 "apply",
                 "--cached",
@@ -934,40 +873,6 @@ impl WorktreeOp {
                 &patch.display().to_string(),
             ]),
             Self::ReadTreeHead { .. } => v(&["read-tree", "HEAD"]),
-            Self::UpdateIndexRemove { path, .. } => {
-                v(&["update-index", "--remove", "--", path.as_str()])
-            }
-            Self::UpdateIndexAdd {
-                mode, oid, path, ..
-            } => v(&[
-                "update-index",
-                "--add",
-                "--cacheinfo",
-                &format!("{},{},{}", mode, oid.as_str(), path.as_str()),
-            ]),
-            Self::UpdateIndexCacheinfo {
-                mode, oid, path, ..
-            } => v(&[
-                "update-index",
-                "--cacheinfo",
-                &format!("{},{},{}", mode, oid.as_str(), path.as_str()),
-            ]),
-            Self::LsTreePath { treeish, path } => {
-                v(&["ls-tree", "-z", treeish.as_str(), "--", path.as_str()])
-            }
-            Self::MoveBranch {
-                reference,
-                new,
-                expected,
-            } => v(&[
-                "update-ref",
-                "--no-deref",
-                "-m",
-                "stw: worktree commit-apply",
-                reference.as_str(),
-                new.as_str(),
-                expected.as_str(),
-            ]),
         }
     }
 
@@ -975,23 +880,18 @@ impl WorktreeOp {
         match self {
             Self::StagedForCommit { index, .. } | Self::LoadIndex { index, .. } => index.as_deref(),
             Self::WriteTree(index)
-            | Self::DirtyForCommit(index)
+            | Self::AddListed { index }
+            | Self::IndexInfo { index }
+            | Self::DiffWorktreeU0(index)
             | Self::WorktreeChanges(index)
             | Self::CommitChange { index, .. }
             | Self::Capture { index, .. }
             | Self::Materialize { index, .. }
             | Self::ApplyCached { index, .. }
-            | Self::ReadTreeHead { index }
-            | Self::UpdateIndexRemove { index, .. }
-            | Self::UpdateIndexAdd { index, .. }
-            | Self::UpdateIndexCacheinfo { index, .. } => Some(index),
+            | Self::ReadTreeHead { index } => Some(index),
             _ => None,
         }
     }
-}
-
-fn mode_octal(mode: &str) -> bool {
-    mode.len() == 6 && mode.bytes().all(|b| (b'0'..=b'7').contains(&b))
 }
 
 pub(crate) fn valid_task_name(name: &str) -> bool {
@@ -1089,12 +989,6 @@ impl Op {
             Op::Worktree(WorktreeOp::Publish { task, .. }) if !valid_task_name(task) => {
                 Err(GitError::Argument("invalid worktree task name".into()))
             }
-            Op::Worktree(
-                WorktreeOp::UpdateIndexAdd { mode, .. }
-                | WorktreeOp::UpdateIndexCacheinfo { mode, .. },
-            ) if !mode_octal(mode) => Err(GitError::Argument(
-                "index mode must be six octal digits".into(),
-            )),
             Op::Worktree(WorktreeOp::ApplyCached { patch, .. })
                 if !patch.is_absolute()
                     || patch
@@ -1479,9 +1373,11 @@ impl Op {
             | Op::OriginUrls { .. }
             | Op::OriginRefs
             | Op::DataPush { .. } => &[],
-            Op::Worktree(WorktreeOp::DiffWorktreeU0) => HUNK_DIFF_LEADING,
+            Op::Worktree(WorktreeOp::DiffWorktreeU0(_)) => HUNK_DIFF_LEADING,
             Op::Worktree(WorktreeOp::CommitChange { .. }) => &[],
-            Op::Worktree(WorktreeOp::Capture { .. }) if eol == WorktreeEol::Checkout => {
+            Op::Worktree(WorktreeOp::Capture { .. } | WorktreeOp::AddListed { .. })
+                if eol == WorktreeEol::Checkout =>
+            {
                 &["--literal-pathspecs"]
             }
             Op::Worktree(_) if eol == WorktreeEol::Checkout => SYNC_PIN_LEADING,
@@ -2404,6 +2300,17 @@ impl Runner {
         self.run_limited(repo, Op::Worktree(op), None, None, WorktreeEol::Checkout)
     }
 
+    /// `run_sync_pin` with bytes on the standard input.
+    pub(crate) fn run_sync_pin_with(
+        &self,
+        repo: &Path,
+        op: WorktreeOp,
+        input: &[u8],
+    ) -> std::result::Result<Output, GitError> {
+        let op = Op::Worktree(op);
+        self.run_limited(repo, op, Some(input), None, WorktreeEol::Checkout)
+    }
+
     fn run_limited(
         &self,
         repo: &Path,
@@ -2472,7 +2379,9 @@ impl Runner {
         // Keep a shared lease in Git itself. After SIGKILL of the caller an orphaned hook or
         // signer can still finish the commit. Recovery must wait until the child exits.
         if let Op::Worktree(
-            WorktreeOp::Capture { index, .. } | WorktreeOp::CommitChange { index, .. },
+            WorktreeOp::Capture { index, .. }
+            | WorktreeOp::AddListed { index }
+            | WorktreeOp::CommitChange { index, .. },
         ) = &op
         {
             if index
@@ -2595,7 +2504,7 @@ impl Runner {
         }
         let stderr = shorten(&redact(&text, &self.secrets), 600);
         let diff_differences =
-            matches!(op, Op::Worktree(WorktreeOp::DiffWorktreeU0)) && status.code() == Some(1);
+            matches!(op, Op::Worktree(WorktreeOp::DiffWorktreeU0(_))) && status.code() == Some(1);
         if status.success() || diff_differences {
             return Ok(Output { stdout, stderr });
         }
@@ -3288,41 +3197,12 @@ mod commit_change_args {
         for (sign, flag) in [(true, "--gpg-sign"), (false, "--no-gpg-sign")] {
             let args = WorktreeOp::CommitChange {
                 index: "index.lock".into(),
-                paths: vec![],
                 amend: false,
                 sign,
             }
             .args();
             assert!(args.iter().any(|arg| arg == flag), "{args:?}");
         }
-    }
-}
-
-#[cfg(test)]
-mod move_branch_args {
-    use super::{BranchRef, Hex40, WorktreeOp};
-
-    #[test]
-    fn move_branch_keeps_the_expected_value_and_names_the_reflog() {
-        let op = WorktreeOp::MoveBranch {
-            reference: BranchRef::parse("refs/heads/topic").unwrap(),
-            new: Hex40::parse("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap(),
-            expected: Hex40::parse("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb").unwrap(),
-        };
-        let args = op.args();
-        assert!(args.iter().any(|arg| arg == "stw: worktree commit-apply"));
-        assert!(args
-            .iter()
-            .any(|arg| arg == "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"));
-        let expected_at = args
-            .iter()
-            .position(|arg| arg == "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
-            .unwrap();
-        let new_at = args
-            .iter()
-            .position(|arg| arg == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-            .unwrap();
-        assert!(new_at + 1 == expected_at);
     }
 }
 

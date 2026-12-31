@@ -13,6 +13,9 @@ struct Listed {
 
 impl FileStore for Listed {
     type Error = ();
+    fn changes(&mut self, _: &[String]) -> Result<Vec<File>, ()> {
+        Ok(self.files.clone())
+    }
     fn inspect(&mut self, _: &[String]) -> Result<Vec<File>, ()> {
         Ok(self.files.clone())
     }

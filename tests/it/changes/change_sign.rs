@@ -925,95 +925,32 @@ fn restack_writes_no_plan_when_the_second_signature_fails() {
 }
 
 #[test]
-fn a_commit_of_selected_paths_is_signed_or_not_made() {
-    for good in [1, 0] {
+fn a_commit_of_selected_paths_or_hunks_is_signed_or_not_made() {
+    for (good, by_hunk) in [(1, false), (0, false), (1, true), (0, true)] {
         let s = signing();
-        s.commit_file(&s.fx.path, "b", "b\n");
-        fs::write(s.fx.path.join("b"), "selected\n").unwrap();
+        fs::write(s.ws.join("b"), "selected\n").unwrap();
         s.signing_that_stops_after(good);
-        let plan = s.home.path().join("plan.json");
-        let (doc, _) = s.stw(
-            &s.fx.path,
-            &[
-                "worktree",
-                "commit-plan",
-                "--source",
-                "worktree",
-                "b",
-                "--json",
-            ],
-            0,
-        );
-        fs::write(&plan, doc.to_string()).unwrap();
-        let before = s.whole(&s.fx.path);
-        let args = [
-            "worktree",
-            "commit-apply",
-            plan.to_str().unwrap(),
-            "--message",
-            "selected\n",
-        ];
-        let args = [&args[..], &["--json"]].concat();
-        let (doc, said) = s.stw(&s.fx.path, &args, 1 - good as i32);
-        if good == 1 {
-            s.signed_as_git_does("main", 1);
+        let mut args = vec!["commit", "--json", "-m", "selected"];
+        let hunk;
+        if by_hunk {
+            let list = s.stw(&s.ws, &["commit", "--list-hunks"], 0).0;
+            hunk = list["hunks"][0]["id"].as_str().unwrap().to_string();
+            args.extend(["--hunk", &hunk]);
         } else {
-            assert_eq!(doc["error"]["code"], "signing-failed", "{said}");
-            assert!(said.contains("refused-by-the-test"), "{said}");
-            assert_eq!(s.whole(&s.fx.path), before);
+            args.push("b");
         }
-    }
-}
-
-#[test]
-fn a_commit_of_selected_hunks_is_signed_or_not_made() {
-    for good in [1, 0] {
-        let s = signing();
-        s.commit_file(&s.fx.path, "b", "b\n");
-        fs::write(s.fx.path.join("b"), "selected\n").unwrap();
-        s.signing_that_stops_after(good);
-        let plan = s.home.path().join("plan.json");
-        let list = [
-            "worktree",
-            "commit-plan",
-            "--list-hunks",
-            "--source",
-            "worktree",
-            "--json",
-        ];
-        let hunk = s.stw(&s.fx.path, &list, 0).0["hunks"][0]["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        let args = [
-            "worktree",
-            "commit-plan",
-            "--hunk",
-            &hunk,
-            "--source",
-            "worktree",
-            "--json",
-        ];
-        let (doc, _) = s.stw(&s.fx.path, &args, 0);
-        fs::write(&plan, doc.to_string()).unwrap();
-        let sum = doc["plan_sum"].as_str().unwrap().to_string();
-        let before = s.whole(&s.fx.path);
-        let file = plan.to_str().unwrap();
-        let args = [
-            "worktree",
-            "commit-apply",
-            file,
-            "--message",
-            "selected",
-            "--plan-sum",
-            &sum,
-        ];
-        let (_, said) = s.stw(&s.fx.path, &args, 1 - good as i32);
+        // the journal keeps the head it was about to move
+        let without_journal = |state: String| -> String {
+            let lines = state.lines().filter(|l| !l.contains("refs/stw/op-head/"));
+            lines.collect::<Vec<_>>().join("\n")
+        };
+        let before = without_journal(s.whole(&s.ws));
+        let (doc, said) = s.stw(&s.ws, &args, 1 - good as i32);
         if good == 1 {
-            s.signed_as_git_does("main", 1);
+            s.signed_as_git_does("HEAD", 1);
         } else {
-            assert!(said.contains("refused-by-the-test"), "{said}");
-            assert_eq!(s.whole(&s.fx.path), before);
+            assert_eq!(doc["error"]["code"], "signing-failed", "{said} {doc}");
+            assert_eq!(without_journal(s.whole(&s.ws)), before);
         }
     }
 }

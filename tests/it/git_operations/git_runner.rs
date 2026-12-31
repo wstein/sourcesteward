@@ -1670,7 +1670,10 @@ fn a_worktree_diff_accepts_exit_zero_and_one() {
             Duration::from_secs(5),
         );
         let out = runner
-            .run(&repo, Op::Worktree(WorktreeOp::DiffWorktreeU0))
+            .run(
+                &repo,
+                Op::Worktree(WorktreeOp::DiffWorktreeU0(repo.join(".git/index"))),
+            )
             .unwrap();
         assert_eq!(out.stdout, b"fixture diff\n", "exit {code}");
     }
@@ -1680,7 +1683,10 @@ fn a_worktree_diff_accepts_exit_zero_and_one() {
 fn a_worktree_diff_refuses_exit_two() {
     let (_t, runner, repo) = pipe_fixture("exit 2", Duration::from_secs(5));
     let err = runner
-        .run(&repo, Op::Worktree(WorktreeOp::DiffWorktreeU0))
+        .run(
+            &repo,
+            Op::Worktree(WorktreeOp::DiffWorktreeU0(repo.join(".git/index"))),
+        )
         .unwrap_err();
     assert!(
         matches!(err, GitError::Exit { code: Some(2), .. }),
