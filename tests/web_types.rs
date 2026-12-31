@@ -82,13 +82,25 @@ fn the_committed_page_is_built_from_these_sources() {
 
 #[test]
 fn the_types_are_current() {
-    let schema = stw_model::schema::web_overview(true);
     let mut out =
         String::from("// Generated from crates/stw-model by tests/web_types.rs. Do not edit.\n");
-    for (name, definition) in schema["$defs"].as_object().unwrap() {
+    // Each answer with its own shapes; a shape of two answers is declared once.
+    let answers = [
+        ("Overview", stw_model::schema::web_overview(true)),
+        ("WebTaskPage", stw_model::schema::web_task(true)),
+        ("WebCommitPage", stw_model::schema::web_commit(true)),
+        ("WebDiff", stw_model::schema::web_diff(true)),
+    ];
+    let mut shapes = std::collections::BTreeMap::new();
+    for (_, schema) in &answers {
+        shapes.extend(schema["$defs"].as_object().unwrap().clone());
+    }
+    for (name, definition) in &shapes {
         declare(&mut out, name, definition);
     }
-    declare(&mut out, "Overview", &schema);
+    for (name, schema) in &answers {
+        declare(&mut out, name, schema);
+    }
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/web/src/api.gen.ts");
     if std::env::var_os("STW_UPDATE_WEB_TYPES").is_some() {
         std::fs::write(path, &out).unwrap();

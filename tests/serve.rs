@@ -671,3 +671,229 @@ fn a_remote_with_a_slash_is_pushed_under_its_whole_name() {
     run(&one, "sh", &["-c", waiting["command"].as_str().unwrap()]);
     assert!(server.overview()["repositories"][0]["push"].is_null());
 }
+
+impl Server {
+    fn get(&self, path: &str) -> (u16, serde_json::Value) {
+        let (status, _, body) = self.ask("GET", path, &[self.host()]);
+        (status, serde_json::from_str(&body).unwrap_or_default())
+    }
+    /// The address of one Task of the first repository.
+    fn task(&self, id: &str) -> String {
+        let key = self.overview()["repositories"][0]["key"].clone();
+        format!("/api/v1/tasks/{}/{id}", key.as_str().unwrap())
+    }
+}
+
+fn file_of<'a>(files: &'a serde_json::Value, path: &str) -> (usize, &'a serde_json::Value) {
+    let found = files["files"].as_array().unwrap();
+    let at = found.iter().position(|file| file["path"] == path);
+    let at = at.unwrap_or_else(|| panic!("no {path} in {files}"));
+    (at, &found[at])
+}
+
+fn texts(diff: &serde_json::Value, kind: &str) -> Vec<String> {
+    (diff["lines"].as_array().unwrap().iter())
+        .filter(|line| line["kind"] == kind)
+        .map(|line| line["text"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn a_task_opens_with_its_records_files_and_diffs() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    std::fs::write(one.join("kept"), "a\nb\nc\n").unwrap();
+    std::fs::write(one.join("old"), "1\n2\n3\n4\n5\n").unwrap();
+    git(&one, &["add", "."]);
+    git(&one, &["commit", "-q", "-m", "files"]);
+    stw(&one, &["init"]);
+    let (id, worktree) = started(&one, "Read a Task", "starter");
+    std::fs::write(worktree.join("kept"), "a\nB\nc\n").unwrap();
+    std::fs::rename(worktree.join("old"), worktree.join("new")).unwrap();
+    std::fs::write(worktree.join(".env"), "SECRET=record\n").unwrap();
+    git(&worktree, &["add", "-A"]);
+    let message =
+        "feat: first <b>\n\nWhy it is <script>.\n\nCo-Authored-By: C <noreply@anthropic.com>";
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&worktree)
+        .env("STW_ACTOR", "starter")
+        .args(["commit", "-m", message, "kept", "old", "new", ".env"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    std::fs::write(worktree.join("plain"), "by hand\n").unwrap();
+    git(&worktree, &["add", "plain"]);
+    git(&worktree, &["commit", "-q", "-m", "by hand"]);
+    std::fs::write(worktree.join("kept"), "a\nB\nc\nd\n").unwrap();
+    std::fs::write(worktree.join("untracked"), "u\n").unwrap();
+    std::fs::write(worktree.join(".env"), "SECRET=unsaved\n").unwrap();
+    std::fs::write(worktree.join("id_rsa"), "key\n").unwrap();
+    let refs = git(&one, &["for-each-ref"]);
+    let index = std::fs::read(worktree.join(".git")).ok();
+
+    let server = Server::start(&[&one]);
+    let address = server.task(&id);
+    let (status, page) = server.get(&address);
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["task"]["title"], "Read a Task");
+    assert_eq!(page["task"]["state"], "unsaved", "{page}");
+    assert_eq!(
+        page["checkout"],
+        worktree.canonicalize().unwrap().to_str().unwrap()
+    );
+    assert_eq!(page["base"]["subject"], "files");
+    assert_eq!(page["description"], "Why it is <script>.");
+    let records = page["records"].as_array().unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(
+        (
+            &records[0]["subject"],
+            &records[0]["tool"],
+            &records[0]["files"]
+        ),
+        (&"feat: first <b>".into(), &"claude".into(), &3.into()),
+        "{page}"
+    );
+    assert_eq!(page["unrecorded"][0]["subject"], "by hand");
+    let files = &page["files"];
+    assert_eq!(files["total"], 6, "{files}");
+    let kept = file_of(files, "kept").1;
+    assert_eq!(
+        (
+            &kept["status"],
+            &kept["unsaved"],
+            &kept["added"],
+            &kept["removed"]
+        ),
+        (&"modified".into(), &true.into(), &2.into(), &1.into())
+    );
+    let new = file_of(files, "new").1;
+    assert_eq!(
+        (&new["status"], &new["old_path"]),
+        (&"renamed".into(), &"old".into())
+    );
+    assert_eq!(file_of(files, "untracked").1["untracked"], true);
+    for secret in [".env", "id_rsa"] {
+        let (at, file) = file_of(files, secret);
+        assert_eq!(
+            (&file["kind"], &file["added"]),
+            (&"secret".into(), &serde_json::Value::Null)
+        );
+        let (status, diff) = server.get(&format!("{address}/diff/{at}"));
+        assert_eq!((status, &diff["kind"]), (200, &"secret".into()));
+        assert_eq!(diff["lines"], serde_json::json!([]));
+    }
+    assert!(!page.to_string().contains("SECRET="), "{page}");
+    let (at, _) = file_of(files, "kept");
+    let (_, diff) = server.get(&format!("{address}/diff/{at}"));
+    assert_eq!(diff["path"], "kept");
+    assert_eq!(texts(&diff, "added"), ["B", "d"]);
+    assert_eq!(texts(&diff, "removed"), ["b"]);
+    assert_eq!(texts(&diff, "hunk"), ["@@ -1,3 +1,4 @@"]);
+
+    // The commit of a Record, as the commit page of the present viewer shows it, a secret name among its files.
+    let commit = format!("{address}/commits/{}", records[0]["id"].as_str().unwrap());
+    let (status, found) = server.get(&commit);
+    assert_eq!(status, 200, "{found}");
+    assert!(found["message"].as_str().unwrap().contains("<script>"));
+    let (at, _) = file_of(&found["files"], ".env");
+    let (_, diff) = server.get(&format!("{commit}/diff/{at}"));
+    assert_eq!(texts(&diff, "added"), ["SECRET=record"]);
+
+    assert_eq!(git(&one, &["for-each-ref"]), refs);
+    assert_eq!(std::fs::read(worktree.join(".git")).ok(), index);
+}
+
+#[test]
+fn only_what_belongs_to_a_served_task_is_answered() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    stw(&one, &["init"]);
+    let (id, _) = started(&one, "mine", "starter");
+    git(
+        &one,
+        &["commit", "-q", "--allow-empty", "-m", "not of the Task"],
+    );
+    let foreign = git(&one, &["rev-parse", "HEAD"]);
+    let base = git(&one, &["rev-parse", "HEAD~1"]);
+    let server = Server::start(&[&one]);
+    let address = server.task(&id);
+    let key = address.split('/').nth(4).unwrap().to_owned();
+    assert_eq!(server.get(&format!("{address}/commits/{base}")).0, 200);
+    for path in [
+        format!("/api/v1/tasks/{key}/nothing"),
+        format!("/api/v1/tasks/nothing/{id}"),
+        format!("/api/v1/tasks/{key}/..%2F..%2Fetc"),
+        format!("{address}/commits/{foreign}"),
+        format!("{address}/commits/HEAD"),
+        format!("{address}/commits/..%2Fmain"),
+        format!("{address}/diff/0"),
+        format!("{address}/diff/kept"),
+        format!("{address}/commits/{base}/diff/99"),
+    ] {
+        let status = server.get(&path).0;
+        assert!(status == 404 || status == 400, "{path}: {status}");
+    }
+    let (status, _, _) = server.ask("POST", &address, &[server.host()]);
+    assert_eq!(status, 405);
+}
+
+#[test]
+fn a_task_says_what_it_does_not_know_and_bounds_what_it_shows() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    stw(&one, &["init"]);
+    let planned = stw(&one, &["task", "create", "planned"]);
+    let (gone, gone_tree) = started(&one, "gone", "starter");
+    std::fs::write(gone_tree.join("saved"), "1\n").unwrap();
+    record(&gone_tree, "starter", "saved", "saved");
+    git(
+        &one,
+        &["worktree", "remove", "--force", gone_tree.to_str().unwrap()],
+    );
+    let (big, tree) = started(&one, "big", "starter");
+    std::fs::write(tree.join("binary"), b"\0\x01").unwrap();
+    std::fs::write(tree.join("large"), vec![b'x'; (1 << 20) + 1]).unwrap();
+    std::fs::write(tree.join("long"), "y".repeat(5000)).unwrap();
+    std::fs::write(tree.join("many"), "line\n".repeat(4000)).unwrap();
+    let server = Server::start(&[&one]);
+
+    let (_, page) = server.get(&server.task(&planned));
+    assert_eq!(page["task"]["state"], "planned", "{page}");
+    for absent in [
+        "checkout",
+        "base",
+        "files",
+        "records",
+        "unrecorded",
+        "description",
+    ] {
+        assert!(page[absent].is_null(), "{absent}: {page}");
+    }
+    let (_, page) = server.get(&server.task(&gone));
+    assert_eq!(page["task"]["state"], "elsewhere");
+    assert!(
+        page["checkout"].is_null() && page["unrecorded"].is_null(),
+        "{page}"
+    );
+    assert_eq!(file_of(&page["files"], "saved").1["unsaved"], false);
+
+    let address = server.task(&big);
+    let (_, page) = server.get(&address);
+    let diff = |name: &str| {
+        let at = file_of(&page["files"], name).0;
+        server.get(&format!("{address}/diff/{at}")).1
+    };
+    assert_eq!(diff("binary")["kind"], "binary");
+    assert_eq!(diff("large")["kind"], "large");
+    let long = diff("long");
+    assert_eq!(
+        (texts(&long, "added")[0].chars().count(), &long["cut"]),
+        (2001, &true.into())
+    );
+    let many = diff("many");
+    assert_eq!(
+        (many["lines"].as_array().unwrap().len(), &many["cut"]),
+        (3000, &true.into())
+    );
+}

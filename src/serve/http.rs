@@ -1,8 +1,9 @@
 //! The HTTP surface: GET only, for this machine's own browser only.
 use super::numbers::Numbers;
 use super::snapshot;
+use super::task_page;
 use crate::error::{Error, Result};
-use axum::extract::{Request, State};
+use axum::extract::{Path, Request, State};
 use axum::http::{header, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -74,6 +75,13 @@ pub(super) fn serve(port: u16, roots: Vec<PathBuf>) -> Result<u8> {
         let router = page
             .route("/api/v1/overview", get(overview))
             .route("/api/v1/events", get(events))
+            .route("/api/v1/tasks/{repo}/{task}", get(task))
+            .route("/api/v1/tasks/{repo}/{task}/diff/{file}", get(net_diff))
+            .route("/api/v1/tasks/{repo}/{task}/commits/{commit}", get(commit))
+            .route(
+                "/api/v1/tasks/{repo}/{task}/commits/{commit}/diff/{file}",
+                get(commit_diff),
+            )
             .layer(middleware::from_fn(move |request: Request, next: Next| {
                 guard(port, request, next)
             }))
@@ -138,6 +146,58 @@ async fn overview(State(app): State<Arc<App>>) -> Response {
         Some(body) => ([(header::CONTENT_TYPE, "application/json")], body).into_response(),
         None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
+}
+
+/// Reads off the loop; what is not there is not found.
+async fn answer<T, F>(app: Arc<App>, read: F) -> Response
+where
+    T: serde::Serialize + Send + 'static,
+    F: FnOnce(&App) -> Option<T> + Send + 'static,
+{
+    let body =
+        tokio::task::spawn_blocking(move || read(&app).map(|found| serde_json::to_string(&found)));
+    match body.await {
+        Ok(Some(Ok(body))) => ([(header::CONTENT_TYPE, "application/json")], body).into_response(),
+        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        _ => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+async fn task(State(app): State<Arc<App>>, Path((repo, task)): Path<(String, String)>) -> Response {
+    answer(app, move |app| {
+        task_page::task(&app.roots, &app.numbers, &repo, &task)
+    })
+    .await
+}
+
+async fn net_diff(
+    State(app): State<Arc<App>>,
+    Path((repo, task, file)): Path<(String, String, usize)>,
+) -> Response {
+    answer(app, move |app| {
+        task_page::net_diff(&app.roots, &repo, &task, file)
+    })
+    .await
+}
+
+async fn commit(
+    State(app): State<Arc<App>>,
+    Path((repo, task, commit)): Path<(String, String, String)>,
+) -> Response {
+    answer(app, move |app| {
+        task_page::commit_page(&app.roots, &repo, &task, &commit)
+    })
+    .await
+}
+
+async fn commit_diff(
+    State(app): State<Arc<App>>,
+    Path((repo, task, commit, file)): Path<(String, String, String, usize)>,
+) -> Response {
+    answer(app, move |app| {
+        task_page::commit_diff(&app.roots, &repo, &task, &commit, file)
+    })
+    .await
 }
 
 /// Tells the pages that something changed, never what: they ask again.

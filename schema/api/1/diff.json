@@ -1,0 +1,134 @@
+{
+  "$defs": {
+    "FileKind": {
+      "anyOf": [
+        {
+          "examples": [
+            "text",
+            "binary",
+            "submodule"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Larger than the limit.",
+          "examples": [
+            "large"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A secret name in a checkout: not read.",
+          "examples": [
+            "secret"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Not read in time.",
+          "examples": [
+            "unread"
+          ],
+          "type": "string"
+        }
+      ],
+      "description": "Whether a file has lines to show, and if not, why."
+    },
+    "LineKind": {
+      "anyOf": [
+        {
+          "examples": [
+            "context",
+            "added",
+            "removed"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The header of a hunk.",
+          "examples": [
+            "hunk"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "WebLine": {
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/LineKind"
+        },
+        "new": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "old": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "File content, to be shown as text.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "new",
+        "old",
+        "text"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/api/1/diff.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "cut": {
+      "description": "Lines beyond the limit are left out, or a long line is shortened.",
+      "type": "boolean"
+    },
+    "kind": {
+      "$ref": "#/$defs/FileKind"
+    },
+    "lines": {
+      "items": {
+        "$ref": "#/$defs/WebLine"
+      },
+      "type": "array"
+    },
+    "new_commit": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "old_commit": {
+      "description": "The commits of a submodule.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "path": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "cut",
+    "kind",
+    "lines",
+    "new_commit",
+    "old_commit",
+    "path"
+  ],
+  "title": "WebDiff",
+  "type": "object"
+}

@@ -1,8 +1,44 @@
 // Generated from crates/stw-model by tests/web_types.rs. Do not edit.
 export type AgentTool = "claude" | "codex" | "grok" | "agy";
+export type FileKind = "text" | "binary" | "submodule" | "large" | "secret" | "unread";
+export type FileStatus = "added" | "modified" | "deleted" | "renamed";
+export type LineKind = "context" | "added" | "removed" | "hunk";
 export type PushIdentity = "same" | "author" | "committer" | "both" | "unknown";
 export type TaskState = "not-started" | "in-work" | "planned" | "elsewhere" | "landed" | "abandoned" | "unreadable" | "on-stream" | "unread" | "unsaved";
 export type Unavailable = "votes" | "findings" | "review-states" | "needs-owner" | "postponed" | "work-item" | "stale-claim" | "author";
+export interface WebCommit {
+  added: number | null;
+  author: string;
+  files: number | null;
+  id: string;
+  on_stream: boolean;
+  removed: number | null;
+  subject: string;
+  time: number;
+  tool: AgentTool | null;
+}
+export interface WebFile {
+  added: number | null;
+  kind: FileKind;
+  mode: string | null;
+  old_path: string | null;
+  path: string;
+  removed: number | null;
+  similarity: number | null;
+  status: FileStatus;
+  unsaved: boolean;
+  untracked: boolean;
+}
+export interface WebFiles {
+  files: WebFile[];
+  total: number;
+}
+export interface WebLine {
+  kind: LineKind;
+  new: number | null;
+  old: number | null;
+  text: string;
+}
 export interface WebPush {
   action: string;
   branch: string;
@@ -54,4 +90,30 @@ export interface Overview {
   repositories: WebRepository[];
   unavailable: Unavailable[];
   version: string;
+}
+export interface WebTaskPage {
+  api: string;
+  base: WebCommit | null;
+  checkout: string | null;
+  description: string | null;
+  files: WebFiles | null;
+  predecessor: string | null;
+  records: WebCommit[] | null;
+  task: WebTask;
+  unrecorded: WebCommit[] | null;
+}
+export interface WebCommitPage {
+  commit: WebCommit;
+  files: WebFiles | null;
+  message: string;
+  message_cut: boolean;
+  parents: string[];
+}
+export interface WebDiff {
+  cut: boolean;
+  kind: FileKind;
+  lines: WebLine[];
+  new_commit: string | null;
+  old_commit: string | null;
+  path: string;
 }

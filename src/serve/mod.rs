@@ -2,6 +2,7 @@
 mod http;
 mod numbers;
 mod snapshot;
+mod task_page;
 mod waits;
 
 use crate::error::{Error, Result};

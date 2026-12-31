@@ -37,6 +37,10 @@ pub struct Task {
     /// when a checkout was lost or a Task ended.
     pub since: Option<i64>,
     pub records: Option<usize>,
+    /// The Records, oldest first.
+    pub history: Vec<gix::ObjectId>,
+    /// The Task this one follows.
+    pub predecessor: Option<String>,
     /// The commit the Task started from.
     pub base: Option<gix::ObjectId>,
     /// The last Record, else the base.
@@ -156,6 +160,8 @@ fn read(
         claimed_at: None,
         since: None,
         records: None,
+        history: Vec::new(),
+        predecessor: None,
         base: None,
         recorded: None,
         on_stream: false,
@@ -177,6 +183,7 @@ fn read(
     row.base = (task.base).and_then(|base| gix::ObjectId::from_hex(base.hex().as_bytes()).ok());
     row.recorded = records.last().copied().or(row.base);
     row.author = author(repo, &records);
+    row.predecessor = task.predecessor.as_ref().map(|before| key(before.task));
     row.on_stream = stream
         .and_then(|stream| crate::repo::resolve(repo, &stream.branch))
         .is_some_and(|tip| {
@@ -184,6 +191,7 @@ fn read(
                 && (records.iter().rev())
                     .all(|record| crate::repo::is_ancestor(repo, *record, tip).unwrap_or(false))
         });
+    row.history = records;
     let has_base = task.base.is_some();
     row.title = Some(task.title);
     let life = match task.lifecycle {

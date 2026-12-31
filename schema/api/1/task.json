@@ -1,0 +1,522 @@
+{
+  "$defs": {
+    "AgentTool": {
+      "examples": [
+        "claude",
+        "codex",
+        "grok",
+        "agy"
+      ],
+      "type": "string"
+    },
+    "FileKind": {
+      "anyOf": [
+        {
+          "examples": [
+            "text",
+            "binary",
+            "submodule"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Larger than the limit.",
+          "examples": [
+            "large"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A secret name in a checkout: not read.",
+          "examples": [
+            "secret"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Not read in time.",
+          "examples": [
+            "unread"
+          ],
+          "type": "string"
+        }
+      ],
+      "description": "Whether a file has lines to show, and if not, why."
+    },
+    "FileStatus": {
+      "examples": [
+        "added",
+        "modified",
+        "deleted",
+        "renamed"
+      ],
+      "type": "string"
+    },
+    "TaskState": {
+      "anyOf": [
+        {
+          "examples": [
+            "not-started",
+            "in-work",
+            "planned",
+            "elsewhere",
+            "landed",
+            "abandoned",
+            "unreadable"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Every Record is on the Stream and the Task is not closed.",
+          "examples": [
+            "on-stream"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "No Record, and the checkout is not read yet or cannot be read.",
+          "examples": [
+            "unread"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The checkout holds commits that are no Record.",
+          "examples": [
+            "unsaved"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "WebCommit": {
+      "properties": {
+        "added": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "author": {
+          "type": "string"
+        },
+        "files": {
+          "description": "Changed files and lines against its first parent; absent when not read.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "on_stream": {
+          "description": "Whether the Stream of the Task holds it.",
+          "type": "boolean"
+        },
+        "removed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "subject": {
+          "type": "string"
+        },
+        "time": {
+          "description": "Committer time.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentTool"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The tool that its `Co-Authored-By` line names."
+        }
+      },
+      "required": [
+        "added",
+        "author",
+        "files",
+        "id",
+        "on_stream",
+        "removed",
+        "subject",
+        "time",
+        "tool"
+      ],
+      "type": "object"
+    },
+    "WebFile": {
+      "properties": {
+        "added": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/FileKind"
+        },
+        "mode": {
+          "description": "`100644 → 100755`, only when the mode changed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "old_path": {
+          "description": "The former path of a rename.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "removed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "similarity": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/FileStatus"
+        },
+        "unsaved": {
+          "description": "The checkout differs from its last commit here, or does not track it.",
+          "type": "boolean"
+        },
+        "untracked": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "added",
+        "kind",
+        "mode",
+        "old_path",
+        "path",
+        "removed",
+        "similarity",
+        "status",
+        "unsaved",
+        "untracked"
+      ],
+      "type": "object"
+    },
+    "WebFiles": {
+      "properties": {
+        "files": {
+          "description": "At most 1000, by path.",
+          "items": {
+            "$ref": "#/$defs/WebFile"
+          },
+          "type": "array"
+        },
+        "total": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "files",
+        "total"
+      ],
+      "type": "object"
+    },
+    "WebTask": {
+      "properties": {
+        "activity": {
+          "description": "When stw recorded something about the Task in the last hour, oldest first.",
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "author": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentTool"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The tool that the youngest Record with a known co-author names."
+        },
+        "claimed_at": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "created_at": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "holder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "records": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "short": {
+          "description": "The shortest prefix of the ID that is unique in its repository, at least four characters.",
+          "type": "string"
+        },
+        "since": {
+          "description": "Since when the Task is in its state.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/TaskState"
+        },
+        "stream": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentTool"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The tool of the holder: from its name, else from that co-author."
+        },
+        "work": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WebWork"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent while it is not read yet."
+        },
+        "worktree": {
+          "description": "Folder name of the checkout of the claim in this clone.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "activity",
+        "author",
+        "claimed_at",
+        "created_at",
+        "holder",
+        "id",
+        "records",
+        "short",
+        "since",
+        "state",
+        "stream",
+        "title",
+        "tool",
+        "work",
+        "worktree"
+      ],
+      "type": "object"
+    },
+    "WebWork": {
+      "properties": {
+        "added": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "files": {
+          "description": "Changed files that the checkout holds as committed.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "removed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "unrecorded": {
+          "description": "Commits of the checkout that are no Record yet.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "unsaved": {
+          "description": "Files that differ from the last commit, untracked included; none of them counts in `files`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "added",
+        "files",
+        "removed",
+        "unrecorded",
+        "unsaved"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/api/1/task.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "api": {
+      "type": "string"
+    },
+    "base": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WebCommit"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "checkout": {
+      "description": "The checkout of the claim in this clone, the one path that names this machine here.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "description": {
+      "description": "The body of the youngest Record.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "files": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WebFiles"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "From the base to the checkout, without one to the youngest Record; absent when not read."
+    },
+    "predecessor": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "records": {
+      "description": "The youngest first, at most 200; absent for a Task without Records or unreadable.",
+      "items": {
+        "$ref": "#/$defs/WebCommit"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "task": {
+      "$ref": "#/$defs/WebTask"
+    },
+    "unrecorded": {
+      "description": "Commits of the checkout that are no Record yet, at most 50; absent without a checkout.",
+      "items": {
+        "$ref": "#/$defs/WebCommit"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "api",
+    "base",
+    "checkout",
+    "description",
+    "files",
+    "predecessor",
+    "records",
+    "task",
+    "unrecorded"
+  ],
+  "title": "WebTaskPage",
+  "type": "object"
+}

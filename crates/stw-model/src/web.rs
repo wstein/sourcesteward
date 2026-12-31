@@ -1,5 +1,5 @@
 //! Answers of `stw serve` under `/api/v1`. Times are Unix seconds; an absent value is not known. No answer carries
-//! a path of this machine, except the push command of a waiting repository.
+//! a path of this machine, except the push command of a waiting repository and the checkout in the page of one Task.
 use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -121,4 +121,112 @@ record!(Overview {
     /// What the page shows elsewhere and this version does not record.
     unavailable:Vec<Unavailable>,
     repositories:Vec<WebRepository>
+});
+
+// A commit of a Task: a Record, a commit that is no Record yet, or its base.
+record!(WebCommit {
+    id:String,
+    subject:String,
+    author:String,
+    /// Committer time.
+    time:i64,
+    /// Changed files and lines against its first parent; absent when not read.
+    files:Option<u64>, added:Option<u64>, removed:Option<u64>,
+    /// The tool that its `Co-Authored-By` line names.
+    tool:Option<AgentTool>,
+    /// Whether the Stream of the Task holds it.
+    on_stream:bool
+});
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum FileStatus {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+}
+
+/// Whether a file has lines to show, and if not, why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum FileKind {
+    Text,
+    Binary,
+    /// Larger than the limit.
+    Large,
+    Submodule,
+    /// A secret name in a checkout: not read.
+    Secret,
+    /// Not read in time.
+    Unread,
+}
+
+record!(WebFile {
+    path:String,
+    /// The former path of a rename.
+    old_path:Option<String>, similarity:Option<u64>,
+    status:FileStatus, kind:FileKind,
+    added:Option<u64>, removed:Option<u64>,
+    /// `100644 → 100755`, only when the mode changed.
+    mode:Option<String>,
+    /// The checkout differs from its last commit here, or does not track it.
+    unsaved:bool, untracked:bool
+});
+
+record!(WebFiles {
+    /// At most 1000, by path.
+    files:Vec<WebFile>,
+    total:u64
+});
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum LineKind {
+    /// The header of a hunk.
+    Hunk,
+    Context,
+    Added,
+    Removed,
+}
+
+record!(WebLine {
+    kind:LineKind,
+    old:Option<u32>, new:Option<u32>,
+    /// File content, to be shown as text.
+    text:String
+});
+
+record!(WebDiff {
+    path:String,
+    kind:FileKind,
+    lines:Vec<WebLine>,
+    /// Lines beyond the limit are left out, or a long line is shortened.
+    cut:bool,
+    /// The commits of a submodule.
+    old_commit:Option<String>, new_commit:Option<String>
+});
+
+record!(WebCommitPage {
+    commit:WebCommit,
+    message:String, message_cut:bool,
+    parents:Vec<String>,
+    files:Option<WebFiles>
+});
+
+record!(WebTaskPage {
+    api:String,
+    task:WebTask,
+    base:Option<WebCommit>,
+    predecessor:Option<String>,
+    /// The checkout of the claim in this clone, the one path that names this machine here.
+    checkout:Option<String>,
+    /// The youngest first, at most 200; absent for a Task without Records or unreadable.
+    records:Option<Vec<WebCommit>>,
+    /// Commits of the checkout that are no Record yet, at most 50; absent without a checkout.
+    unrecorded:Option<Vec<WebCommit>>,
+    /// The body of the youngest Record.
+    description:Option<String>,
+    /// From the base to the checkout, without one to the youngest Record; absent when not read.
+    files:Option<WebFiles>
 });

@@ -74,7 +74,16 @@ fn names(roots: &[PathBuf]) -> Vec<String> {
         .collect()
 }
 
-fn repository(root: &PathBuf, name: String, numbers: &Numbers) -> WebRepository {
+/// The served folder that has this key, with its name.
+pub(super) fn served(roots: &[PathBuf], key: &str) -> Option<(PathBuf, String)> {
+    roots
+        .iter()
+        .zip(names(roots))
+        .find(|(root, _)| stand_in(root) == key)
+        .map(|(root, name)| (root.clone(), name))
+}
+
+pub(super) fn repository(root: &PathBuf, name: String, numbers: &Numbers) -> WebRepository {
     let key = stand_in(root);
     let mut out = WebRepository {
         key: key.clone(),
@@ -193,7 +202,7 @@ fn origin_distance(repo: &gix::Repository, out: &mut WebRepository) -> crate::er
 }
 
 /// A claimed Task has files to read; a planned one has changed nothing and an ended one is not shown.
-fn job(root: &Path, task: &overview::Task) -> Option<Job> {
+pub(super) fn job(root: &Path, task: &overview::Task) -> Option<Job> {
     matches!(task.state, State::Active | State::Elsewhere).then(|| Job {
         id: task.id.clone(),
         // Never the folder the server was started in.
@@ -204,7 +213,7 @@ fn job(root: &Path, task: &overview::Task) -> Option<Job> {
     })
 }
 
-fn tool(tool: Tool) -> AgentTool {
+pub(super) fn tool(tool: Tool) -> AgentTool {
     match tool {
         Tool::Claude => AgentTool::Claude,
         Tool::Codex => AgentTool::Codex,

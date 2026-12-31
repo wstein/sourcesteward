@@ -47,6 +47,13 @@ impl Numbers {
         known.work.get(&(root.clone(), id.to_owned())).copied()
     }
 
+    /// A number read on the spot, for the page of one Task.
+    pub(super) fn put(&self, root: &PathBuf, id: &str, work: Work) {
+        if let Ok(mut known) = self.known.lock() {
+            known.work.insert((root.clone(), id.to_owned()), work);
+        }
+    }
+
     /// Read the Tasks of one repository on a thread of their own; says so when a number changed.
     pub(super) fn refresh(&self, root: &PathBuf, jobs: Vec<Job>) {
         let Ok(mut known) = self.known.lock() else {

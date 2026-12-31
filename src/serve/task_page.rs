@@ -1,0 +1,399 @@
+//! What the page of one Task shows. The browser names a served repository, a Task, a commit of that Task and a
+//! position in a list of files: each is looked up in what was read here, none reaches the disk.
+use super::numbers::Numbers;
+use super::snapshot;
+use crate::overview::{self, State};
+use crate::repo;
+use crate::task::changes::{self, Entry, New, Sides};
+use gix::bstr::ByteSlice;
+use gix::objs::tree::EntryKind;
+use gix::ObjectId;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use stw_model::web::{
+    FileKind, FileStatus, LineKind, WebCommit, WebCommitPage, WebDiff, WebFile, WebFiles, WebLine,
+    WebTaskPage,
+};
+
+const BUDGET: Duration = Duration::from_secs(10);
+const RECORDS: usize = 200;
+const UNRECORDED: usize = 50;
+const FILES: usize = 1000;
+/// The limits of one diff, as in the present viewer, and of one line.
+const LINES: usize = 3000;
+const TEXT: usize = 256 * 1024;
+const LINE: usize = 2000;
+const MESSAGE: usize = 4000;
+
+struct Found {
+    root: PathBuf,
+    name: String,
+    task: overview::Task,
+    repo: gix::Repository,
+    /// The checkout of the claim, opened, and its head.
+    checkout: Option<(gix::Repository, ObjectId)>,
+}
+
+fn find(roots: &[PathBuf], key: &str, id: &str) -> Option<Found> {
+    let (root, name) = snapshot::served(roots, key)?;
+    let task = overview::tasks(&root)
+        .ok()??
+        .tasks
+        .into_iter()
+        .find(|task| task.id == id)?;
+    let checkout = task.worktree.as_deref().and_then(|dir| {
+        let repo = repo::open(dir).ok()?;
+        let head = repo.head_id().ok()?.detach();
+        Some((repo, head))
+    });
+    Some(Found {
+        repo: repo::open(&root).ok()?,
+        root,
+        name,
+        task,
+        checkout,
+    })
+}
+
+impl Found {
+    /// The commits a browser may ask for: the base, the Records and what the checkout holds beyond them.
+    fn unrecorded(&self) -> Option<Vec<ObjectId>> {
+        let (repo, head) = self.checkout.as_ref()?;
+        let recorded = self.task.recorded?;
+        repo::range_commits(repo, *head, recorded).ok()
+    }
+
+    fn knows(&self, id: ObjectId) -> bool {
+        self.task.base == Some(id)
+            || self.task.history.contains(&id)
+            || self.unrecorded().is_some_and(|all| all.contains(&id))
+    }
+
+    /// From the base to the checkout, without one to the youngest Record.
+    fn net(&self, deadline: Instant) -> Option<(&gix::Repository, Vec<Entry>, Option<PathBuf>)> {
+        let base = self.task.base?;
+        let (repo, head, top) = match &self.checkout {
+            Some((repo, head)) => (repo, *head, Some(repo.workdir()?.to_owned())),
+            None => (&self.repo, self.task.recorded?, None),
+        };
+        let old = repo.find_commit(base).ok()?.tree().ok()?;
+        let new = repo.find_commit(head).ok()?.tree().ok()?;
+        let entries = changes::between(repo, &old, &new, top.as_deref(), deadline).ok()?;
+        Some((repo, entries, top))
+    }
+}
+
+/// A commit against its first parent.
+fn of_commit(repo: &gix::Repository, id: ObjectId, deadline: Instant) -> Option<Vec<Entry>> {
+    let commit = repo.find_commit(id).ok()?;
+    let old = match commit.parent_ids().next() {
+        Some(parent) => repo.find_commit(parent.detach()).ok()?.tree().ok()?,
+        None => repo.empty_tree(),
+    };
+    changes::between(repo, &old, &commit.tree().ok()?, None, deadline).ok()
+}
+
+/// The list row of each entry, its lines counted until the time is up.
+fn files(
+    repo: &gix::Repository,
+    entries: &[Entry],
+    top: Option<&Path>,
+    deadline: Instant,
+) -> WebFiles {
+    let files = entries
+        .iter()
+        .take(FILES)
+        .map(|entry| {
+            let sides = (Instant::now() < deadline)
+                .then(|| changes::sides(repo, entry, top).ok())
+                .flatten();
+            let counts = match &sides {
+                Some(Sides::Text(old, new)) => Some(changes::count(old, new)),
+                _ => None,
+            };
+            let kind_of = |side: Option<EntryKind>| side.map(mode);
+            let new_kind = match entry.new {
+                New::Object(kind, _) => Some(kind),
+                _ => None,
+            };
+            let modes = (kind_of(entry.old.map(|(kind, _)| kind)), kind_of(new_kind));
+            WebFile {
+                path: entry.path.to_str_lossy().into_owned(),
+                old_path: (entry.old_path.as_ref()).map(|path| path.to_str_lossy().into_owned()),
+                similarity: entry.similarity,
+                status: match (entry.old_path.is_some(), entry.old, entry.new) {
+                    (true, ..) => FileStatus::Renamed,
+                    (false, None, _) => FileStatus::Added,
+                    (false, Some(_), New::Gone) => FileStatus::Deleted,
+                    _ => FileStatus::Modified,
+                },
+                kind: kind(sides.as_ref()),
+                added: counts.map(|found| found.0),
+                removed: counts.map(|found| found.1),
+                mode: match modes {
+                    (Some(old), Some(new)) if old != new => Some(format!("{old} → {new}")),
+                    _ => None,
+                },
+                unsaved: entry.unsaved,
+                untracked: entry.untracked,
+            }
+        })
+        .collect();
+    WebFiles {
+        files,
+        total: entries.len() as u64,
+    }
+}
+
+fn mode(kind: EntryKind) -> &'static str {
+    crate::patch_id::mode_str(kind)
+}
+
+fn kind(sides: Option<&Sides>) -> FileKind {
+    match sides {
+        Some(Sides::Text(..)) => FileKind::Text,
+        Some(Sides::Binary) => FileKind::Binary,
+        Some(Sides::Large) => FileKind::Large,
+        Some(Sides::Submodule(..)) => FileKind::Submodule,
+        Some(Sides::Secret) => FileKind::Secret,
+        None => FileKind::Unread,
+    }
+}
+
+fn diff(repo: &gix::Repository, entry: &Entry, top: Option<&Path>) -> WebDiff {
+    let sides = changes::sides(repo, entry, top).ok();
+    let mut out = WebDiff {
+        path: entry.path.to_str_lossy().into_owned(),
+        kind: kind(sides.as_ref()),
+        lines: Vec::new(),
+        cut: false,
+        old_commit: None,
+        new_commit: None,
+    };
+    match &sides {
+        Some(Sides::Submodule(old, new)) => {
+            out.old_commit = old.map(|id| id.to_string());
+            out.new_commit = new.map(|id| id.to_string());
+        }
+        Some(Sides::Text(old, new)) => lines(old, new, &mut out),
+        _ => {}
+    }
+    out
+}
+
+fn lines(old: &[u8], new: &[u8], out: &mut WebDiff) {
+    let mut bytes = 0;
+    for hunk in crate::patch_id::unified(old, new) {
+        let count = |sign| {
+            let lines = hunk.lines.iter();
+            lines.filter(|(found, _)| *found != sign).count() as u32
+        };
+        let (before, after) = (count(b'+'), count(b'-'));
+        // An empty side starts before its first line, as Git writes it.
+        let header = format!(
+            "@@ -{},{before} +{},{after} @@",
+            hunk.old_start + u32::from(before > 0),
+            hunk.new_start + u32::from(after > 0),
+        );
+        out.lines.push(WebLine {
+            kind: LineKind::Hunk,
+            old: None,
+            new: None,
+            text: header,
+        });
+        let (mut a, mut b) = (hunk.old_start, hunk.new_start);
+        for (sign, line) in hunk.lines {
+            if out.lines.len() >= LINES || bytes >= TEXT {
+                out.cut = true;
+                return;
+            }
+            let line = line.strip_suffix(b"\n").unwrap_or(line);
+            let mut text = line.to_str_lossy().into_owned();
+            if let Some((at, _)) = text.char_indices().nth(LINE) {
+                text.truncate(at);
+                text.push('…');
+                out.cut = true;
+            }
+            bytes += text.len();
+            let next = |counter: &mut u32| {
+                *counter += 1;
+                Some(*counter)
+            };
+            let (kind, old, new) = match sign {
+                b'-' => (LineKind::Removed, next(&mut a), None),
+                b'+' => (LineKind::Added, None, next(&mut b)),
+                _ => (LineKind::Context, next(&mut a), next(&mut b)),
+            };
+            out.lines.push(WebLine {
+                kind,
+                old,
+                new,
+                text,
+            });
+        }
+    }
+}
+
+fn commit(
+    repo: &gix::Repository,
+    id: ObjectId,
+    stream: Option<ObjectId>,
+    deadline: Instant,
+) -> Option<WebCommit> {
+    let found = repo.find_commit(id).ok()?;
+    let message = found.message_raw().ok()?.to_str_lossy().into_owned();
+    let mut out = WebCommit {
+        id: id.to_string(),
+        subject: message.lines().next().unwrap_or_default().to_owned(),
+        author: found.author().ok()?.name.to_str_lossy().into_owned(),
+        time: found.time().ok()?.seconds,
+        files: None,
+        added: None,
+        removed: None,
+        tool: crate::overview::Tool::of_message(&message).map(snapshot::tool),
+        on_stream: stream.is_some_and(|tip| repo::is_ancestor(repo, id, tip).unwrap_or(false)),
+    };
+    if Instant::now() < deadline {
+        if let Some(entries) = of_commit(repo, id, deadline) {
+            let found = files(repo, &entries, None, deadline).files;
+            out.files = Some(entries.len() as u64);
+            let sum = |number: fn(&WebFile) -> Option<u64>| {
+                (found.len() == entries.len())
+                    .then(|| {
+                        found
+                            .iter()
+                            .filter(|file| file.kind != FileKind::Binary)
+                            .map(number)
+                            .sum::<Option<u64>>()
+                    })
+                    .flatten()
+            };
+            out.added = sum(|file| file.added);
+            out.removed = sum(|file| file.removed);
+        }
+    }
+    Some(out)
+}
+
+/// The body of a message without the trailers at its end.
+fn body(message: &str) -> Option<String> {
+    let mut lines: Vec<&str> = message.lines().skip(1).collect();
+    while lines.last().is_some_and(|line| {
+        let lower = line.trim().to_ascii_lowercase();
+        lower.is_empty()
+            || ["stw-id:", "co-authored-by:", "signed-off-by:"]
+                .iter()
+                .any(|key| lower.starts_with(key))
+    }) {
+        lines.pop();
+    }
+    let text = lines.join("\n").trim().to_owned();
+    (!text.is_empty()).then(|| shortened(&text).0)
+}
+
+fn shortened(text: &str) -> (String, bool) {
+    match text.char_indices().nth(MESSAGE) {
+        Some((at, _)) => (text[..at].to_owned(), true),
+        None => (text.to_owned(), false),
+    }
+}
+
+fn stream_tip(found: &Found) -> Option<ObjectId> {
+    let name = found.task.stream.as_deref()?;
+    repo::resolve(&found.repo, &format!("refs/heads/{name}"))
+}
+
+pub(super) fn task(
+    roots: &[PathBuf],
+    numbers: &Numbers,
+    key: &str,
+    id: &str,
+) -> Option<WebTaskPage> {
+    let found = find(roots, key, id)?;
+    let deadline = Instant::now() + BUDGET;
+    // The head of the page must not wait for the numbers of the overview.
+    if let Some(job) = snapshot::job(&found.root, &found.task) {
+        numbers.put(
+            &found.root,
+            id,
+            overview::work(&job.dir, job.checkout, job.base, job.recorded, deadline),
+        );
+    }
+    let head = snapshot::repository(&found.root, found.name.clone(), numbers)
+        .tasks
+        .into_iter()
+        .find(|task| task.id == id)?;
+    let tip = stream_tip(&found);
+    let list = |ids: &[ObjectId], most: usize| -> Vec<WebCommit> {
+        ids.iter()
+            .take(most)
+            .filter_map(|id| commit(&found.repo, *id, tip, deadline))
+            .collect()
+    };
+    let youngest: Vec<ObjectId> = found.task.history.iter().rev().copied().collect();
+    let net = found.net(deadline);
+    Some(WebTaskPage {
+        api: "v1".into(),
+        task: head,
+        base: found
+            .task
+            .base
+            .and_then(|id| commit(&found.repo, id, tip, deadline)),
+        predecessor: found.task.predecessor.clone(),
+        checkout: (found.task.worktree.as_ref()).map(|path| path.to_string_lossy().into_owned()),
+        records: (found.task.state != State::Unknown && found.task.records.is_some())
+            .then(|| list(&youngest, RECORDS)),
+        unrecorded: found.unrecorded().map(|ids| list(&ids, UNRECORDED)),
+        description: youngest.first().and_then(|id| {
+            let message = found.repo.find_commit(*id).ok()?;
+            body(&message.message_raw().ok()?.to_str_lossy())
+        }),
+        files: net.map(|(repo, entries, top)| files(repo, &entries, top.as_deref(), deadline)),
+    })
+}
+
+pub(super) fn net_diff(roots: &[PathBuf], key: &str, id: &str, file: usize) -> Option<WebDiff> {
+    let found = find(roots, key, id)?;
+    let (repo, entries, top) = found.net(Instant::now() + BUDGET)?;
+    Some(diff(repo, entries.get(file)?, top.as_deref()))
+}
+
+/// The checked commit of a Task, from the text of the address.
+fn member(found: &Found, commit: &str) -> Option<ObjectId> {
+    let id = ObjectId::from_hex(commit.as_bytes()).ok()?;
+    found.knows(id).then_some(id)
+}
+
+pub(super) fn commit_page(
+    roots: &[PathBuf],
+    key: &str,
+    id: &str,
+    oid: &str,
+) -> Option<WebCommitPage> {
+    let found = find(roots, key, id)?;
+    let oid = member(&found, oid)?;
+    let deadline = Instant::now() + BUDGET;
+    let raw = found.repo.find_commit(oid).ok()?;
+    let (message, message_cut) = shortened(&raw.message_raw().ok()?.to_str_lossy());
+    Some(WebCommitPage {
+        commit: commit(&found.repo, oid, stream_tip(&found), deadline)?,
+        message,
+        message_cut,
+        parents: raw.parent_ids().map(|parent| parent.to_string()).collect(),
+        files: of_commit(&found.repo, oid, deadline)
+            .map(|entries| files(&found.repo, &entries, None, deadline)),
+    })
+}
+
+pub(super) fn commit_diff(
+    roots: &[PathBuf],
+    key: &str,
+    id: &str,
+    oid: &str,
+    file: usize,
+) -> Option<WebDiff> {
+    let found = find(roots, key, id)?;
+    let oid = member(&found, oid)?;
+    let entries = of_commit(&found.repo, oid, Instant::now() + BUDGET)?;
+    Some(diff(&found.repo, entries.get(file)?, None))
+}
