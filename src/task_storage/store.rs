@@ -117,9 +117,14 @@ fn snapshot(repo: &gix::Repository) -> StoreResult<Option<gix::ObjectId>> {
 pub(crate) struct Identity {
     pub id: String,
     pub stream: String,
+    pub warnings: Vec<String>,
 }
 
-fn existing(repo: &gix::Repository, old: gix::ObjectId) -> Result<Identity> {
+fn existing(
+    repo: &gix::Repository,
+    old: gix::ObjectId,
+    requested: Option<&str>,
+) -> Result<Identity> {
     let tree = repo
         .find_commit(old)
         .map_err(refusal)?
@@ -131,30 +136,45 @@ fn existing(repo: &gix::Repository, old: gix::ObjectId) -> Result<Identity> {
         .iter()
         .find(|s| Some(s.id) == state.default_stream)
         .ok_or_else(|| Error::preflight("missing default Stream registration"))?;
+    if let Some(wanted) = requested {
+        if wanted != target.name {
+            return Err(Error::preflight(format!(
+                "registered default Stream is {}, not {wanted}; registration cannot replace it",
+                target.name
+            )));
+        }
+    }
     Ok(Identity {
+        warnings: Vec::new(),
         id: key(state.repository),
         stream: target.name.clone(),
     })
 }
 
-fn check_remotes(repo: &gix::Repository) -> Result<()> {
+fn check_remotes(repo: &gix::Repository) -> Result<Vec<String>> {
     use crate::git_runner::{self, Op, RemoteName};
+    let mut warnings = Vec::new();
+    let root = repo
+        .workdir()
+        .unwrap_or(repo.path())
+        .canonicalize()
+        .map_err(refusal)?;
     for remote in repo.remote_names().iter() {
         let name = RemoteName::parse(std::str::from_utf8(remote.as_slice()).map_err(refusal)?)
             .ok_or_else(|| Error::preflight("cannot verify remote name"))?;
-        let root = repo
-            .workdir()
-            .unwrap_or(repo.path())
-            .canonicalize()
-            .map_err(refusal)?;
-        let out=git_runner::shared()
-        .run(&root,Op::RemoteState(name))
-        .map_err(|_|Error::preflight(format!("cannot verify V2 metadata on {remote}; reconnect before creating a new repository identity")))?;
-        if !out.stdout.is_empty() {
-            return Err(Error::preflight(format!("remote {remote} has a repository identity; fetch it with git fetch {remote} {STATE}:{STATE}")));
+        match git_runner::shared().run(&root, Op::RemoteState(name)) {
+            Ok(out) if !out.stdout.is_empty() => {
+                return Err(Error::preflight(format!(
+                    "remote {remote} has a repository identity; fetch it with git fetch {remote} {STATE}:{STATE}"
+                )));
+            }
+            Ok(_) => {}
+            Err(_) => warnings.push(format!(
+                "cannot verify remote {remote}. Before publishing this new identity, reconnect and check git ls-remote {remote} {STATE} for an existing identity"
+            )),
         }
     }
-    Ok(())
+    Ok(warnings)
 }
 
 fn stream_name(repo: &gix::Repository, stream: Option<&str>) -> Result<String> {
@@ -168,35 +188,52 @@ fn stream_name(repo: &gix::Repository, stream: Option<&str>) -> Result<String> {
         .config_snapshot()
         .string("init.defaultbranch")
         .map(|s| s.to_string());
-    let default = remote
-        .as_deref()
-        .and_then(|s| s.strip_prefix("refs/remotes/origin/"))
-        .or(configured.as_deref())
-        .or_else(|| local.filter(|s| matches!(*s, "main" | "master")));
-    let name = stream
-        .or(default)
-        .ok_or_else(|| Error::preflight("cannot determine a default branch; use --stream NAME"))?;
-    let branch = format!("refs/heads/{name}");
-    if gix::refs::FullName::try_from(branch.as_str()).is_err()
-        || (Some(name) != local
-            && repo
+    let available = |name: &str| -> Result<bool> {
+        let branch = format!("refs/heads/{name}");
+        if gix::refs::FullName::try_from(branch.as_str()).is_err() {
+            return Ok(false);
+        }
+        Ok(Some(name) == local
+            || repo
                 .try_find_reference(branch.as_str())
                 .map_err(refusal)?
-                .is_none())
-    {
-        return Err(Error::preflight(
-            "choose an existing local branch with --stream NAME",
-        ));
+                .is_some())
+    };
+    if let Some(name) = stream {
+        return if available(name)? {
+            Ok(name.to_owned())
+        } else {
+            Err(Error::preflight(
+                "choose an existing local branch with --stream NAME",
+            ))
+        };
     }
-    Ok(name.into())
+    let origin = remote
+        .as_deref()
+        .and_then(|s| s.strip_prefix("refs/remotes/origin/"));
+    for candidate in [
+        origin,
+        configured.as_deref(),
+        local.filter(|s| matches!(*s, "main" | "master")),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if available(candidate)? {
+            return Ok(candidate.to_owned());
+        }
+    }
+    Err(Error::preflight(
+        "cannot determine a default branch; use --stream NAME",
+    ))
 }
 
 pub(crate) fn init(requested: Option<&str>) -> Result<Identity> {
     let repo = open()?;
     if let Some(old) = snapshot(&repo).map_err(refusal)? {
-        return existing(&repo, old);
+        return existing(&repo, old, requested);
     }
-    check_remotes(&repo)?;
+    let warnings = check_remotes(&repo)?;
     let name = stream_name(&repo, requested)?;
     let branch = format!("refs/heads/{name}");
     let id = random_id().map_err(refusal)?;
@@ -223,12 +260,13 @@ pub(crate) fn init(requested: Option<&str>) -> Result<Identity> {
     ];
     for attempt in 0..32 {
         if let Some(old) = snapshot(&repo).map_err(failure)? {
-            return existing(&repo, old);
+            return existing(&repo, old, requested);
         }
         if publish(&repo, None, &tree, writes.clone(), "Register repository")? {
             return Ok(Identity {
                 id: key(id),
                 stream: name,
+                warnings,
             });
         }
         std::thread::sleep(std::time::Duration::from_millis(2 + attempt));

@@ -425,11 +425,88 @@ fn remote_state_is_fetched_instead_of_forking_the_identity() {
 }
 
 #[test]
-fn offline_origin_does_not_create_a_second_identity() {
+fn offline_origin_warns_before_a_new_identity_and_is_not_silently_ignored() {
+    for json in [true, false] {
+        let r = Repo::new();
+        r.git(&["remote", "add", "origin", "../absent.git"]);
+        let out = if json {
+            Command::new(env!("CARGO_BIN_EXE_stw"))
+                .current_dir(r.0.path())
+                .args(["init", "--json"])
+                .output()
+                .unwrap()
+        } else {
+            r.init()
+        };
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let warning = if json {
+            let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            doc["warnings"][0].as_str().unwrap().to_string()
+        } else {
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        for word in ["origin", "cannot verify", "refs/stw/v2/state", "identity"] {
+            assert!(warning.contains(word), "{warning}");
+        }
+        assert_eq!(r.git(&["for-each-ref", "--format=%(refname)"]), STATE);
+    }
+}
+
+#[test]
+fn a_dead_remote_cannot_hide_a_registered_remote_in_either_order() {
+    let upstream = Repo::new();
+    upstream.register(1, true);
+    for unavailable in ["aaa", "zzz"] {
+        let r = Repo::new();
+        r.git(&["remote", "add", unavailable, "../absent.git"]);
+        r.git(&[
+            "remote",
+            "add",
+            "origin",
+            upstream.0.path().to_str().unwrap(),
+        ]);
+        let out = r.init();
+        assert_eq!(out.status.code(), Some(2));
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("git fetch origin"),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(r.git(&["for-each-ref"]).is_empty());
+    }
+}
+
+#[test]
+fn an_explicit_conflicting_stream_never_succeeds() {
     let r = Repo::new();
-    r.git(&["remote", "add", "origin", "../absent.git"]);
-    let out = r.init();
+    assert!(r.init().status.success());
+    let old = r.git(&["rev-parse", STATE]);
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(r.0.path())
+        .args(["init", "--stream", "feat"])
+        .output()
+        .unwrap();
     assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("cannot verify"));
-    assert!(r.git(&["for-each-ref"]).is_empty());
+    let msg = String::from_utf8_lossy(&out.stderr);
+    assert!(msg.contains("main") && msg.contains("feat"), "{msg}");
+    assert_eq!(r.git(&["rev-parse", STATE]), old);
+}
+
+#[test]
+fn a_missing_configured_default_falls_back_to_main() {
+    let r = Repo::new();
+    r.git(&["commit", "--allow-empty", "-qm", "root"]);
+    r.git(&["config", "init.defaultBranch", "master"]);
+    let out = r.init();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("main"));
+    assert!(r.create(&["example", "--into", "main"]).status.success());
 }

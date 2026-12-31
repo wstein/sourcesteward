@@ -32,12 +32,15 @@ pub(crate) fn init(stream: Option<&str>, json: bool) -> Result<u8> {
     let registration = store::init(stream);
     if !json {
         let r = registration?;
+        for warning in &r.warnings {
+            eprintln!("warning: {warning}");
+        }
         println!("{}  default Stream: {}", r.id, r.stream);
         return Ok(0);
     }
     report(
         "init",
-        registration.map(|r| json!({"id":r.id,"stream":r.stream})),
+        registration.map(|r| json!({"id":r.id,"stream":r.stream,"warnings":r.warnings})),
     )
 }
 
