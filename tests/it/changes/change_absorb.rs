@@ -859,7 +859,7 @@ fn a_save_between_the_folds_and_a_commit_before_the_fold_stay_one_head() {
 /// A commit of the change with its `Stw-Id` (`save --base` needs it).
 fn own(ws: &Path, file: &str, content: &str, message: &str) {
     fs::write(ws.join(file), content).unwrap();
-    git(ws, &["add", "-A"]);
+    git(ws, &["add", "-N", "."]);
     json(ws, &["commit", "-m", message], 0);
 }
 

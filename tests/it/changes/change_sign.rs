@@ -1091,10 +1091,10 @@ fn signed_commits_of_absorb_and_reword_stay_the_changes_under_a_branch() {
     }
 }
 
-/// `change commit` in the worktree, with a staged file; `--amend` where `amend`.
+/// `change commit` in the worktree, with an intent-to-add file; `--amend` where `amend`.
 fn commit_with(s: &Signing, amend: bool, exit: i32, env: &[(&str, &Path)]) -> (Value, String) {
     fs::write(s.ws.join("c"), format!("{amend}\n")).unwrap();
-    git(&s.ws, &["add", "c"]);
+    git(&s.ws, &["add", "-N", "c"]);
     let mut command = s.command(&s.ws);
     command.args(["change", "commit", "-m", "work", "--json"]);
     if amend {
@@ -1163,7 +1163,7 @@ fn change_commit_leaves_everything_as_it_was_when_the_signer_fails() {
         s.save(0);
         s.signing_that_stops_after(0);
         fs::write(s.ws.join("c"), format!("{amend}\n")).unwrap();
-        git(&s.ws, &["add", "c"]);
+        git(&s.ws, &["add", "-N", "c"]);
         let before = s.state();
         let (doc, said) = commit_with(&s, amend, 1, &[]);
         assert_eq!(doc["error"]["code"], "signing-failed", "{doc} {said}");
@@ -1189,7 +1189,7 @@ fn change_commit_starts_no_signing_program_of_the_repository() {
             let program = s.program(&format!("touch '{}'", mark.display()));
             s.config(&format!("{key} = {}\n", program.display()));
             fs::write(s.ws.join("c"), format!("{amend}\n")).unwrap();
-            git(&s.ws, &["add", "c"]);
+            git(&s.ws, &["add", "-N", "c"]);
             let before = s.state();
             let (doc, said) = commit_with(&s, amend, 2, &[]);
             assert_eq!(doc["error"]["code"], "refused", "{doc} {said}");
@@ -1262,7 +1262,7 @@ fn change_commit_does_not_mistake_a_hook_refusal_for_a_signing_failure() {
     .unwrap();
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
     fs::write(s.ws.join("c"), "c\n").unwrap();
-    git(&s.ws, &["add", "c"]);
+    git(&s.ws, &["add", "-N", "c"]);
     let before = s.state();
     let out = s
         .command(&s.ws)
@@ -1283,7 +1283,7 @@ fn change_commit_names_a_missing_ssh_key_as_a_signing_failure() {
     let s = signing();
     s.config("[commit]\n\tgpgsign = true\n[gpg]\n\tformat = ssh\n");
     fs::write(s.ws.join("c"), "c\n").unwrap();
-    git(&s.ws, &["add", "c"]);
+    git(&s.ws, &["add", "-N", "c"]);
     let before = s.state();
     let out = s
         .command(&s.ws)
@@ -1300,7 +1300,7 @@ fn change_commit_does_not_blame_the_signer_for_an_object_store_it_cannot_write()
     let s = signing();
     s.ssh("ed25519");
     fs::write(s.ws.join("c"), "c\n").unwrap();
-    git(&s.ws, &["add", "c"]);
+    git(&s.ws, &["add", "-N", "c"]);
     git(&s.ws, &["write-tree"]);
     let objects = s.fx.path.join(".git/objects");
     let mut dirs = vec![objects.clone()];
@@ -1364,7 +1364,7 @@ fn commit_and_reword(s: &Signing, env: &[(&str, &str)]) -> [Option<Value>; 2] {
         assert_eq!(s.whole(&s.ws), before);
     }
     fs::write(s.ws.join("c"), "c\n").unwrap();
-    git(&s.ws, &["add", "c"]);
+    git(&s.ws, &["add", "-N", "c"]);
     let before = s.whole(&s.ws);
     let committed = run(&["change", "commit", "-m", "work"]);
     if committed.is_err() {

@@ -78,7 +78,8 @@ fn release_start(dir: &Path, args: &[&str], doc: &Value) {
 
 pub(crate) fn json(dir: &Path, args: &[&str], exit: i32) -> Value {
     let mut args = args.to_vec();
-    args.push("--json");
+    let at = args.iter().position(|a| *a == "--").unwrap_or(args.len());
+    args.insert(at, "--json");
     let out = stw(dir, &args);
     assert_eq!(out.status.code(), Some(exit), "{args:?}: {out:?}");
     let doc = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {out:?}"));
@@ -202,12 +203,13 @@ pub(crate) fn start_on(dir: &Path, branch: &str) -> (String, PathBuf) {
 /// `prepare` and `land` take a commit without one only after `save` has added it.
 pub(crate) fn commit(ws: &Path, file: &str, content: &str, message: &str) -> String {
     fs::write(ws.join(file), content).unwrap();
-    git(ws, &["add", "-A"]);
     let linked = fs::read_to_string(ws.join(".git")).is_ok_and(|t| t.contains("/worktrees/"));
     if linked {
+        git(ws, &["add", "-N", "."]);
         let doc = json(ws, &["commit", "-m", message], 0);
         assert_eq!(doc["outcome"], "done", "{doc}");
     } else {
+        git(ws, &["add", "-A"]);
         git(ws, &["commit", "-qm", message]);
     }
     git(ws, &["rev-parse", "HEAD"])
@@ -221,7 +223,7 @@ pub(crate) fn gcommit(ws: &Path, file: &str, content: &str, message: &str) -> St
     git(ws, &["rev-parse", "HEAD"])
 }
 
-/// Commits the staged files in the worktree of a change with `stw change commit`.
+/// Commits the tracked edits in the worktree of a change with `stw change commit`.
 pub(crate) fn wcommit(ws: &Path, message: &str) {
     let doc = json(ws, &["commit", "-m", message], 0);
     assert_eq!(doc["outcome"], "done", "{doc}");
@@ -1772,7 +1774,7 @@ fn label_request_owner_and_review_are_unchanged() {
     let fx = fixture();
     let (id, ws) = start(&fx.path);
     fs::write(ws.join("work"), "work\n").unwrap();
-    git(&ws, &["add", "work"]);
+    git(&ws, &["add", "-N", "work"]);
     json(&ws, &["commit", "-m", "Work"], 0);
     json(&ws, &["save", &id], 0);
     label_review(&fx.path, "terra-1", &["start", &id], 0);
@@ -2122,4 +2124,80 @@ fn preview_and_landing_share_the_chain_entry() {
         assert_eq!(step["landing"]["target"], "refs/heads/main");
         assert_eq!(step["commits"][0]["hash"], head);
     }
+}
+
+#[test]
+fn worktree_commit_syncs_the_index_and_leaves_other_files_alone() {
+    let fx = fixture();
+    let (_, ws) = start(&fx.path);
+    fs::write(ws.join("new"), "new\n").unwrap();
+    let empty = stw(&ws, &["commit", "-m", "none"]);
+    assert!(!empty.status.success());
+    assert!(String::from_utf8_lossy(&empty.stderr).contains("new"));
+    fs::write(ws.join("a"), "changed\n").unwrap();
+    let result = stw(&ws, &["commit", "-m", "tracked"]);
+    assert!(result.status.success(), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stdout).contains("new"));
+    assert_eq!(git(&ws, &["status", "--porcelain"]), "?? new");
+    git(&ws, &["add", "new"]);
+    git(&ws, &["commit", "-qm", "other"]);
+    assert_eq!(git(&ws, &["show", "HEAD:a"]), "changed");
+    fs::write(ws.join("a"), "later").unwrap();
+    fs::write(ws.join("named"), "first").unwrap();
+    assert!(stw(&ws, &["commit", "-m", "selected", "--", "named"])
+        .status
+        .success());
+    assert_eq!(git(&ws, &["show", "HEAD:named"]), "first");
+    assert_eq!(git(&ws, &["status", "--porcelain"]), "M a");
+    fs::write(ws.join("intent"), "intent").unwrap();
+    git(&ws, &["add", "-N", "intent"]);
+    json(&ws, &["commit", "-m", "rest"], 0);
+    assert_eq!(git(&ws, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn worktree_commit_preserves_staging_and_an_existing_lock() {
+    let fx = fixture();
+    let (_, ws) = start(&fx.path);
+    let index = PathBuf::from(git(&ws, &["rev-parse", "--absolute-git-dir"])).join("index");
+    let lock = index.with_extension("lock");
+    fs::write(ws.join("a"), "staged").unwrap();
+    git(&ws, &["add", "a"]);
+    fs::write(ws.join("a"), "later").unwrap();
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    let bytes = fs::read(&index).unwrap();
+    let out = stw(&ws, &["commit", "-m", "refused"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("git restore --staged"));
+    assert_eq!(fs::read(&index).unwrap(), bytes);
+    git(&ws, &["restore", "--staged", "a"]);
+    let bytes = fs::read(&index).unwrap();
+    fs::write(&lock, "busy").unwrap();
+    assert!(!stw(&ws, &["commit", "-m", "locked"]).status.success());
+    assert_eq!(fs::read(&index).unwrap(), bytes);
+    assert_eq!(fs::read(&lock).unwrap(), b"busy");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
+}
+
+#[test]
+fn worktree_commit_uses_git_attributes_and_literal_paths() {
+    let fx = fixture();
+    let (_, ws) = start(&fx.path);
+    fs::write(ws.join(".gitattributes"), "*.txt text eol=crlf\n").unwrap();
+    fs::write(ws.join("*.txt"), "one\r\ntwo\r\n").unwrap();
+    fs::write(ws.join("other.txt"), "not selected\n").unwrap();
+    json(
+        &ws,
+        &["commit", "-m", "text", "--", "*.txt", ".gitattributes"],
+        0,
+    );
+    assert_eq!(git(&ws, &["show", "HEAD:*.txt"]), "one\ntwo");
+    assert_eq!(fs::read(ws.join("*.txt")).unwrap(), b"one\r\ntwo\r\n");
+    assert_eq!(git(&ws, &["status", "--porcelain"]), "?? other.txt");
+    fs::write(ws.join("a"), "other edit").unwrap();
+    fs::remove_file(ws.join("*.txt")).unwrap();
+    json(&ws, &["commit", "-m", "delete", "--", "*.txt"], 0);
+    assert_eq!(git(&ws, &["show", "HEAD:a"]), "a");
+    assert_eq!(git(&ws, &["diff", "--cached", "--name-only"]), "");
+    assert_eq!(git(&ws, &["diff", "--name-only"]), "a");
 }

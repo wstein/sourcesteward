@@ -845,7 +845,8 @@ fn land_reviewed_follows_the_whole_chain_of_a_carried_clear() {
 fn prepare_carries_a_clear_over_a_rebase_when_the_target_changed_a_moved_file() {
     let fx = lines_fixture();
     let (id, ws) = start(&fx.path);
-    git(&ws, &["mv", "lines.txt", "moved.txt"]);
+    std::fs::rename(ws.join("lines.txt"), ws.join("moved.txt")).unwrap();
+    git(&ws, &["add", "-N", "moved.txt"]);
     wcommit(&ws, "Move lines");
     let old = git(&ws, &["rev-parse", "HEAD"]);
     change(&ws, &["save", &id], 0);

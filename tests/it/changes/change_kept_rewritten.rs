@@ -18,7 +18,6 @@ fn with_line(text: &str, n: usize, new: &str) -> String {
 
 fn own(ws: &Path, content: &str, message: &str) -> String {
     fs::write(ws.join("f"), content).unwrap();
-    git(ws, &["add", "-A"]);
     json(ws, &["commit", "-m", message], 0);
     git(ws, &["rev-parse", "HEAD"])
 }
@@ -160,7 +159,6 @@ fn kept_after_reset(same: bool) -> (Fx, String, String) {
     git(&ws, &["reset", "-q", "--hard", "HEAD~1"]);
     if same {
         fs::write(ws.join("f"), &text).unwrap();
-        git(&ws, &["add", "-A"]);
         json(&ws, &["commit", "--amend", "-m", "own1"], 0);
     } else {
         let other = with_line(&fs::read_to_string(ws.join("f")).unwrap(), 5, "l05 other");

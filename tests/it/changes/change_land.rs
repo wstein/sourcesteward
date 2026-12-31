@@ -283,7 +283,7 @@ fn the_tree_proof_refuses_a_file_in_place_of_a_parent_directory() {
     let fx = repo();
     let (id, ws) = start(&fx.path);
     put(&ws, "d/x", "work");
-    git(&ws, &["add", "d/x"]);
+    git(&ws, &["add", "-N", "d/x"]);
     wcommit(&ws, "nested file");
     json(&ws, &["save"], 0);
     commit(&fx.path, "d", "target", "file in place of directory");
@@ -299,8 +299,8 @@ fn the_tree_proof_checks_the_last_sibling_and_a_directory_in_place_of_a_file() {
     for i in 0..10_000 {
         put(&ws, &format!("wide/sub/{i:05}"), "same\n");
     }
-    git(&ws, &["rm", "-q", "a"]);
-    git(&ws, &["add", "wide"]);
+    fs::remove_file(ws.join("a")).unwrap();
+    git(&ws, &["add", "-N", "wide"]);
     wcommit(&ws, "wide");
     json(&ws, &["save"], 0);
     let tip = git(&ws, &["rev-parse", "HEAD"]);
@@ -356,18 +356,16 @@ fn content_that_differs_is_not_taken_for_landed() {
 
     // a mode change only
     let (id, ws) = start(&fx.path);
-    git(&ws, &["update-index", "--chmod=+x", "a"]);
-    wcommit(&ws, "mode");
-    git(&ws, &["checkout", "-q", "a"]);
-    use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(ws.join("a"), fs::Permissions::from_mode(0o755)).unwrap();
+    wcommit(&ws, "mode");
+    use std::os::unix::fs::PermissionsExt;
     commit(&fx.path, "a", "a\nmore\n", "a");
     git(&fx.path, &["update-ref", "refs/remotes/o/main", "HEAD"]);
     refused(&fx, &ws, &[&id, "--into", "o/main"], "not-landed");
 
     // a removed file counts only when it is gone there
     let (id, ws) = start(&fx.path);
-    git(&ws, &["rm", "-q", "a"]);
+    fs::remove_file(ws.join("a")).unwrap();
     wcommit(&ws, "rm");
     refused(&fx, &ws, &[&id, "--into", "o/main"], "not-landed");
 }
@@ -938,7 +936,7 @@ fn odd_file_names_are_compared_as_bytes() {
     });
     fs::write(ws.join(latin1), "x").unwrap();
     fs::write(ws.join(" lead"), "y").unwrap();
-    git(&ws, &["add", "-A"]);
+    git(&ws, &["add", "-N", "."]);
     wcommit(&ws, "names");
     git(&fx.path, &["update-ref", "refs/remotes/o/main", "HEAD"]);
     refused(&fx, &ws, &[&id, "--into", "o/main"], "not-landed");
@@ -1186,7 +1184,8 @@ fn an_amend_of_another_commit_does_not_replace_the_saved_one() {
         } else {
             git(&ws, &["reset", "-q", "--soft", "HEAD~1"]);
             fs::write(ws.join(way), "redone").unwrap();
-            git(&ws, &["add", "-A"]);
+            git(&ws, &["reset", "-q"]);
+            git(&ws, &["add", "-N", "."]);
             wcommit(&ws, "redone");
         }
         let head = git(&ws, &["rev-parse", "HEAD"]);

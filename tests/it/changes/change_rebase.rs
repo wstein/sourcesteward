@@ -1051,7 +1051,7 @@ fn rewrite(fx: &Fx, ws: &std::path::Path, how: Rewrite) {
     match how {
         Rewrite::Amend => {
             std::fs::write(ws.join("added"), "added\n").unwrap();
-            git(ws, &["add", "-A"]);
+            git(ws, &["add", "-N", "."]);
             change(ws, &["commit", "--amend", "-m", "Amended"], 0);
         }
         Rewrite::Absorb => {
@@ -1124,7 +1124,7 @@ fn a_rewritten_conflict_commit_still_blocks_the_landing() {
             // a person who takes the markers out by hand has not resolved it either
             if file == "f" && theirs.is_some() && matches!(how, Rewrite::Amend) {
                 std::fs::write(ws.join("f"), "by hand\n").unwrap();
-                git(&ws, &["add", "-A"]);
+                git(&ws, &["add", "-N", "."]);
                 change(&ws, &["commit", "--amend", "-m", "By hand"], 0);
             }
             change(&ws, &["save", &id], 0);

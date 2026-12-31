@@ -145,7 +145,7 @@ fn after_an_undo_land_sees_one_work_head() {
         if committed {
             // the same for an unsaved `stw change commit`
             fs::write(ws.join("h"), "h\n").unwrap();
-            git(&ws, &["add", "h"]);
+            git(&ws, &["add", "-N", "h"]);
             run(&ws, &["change", "commit", "-m", "feat: h"], 0);
         }
         run(&ws, &["undo"], 0);

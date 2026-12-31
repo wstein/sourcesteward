@@ -167,7 +167,7 @@ fn a_new_13_character_change_runs_its_whole_life_next_to_a_12_character_one() {
     let shown = json(&fx.path, &["show", &prefix], 0);
     assert_eq!(shown["data"]["change"]["id"], prefix.as_str(), "{shown}");
     put(&ws, "one", "one\n");
-    git(&ws, &["add", "one"]);
+    git(&ws, &["add", "-N", "one"]);
     let out = stw(&ws, &["commit", "-m", "one"]);
     assert!(out.status.success(), "{out:?}");
     json(&ws, &["save", &id], 0);

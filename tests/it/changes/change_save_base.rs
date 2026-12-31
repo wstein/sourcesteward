@@ -7,10 +7,10 @@ use serde_json::json;
 
 use super::change::{commit, fixture, gcommit, git, json, reference, start, state, stw};
 
-/// A commit of the change itself: staged, then committed with its `Stw-Id` trailer.
+/// A commit of the change itself: committed from the worktree with its `Stw-Id` trailer.
 pub(super) fn own(ws: &Path, file: &str, content: &str, message: &str) -> String {
     fs::write(ws.join(file), content).unwrap();
-    git(ws, &["add", "-A"]);
+    git(ws, &["add", "-N", "."]);
     json(ws, &["commit", "-m", message], 0);
     git(ws, &["rev-parse", "HEAD"])
 }

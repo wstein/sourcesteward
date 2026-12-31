@@ -30,7 +30,6 @@ fn saved(commits: usize) -> (Fx, String, PathBuf, String) {
     let (id, ws) = start(&fx.path);
     for n in 0..commits {
         write_f(&ws, 3 + 2 * n, &format!("l0{} own", 3 + 2 * n));
-        git(&ws, &["add", "-A"]);
         json(&ws, &["commit", "-m", &format!("own{}", n + 1)], 0);
     }
     json(&ws, &["save"], 0);
@@ -86,7 +85,6 @@ fn a_git_amend_with_other_content_replaces_the_old_head() {
 fn a_stw_amend_with_other_content_replaces_the_old_head() {
     let (fx, id, ws, old) = saved(1);
     write_f(&ws, 8, "l08 more");
-    git(&ws, &["add", "-A"]);
     json(&ws, &["commit", "--amend", "-m", "own1, changed"], 0);
     assert_replaced(&fx, &id, &ws, &old, "stw commit --amend");
 }
@@ -96,7 +94,7 @@ fn a_soft_reset_and_a_new_commit_with_other_content_replace_the_old_head() {
     let (fx, id, ws, old) = saved(1);
     git(&ws, &["reset", "-q", "--soft", "HEAD~1"]);
     write_f(&ws, 8, "l08 more");
-    git(&ws, &["add", "-A"]);
+    git(&ws, &["restore", "--staged", "f"]);
     json(&ws, &["commit", "-m", "own1 again"], 0);
     assert_replaced(&fx, &id, &ws, &old, "reset --soft and commit");
 }
@@ -145,10 +143,8 @@ fn a_reset_to_the_base_and_new_commits_replace_the_old_head() {
     let (fx, id, ws, old) = saved(2);
     git(&ws, &["reset", "-q", "--hard", "HEAD~2"]);
     write_f(&ws, 4, "l04 redo");
-    git(&ws, &["add", "-A"]);
     json(&ws, &["commit", "-m", "redo one"], 0);
     write_f(&ws, 6, "l06 redo");
-    git(&ws, &["add", "-A"]);
     json(&ws, &["commit", "-m", "redo two"], 0);
     assert_replaced(&fx, &id, &ws, &old, "reset and redo");
 }
@@ -172,8 +168,7 @@ fn a_checkout_of_the_base_and_a_new_commit_are_no_replacement() {
     let (fx, id, ws, _old) = saved(1);
     git(&ws, &["checkout", "-q", "--detach", "HEAD~1"]);
     fs::write(ws.join("g"), "other\n").unwrap();
-    git(&ws, &["add", "-A"]);
-    json(&ws, &["commit", "-m", "other"], 0);
+    json(&ws, &["commit", "-m", "other", "--", "g"], 0);
     json(&ws, &["save"], 0);
     let refused = json(&fx.path, &["land", &id, "--dry-run"], 2);
     assert_eq!(refused["error"]["code"], "several-work-heads", "{refused}");
@@ -194,7 +189,6 @@ fn commits_made_once_more_with_other_messages_replace_the_old_head() {
         );
     }
     write_f(&ws, 10, "l10 more");
-    git(&ws, &["add", "-A"]);
     json(&ws, &["commit", "-m", "one more"], 0);
     assert_replaced(
         &fx,
@@ -213,8 +207,7 @@ fn a_checkout_of_the_base_and_a_commit_that_misses_a_commit_is_no_replacement() 
     git(&ws, &["checkout", "-q", "--detach", "HEAD~2"]);
     git(&ws, &["cherry-pick", commits.lines().next().unwrap()]);
     fs::write(ws.join("g"), "instead\n").unwrap();
-    git(&ws, &["add", "-A"]);
-    json(&ws, &["commit", "-m", "instead of the second"], 0);
+    json(&ws, &["commit", "-m", "instead of the second", "--", "g"], 0);
     json(&ws, &["save"], 0);
     let refused = json(&fx.path, &["land", &id, "--dry-run"], 2);
     assert_eq!(refused["error"]["code"], "several-work-heads", "{refused}");
@@ -263,14 +256,12 @@ fn a_kept_tip_covers_the_commits_below_it_on_the_next_look() {
     let base = git(&ws, &["rev-parse", "HEAD"]);
     for n in [3, 5] {
         write_f(&ws, n, &format!("l0{n} first try"));
-        git(&ws, &["add", "-A"]);
         json(&ws, &["commit", "-m", &format!("try {n}")], 0);
     }
     let tip = git(&ws, &["rev-parse", "HEAD"]);
     let lower = git(&ws, &["rev-parse", "HEAD~1"]);
     git(&ws, &["checkout", "-q", "--detach", &base]);
     write_f(&ws, 7, "l07 second try");
-    git(&ws, &["add", "-A"]);
     json(&ws, &["commit", "-m", "second try"], 0);
     let first = json(&ws, &["save"], 0);
     let shown = preds(&fx, &id);

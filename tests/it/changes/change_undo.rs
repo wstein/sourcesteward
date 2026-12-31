@@ -182,7 +182,7 @@ fn undo_of_a_commit_moves_only_head_and_redo_puts_it_back() {
     let (_fx, _id, ws) = saved();
     let before = head(&ws);
     fs::write(ws.join("g"), "g\n").unwrap();
-    git(&ws, &["add", "g"]);
+    git(&ws, &["add", "-N", "g"]);
     let done = json(&ws, &["commit", "-m", "feat: g"], 0);
     let after = head(&ws);
     let op = done["operation"]
@@ -210,7 +210,7 @@ fn undo_of_an_amend_returns_the_commit_before_it() {
     let (_fx, _id, ws) = saved();
     let first = commit(&ws, "g", "g\n", "feat: g");
     fs::write(ws.join("g"), "g2\n").unwrap();
-    git(&ws, &["add", "g"]);
+    git(&ws, &["add", "-N", "g"]);
     json(&ws, &["commit", "--amend", "-m", "feat: g2"], 0);
     run(&ws, &["undo"], 0);
     assert_eq!(head(&ws), first);
@@ -230,10 +230,38 @@ fn a_commit_killed_in_the_middle_leaves_a_readable_record_and_changes_nothing_el
         ),
     );
     fs::write(ws.join("g"), "g\n").unwrap();
-    git(&ws, &["add", "g"]);
+    git(&ws, &["add", "-N", "g"]);
     let out = run_with_path(&ws, &["commit", "-m", "feat: g"], &path);
     assert!(!out.status.success(), "{out:?}");
     let at = head(&ws);
+    let admin = PathBuf::from(git(&ws, &["rev-parse", "--absolute-git-dir"]));
+    let lock = admin.join("index.lock");
+    let pending = admin.join("stw-commit-pending");
+    assert_eq!(git(&ws, &["show", "HEAD:g"]), "g");
+    assert!(lock.exists());
+    assert!(!Command::new("git")
+        .current_dir(&ws)
+        .args(["commit", "-m", "reverse"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    fs::write(ws.join("g"), "later edit").unwrap();
+    let interrupted = json(&ws, &["commit", "-m", "retry"], 2);
+    assert_eq!(interrupted["error"]["code"], "commit-interrupted");
+    assert!(pending.is_file());
+    assert!(Command::new("git")
+        .current_dir(&ws)
+        .env("GIT_INDEX_FILE", &lock)
+        .args(["diff", "--cached", "--quiet", "HEAD"])
+        .status()
+        .unwrap()
+        .success());
+    fs::rename(&lock, admin.join("index")).unwrap();
+    fs::remove_file(pending).unwrap();
+    assert_eq!(git(&ws, &["diff", "--cached", "--name-only"]), "");
+    assert_eq!(git(&ws, &["diff", "--name-only"]), "g");
+    assert_eq!(fs::read_to_string(ws.join("g")).unwrap(), "later edit");
     let ops = run(&ws, &["oplog", "operations"], 0);
     let prepared: Vec<_> = ops["data"]["items"]
         .as_array()
@@ -309,7 +337,7 @@ fn an_amend_undone_and_redone_leaves_one_work_head() {
         let (fx, id, ws) = saved();
         let first = commit(&ws, "g", "g\n", "feat: g");
         fs::write(ws.join("g"), "g2\n").unwrap();
-        git(&ws, &["add", "g"]);
+        git(&ws, &["add", "-N", "g"]);
         json(&ws, &["commit", "--amend", "-m", "feat: g2"], 0);
         let amended = head(&ws);
         run(&ws, &["undo"], 0);
@@ -363,4 +391,34 @@ fn a_head_that_save_kept_is_not_taken_back() {
     let no = run(&ws, &["undo", &op], 2);
     assert_eq!(no["error"]["code"], "saved-since", "{no}");
     assert_eq!(head(&ws), kept);
+}
+
+#[test]
+fn worktree_commit_detects_an_interruption_after_the_lock_was_removed_and_git_committed() {
+    let (fx, _id, ws) = saved();
+    let dir = fx.path.join(".git/fake");
+    fs::create_dir_all(&dir).unwrap();
+    let path = fake_git(
+        &dir,
+        &format!(
+            "case \"$*\" in *' commit '*) '{}' \"$@\"; kill -9 $PPID; exit 1;; esac",
+            super::change::real_git().display()
+        ),
+    );
+    fs::write(ws.join("f"), "committed").unwrap();
+    let out = run_with_path(&ws, &["commit", "-m", "feat: f"], &path);
+    assert!(!out.status.success());
+    assert_eq!(git(&ws, &["show", "HEAD:f"]), "committed");
+    let admin = PathBuf::from(git(&ws, &["rev-parse", "--absolute-git-dir"]));
+    fs::remove_file(admin.join("index.lock")).unwrap();
+    fs::write(ws.join("another"), "later").unwrap();
+    git(&ws, &["add", "another"]);
+    git(&ws, &["commit", "-qm", "ordinary Git"]);
+    let at = head(&ws);
+    let bytes = fs::read(admin.join("index")).unwrap();
+    let refused = json(&ws, &["commit", "-m", "retry"], 2);
+    assert_eq!(refused["error"]["code"], "commit-interrupted");
+    assert_eq!(head(&ws), at);
+    assert_eq!(fs::read(admin.join("index")).unwrap(), bytes);
+    assert!(admin.join("stw-commit-pending").is_file());
 }
