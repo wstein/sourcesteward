@@ -156,6 +156,8 @@ fn a_planned_and_a_started_task_with_stream_holder_and_times() {
     r.git(&["worktree", "remove", worktree.to_str().unwrap()]);
     let gone = row(&r, &started);
     assert_eq!((gone.state, gone.worktree), (State::Elsewhere, None));
+    // The claim time does not say when the checkout was lost.
+    assert_eq!((gone.since, gone.claimed_at.is_some()), (None, true));
     assert_eq!(gone.holder.as_deref(), Some("starter"));
 }
 
@@ -190,4 +192,26 @@ fn what_cannot_be_read_is_listed_as_unknown() {
         (State::Unknown, Some("claimed"))
     );
     assert_eq!(row(&r, &fine).state, State::Created);
+}
+
+#[test]
+fn missing_older_metadata_commits_cost_only_the_creation_times() {
+    let r = Repo::new();
+    let older = r.run(&["task", "create", "older"]);
+    let newer = r.run(&["task", "create", "newer"]);
+    let shallow = Repo::unregistered();
+    let from = format!("file://{}", r.0.display());
+    let state = "refs/stw/v2/state:refs/stw/v2/state";
+    shallow.git(&["fetch", "-q", "--depth", "1", &from, state]);
+    let kept = row(&shallow, &newer);
+    assert_eq!(
+        (kept.state, kept.created_at.is_some()),
+        (State::Created, true)
+    );
+    let cut = row(&shallow, &older);
+    assert_eq!(
+        (cut.state, cut.title.as_deref()),
+        (State::Created, Some("older"))
+    );
+    assert_eq!((cut.created_at, cut.since), (None, None));
 }

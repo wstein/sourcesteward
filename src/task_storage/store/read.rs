@@ -32,7 +32,8 @@ pub struct Task {
     pub worktree: Option<PathBuf>,
     pub created_at: Option<i64>,
     pub claimed_at: Option<i64>,
-    /// Since when the Task is in its state; no command records when a Task ended.
+    /// Since when the Task is in its state: its creation for `Created`, its claim for `Active`. No command records
+    /// when a checkout was lost or a Task ended.
     pub since: Option<i64>,
     pub records: Option<usize>,
 }
@@ -163,7 +164,7 @@ fn read(
     }
     let local = row.holder.is_some().then_some(row.worktree.is_some());
     row.state = domain::state(life, has_base, local);
-    if matches!(row.state, State::Active | State::Elsewhere) {
+    if row.state == State::Active {
         row.since = row.claimed_at;
     }
     row
@@ -178,7 +179,10 @@ fn created(
     let mut times = HashMap::new();
     let mut next = Some(tip);
     while let Some(id) = next.filter(|_| times.len() < wanted) {
-        let commit = repo.find_commit(id)?;
+        // A shallow fetch leaves the older commits out: their Tasks have no known creation time.
+        let Ok(commit) = repo.find_commit(id) else {
+            break;
+        };
         let message = commit.message_raw()?.to_string();
         if let Some(task) = message.trim_end().strip_prefix("Create Task ") {
             times.insert(task.to_owned(), commit.time()?.seconds);
