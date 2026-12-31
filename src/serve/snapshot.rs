@@ -295,6 +295,7 @@ fn tasks(found: Vec<overview::Task>, work: impl Fn(&str) -> Option<Work>) -> Vec
                 _ => work(&task.id),
             };
             let state = state(&task, work);
+            let finished = matches!(&state, TaskState::Finished);
             let held = task
                 .holder
                 .as_deref()
@@ -308,10 +309,10 @@ fn tasks(found: Vec<overview::Task>, work: impl Fn(&str) -> Option<Work>) -> Vec
                     .map(tool),
                 work: work.map(|work| WebWork {
                     files: work.files,
-                    unsaved: work.unsaved,
+                    unsaved: if finished { Some(0) } else { work.unsaved },
                     added: work.added,
                     removed: work.removed,
-                    unassigned: work.unassigned,
+                    unassigned: if finished { Some(0) } else { work.unassigned },
                 }),
                 id: task.id,
                 short,

@@ -229,6 +229,8 @@ fn finished_tasks_are_shown_and_stream_takes_precedence() {
     assert_eq!(finished_task["finished_by"], "starter", "{finished_task}");
     assert_eq!(finished_task["work"]["files"], 2, "{finished_task}");
     assert_eq!(finished_task["work"]["added"], 2, "{finished_task}");
+    assert_eq!(finished_task["work"]["unsaved"], 0, "{finished_task}");
+    assert_eq!(finished_task["work"]["unassigned"], 0, "{finished_task}");
     git(
         &repo,
         &[
