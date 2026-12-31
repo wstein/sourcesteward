@@ -215,12 +215,39 @@ fn the_plan_discloses_unknowns_and_lock_diagnostics_name_the_actual_path() {
 fn a_kill_during_update_never_turns_a_mixed_checkout_into_apparent_success() {
     for command in ["pull", "sync"] {
         for step in [
+            "ff-index-locked",
+            "ff-prepared",
             "ff-after-ref",
+            "ff-before-checkout",
+            "ff-removed-file",
+            "ff-removed-dir",
+            "ff-after-mkdir",
+            "ff-index-written",
+            "ff-before-complete",
             "ff-after-checkout",
             "ff-before-index",
             "ff-after-index",
         ] {
             let f = Fixture::new();
+            let seed = f.w.p("seed");
+            std::fs::create_dir(seed.join("gone")).unwrap();
+            f.w.commit(&seed, "gone/lost", "delete me");
+            f.send_tip();
+            f.w.git(&f.local, &["fetch", "origin"]);
+            f.w.git(&f.local, &["merge", "--ff-only", "origin/main"]);
+            let old = f.head();
+            f.w.git(&seed, &["rm", "gone/lost"]);
+            f.w.git(
+                &seed,
+                &[
+                    "update-index",
+                    "--add",
+                    "--cacheinfo",
+                    &format!("160000,{},empty", f.old),
+                ],
+            );
+            let tip = f.w.commit(&seed, "file", "incoming");
+            f.send_tip();
             let killed = f
                 .command(command)
                 .env("STW_UNDO_KILL_AT", step)
@@ -230,7 +257,8 @@ fn a_kill_during_update_never_turns_a_mixed_checkout_into_apparent_success() {
                 killed.status.code().is_none(),
                 "{command} {step}: {killed:?}"
             );
-            assert_eq!(f.head(), f.tip);
+            let early = matches!(step, "ff-index-locked" | "ff-prepared");
+            assert_eq!(f.head(), if early { old.clone() } else { tip.clone() });
             std::fs::write(f.local.join("file"), "my later change").unwrap();
             let index = std::fs::read(f.local.join(".git/index")).unwrap();
             let retry = f.refuse(command);
@@ -238,10 +266,40 @@ fn a_kill_during_update_never_turns_a_mixed_checkout_into_apparent_success() {
                 retry.contains("interrupted") && retry.contains("backup"),
                 "{retry}"
             );
-            assert_eq!(f.head(), f.tip);
+            assert_eq!(f.head(), if early { old } else { tip.clone() });
             assert_eq!(std::fs::read(f.local.join(".git/index")).unwrap(), index);
             assert_eq!(
                 std::fs::read_to_string(f.local.join("file")).unwrap(),
+                "my later change"
+            );
+            let lock = f.local.join(".git/index.lock");
+            if lock.exists() {
+                std::fs::rename(&lock, f.local.join(".git/saved-lock")).unwrap();
+                let reason = f.refuse(command);
+                assert!(early || reason.contains("interrupted"), "{step}: {reason}");
+            }
+            assert_eq!(
+                std::fs::read_to_string(f.local.join("file")).unwrap(),
+                "my later change"
+            );
+            // The test owns the fixture and has verified both versions.
+            std::fs::rename(f.local.join("file"), f.local.join("saved-edit")).unwrap();
+            f.w.git(
+                &f.local,
+                &[
+                    "restore",
+                    "--source=HEAD",
+                    "--staged",
+                    "--worktree",
+                    "--",
+                    ".",
+                ],
+            );
+            let out = f.command(command).output().unwrap();
+            assert!(out.status.success(), "{step}: {out:?}");
+            assert_eq!(f.head(), tip);
+            assert_eq!(
+                std::fs::read_to_string(f.local.join("saved-edit")).unwrap(),
                 "my later change"
             );
         }

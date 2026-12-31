@@ -480,8 +480,10 @@ fn advance(
         Default::default(),
     )
     .map_err(|e| FfError::Other(format!("index lock {}: {e}", repo.index_path().display())))?;
+    crate::journal::kill_point("ff-index-locked");
     // 4b. the caller's record of the change, before the first write
     before(head, target).map_err(FfError::Other)?;
+    crate::journal::kill_point("ff-prepared");
     // 5. the ref next, expecting the old value (HEAD log and branch log). It is the write that can fail for
     //    reasons no earlier check sees (permissions, locks, reflog); when it does, nothing else was touched.
     move_head(
@@ -490,6 +492,7 @@ fn advance(
         target,
         format!("merge {reflog_label}: Fast-forward"),
     )?;
+    crate::journal::kill_point("ff-after-ref");
     // 6. files, then the index. If this fails, the ref is put back (a partial checkout can still remain).
     let write_files = move || -> Result<(), FfError> {
         let mut real = gix::index::File::at(
@@ -534,6 +537,7 @@ fn advance(
                 .into_arc()
                 .map_err(|e| FfError::Other(e.to_string()))?;
             let interrupt = AtomicBool::new(false);
+            crate::journal::kill_point("ff-before-checkout");
             gix::worktree::state::checkout(
                 &mut partial,
                 &workdir,
@@ -545,6 +549,7 @@ fn advance(
             )
             .map_err(|e| FfError::Other(format!("checkout: {e}")))?;
         }
+        crate::journal::kill_point("ff-after-checkout");
         // deletions in the working tree
         for c in changes
             .iter()
@@ -561,11 +566,13 @@ fn advance(
                     )))
                 }
             }
+            crate::journal::kill_point("ff-removed-file");
             let mut dir = full.parent().map(|p| p.to_path_buf());
             while let Some(d) = dir {
                 if d == workdir || std::fs::remove_dir(&d).is_err() {
                     break;
                 }
+                crate::journal::kill_point("ff-removed-dir");
                 dir = d.parent().map(|p| p.to_path_buf());
             }
         }
@@ -578,6 +585,7 @@ fn advance(
             std::fs::create_dir_all(&dir)
                 .map_err(|e| FfError::Other(format!("create {}: {e}", dir.display())))?;
         }
+        crate::journal::kill_point("ff-after-mkdir");
         // index: replace exactly the changed entries
         let changed_paths: BTreeSet<BString> = changes.iter().map(|c| c.path.clone()).collect();
         real.remove_entries(|_, p, _| changed_paths.contains(p));
@@ -608,13 +616,16 @@ fn advance(
         real.remove_tree(); // gix does not update the tree cache on write (gix issue 2421)
                             // commit last: write into the lock taken above, then rename it over the index
         let mut out = std::io::BufWriter::with_capacity(64 * 1024, lock);
+        crate::journal::kill_point("ff-before-index");
         real.write_to(&mut out, Default::default())
             .map_err(|e| FfError::Other(format!("index: {e}")))?;
+        crate::journal::kill_point("ff-index-written");
         out.into_inner()
             .map_err(|e| FfError::Other(format!("index: {e}")))?
             .commit()
             .map_err(|e| FfError::Other(format!("index: {e}")))?;
 
+        crate::journal::kill_point("ff-after-index");
         Ok(())
     };
     if let Err(e) = write_files() {

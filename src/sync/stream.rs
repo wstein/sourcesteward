@@ -37,7 +37,7 @@ fn context(root: &Path) -> Result<Option<ObjectId>> {
                 .ok_or_else(|| blocked("invalid submodule path"))?;
             pin = Some(
                 submodules::recorded_commit(&holder, rel)
-                    .ok_or_else(|| blocked("no unconflicted gitlink"))?,
+                    .ok_or_else(|| blocked("the superproject index has no unconflicted entry for this submodule; inspect its staged changes"))?,
             );
         }
         current = top;
@@ -56,7 +56,11 @@ fn upstream(r: &gix::Repository, root: &Path, name: &str) -> Result<(RemoteName,
     };
     let remote = setting("remote")
         .and_then(|v| RemoteName::parse(&v))
-        .ok_or_else(|| blocked("no configured upstream remote"))?;
+        .ok_or_else(|| {
+            blocked(
+                "no configured upstream remote; set the upstream of this Git branch before pulling",
+            )
+        })?;
     if remote.as_str() == "."
         || !r
             .remote_names()
@@ -67,7 +71,9 @@ fn upstream(r: &gix::Repository, root: &Path, name: &str) -> Result<(RemoteName,
     }
     let branch = setting("merge")
         .and_then(|v| BranchRef::parse(&v))
-        .ok_or_else(|| blocked("no configured upstream Stream"))?;
+        .ok_or_else(|| {
+            blocked("no upstream Stream; configure one for this Git branch before pulling")
+        })?;
     let out = git_runner::shared()
         .run(
             root,
@@ -114,6 +120,7 @@ fn update(root: &Path, pin: Option<ObjectId>, preview: bool) -> Result<String> {
     if let Some(operation) = status::operation(&r) {
         return Err(blocked(format!("{operation} in progress")));
     }
+    super::recovery::guard(&r).map_err(blocked)?;
     let before = r.head_id()?.detach();
     let branch = r.head_name()?.and_then(|n| repo::branch_short(n.as_ref()));
     let (source, tip) = match branch.as_deref() {
@@ -123,12 +130,16 @@ fn update(root: &Path, pin: Option<ObjectId>, preview: bool) -> Result<String> {
         }
         None => (
             None,
-            pin.ok_or_else(|| blocked("detached HEAD without a superproject pin"))?,
+            pin.ok_or_else(|| {
+                blocked(
+                    "detached HEAD outside a submodule; run stw pull in the checkout of a Stream",
+                )
+            })?,
         ),
     };
     if !r.has_object(tip) {
         if preview {
-            return Ok(format!("would fetch {tip} and check for a fast-forward"));
+            return Ok(format!("would fetch {tip}; local edits and divergence are checked only after fetching the objects"));
         }
         let remote = source
             .clone()
@@ -138,10 +149,10 @@ fn update(root: &Path, pin: Option<ObjectId>, preview: bool) -> Result<String> {
             .iter()
             .any(|n| n.as_slice() == remote.as_str().as_bytes())
         {
-            return Err(blocked("missing remote for the recorded commit"));
+            return Err(blocked("missing origin for the Record named by the superproject; check the submodule remote"));
         }
         let hash =
-            Hex40::parse(&tip.to_string()).ok_or_else(|| blocked("unsupported commit ID"))?;
+            Hex40::parse(&tip.to_string()).ok_or_else(|| blocked("unsupported Record ID"))?;
         git_runner::shared()
             .run(root, Op::StreamObject { remote, tip: hash })
             .map_err(blocked)?;
@@ -155,7 +166,12 @@ fn update(root: &Path, pin: Option<ObjectId>, preview: bool) -> Result<String> {
         return Ok(format!("up to date at {tip}"));
     }
     if !repo::is_ancestor(&r, before, tip)? {
-        if branch.is_some() && repo::is_ancestor(&r, tip, before)? {
+        if repo::is_ancestor(&r, tip, before)? {
+            if branch.is_none() {
+                return Ok(format!(
+                    "ahead of the recorded position {tip}; checkout unchanged"
+                ));
+            }
             return Ok(format!("local Stream ahead of {tip}"));
         }
         return Err(blocked(format!(
@@ -166,7 +182,8 @@ fn update(root: &Path, pin: Option<ObjectId>, preview: bool) -> Result<String> {
         fast_forward::check(&r, tip).map_err(blocked)?;
         return Ok(format!("would fast-forward {before} to {tip}"));
     }
-    fast_forward::fast_forward_with(&r, tip, "stw pull", &mut |old, _| {
+    let mut pending = None;
+    let update = fast_forward::fast_forward_with(&r, tip, "stw pull", &mut |old, _| {
         let current = r
             .head_name()
             .map_err(|e| e.to_string())?
@@ -174,10 +191,32 @@ fn update(root: &Path, pin: Option<ObjectId>, preview: bool) -> Result<String> {
         if old != before || current != branch || active(&r).map_err(|e| e.to_string())? {
             return Err("checkout changed during pull; retry".into());
         }
+        pending = Some(super::recovery::prepare(
+            &r,
+            branch.as_deref(),
+            before,
+            tip,
+        )?);
         Ok(())
-    })
-    .map_err(blocked)?;
-    Ok(format!("fast-forwarded {before} to {tip}"))
+    });
+    if let Err(failure) = update {
+        if let Some(mut log) = pending {
+            // A failed checkout may have rolled the ref back. Only claim that the
+            // operation failed when the previous ref value can still be proved.
+            if r.head_id().is_ok_and(|head| head.detach() == before) {
+                log.fail().map_err(blocked)?;
+            }
+        }
+        return Err(blocked(failure));
+    }
+    let mut log = pending.ok_or_else(|| blocked("missing pull journal"))?;
+    crate::journal::kill_point("ff-before-complete");
+    log.complete(&r).map_err(blocked)?;
+    crate::journal::kill_point("ff-complete");
+    Ok(format!(
+        "fast-forwarded {before} to {tip}; stw undo {}",
+        log.id()
+    ))
 }
 
 #[derive(Default)]
@@ -248,7 +287,7 @@ impl Report {
                 continue;
             }
             let Some(target) = submodules::recorded_commit(&r, &rel) else {
-                self.line(&name, Err(blocked("no unconflicted gitlink")));
+                self.line(&name, Err(blocked("the superproject index has no unconflicted entry for this submodule; inspect its staged changes")));
                 continue;
             };
             self.visit(&child, &name, Some(target), true, preview);

@@ -23,6 +23,7 @@ pub mod fast_forward;
 pub mod fetch;
 pub mod journal;
 pub mod pull;
+mod recovery;
 pub mod restore;
 pub mod rules;
 pub(crate) mod stream;
@@ -238,6 +239,11 @@ fn dirty_with_submodules(repo: &gix::Repository, gate_dirty: usize) -> usize {
 
 fn sync_inner(r: &RepoRef, gh: Option<&Client>, o: &Opts, rec: &mut SyncRec) -> Result<()> {
     let repo = repo::open(&r.path)?;
+    if let Err(why) = recovery::guard(&repo) {
+        rec.result = "error".into();
+        rec.reason = why;
+        return Ok(());
+    }
     if o.apply {
         let found = crate::ref_health::inspect(&repo, &[]).broken;
         if !found.is_empty() {
@@ -401,12 +407,14 @@ fn sync_inner(r: &RepoRef, gh: Option<&Client>, o: &Opts, rec: &mut SyncRec) -> 
                     reason = format!("{a}..{b}");
                     err = None;
                     if let Some((mut j, i)) = entry {
+                        crate::journal::kill_point("ff-before-complete");
                         match j.finish(i, journal::STATE_COMPLETED, &b.to_string(), "") {
                             Ok(()) => j.retain(&repo),
                             Err(e) => {
                                 reason += &format!("; the journal record stays incomplete: {e}")
                             }
                         }
+                        crate::journal::kill_point("ff-complete");
                         rec.journal = Some(j.note(i));
                     }
                 }
