@@ -117,8 +117,9 @@ fn read(
     Ok(found)
 }
 
-/// Names whose content is never read, as in the present viewer: a list of names, no scan of the content. A template
-/// (`.env.example`) holds no secret.
+/// Names of secret files, as in the present viewer: a list of names, no scan of the content. An untracked one is never
+/// opened; a tracked one may be read and compared by the status, as `git status` does. Content and line count are never
+/// shown. A template (`.env.example`) holds no secret.
 fn is_sensitive(path: &BString) -> bool {
     let name = path.rsplit(|byte| *byte == b'/').next().unwrap_or_default();
     let name = name.to_ascii_lowercase();
@@ -246,7 +247,7 @@ fn same(repo: &gix::Repository, tree: &gix::Tree<'_>, top: &Path, path: &BString
                 EntryKind::BlobExecutable => meta.is_file() && executable,
                 _ => false,
             };
-            // A file with a secret name is not opened: a candidate of the status is taken as changed.
+            // A file with a secret name is not opened here: a candidate of the status is taken as changed.
             if !same_kind || meta.len() != entry.id().header()?.size() || is_sensitive(path) {
                 return Ok(false);
             }
