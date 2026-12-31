@@ -98,6 +98,18 @@ fn stored_records(r: &Repo, id: &str) -> Vec<String> {
 fn finish_keeps_replayed_records_after_the_stream_catches_up() {
     let mut r = Repo::new();
     let (id, own) = replay_then_stream_catches_up(&mut r);
+    let overview = stw::overview::tasks(&r.0).unwrap().unwrap();
+    let task = overview.tasks.iter().find(|task| task.id == id).unwrap();
+    let work = stw::overview::work(
+        &r.0,
+        true,
+        task,
+        &std::collections::HashSet::new(),
+        std::time::Instant::now() + std::time::Duration::from_secs(30),
+    );
+    assert_eq!(work.files, Some(4));
+    assert_eq!(work.unassigned, Some(4));
+    assert!(work.on_stream);
     r.run(&["task", "finish"]);
     assert_eq!(stored_records(&r, &id), own);
 }

@@ -296,16 +296,23 @@ fn sequence(
         foreign.extend(other.records.into_iter().flatten());
     }
     let mut records = Vec::new();
-    let stop = above_stream(repo, head, object(base)?, tips, replayed.map(object).transpose()?, |cursor| {
-        let current = oid(cursor)?;
-        if foreign.contains(&current) {
-            return Err(Error::preflight(format!(
-                "commit {cursor} belongs to another Task"
-            )));
-        }
-        records.push(current);
-        Ok(())
-    })?;
+    let stop = above_stream(
+        repo,
+        head,
+        object(base)?,
+        tips,
+        replayed.map(object).transpose()?,
+        |cursor| {
+            let current = oid(cursor)?;
+            if foreign.contains(&current) {
+                return Err(Error::preflight(format!(
+                    "commit {cursor} belongs to another Task"
+                )));
+            }
+            records.push(current);
+            Ok(())
+        },
+    )?;
     records.reverse();
     let current = oid(stop)?;
     if current == base {
@@ -333,7 +340,10 @@ fn above_stream(
 ) -> Result<ObjectId> {
     let mut cursor = head;
     loop {
-        if cursor == base || replayed == Some(cursor) || (replayed.is_none() && on_stream(repo, cursor, tips)?) {
+        if cursor == base
+            || replayed == Some(cursor)
+            || (replayed.is_none() && on_stream(repo, cursor, tips)?)
+        {
             return Ok(cursor);
         }
         each(cursor)?;
@@ -399,12 +409,14 @@ pub(crate) fn own(
         Ok(records) => records,
         Err(_) => return unknown(false),
     };
-    let replayed = match replayed_base(repo, head, &previous, &tips).and_then(|base| base.map(object).transpose()) {
+    let replay_anchor = match replayed_base(repo, head, &previous, &tips)
+        .and_then(|base| base.map(object).transpose())
+    {
         Ok(base) => base,
         Err(_) => return unknown(false),
     };
     let mut above = Vec::new();
-    let Ok(stop) = above_stream(repo, head, base, &tips, replayed, |cursor| {
+    let Ok(stop) = above_stream(repo, head, base, &tips, replay_anchor, |cursor| {
         if above.len() == OWN {
             return Err(Error::preflight("too many commits"));
         }
@@ -437,7 +449,7 @@ pub(crate) fn own(
     Own {
         base: Some(from),
         unassigned: Some(above),
-        on_stream: replayed.is_some() && on_stream(repo, head, &tips).unwrap_or(false),
+        on_stream: replay_anchor.is_some() && on_stream(repo, head, &tips).unwrap_or(false),
     }
 }
 
