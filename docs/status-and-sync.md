@@ -1,6 +1,6 @@
 # Status and sync
 
-[SourceSteward 101](../README.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/) · [Review state in `stw status --review`](review-and-watch.md#review-state-in-stw-status---review) · [Local rebase proof](worktrees-and-handoff.md#local-rebase-proof-stw-prove-new)
+[Source Steward 101](examples.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/) · [Review state in `stw status --review`](review-and-watch.md#review-state-in-stw-status---review) · [Local rebase proof](worktrees-and-handoff.md#local-rebase-proof-stw-prove-new)
 
 Without a flag `sync` only fast-forwards: it never merges, rebases, stashes, resets or pushes. It reports one result
 per repository. A repository that cannot be updated is a failed result (exit 1, checkout unchanged) when a tracked

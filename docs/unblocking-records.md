@@ -1,6 +1,6 @@
 # Resolve a blockage in the stw data
 
-[SourceSteward 101](../README.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/) · [Branch cleanup and recovery](cleanup-and-recovery.md)
+[Source Steward 101](examples.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/) · [Branch cleanup and recovery](cleanup-and-recovery.md)
 
 The records of a Change live below `refs/stw/changes/<ID>/` (open) and `refs/stw/recovery/<ID>/` (closed). The `meta` ref of each holds a JSON blob with a list of facts. A damaged `meta` blob blocks operations on its own Change and checks of stacked Changes that depend on it; unrelated Changes remain readable, with a warning about the broken entry. This page records an older incident that blocked every Change, and a copy-first procedure to diagnose a record and ask for its removal with proof and a way back.
 

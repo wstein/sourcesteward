@@ -1,6 +1,6 @@
 # Branch cleanup and recovery
 
-[SourceSteward 101](../README.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/) · [Remote kinds and the git runner](development.md#remote-kinds-and-the-git-runner)
+[Source Steward 101](examples.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/) · [Remote kinds and the git runner](development.md#remote-kinds-and-the-git-runner)
 
 ## Worktrees after landing
 

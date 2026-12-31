@@ -1,12 +1,12 @@
 # What `stw` does not do
 
-[SourceSteward 101](../README.md) · [Roadmap](../ROADMAP.md) · [Development and compatibility](development.md)
+[Source Steward 101](examples.md) · [Roadmap](../ROADMAP.md) · [Development and compatibility](development.md)
 
 This list keeps expectations clear. Each line names the reason or the alternative.
 
 - **Writing to GitHub is limited to pushes.** `stw` pushes branches and, with `stw push --data`, records. Today it opens and edits no pull request; that is planned with topic and shipping ([roadmap](../ROADMAP.md)). It posts no comments, marks nothing ready and changes no settings. It does not use GitHub's merge; the owner-only `stw topic apply` pushes a topic branch to `main`, waits until GitHub reports its pull request as merged, and deletes the branch. `stw watch`, `stw review`, `stw ready-check` and `stw inspect` only read ([review and watch](review-and-watch.md)). Use `gh` or the web interface to open a pull request, comment, mark ready or merge.
 - **No merge, tag or release command.** The command list in the [command reference](https://wstein.github.io/sourcesteward/reference/) has none. The repository owner decides on merges and releases.
-- **No long-running service.** Each command runs once. `stw watch --stream` stays in the foreground and prints until you stop it. A local server for the web UI, `stw serve`, is planned for 0.10, after a trial in 0.9 ([roadmap](../ROADMAP.md)).
+- **No background service required.** `stw watch --stream` prints updates in the foreground. In development builds on `main`, [`stw serve`](examples.md#see-the-tasks-in-a-browser) runs a local, read-only Task viewer until you stop it.
 - **Recovery scope.** `stw oplog undo` restores one branch from the operation log. Use `stw tidy restore` and `stw sync restore` for their respective recovery flows.
 - **No jj (Jujutsu) support.** It may work in a colocated Git repository, without a test and without a promise. Git remains the repository model. The conflict workflow stores per-path formulas in STW data and materializes markers in the commit tree. Only marker text is visible if a conflict commit lacks its record. The model and algorithm follow the description of [Jujutsu](https://github.com/jj-vcs/jj) (Apache-2.0); implementation is independent, with no copied jj code or jj dependency ([conflict workflow decision](migration-plan.md#conflict-workflow-decision-2026-12-20)).
 - **No in-memory rerere.** `stw change resolve` invokes Git rerere only during explicit resolution, using command-local `-c` flags and the shared Git cache. Rebase and prediction use the stored formula; neither invokes rerere ([conflict workflow decision](migration-plan.md#conflict-workflow-decision-2026-12-20)).

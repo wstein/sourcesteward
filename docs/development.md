@@ -1,6 +1,6 @@
 # Development and compatibility
 
-[SourceSteward 101](../README.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/) · [Output for agents](status-and-sync.md#output-for-agents)
+[Source Steward 101](examples.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/) · [Output for agents](status-and-sync.md#output-for-agents)
 
 See the [command reference](https://wstein.github.io/sourcesteward/reference/) for public commands
 and flags. Generate a local copy from the repository root; the site build generates its own copy.

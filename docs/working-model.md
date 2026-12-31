@@ -1,6 +1,6 @@
 # The stw working model
 
-[SourceSteward 101](../README.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/)
+[Source Steward 101](examples.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/)
 
 A Change is the unit of work, instead of a branch. People and agents use the same few steps: start a Change, commit in
 its worktree, save, ask for an independent review, land. This page shows the whole path once and links to the guide that
@@ -131,7 +131,7 @@ No command refuses because of a claim beyond `--check`. See
 
 A topic groups Changes by subject (`--topic claim-port`), while a stack records the order in which Changes build on one another.
 A topic branch holds the Changes you want to land together on `main`.
-Linking a topic to its own branch `topic/<slug>` is **planned** for 0.12 (see the [glossary](glossary.md)).
+See the [glossary](glossary.md) for the distinction between a topic and a topic branch.
 
 A Change can also name the planned work it belongs to (`--wi WI-142` or `--wi OWNER/REPO#26`).
 The work item and topic are optional, set with `stw change start` or `stw change set ID`, and filter

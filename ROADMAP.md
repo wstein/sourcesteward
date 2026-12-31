@@ -3,7 +3,7 @@
 Source Steward is undergoing an architectural transition. Releases v0.5.0–v0.7.0 are
 legacy, retained for historical reference and not recommended for use. There is
 no recommended public release. Development builds are for evaluation and testing
-in disposable repositories only. v0.8 and 0.9 were not released.
+in disposable repositories only. v0.8 and v0.9 were not released.
 
 This roadmap is a plan, not a release promise. The first release of the new
 architecture is planned as v0.10.0, only when the agreed cutover and release
@@ -15,7 +15,7 @@ Last reviewed: 2026-12-31.
 
 | Milestone | Status | Planned scope |
 | --- | --- | --- |
-| v0.10.0 | In development; not released | Complete the Git-native Task and Record workflow, saved Revisions, independent revision-bound review, integration into Streams and optional Topics, data migration and public/private separation. Complete the agreed cutover, tests and release checks before publishing. |
+| v0.10.0 | In development; not released | Complete the Git-native Task and Record workflow, saved Revisions, Work Items, independent revision-bound review, integration into Streams and optional Topics, data migration and public/private separation. Complete the agreed cutover, tests and release checks before publishing. |
 | v0.10.x | Planned | Stabilize the new architecture after v0.10.0: fixes, operational experience, compatibility and documentation improvements. |
 | v0.11.0+ | Planned | Develop the model step by step: richer web and MCP access, branch and pull-request interoperability, conflict diagnostics and handoff, and other features listed below. The order and scope are not fixed. |
 | v1.0.0 | Planned, later | A stable product version with documented compatibility, agreed evidence and acceptance, supported-platform checks, security review and a full mutation run. |

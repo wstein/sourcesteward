@@ -1,6 +1,6 @@
 # See what your coding agents are doing
 
-[SourceSteward 101](../README.md) · [The stw working model](working-model.md)
+[Source Steward 101](examples.md) · [The stw working model](working-model.md)
 
 Coding agents write a lot of code, fast. The question is no longer whether something gets built, but whether you still
 know what is being built and whether it is any good.

@@ -1,5 +1,7 @@
 # SourceSteward 0.7.0
 
+> **Legacy.** This release is no longer recommended. The install script and Homebrew command below no longer work.
+
 The unit of work in 0.7 is the Change: a saved series of commits with its own worktree, local review and
 landing, without a topic branch.
 

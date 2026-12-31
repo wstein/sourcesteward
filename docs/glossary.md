@@ -1,6 +1,6 @@
 # Glossary
 
-[SourceSteward 101](../README.md) · [The stw working model](working-model.md)
+[Source Steward 101](examples.md) · [The stw working model](working-model.md)
 
 The terms of `stw`, with links to further details where available. A term marked **planned** is not built yet.
 
@@ -35,7 +35,7 @@ The terms of `stw`, with links to further details where available. A term marked
 - **Record**: the immutable result of committing. A Record is stored as a native Git commit and identified by its Git OID.
 - **review request**: the open entry that asks for a review of a saved head. `stw review start` writes it, with or
   without a named reviewer. See [Review](working-model.md#review).
-- **Revision**: **planned** for repositories registered with `stw init`. A Revision is a saved, immutable state of a Task.
+- **Revision**: a saved, immutable state of a Task in a repository registered with `stw init`.
 - **save**: makes the head of a Change's worktree the saved head of the Change, its next patch set: `stw change save`.
   It takes commits, not uncommitted edits, and pushes nothing.
   See [The life of a commit and of a Change](working-model.md#the-life-of-a-commit-and-of-a-change).
@@ -55,8 +55,7 @@ The terms of `stw`, with links to further details where available. A term marked
 - **Topic**: **planned** in repositories registered with `stw init` as an ordered group of Tasks that can be integrated
   together. For Changes, a topic is an optional [slug](worktrees-and-handoff.md#work-item-and-topic-of-a-change)
   such as `claim-port` that a Change can share with other Changes on the same subject, even across stacks.
-- **topic branch**: the branch of a collection of Changes, which `stw topic plan` and `apply` land on `main`. The
-  coupling of a topic to the branch `topic/<slug>` is **planned** for 0.12 ([roadmap](../ROADMAP.md)).
+- **topic branch**: a Git branch that holds the Changes to land together on `main`.
   See [Land a topic branch](worktrees-and-handoff.md#land-a-topic-branch-stw-topic-plan-and-stw-topic-apply).
 - **trash**: where `stw tidy apply` and `stw change abandon` move the worktree of a closed Change, so that
   `stw change reopen` can bring it back. See [the trash](cleanup-and-recovery.md#closed-change-worktrees-the-trash).
