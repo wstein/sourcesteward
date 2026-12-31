@@ -2,7 +2,7 @@
 //! others.
 use crate::overview::{self, Work};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
@@ -10,6 +10,8 @@ use tokio::sync::watch;
 /// Not read again sooner than this, and no repository is given longer than the budget.
 const FRESH: Duration = Duration::from_secs(4);
 const BUDGET: Duration = Duration::from_secs(10);
+/// How many counts of ended Tasks are kept.
+const ENDED: usize = 10_000;
 
 /// One Task to read.
 pub(super) struct Job {
@@ -25,6 +27,8 @@ pub(super) struct Job {
 struct Known {
     /// Per repository folder and Task.
     work: HashMap<(PathBuf, String), Work>,
+    /// Of ended Tasks, per repository folder, base and youngest Record: those never change.
+    ended: HashMap<(PathBuf, gix::ObjectId, gix::ObjectId), Work>,
     reading: HashSet<PathBuf>,
     read: HashMap<PathBuf, Instant>,
 }
@@ -53,6 +57,29 @@ impl Numbers {
         if let Ok(mut known) = self.known.lock() {
             known.work.insert((root.clone(), id.to_owned()), work);
         }
+    }
+
+    /// The numbers of an ended Task, counted once; a count the deadline cut short is made again.
+    pub(super) fn ended(
+        &self,
+        root: &Path,
+        task: &overview::Task,
+        others: &HashSet<gix::ObjectId>,
+    ) -> Option<Work> {
+        let at = (root.to_owned(), task.base?, task.recorded?);
+        if let Some(found) = self.known.lock().ok()?.ended.get(&at) {
+            return Some(*found);
+        }
+        let deadline = Instant::now() + BUDGET;
+        let found = overview::work(root, false, task, others, deadline);
+        if Instant::now() < deadline {
+            let mut known = self.known.lock().ok()?;
+            if known.ended.len() >= ENDED {
+                known.ended.clear();
+            }
+            known.ended.insert(at, found);
+        }
+        Some(found)
     }
 
     /// Read the Tasks of one repository on a thread of their own; says so when a number changed.

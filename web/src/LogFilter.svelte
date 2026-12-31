@@ -1,0 +1,25 @@
+<!-- The filter line of the Task log, under the head line. The address holds what is set. -->
+<script lang="ts">
+    import { LOG_STATES, NO_FILTER, type Filter } from "./log.ts";
+    import { formatLog } from "./route.ts";
+
+    let { filter }: { filter: Filter } = $props();
+
+    // Replaced while typing, so that Back leaves the page.
+    function choose(next: Filter) {
+        history.replaceState(null, "", formatLog(next));
+        dispatchEvent(new HashChangeEvent("hashchange"));
+    }
+</script>
+
+<div class="bar-row log-filter" role="search" aria-label="Filter">
+    <label>Filter <input type="search" value={filter.q} placeholder="Title, ID, holder or Record" aria-label="Filter by text" oninput={event => choose({ ...filter, q: event.currentTarget.value })} /></label>
+    <label>from <input type="date" value={filter.since} aria-label="From this day" onchange={event => choose({ ...filter, since: event.currentTarget.value })} /></label>
+    <label>to <input type="date" value={filter.until} aria-label="Up to this day" onchange={event => choose({ ...filter, until: event.currentTarget.value })} /></label>
+    <div class="log-states" role="group" aria-label="State">
+        {#each LOG_STATES as [key, label]}
+            <button type="button" aria-pressed={filter.state === key} onclick={() => choose({ ...filter, state: filter.state === key ? "" : key })}>{label}</button>
+        {/each}
+    </div>
+    <button type="button" onclick={() => choose(NO_FILTER)}>Clear</button>
+</div>

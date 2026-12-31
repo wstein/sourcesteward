@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Overview, WebRepository, WebTask } from "../src/api.gen.ts";
-import { dayTime, log, rows, withEnds, type LogTask } from "../src/log.ts";
+import { date, dayTime, log, rows, withEnds, type LogTask } from "../src/log.ts";
 import { formatLog, parseLog } from "../src/route.ts";
 
 const task = (id: string, state: WebTask["state"], more: Partial<LogTask> = {}): LogTask => ({
@@ -25,7 +25,7 @@ const overview: Overview = {
         repo("b", [task("B1", "landed", { record_at: 900, ended_at: 400 }), task("B2", "unreadable", { title: null })]),
     ],
 };
-const ids = (filter: { q?: string; state?: string }) =>
+const ids = (filter: { q?: string; state?: string; since?: string; until?: string }) =>
     log(overview, parseLog("#tasks&" + new URLSearchParams(filter))!)
         .map(group => [group.key, group.entries.map(e => e.task.id).join(" ")]);
 
@@ -57,13 +57,31 @@ test("the state filter", () => {
     assert.deepEqual(ids({ state: "on-stream" }), [["open", "A2"]]);
     assert.deepEqual(ids({ state: "landed" }), [["history", "A3 B1"]]);
     assert.deepEqual(ids({ state: "abandoned" }), [["abandoned", "A4"]]);
-    assert.equal(rows(log(overview, { q: "", state: "" })), 6);
+    assert.equal(rows(log(overview, { q: "", state: "", since: "", until: "" })), 6);
+});
+test("from and to keep whole days, the end day included; a Task without a time is left out", () => {
+    const at = (day: number) => new Date(2026, 0, day, 23, 30).getTime() / 1000;
+    const some: Overview = {
+        ...overview,
+        repositories: [repo("a", [
+            task("D1", "landed", { ended_at: at(1) }), task("D2", "landed", { ended_at: at(2) }),
+            task("D3", "landed", { ended_at: at(3) }), task("D0", "landed"),
+        ])],
+    };
+    const kept = (since: string, until: string) =>
+        log(some, { q: "", state: "", since, until }).flatMap(group => group.entries.map(e => e.task.id)).join(" ");
+    assert.equal(date(at(2)), "2026-01-02");
+    assert.equal(kept("2026-01-02", ""), "D3 D2");
+    assert.equal(kept("", "2026-01-02"), "D2 D1");
+    assert.equal(kept("2026-01-02", "2026-01-02"), "D2");
+    assert.equal(kept("", ""), "D3 D2 D1 D0");
 });
 test("the address holds the filter; a foreign state is none", () => {
-    const filter = { q: "a b&c", state: "landed" as const };
+    const filter = { q: "a b&c", state: "landed" as const, since: "2026-01-31", until: "2026-02-01" };
     assert.deepEqual(parseLog(formatLog(filter)), filter);
-    assert.equal(formatLog({ q: "", state: "" }), "#tasks");
-    assert.deepEqual(parseLog("#tasks&state=nothing"), { q: "", state: "" });
+    const none = { q: "", state: "" as const, since: "", until: "" };
+    assert.equal(formatLog(none), "#tasks");
+    assert.deepEqual(parseLog("#tasks&state=nothing&since=yesterday&until=<x>"), none);
     assert.equal(parseLog("#overview"), null);
     assert.equal(parseLog("#tasksX"), null);
     assert.equal(parseLog("#task=a/b"), null);

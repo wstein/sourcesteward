@@ -5,6 +5,8 @@
     import Fold from "./Fold.svelte";
     import { folds } from "./folds.svelte.ts";
     import Log from "./Log.svelte";
+    import LogFilter from "./LogFilter.svelte";
+    import { NO_FILTER } from "./log.ts";
     import { entries, groups, ORDERS, rowKey, unavailable, type Order } from "./model.ts";
     import Repos from "./Repos.svelte";
     import { formatLog, parse, parseLog } from "./route.ts";
@@ -30,7 +32,7 @@
     let route = $state(parse(location.hash));
     let filter = $state(parseLog(location.hash));
     // The head line leads back to the filter that was last shown.
-    let logAddress = $state(formatLog(parseLog(location.hash) ?? { q: "", state: "" }));
+    let logAddress = $state(formatLog(parseLog(location.hash) ?? NO_FILTER));
     // How often the server told of a change: what is open reads again.
     let version = $state(0);
     const HIDDEN_KEY = "stw-overview-side-hidden";
@@ -99,10 +101,16 @@
 
 <svelte:window onhashchange={navigate} onkeydown={event => { if (event.key === "Escape") drawer = false; }} />
 
-<nav class="pages" aria-label="Pages">
-    <a href="#overview" aria-current={filter ? undefined : "page"}>Overview</a>
-    <a href={logAddress} aria-current={filter ? "page" : undefined}>Tasks</a>
-</nav>
+<div class="toolbar">
+    <div class="bar-row">
+        <span class="app-name">stw serve</span>
+        <nav class="pages" aria-label="Pages">
+            <a href="#overview" aria-current={filter ? undefined : "page"}>Overview</a>
+            <a href={logAddress} aria-current={filter ? "page" : undefined}>Tasks</a>
+        </nav>
+    </div>
+    {#if filter}<LogFilter {filter} />{/if}
+</div>
 <div id="shell" data-task={route || filter ? "open" : "none"} data-side={folded ? "folded" : "shown"} data-drawer={drawer ? "open" : "closed"}>
 <nav id="side" aria-label="Overview">
 {#if trouble}

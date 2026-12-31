@@ -1622,3 +1622,46 @@ fn the_end_of_a_task_is_told_where_the_tasks_page_asks() {
         server.overview()["repositories"][0]["key"]
     );
 }
+
+#[test]
+fn the_numbers_of_an_ended_task_are_counted_from_its_records_on_demand() {
+    use stw::task_storage::{Document, Entry, Lifecycle};
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    stw(&one, &["init"]);
+    let (ended, tree) = started(&one, "done", "starter");
+    write_record(&tree, "starter", "a");
+    let (open, _) = started(&one, "open", "starter");
+    let path = format!("tasks/{}/{ended}.cbor", &ended[..2]);
+    let spec = format!("refs/stw/v2/state:{path}");
+    let raw = Command::new("git")
+        .current_dir(&one)
+        .args(["cat-file", "blob", &spec])
+        .output()
+        .unwrap()
+        .stdout;
+    let Entry::Task(mut task) = Document::read(&raw).unwrap().entry().unwrap().clone() else {
+        panic!("not a Task");
+    };
+    task.lifecycle = Lifecycle::Abandoned;
+    put(
+        &one,
+        temp.path(),
+        &path,
+        &Entry::Task(task).bytes().unwrap(),
+    );
+
+    let server = Server::start(&[&one]);
+    let numbers = |id: &str| server.get(&format!("{}/numbers", server.task(id)));
+    for _ in 0..2 {
+        let (status, found) = numbers(&ended);
+        assert_eq!(status, 200);
+        assert_eq!(
+            found,
+            serde_json::json!({"files": 1, "unsaved": null, "added": 1, "removed": 0, "unassigned": null}),
+        );
+    }
+    // An open Task is counted by the overview.
+    assert_eq!(numbers(&open).0, 404);
+    assert_eq!(numbers("nosuchtask").0, 404);
+}

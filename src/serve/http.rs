@@ -78,6 +78,7 @@ pub(super) fn serve(port: u16, roots: Vec<PathBuf>) -> Result<u8> {
             .route("/api/v1/ends", get(ends))
             .route("/api/v1/events", get(events))
             .route("/api/v1/tasks/{repo}/{task}", get(task))
+            .route("/api/v1/tasks/{repo}/{task}/numbers", get(numbers))
             .route("/api/v1/tasks/{repo}/{task}/diff/{file}", get(net_diff))
             .route("/api/v1/tasks/{repo}/{task}/records/{record}", get(commit))
             .route(
@@ -171,6 +172,16 @@ where
 async fn task(State(app): State<Arc<App>>, Path((repo, task)): Path<(String, String)>) -> Response {
     answer(app, move |app| {
         task_page::task(&app.roots, &app.numbers, &repo, &task)
+    })
+    .await
+}
+
+async fn numbers(
+    State(app): State<Arc<App>>,
+    Path((repo, task)): Path<(String, String)>,
+) -> Response {
+    answer(app, move |app| {
+        task_page::ended_numbers(&app.roots, &app.numbers, &repo, &task)
     })
     .await
 }

@@ -297,6 +297,16 @@ fn state(task: &overview::Task, work: Option<Work>) -> TaskState {
     }
 }
 
+pub(super) fn web_work(work: Work) -> WebWork {
+    WebWork {
+        files: work.files,
+        unsaved: work.unsaved,
+        added: work.added,
+        removed: work.removed,
+        unassigned: work.unassigned,
+    }
+}
+
 fn tasks(found: Vec<overview::Task>, work: impl Fn(&str) -> Option<Work>) -> Vec<WebTask> {
     let ids: BTreeSet<&str> = found.iter().map(|task| task.id.as_str()).collect();
     let short: Vec<String> = found.iter().map(|task| short(&ids, &task.id)).collect();
@@ -330,12 +340,12 @@ fn tasks(found: Vec<overview::Task>, work: impl Fn(&str) -> Option<Work>) -> Vec
                     .then(|| held.or(task.author))
                     .flatten()
                     .map(tool),
-                work: work.map(|work| WebWork {
-                    files: work.files,
-                    unsaved: if finished { Some(0) } else { work.unsaved },
-                    added: work.added,
-                    removed: work.removed,
-                    unassigned: if finished { Some(0) } else { work.unassigned },
+                work: work.map(|work| {
+                    let mut out = web_work(work);
+                    if finished {
+                        (out.unsaved, out.unassigned) = (Some(0), Some(0));
+                    }
+                    out
                 }),
                 id: task.id,
                 short,

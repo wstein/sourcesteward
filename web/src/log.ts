@@ -4,7 +4,9 @@ import { SHOWN, type Entry } from "./model.ts";
 
 export const LOG_STATES = [["open", "Open"], ["on-stream", "On Stream"], ["finished", "Finished"], ["landed", "Landed"], ["abandoned", "Abandoned"]] as const;
 export type LogState = (typeof LOG_STATES)[number][0];
-export interface Filter { q: string; state: LogState | "" }
+/** `since` and `until` are days as `date` writes them, or empty. */
+export interface Filter { q: string; state: LogState | ""; since: string; until: string }
+export const NO_FILTER: Filter = { q: "", state: "", since: "", until: "" };
 
 export type LogGroup = "open" | "history" | "abandoned";
 const GROUP_TITLES: Record<LogGroup, string> = { open: "Open", history: "History", abandoned: "Abandoned" };
@@ -52,6 +54,11 @@ export const dayTime = (task: LogTask): number | null =>
 
 function matches(task: WebTask, filter: Filter): boolean {
     if (filter.state && LOGGED[task.state].state !== filter.state) return false;
+    if (filter.since || filter.until) {
+        const at = dayTime(task);
+        if (at === null || (filter.since && date(at) < filter.since) || (filter.until && date(at) > filter.until))
+            return false;
+    }
     const q = filter.q.trim().toLowerCase();
     return !q || [task.title, task.id, task.holder].some(text => text?.toLowerCase().includes(q))
         || !!task.record?.startsWith(q);
@@ -75,11 +82,12 @@ export const rows = (groups: Group[]) => groups.reduce((sum, group) => sum + gro
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const two = (n: number) => String(n).padStart(2, "0");
 /** "2026-12-31 · Thursday" and "19:05" in the time of this machine. */
-export function day(seconds: number | null): string {
-    if (seconds === null) return "Time unknown";
+export function date(seconds: number): string {
     const at = new Date(seconds * 1000);
-    return at.getFullYear() + "-" + two(at.getMonth() + 1) + "-" + two(at.getDate()) + " · " + WEEKDAYS[at.getDay()];
+    return at.getFullYear() + "-" + two(at.getMonth() + 1) + "-" + two(at.getDate());
 }
+export const day = (seconds: number | null): string =>
+    seconds === null ? "Time unknown" : date(seconds) + " · " + WEEKDAYS[new Date(seconds * 1000).getDay()];
 export function clock(seconds: number | null): string {
     if (seconds === null) return "–";
     const at = new Date(seconds * 1000);

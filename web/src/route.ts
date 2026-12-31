@@ -5,6 +5,7 @@ export type Tab = "records" | "files";
 export interface Route { repo: string; task: string; tab: Tab; commit: string | null; split?: boolean }
 
 const KEY = /^[0-9A-Za-z-]+$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const COMMIT = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 
 /** `null` for the overview alone, and for an address that names nothing this page could ask for. */
@@ -31,11 +32,13 @@ export function parseLog(hash: string): Filter | null {
     if (page !== "tasks") return null;
     const found = new URLSearchParams(rest.join("&"));
     const state = LOG_STATES.find(([key]) => key === found.get("state"))?.[0];
-    return { q: found.get("q") ?? "", state: state ?? "" };
+    const day = (name: string) => DAY.test(found.get(name) ?? "") ? found.get(name)! : "";
+    return { q: found.get("q") ?? "", state: state ?? "", since: day("since"), until: day("until") };
 }
 
 export const formatLog = (filter: Filter) => "#tasks" + (filter.q ? "&q=" + encodeURIComponent(filter.q) : "")
-    + (filter.state ? "&state=" + filter.state : "");
+    + (filter.state ? "&state=" + filter.state : "")
+    + (filter.since ? "&since=" + filter.since : "") + (filter.until ? "&until=" + filter.until : "");
 
 /** Where the server answers about this Task. */
 export const address = (route: Pick<Route, "repo" | "task">) => "/api/v1/tasks/" + route.repo + "/" + route.task;

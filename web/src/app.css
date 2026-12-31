@@ -206,50 +206,66 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 .claim-tool[data-tool="grok"] { --tool: #0a0a0a; --sign: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%22-21.33%20-39.62%201066.67%201066.67%22%20fill=%22%23000%22%3E%3Cpath%20d=%22M395.5%20633.8L735.9%20381.1C752.6%20368.7%20776.5%20373.5%20784.4%20392.8C826.3%20494.3%20807.6%20616.3%20724.3%20700.0C641.0%20783.7%20525.2%20802.1%20419.2%20760.3L303.6%20814.1C469.5%20928.2%20671.0%20900.0%20796.9%20773.3C896.8%20672.8%20927.7%20535.9%20898.8%20412.5L899.0%20412.7C857.1%20231.4%20909.4%20158.9%201016.4%2010.6C1018.9%207.1%201021.5%203.6%201024%200L883.1%20141.7V141.2L395.4%20633.9%22/%3E%3Cpath%20d=%22M325.2%20695.3C206.1%20580.8%20226.7%20403.8%20328.3%20301.7C403.4%20226.1%20526.5%20195.3%20634.0%20240.6L749.5%20187.0C728.7%20171.9%20702.0%20155.6%20671.4%20144.2C533.2%2087.0%20367.7%20115.5%20255.3%20228.4C147.2%20337.1%20113.2%20504.2%20171.6%20646.8C215.2%20753.4%20143.7%20828.8%2071.7%20904.9C46.2%20931.9%2020.6%20958.9%200%20987.4L325.1%20695.3%22/%3E%3C/svg%3E"); }
 .claim-tool[data-tool="agy"] { --tool: #202124; --sign: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%2221.13%2021.46%20137.07%20137.07%22%20fill=%22%23000%22%3E%3Cpath%20d=%22M144.2%20149.1C151.7%20154.7%20163.0%20150.9%20152.7%20140.6C121.7%20110.6%20128.3%2028.1%2089.9%2028.1C51.4%2028.1%2058.0%20110.6%2027.1%20140.6C15.8%20151.9%2028.0%20154.7%2035.5%20149.1C64.6%20129.4%2062.7%2094.7%2089.9%2094.7C117.1%2094.7%20115.2%20129.4%20144.2%20149.1Z%22/%3E%3C/svg%3E"); }
 
-/* The head line over both columns, and the Task log. */
-.pages { display: flex; gap: .3rem; margin-block-end: .5rem; border-bottom: 1px solid var(--line); font-size: .9rem; }
-.pages a { padding: .2rem .7rem; color: var(--muted); text-decoration: none; border-bottom: 3px solid transparent; }
-.pages a[aria-current="page"] { color: var(--ink); font-weight: 700; border-bottom-color: var(--edge-more); }
-.log { container: log / inline-size; }
-.log h1 { font-size: 1.05rem; margin: .2rem 0 .4rem; }
-.log h2 { margin: .6rem 0 0; font-size: .95rem; border-bottom: 1px solid var(--line); }
-.log h2 .fold { font-weight: 700; }
-#task .log h2 button.fold { border: 0; background: none; padding: .15rem 0; }
-.log-filter { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
-.log-filter input { flex: 1 1 14rem; min-width: 0; font: inherit; padding: .35rem .5rem; border: 1px solid #767676; border-radius: .35rem; }
+/* The head line over both columns: name, pages in a frame, and under it the filter of the Task log. */
+.toolbar { margin-block-end: .5rem; padding-block-end: .3rem; border-bottom: 1px solid var(--line); }
+.bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; }
+.bar-row + .bar-row { margin-top: .5rem; }
+.app-name { font-weight: 700; font-size: 1rem; }
+.pages { display: inline-flex; flex-wrap: wrap; gap: .15rem; padding: .18rem; border: 1px solid var(--line); border-radius: .65rem; background: var(--card); }
+.pages a { padding: .25rem .52rem; border: 1px solid transparent; border-radius: .45rem; color: var(--muted); font-weight: 600; font-size: .9rem; text-decoration: none; }
+.pages a[aria-current="page"] { background: #e3efe9; color: #193e33; border-color: #9eb8ac; box-shadow: 0 0 0 3px var(--ink); }
+.log-filter { font-size: .85rem; }
+.log-filter label { display: inline-flex; align-items: center; gap: .25rem; }
+.log-filter :is(input, button) { box-sizing: border-box; height: 1.75rem; padding-block: 0; }
+.log-filter input { font: inherit; padding-inline: .5rem; border: 1px solid #767676; border-radius: .35rem; background: #fff; }
+.log-filter input[type="search"] { width: 15rem; max-width: 100%; }
 .log-states { display: flex; flex-wrap: wrap; gap: .25rem; }
-.log-rows { list-style: none; margin: 0; padding: 0; }
-.log-day { padding: .35rem 0 .1rem; color: var(--muted); font-size: .75rem; font-weight: 700; }
-.log-row { --repo: ; --record: 6rem; --lines: 6rem; --person: 6rem; display: grid; grid-template-columns: 2.6rem 4.7rem minmax(0, 1fr) var(--repo) 6.2rem var(--record) 2.8rem 2.8rem var(--lines) var(--person) 1.5rem; gap: .4rem; align-items: center; min-height: 1.9rem; border-bottom: 1px solid var(--line); white-space: nowrap; }
-.log-row:has(.log-repo) { --repo: 5.5rem; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* The Task log: one grid for all rows, so that the number columns are as wide as their widest value and the title
+   takes what is left. */
+.log { container: log / inline-size; }
+.log-grid { --repo: ; --record: max-content; --lines: max-content; display: grid; grid-template-columns: 3rem minmax(0, 1fr) var(--repo) max-content var(--record) max-content max-content var(--lines) max-content 1.5rem; column-gap: .5rem; }
+.log[data-several] .log-grid { --repo: max-content; }
+.log-grid section, .log-rows { display: contents; }
+.log h2, .log-day, .log-wide { grid-column: 1 / -1; }
+.log h2 { margin: .5rem 0 0; font-size: .95rem; border-bottom: 2px solid var(--ink); }
+#task .log h2 button.fold { border: 0; background: none; padding: .15rem 0; font-weight: 700; }
+.log-day { grid-column-start: 2; padding: .45rem 0 .1rem; color: var(--muted); font-size: .8rem; font-weight: 700; border-bottom: 1px solid var(--line); }
+/* The time stands before the lined and tinted part of a row. */
+.log-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: 1.9rem; white-space: nowrap; background: linear-gradient(var(--line), var(--line)) right bottom / calc(100% - 3rem) 1px no-repeat, linear-gradient(to right, transparent 3rem, var(--series-rest) 0); }
+.log-row:hover, .log-row:focus-within { background: linear-gradient(var(--line), var(--line)) right bottom / calc(100% - 3rem) 1px no-repeat, linear-gradient(to right, transparent 3rem, var(--series-hover) 0); }
 .log-row > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.log-time { color: var(--muted); font-size: .75rem; }
-.log-id { display: flex; align-items: center; }
-#task .log button.copy-icon { padding: 0 .1rem; }
-.log-title { color: var(--ink); text-underline-offset: .15rem; }
+.log-time { color: var(--muted); font-size: .8rem; }
+.log-head { display: flex; align-items: center; gap: .4rem; padding-inline-start: .25rem; }
+.log-head .change-id { flex: none; min-width: 3.4rem; }
+.log-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); text-decoration: none; }
+.log-title:hover { text-decoration: underline; }
+#task .log button.copy-icon { padding: 0 .1rem; opacity: 0; }
+#task .log .log-row:is(:hover, :focus-within) button.copy-icon { opacity: 1; }
 .log-repo { color: var(--muted); }
 .log-record { display: flex; align-items: center; font-size: .75rem; }
-.log-count, .log-files, .log-lines { text-align: end; font-variant-numeric: tabular-nums; }
+.log-count, .log-files, .log-lines { text-align: end; font-variant-numeric: tabular-nums; font-size: .8rem; }
+.log-count svg, .log-files svg { vertical-align: -1px; margin-inline-end: .15rem; color: var(--muted); }
 .log-person { display: flex; align-items: center; gap: .3rem; font-size: .75rem; }
 #task .log button.focus-star { border: 0; background: none; padding: 0; }
-.log-count svg, .log-files svg { vertical-align: -1px; margin-inline-end: .15rem; color: var(--muted); }
 /* The lesser parts give way before the title, as in the present viewer. */
 @container log (max-width: 52rem) {
-  .log-row { --person: 1.8rem; }
   .log-person > span:last-child { display: none; }
 }
-@container log (max-width: 50rem) {
-  .log-row { --lines: ; }
+@container log (max-width: 46rem) {
+  .log-grid { --lines: ; }
   .log-lines { display: none; }
 }
-@container log (max-width: 42rem) {
-  .log-row { --record: ; }
+@container log (max-width: 40rem) {
+  .log-grid { --record: ; }
   .log-record { display: none; }
 }
 @container log (max-width: 34rem) {
-  .log-row { display: flex; flex-wrap: wrap; row-gap: 0; padding-block: .25rem; }
-  .log-title { order: -1; flex: 1 1 calc(100% - 2.2rem); }
+  .log-grid { display: block; }
+  .log-row { display: flex; flex-wrap: wrap; position: relative; column-gap: .4rem; padding-block: .2rem; background: var(--series-rest); border-bottom: 1px solid var(--line); }
+  .log-head { order: -1; flex: 1 1 calc(100% - 2.2rem); }
   .log-row .focus-star { order: -1; }
+  .log-time { padding-inline-start: .25rem; }
   .log-person { margin-inline-start: auto; }
 }
 

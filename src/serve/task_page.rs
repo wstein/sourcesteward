@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use stw_model::web::{
     FileKind, FileStatus, LineKind, WebCommit, WebCommitPage, WebDiff, WebFile, WebFiles, WebLine,
-    WebRelease, WebSubject, WebSync, WebTaskPage,
+    WebRelease, WebSubject, WebSync, WebTaskPage, WebWork,
 };
 
 const BUDGET: Duration = Duration::from_secs(10);
@@ -567,6 +567,21 @@ pub(super) fn task(
         }),
         files: net.map(|(repo, entries, top)| files(repo, &entries, top.as_deref(), deadline)),
     })
+}
+
+/// Files and lines of the Records of an ended Task; an open one is counted by the overview.
+pub(super) fn ended_numbers(
+    roots: &[PathBuf],
+    numbers: &Numbers,
+    key: &str,
+    id: &str,
+) -> Option<WebWork> {
+    let found = find(roots, key, id)?;
+    if !matches!(found.task.state, State::Landed | State::Abandoned) {
+        return None;
+    }
+    let work = numbers.ended(&found.root, &found.task, &found.others)?;
+    Some(snapshot::web_work(work))
 }
 
 pub(super) fn net_diff(roots: &[PathBuf], key: &str, id: &str, file: usize) -> Option<WebDiff> {
