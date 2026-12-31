@@ -32,7 +32,7 @@ Commands:
   oplog        The op log: ref changes (timeline), rewrites of a commit (evolog), undo of one branch and the opt-in git hooks that write it
   undo         Changes the repository: takes back an operation of sync, tidy, restack or change absorb (journal; `redo` puts it back)
   redo         Changes the repository: puts back an operation that `stw undo` took back (journal)
-  init         Register the current Git branch as the default Stream. Repeat to print the repository ID
+  init         Create a new repository identity in the first clone only. Repeat to show the ID and default Stream. In another clone, fetch the existing state with git fetch origin refs/stw/v2/state:refs/stw/v2/state
   task         Plan work in a repository with registered Streams
   change       Reads the open changes: a change is the unit of work instead of a branch
   edits        Inspect, restore or drop edits kept aside by autostash
@@ -2437,11 +2437,14 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw init`
 
 ```text
-Register the current Git branch as the default Stream. Repeat to print the repository ID
+Create a new repository identity in the first clone only. Repeat to show the ID and default Stream. In another clone, fetch the existing state with git fetch origin refs/stw/v2/state:refs/stw/v2/state
 
 Usage: stw init [OPTIONS]
 
 Options:
+      --stream <STREAM>
+          Register this branch as the default Stream when the default is unclear
+
       --json
           Print a machine-readable result
 

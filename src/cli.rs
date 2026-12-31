@@ -195,8 +195,12 @@ enum Command {
     /// Changes the repository: puts back an operation that `stw undo` took back (journal)
     #[command(long_about = crate::undo::REDO_HELP)]
     Redo(crate::undo::RedoArgs),
-    /// Register the current Git branch as the default Stream. Repeat to print the repository ID.
+    /// Create a new repository identity in the first clone only. Repeat to show the ID and default Stream.
+    /// In another clone, fetch the existing state with git fetch origin refs/stw/v2/state:refs/stw/v2/state.
     Init {
+        /// Register this branch as the default Stream when the default is unclear.
+        #[arg(long)]
+        stream: Option<String>,
         /// Print a machine-readable result.
         #[arg(long)]
         json: bool,
@@ -483,9 +487,7 @@ fn run(command: Command) -> Result<u8> {
         Command::Redo(args) => Ok(crate::undo::run_redo(args, |root, name| {
             Ok(selected_repo(root, Some(name))?.path)
         })),
-        Command::Init { json } => {
-            crate::task::report("init", json, crate::task_storage::store::init())
-        }
+        Command::Init { json, stream } => crate::task::init(stream.as_deref(), json),
         Command::Task { command } => crate::task::run(command),
         Command::Change(args) => run_change(args),
         Command::Edits(args) => Ok(crate::change::edits::run(args, |root, name| {
