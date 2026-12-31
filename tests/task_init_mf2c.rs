@@ -49,4 +49,3 @@ fn init_nit_missing_local_origin_head_requires_explicit_stream() {
         .unwrap();
     assert!(!refs.status.success());
 }
-
