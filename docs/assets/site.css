@@ -209,3 +209,12 @@
   .site-footer .footer { align-items: flex-start; }
   .site-footer nav { margin-left: 0; }
 }
+
+/* Release status and the working model */
+.release-notice { background: var(--surface); padding-block: 14px; font-size: .92rem; }
+.release-notice a { white-space: nowrap; }
+.landing .points { margin-inline: auto; }
+.landing .points strong { display: block; margin-bottom: 4px; }
+.landing .terminal-body { overflow-wrap: anywhere; }
+.landing .release-plan { padding-block: 36px; }
+.landing .release-plan p { margin-top: 12px; max-width: 80ch; }

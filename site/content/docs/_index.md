@@ -4,7 +4,8 @@ title = "Guides"
 
 ## Workflows
 
-- [The stw working model](working-model/) for the path of a Change, review, claims, and undo.
+- [See what your coding agents are doing](why-sourcesteward/) for the evidence behind a Task.
+- [The stw working model](working-model/) for Tasks on `main` and the earlier Change workflow.
 - [Glossary](glossary/) for the terms of `stw`.
 - [Status and sync](status-and-sync/) for workspace inspection, GitHub issues, and upstream updates.
 - [Worktrees and handoff](worktrees-and-handoff/) for Absorb, Restack, and saving or resuming work.

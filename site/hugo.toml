@@ -1,5 +1,5 @@
 baseURL = "https://wstein.github.io/sourcesteward/"
-title = "SourceSteward"
+title = "Source Steward"
 locale = "en"
 disableKinds = ["taxonomy", "term", "RSS"]
 ignoreLogs = ["warning-goldmark-raw-html"]

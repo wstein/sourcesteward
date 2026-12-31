@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{ if not .IsHome }}{{ .Title }} · {{ end }}SourceSteward</title>
+  <title>{{ if not .IsHome }}{{ .Title }} · {{ end }}{{ .Site.Title }}</title>
   <link rel="canonical" href="{{ .Permalink }}">
   <link rel="icon" href="{{ "assets/favicon.svg" | relURL }}" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -19,7 +19,7 @@
   <header class="wrap header">
     <a class="wordmark" href="{{ "" | relURL }}"><img class="mark-light" src="{{ "assets/logo-mark.svg" | relURL }}" width="42" height="42" alt=""><img class="mark-dark" src="{{ "assets/logo.svg" | relURL }}" width="42" height="42" alt="">SourceSteward</a>
     <nav aria-label="Main navigation">
-      <a href="{{ "" | relURL }}#start">Get started</a>
+      <a href="{{ "" | relURL }}#start">Working model</a>
       <a href="{{ "docs/" | relURL }}">Guides</a>
       <a class="github-link" href="https://github.com/wstein/sourcesteward">
         {{/* Unmodified Invertocat assets from https://brand.github.com/GitHub_Logos.zip */}}
@@ -33,6 +33,9 @@
       <select id="theme-select"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
     </div>
   </header>
+  <aside class="release-notice" aria-label="Development status">
+    <p class="wrap"><strong>There is no recommended public release.</strong> Development builds are for evaluation and testing in disposable repositories only. <a href="{{ "" | relURL }}#development-status">Development status</a></p>
+  </aside>
   {{ $landing := or .IsHome (and (eq .Kind "section") (eq .Section "docs")) }}
   {{ $showContents := and .IsPage (ge (len .Fragments.Identifiers) 4) }}
   {{ $contents := "" }}
@@ -67,7 +70,7 @@
     <div class="wrap footer">
       <a class="wordmark" href="{{ "" | relURL }}"><img class="mark-light" src="{{ "assets/logo-mark.svg" | relURL }}" width="32" height="32" alt=""><img class="mark-dark" src="{{ "assets/logo.svg" | relURL }}" width="32" height="32" alt="">SourceSteward</a>
       <nav aria-label="Footer">
-        <a href="https://github.com/wstein/sourcesteward/releases">Releases</a>
+        <a href="https://github.com/wstein/sourcesteward/releases">Historical releases</a>
         <a href="https://github.com/wstein/sourcesteward/blob/main/LICENSE">EUPL-1.2</a>
       </nav>
     </div>
