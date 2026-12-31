@@ -154,7 +154,7 @@ fn parallel_starts_do_not_overlap_git_worktree_add() {
     let quote =
         |path: &std::path::Path| format!("'{}'", path.display().to_string().replace('\'', "'\\''"));
     let wrapper = format!(
-        "#!/bin/sh\ncase \" $* \" in *\" worktree add \"*)\n  if ! mkdir {gate}; then echo 'overlapping worktree add' >&2; exit 1; fi\n  trap 'rmdir {gate}' EXIT\n  sleep 0.3\n  {git} \"$@\"\n  exit $?\n  ;;\nesac\nexec {git} \"$@\"\n",
+        "#!/bin/sh\ngate={gate}\ncase \" $* \" in *\" worktree add \"*)\n  if ! mkdir \"$gate\"; then echo 'overlapping worktree add' >&2; exit 1; fi\n  trap 'rmdir \"$gate\"' EXIT\n  sleep 0.3\n  {git} \"$@\"\n  exit $?\n  ;;\nesac\nexec {git} \"$@\"\n",
         gate = quote(&root.join("git-add-active")),
         git = quote(&git),
     );
