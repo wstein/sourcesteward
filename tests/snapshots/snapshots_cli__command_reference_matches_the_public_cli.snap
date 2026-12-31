@@ -662,7 +662,7 @@ Read a commit by OID or edit the current Task’s commits
 Usage: stw record <COMMAND>
 
 Commands:
-  show    Read one Git commit by its full object ID
+  show    Read one Git commit by its object ID or unique prefix
   commit  Changes the Task: commit the current contents of its tracked files
   amend   Changes the Task: replace your own head commit; without -m or -F its message stays
   help    Print this message or the help of the given subcommand(s)
@@ -677,13 +677,13 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw record show`
 
 ```text
-Read one Git commit by its full object ID
+Read one Git commit by its object ID or unique prefix
 
 Usage: stw record show [OPTIONS] <OID>
 
 Arguments:
   <OID>
-          Full commit object ID
+          Commit object ID or unique prefix
 
 Options:
       --json

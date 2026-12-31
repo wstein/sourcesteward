@@ -12,7 +12,7 @@ pub(super) const AMEND_HELP: &str =
 
 #[derive(clap::Subcommand)]
 pub(super) enum RecordAction {
-    /// Read one Git commit by its full object ID
+    /// Read one Git commit by its object ID or unique prefix
     #[command(after_help = super::EXIT_CODES)]
     Show(ShowArgs),
     /// Changes the Task: commit the current contents of its tracked files
@@ -25,7 +25,7 @@ pub(super) enum RecordAction {
 
 #[derive(clap::Args)]
 pub(super) struct ShowArgs {
-    /// Full commit object ID
+    /// Commit object ID or unique prefix
     oid: String,
     /// Print one JSON object instead of text
     #[arg(long)]
@@ -74,7 +74,16 @@ pub(super) fn show(args: ShowArgs) -> Result<u8> {
     for parent in record.parents {
         println!("parent {parent}");
     }
-    println!("author {}\n", escape(&record.author));
+    println!("author {}", escape(&record.author));
+    println!(
+        "author-time {} offset {}",
+        record.author_time, record.author_time_offset
+    );
+    println!("committer {}", escape(&record.committer));
+    if !record.text_exact {
+        println!("warning: commit text is not exact");
+    }
+    println!();
     for line in record.message.lines() {
         println!("{}", escape(line));
     }

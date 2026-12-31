@@ -634,6 +634,8 @@ pub enum WorktreeOp {
     /// `git diff -U0 --find-renames --exit-code HEAD`. Exit 1 (differences) is success.
     DiffWorktreeU0(PathBuf),
     RevParseHead,
+    /// Read the repository object format without modifying it.
+    ObjectFormat,
     ApplyCached {
         index: PathBuf,
         patch: PathBuf,
@@ -875,6 +877,7 @@ impl WorktreeOp {
                 "HEAD",
             ]),
             Self::RevParseHead => v(&["rev-parse", "--verify", "HEAD"]),
+            Self::ObjectFormat => v(&["rev-parse", "--show-object-format"]),
             Self::ApplyCached { patch, .. } => v(&[
                 "apply",
                 "--cached",
@@ -2351,18 +2354,25 @@ impl Runner {
             check_fetch_transport(repo)?;
         }
         // a clone starts in a directory that need not be a repository; its own configuration is the user's
-        if !matches!(op, Op::Clone { .. }) {
+        // The format probe is read-only and must work before gix can open the
+        // repository, including when its object format is unsupported by gix.
+        if !matches!(
+            op,
+            Op::Clone { .. } | Op::Worktree(WorktreeOp::ObjectFormat)
+        ) {
             refuse_local_command_config(repo, &op)?;
         }
-        if matches!(
-            op,
-            Op::ResetKeep { .. }
-                | Op::SyncRebase { .. }
-                | Op::SyncAbort
-                | Op::LandCheckout { .. }
-                | Op::LandFastForward { .. }
-                | Op::Worktree(_)
-        ) {
+        if !matches!(op, Op::Worktree(WorktreeOp::ObjectFormat))
+            && matches!(
+                op,
+                Op::ResetKeep { .. }
+                    | Op::SyncRebase { .. }
+                    | Op::SyncAbort
+                    | Op::LandCheckout { .. }
+                    | Op::LandFastForward { .. }
+                    | Op::Worktree(_)
+            )
+        {
             // the checkout of a reset or rebase runs the clean/smudge filters of the repository
             refuse_config(repo, &|section, sub_name, key| {
                 runs_a_command(section, sub_name, key) || section == "filter"
