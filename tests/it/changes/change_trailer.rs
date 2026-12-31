@@ -6,7 +6,7 @@ use super::change::{commit, fixture, gcommit, git, json, start, stw};
 
 fn stage(ws: &Path, file: &str) {
     fs::write(ws.join(file), "content\n").unwrap();
-    git(ws, &["add", "-N", "--", file]);
+    git(ws, &["add", "--", file]);
 }
 
 #[test]
@@ -143,6 +143,7 @@ fn authored_commits_amend_and_check_a_multi_commit_range() {
     let (id, ws) = start(&fx.path);
     stage(&ws, "one");
     fs::write(ws.join("one"), "unstaged\n").unwrap();
+    git(&ws, &["add", "one"]);
     let first = json(&ws, &["commit", "-m", "one"], 0);
     assert_eq!(git(&ws, &["show", "HEAD:one"]), "unstaged");
     assert_eq!(fs::read_to_string(ws.join("one")).unwrap(), "unstaged\n");
@@ -424,7 +425,7 @@ fn the_commit_msg_hook_stamps_only_an_open_change_and_save_keeps_the_commit() {
     .into_iter()
     .enumerate()
     {
-        stage_for_git(&ws, &format!("file-{i}"));
+        stage(&ws, &format!("file-{i}"));
         git(&ws, &["commit", "-q", "-m", message]);
         let expected = git(&ws, &["rev-parse", "HEAD"]);
         assert_eq!(
@@ -597,7 +598,7 @@ fn the_commit_msg_hook_never_turns_an_aborted_verbose_edit_into_a_commit() {
     let fx = fixture();
     let (_, ws) = start(&fx.path);
     json(&fx.path, &["hook", "install"], 0);
-    stage_for_git(&ws, "new");
+    stage(&ws, "new");
     let previous = git(&ws, &["rev-parse", "HEAD"]);
     let out = verbose_commit(&ws, "");
     assert_eq!(out.status.code(), Some(1), "{out:?}");
@@ -631,7 +632,7 @@ fn the_commit_msg_hook_respects_configured_cleanup_for_issue_subjects() {
     let fx = fixture();
     let (id, ws) = start(&fx.path);
     json(&fx.path, &["hook", "install"], 0);
-    stage_for_git(&ws, "new");
+    stage(&ws, "new");
     let before = git(&ws, &["rev-parse", "HEAD"]);
     let stripped = std::process::Command::new("git")
         .current_dir(&ws)
@@ -641,7 +642,7 @@ fn the_commit_msg_hook_respects_configured_cleanup_for_issue_subjects() {
     assert_eq!(stripped.status.code(), Some(1), "{stripped:?}");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), before);
     for cleanup in ["whitespace", "scissors", "verbatim"] {
-        stage_for_git(&ws, cleanup);
+        stage(&ws, cleanup);
         let kept = std::process::Command::new("git")
             .current_dir(&ws)
             .env("GIT_EDITOR", r##"sh -c 'echo "#99 x" > "$1"' editor"##)
@@ -847,7 +848,7 @@ fn the_commit_msg_hook_warns_without_blocking_a_direct_git_commit() {
         ),
         ("other", "test: cover status", ""),
     ] {
-        stage_for_git(&ws, name);
+        stage(&ws, name);
         let output = std::process::Command::new("git")
             .current_dir(&ws)
             .args(["commit", "-qm", message])
@@ -947,9 +948,4 @@ fn the_commit_msg_hook_rejects_an_edited_v1_even_with_the_original_header() {
     json(&fx.path, &["hook", "remove"], 2);
     assert_eq!(fs::read_to_string(&file).unwrap(), edited);
     assert!(!dir.join("commit-msg.stw-original").exists());
-}
-
-fn stage_for_git(ws: &Path, file: &str) {
-    stage(ws, file);
-    git(ws, &["add", "--", file]);
 }

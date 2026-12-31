@@ -1539,7 +1539,7 @@ fn return_envelope_saved_stand() {
     assert_eq!(changes[0]["after"], base);
 
     std::fs::write(ws.join("extra"), "extra\n").unwrap();
-    crate::changes::change::git(&ws, &["add", "-N", "extra"]);
+    crate::changes::change::git(&ws, &["add", "extra"]);
     change(&ws, &["commit", "-m", "feat: extra"], 0);
     let unsaved = crate::changes::change::git(&ws, &["rev-parse", "HEAD"]);
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))

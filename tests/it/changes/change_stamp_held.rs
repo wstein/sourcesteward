@@ -585,7 +585,7 @@ fn review_start_passes_on_every_refusal_of_the_save() {
 fn change_commit_succeeds_in_such_a_line_and_only_the_save_refuses() {
     let (held, _) = shaped("top");
     fs::write(held.ws.join("c"), "c\n").unwrap();
-    git(&held.ws, &["add", "-N", "c"]);
+    git(&held.ws, &["add", "c"]);
     let out = stw(&held.ws, &["change", "commit", &held.id, "-m", "own c"]);
     assert!(out.status.success(), "{out:?}");
     let (code, message) = refused(&held.fx.path, &["change", "save", &held.id]);

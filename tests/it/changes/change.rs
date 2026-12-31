@@ -203,13 +203,12 @@ pub(crate) fn start_on(dir: &Path, branch: &str) -> (String, PathBuf) {
 /// `prepare` and `land` take a commit without one only after `save` has added it.
 pub(crate) fn commit(ws: &Path, file: &str, content: &str, message: &str) -> String {
     fs::write(ws.join(file), content).unwrap();
+    git(ws, &["add", "-A"]);
     let linked = fs::read_to_string(ws.join(".git")).is_ok_and(|t| t.contains("/worktrees/"));
     if linked {
-        git(ws, &["add", "-N", "."]);
         let doc = json(ws, &["commit", "-m", message], 0);
         assert_eq!(doc["outcome"], "done", "{doc}");
     } else {
-        git(ws, &["add", "-A"]);
         git(ws, &["commit", "-qm", message]);
     }
     git(ws, &["rev-parse", "HEAD"])
@@ -2256,4 +2255,115 @@ fn worktree_commit_refuses_an_unnamed_new_file_even_with_a_named_one() {
     assert!(reason.contains("another"), "{reason}");
     assert!(!reason.contains("named"), "{reason}");
     assert_eq!(git(&ws, &["ls-files"]), "a");
+}
+
+#[test]
+fn worktree_commit_accepts_matching_staged_edits_and_preserves_unselected_ones() {
+    let fx = fixture();
+    let (_, ws) = start(&fx.path);
+    fs::write(ws.join("new"), "new").unwrap();
+    fs::write(ws.join("a"), "changed").unwrap();
+    git(&ws, &["add", "a", "new"]);
+    let staged = git(&ws, &["ls-files", "-s", "new"]);
+    json(&ws, &["commit", "-m", "only a", "--", "a"], 0);
+    assert_eq!(git(&ws, &["show", "HEAD:a"]), "changed");
+    assert_eq!(git(&ws, &["ls-tree", "HEAD", "new"]), "");
+    assert_eq!(git(&ws, &["ls-files", "-s", "new"]), staged);
+    assert_eq!(git(&ws, &["diff", "--cached", "--name-only"]), "new");
+    git(&ws, &["mv", "a", "renamed"]);
+    json(&ws, &["commit", "-m", "rename and add"], 0);
+    assert_eq!(git(&ws, &["show", "HEAD:renamed"]), "changed");
+    assert_eq!(git(&ws, &["show", "HEAD:new"]), "new");
+    git(&ws, &["rm", "renamed"]);
+    json(&ws, &["commit", "-m", "remove"], 0);
+    assert_eq!(git(&ws, &["ls-files"]), "new");
+    assert_eq!(git(&ws, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn worktree_commit_refuses_a_staged_mode_difference_even_when_not_selected() {
+    let fx = fixture();
+    let (_, ws) = start(&fx.path);
+    git(&ws, &["update-index", "--chmod=+x", "a"]);
+    fs::write(ws.join("other"), "selected").unwrap();
+    let index = PathBuf::from(git(&ws, &["rev-parse", "--absolute-git-dir"])).join("index");
+    let bytes = fs::read(&index).unwrap();
+    let result = json(&ws, &["commit", "-m", "only other", "--", "other"], 2);
+    assert_eq!(result["error"]["code"], "staged-changes");
+    assert_eq!(fs::read(index).unwrap(), bytes);
+}
+
+#[test]
+fn worktree_commit_amend_takes_tracked_edits_and_reword_is_named_in_help() {
+    let fx = fixture();
+    let (_, ws) = start(&fx.path);
+    commit(&ws, "b", "first", "feat: b");
+    fs::write(ws.join("a"), "updated").unwrap();
+    fs::write(ws.join("new"), "new").unwrap();
+    let refused = json(&ws, &["commit", "--amend", "-m", "fix: edit"], 2);
+    assert_eq!(refused["error"]["next"], "git add -N -- new");
+    git(&ws, &["add", "-N", "--", "new"]);
+    json(&ws, &["commit", "--amend", "-m", "fix: edit"], 0);
+    assert_eq!(git(&ws, &["show", "HEAD:a"]), "updated");
+    assert_eq!(git(&ws, &["show", "HEAD:new"]), "new");
+    assert_eq!(git(&ws, &["status", "--porcelain"]), "");
+    let help = stw(&ws, &["commit", "--help"]);
+    let text = String::from_utf8(help.stdout).unwrap();
+    assert!(
+        text.contains("all tracked edits") && text.contains("change rewrite reword"),
+        "{text}"
+    );
+}
+
+#[test]
+fn worktree_commit_refuses_a_recreated_staged_removal_and_keeps_the_index_exact() {
+    let fx = fixture();
+    let (_, ws) = start(&fx.path);
+    git(&ws, &["rm", "a"]);
+    fs::write(ws.join("a"), "separate").unwrap();
+    let index = PathBuf::from(git(&ws, &["rev-parse", "--absolute-git-dir"])).join("index");
+    let bytes = fs::read(&index).unwrap();
+    let doc = json(&ws, &["commit", "-m", "refuse", "--", "a"], 2);
+    assert_eq!(doc["error"]["code"], "staged-changes");
+    assert_eq!(fs::read(index).unwrap(), bytes);
+    assert_eq!(fs::read(ws.join("a")).unwrap(), b"separate");
+}
+
+#[test]
+fn worktree_commit_allows_naming_a_tracked_gitlink_but_not_its_parent_folder() {
+    let source = fixture();
+    let fx = fixture();
+    git(
+        &fx.path,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            source.path.to_str().unwrap(),
+            "folder/sub",
+        ],
+    );
+    git(&fx.path, &["commit", "-qm", "module"]);
+    let (_, ws) = start(&fx.path);
+    git(
+        &ws,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "update",
+            "--init",
+        ],
+    );
+    let sub = ws.join("folder/sub");
+    let new = gcommit(&sub, "extra", "next\n", "next");
+    fs::write(ws.join("a"), "separate").unwrap();
+    let no = json(&ws, &["commit", "-m", "folder", "--", "folder"], 2);
+    assert_eq!(no["error"]["code"], "file-required");
+    json(&ws, &["commit", "-m", "module", "--", "folder/sub"], 0);
+    assert_eq!(git(&ws, &["rev-parse", "HEAD:folder/sub"]), new);
+    assert_eq!(git(&ws, &["show", "HEAD:a"]), "a");
+    assert_eq!(git(&ws, &["status", "--porcelain"]), "M a");
 }

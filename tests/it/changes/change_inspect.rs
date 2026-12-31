@@ -30,7 +30,7 @@ fn change_inspect_protects_control_bytes_and_keeps_raw_patch_bytes() {
     commit(&ws, "controls", "\x1b[31mred\x1b]0;title\x07\n", "controls");
     std::fs::write(ws.join("latin"), b"caf\xe9\n").unwrap();
     std::fs::write(ws.join("binary"), b"\x00hello\xff").unwrap();
-    git(&ws, &["add", "-N", "."]);
+    git(&ws, &["add", "-A"]);
     json(&ws, &["commit", "-m", "binary"], 0);
     json(&ws, &["save"], 0);
     let shown = stw(&ws, &["diff"]);

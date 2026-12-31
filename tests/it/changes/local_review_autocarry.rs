@@ -5,7 +5,7 @@ use std::{fs, path::Path, process::Command};
 
 use serde_json::Value;
 
-use super::change::{commit, fixture, gcommit, git, json as change, start};
+use super::change::{commit, fixture, gcommit, git, json as change, start, wcommit};
 use crate::common::Fx;
 
 pub(super) const TARGET: &str = "refs/heads/staging";
@@ -845,12 +845,8 @@ fn land_reviewed_follows_the_whole_chain_of_a_carried_clear() {
 fn prepare_carries_a_clear_over_a_rebase_when_the_target_changed_a_moved_file() {
     let fx = lines_fixture();
     let (id, ws) = start(&fx.path);
-    std::fs::rename(ws.join("lines.txt"), ws.join("moved.txt")).unwrap();
-    change(
-        &ws,
-        &["commit", "-m", "Move lines", "--", "lines.txt", "moved.txt"],
-        0,
-    );
+    git(&ws, &["mv", "lines.txt", "moved.txt"]);
+    wcommit(&ws, "Move lines");
     let old = git(&ws, &["rev-parse", "HEAD"]);
     change(&ws, &["save", &id], 0);
     review(&fx.path, "terra-1", &["start", &id], 0);

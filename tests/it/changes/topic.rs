@@ -923,7 +923,7 @@ fn apply_refuses_every_deviation_and_preserves_remote_refs() {
     deviation("clear gone", "changes", |w| {
         let p = w.ws.join("late");
         std::fs::write(&p, "l\n").unwrap();
-        git(&w.ws, &["add", "-N", "."]);
+        git(&w.ws, &["add", "-A"]);
         json(&w.ws, &["commit", "-m", "feat: late"], 0);
         json(&w.ws, &["save", &w.id], 0);
     });
