@@ -88,3 +88,17 @@ test("markdown is data, never HTML", () => {
     assert.ok(paragraph.c.some(part => part.t === "code" && part.s === "a<b>"));
     assert.equal((found[3] as { s: string }).s, "<script>");
 });
+
+test("a note stays on the side of its line", () => {
+    const line = (kind: "added" | "removed" | "note", text: string) => ({ kind, text, old: 1, new: 1 });
+    const rows = pairs([line("removed", "a"), line("note", "none"), line("added", "a"), line("added", "b")]);
+    assert.deepEqual(rows.map(row => [row.left?.kind ?? null, row.right?.kind ?? null]),
+        [["removed", "added"], ["note", "added"]]);
+    const added = pairs([line("added", "a"), line("note", "none")]);
+    assert.deepEqual(added.map(row => [row.left ?? null, row.right?.kind]), [[null, "added"], [null, "note"]]);
+    assert.equal(unified(rows).map(row => row.kind).join(), "removed,note,added,added");
+});
+
+test("an ordered list keeps its start number", () => {
+    assert.equal((markdown("3. c\n4. d")[0] as { start?: number }).start, 3);
+});

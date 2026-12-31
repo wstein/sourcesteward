@@ -416,19 +416,30 @@ fn branches(
     }
 }
 
-fn sync(repo: &gix::Repository, branch: &str, record: ObjectId) -> Option<WebSync> {
+/// Where the work stands against its Stream: the checkout, without one the youngest Record. The badge rests on the
+/// same reading of the checkout; what it cannot tell has no numbers here either.
+fn sync(found: &Found) -> Option<WebSync> {
+    let repo = &found.repo;
+    let branch = found.task.branch.as_deref()?;
+    let record = *found.task.history.last()?;
+    let (head, from) = match &found.checkout {
+        Some((_, head)) => (*head, found.own.as_ref()?.base),
+        None => (record, found.task.base),
+    };
     let tip = repo::resolve(repo, branch)?;
     let stream = branch.strip_prefix("refs/heads/").unwrap_or(branch);
-    let count = |include, exclude| {
-        repo::count_range(repo, include, exclude)
-            .ok()
-            .map(|n| n as u64)
+    let ahead = if repo::is_ancestor(repo, head, tip).ok()? {
+        0
+    } else {
+        repo::range_commits_excluding(repo, head, &[tip, from?])
+            .ok()?
+            .len() as u64
     };
     Some(WebSync {
         pushed: repo::resolve(repo, &format!("refs/remotes/origin/{stream}"))
-            .and_then(|there| repo::is_ancestor(repo, record, there).ok()),
-        ahead: count(record, tip)?,
-        behind: count(tip, record)?,
+            .and_then(|there| repo::is_ancestor(repo, head, there).ok()),
+        ahead,
+        behind: repo::count_range(repo, tip, head).ok()? as u64,
     })
 }
 
@@ -531,14 +542,9 @@ pub(super) fn task(
             .last()
             .map(|id| branches(&found.repo, *id, found.task.branch.as_deref(), deadline))
             .unwrap_or_default(),
-        sync: match (found.task.history.last(), &found.task.branch) {
-            (Some(id), Some(branch))
-                if !matches!(found.task.state, State::Landed | State::Abandoned) =>
-            {
-                sync(&found.repo, branch, *id)
-            }
-            _ => None,
-        },
+        sync: (!matches!(found.task.state, State::Landed | State::Abandoned))
+            .then(|| sync(&found))
+            .flatten(),
         release: (found.task.state == State::Landed)
             .then(|| found.task.history.last())
             .flatten()

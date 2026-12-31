@@ -227,7 +227,7 @@ A card shows the state of the Task, the files and lines from its base to its
 checkout, and the signs of the tools of author and holder: from the holder's
 name, else from the `Co-Authored-By` line of the youngest Record. Its twelve
 bars count what stw recorded about the Task in the last hour (create, start,
-commit); a commit made with plain `git commit` is seen once stw records it. A
+commit); a Record made with plain `git commit` is seen once stw assigns it. A
 star marks a Task in this browser. Records of a local default Stream that its
 upstream lacks wait at the top, with the command to push them. The foot of the
 page names what it does not have yet.

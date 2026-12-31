@@ -93,18 +93,25 @@ function words(before: string, after: string): [Words, Words] | null {
 export function pairs(lines: WebLine[]): Pair[] {
     const out: Pair[] = [];
     for (let at = 0; at < lines.length;) {
-        if (lines[at].kind !== "removed") {
-            out.push(lines[at].kind === "added" ? { left: null, right: lines[at] } : { single: lines[at] });
+        if (lines[at].kind !== "removed" && lines[at].kind !== "added") {
+            out.push({ single: lines[at] });
             at++;
             continue;
         }
         const removed: WebLine[] = [], added: WebLine[] = [];
-        while (at < lines.length && lines[at].kind === "removed") removed.push(lines[at++]);
-        while (at < lines.length && lines[at].kind === "added") added.push(lines[at++]);
+        // A note belongs to the line before it, and so to its side.
+        const take = (kind: "removed" | "added", into: WebLine[]) => {
+            while (at < lines.length && lines[at].kind === kind) {
+                into.push(lines[at++]);
+                while (at < lines.length && lines[at].kind === "note") into.push(lines[at++]);
+            }
+        };
+        take("removed", removed);
+        take("added", added);
         for (let n = 0; n < Math.max(removed.length, added.length); n++) {
             const left: Row | null = removed[n] ? { ...removed[n] } : null;
             const right: Row | null = added[n] ? { ...added[n] } : null;
-            const found = left && right ? words(left.text, right.text) : null;
+            const found = left && right && left.kind !== "note" && right.kind !== "note" ? words(left.text, right.text) : null;
             if (found) { left!.words = found[0]; right!.words = found[1]; }
             out.push({ left, right });
         }

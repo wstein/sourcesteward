@@ -71,11 +71,15 @@ text only. -->
                                 <div class="ds {pair.single.kind}"><span class="code">{pair.single.text}</span></div>
                             {:else}
                                 {const state = $derived(pair.single ? "" : row ? row.kind : "gap")}
+                                {#if row?.kind === "note"}
+                                    <div class="ds note"><span class="code">{row.text}</span></div>
+                                {:else}
                                 <div class="ds">
                                     <span class="ln {state}">{(side === "left" ? row?.old : row?.new) ?? ""}</span>
                                     <span class="sign {state}">{state === "removed" ? "-" : state === "added" ? "+" : ""}</span>
                                     {#if row}{@render code(row, state)}{:else}<span class="code gap"></span>{/if}
                                 </div>
+                                {/if}
                             {/if}
                         {/each}
                     </div>

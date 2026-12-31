@@ -390,6 +390,7 @@ fn produces(message: &[u8]) -> bool {
             || message.starts_with(b"revert:"))
 }
 
+/// A journaled undo is already effective when Git adds replacement commits.
 fn after_undo<'a>(
     repo: &gix::Repository,
     top: &Path,

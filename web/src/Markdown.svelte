@@ -21,7 +21,7 @@
         {#if block.t === "h"}<svelte:element this={"h" + Math.min(6, block.level + 2)}>{@render spans(block.c)}</svelte:element>
         {:else if block.t === "p"}<p>{@render spans(block.c)}</p>
         {:else if block.t === "ul" || block.t === "ol"}
-            <svelte:element this={block.t}>
+            <svelte:element this={block.t} start={block.start}>
                 {#each block.items as item}<li style:margin-inline-start="{item.depth}rem">{@render spans(item.c)}</li>{/each}
             </svelte:element>
         {:else if block.t === "code"}<pre><code>{block.s}</code></pre>

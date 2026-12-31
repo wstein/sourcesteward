@@ -1336,6 +1336,13 @@ fn a_raised_gitlink_lists_the_commits_between() {
     assert_eq!(between.len(), 1);
     assert_eq!(between[0]["subject"], "second");
     assert_eq!(diff["more"], false);
+
+    // Through a link the clone is not read: it may lead anywhere.
+    std::fs::rename(&sub, temp.path().join("elsewhere")).unwrap();
+    std::os::unix::fs::symlink(temp.path().join("elsewhere"), &sub).unwrap();
+    let (_, diff) = server.get(&format!("{commit}/diff/{at}"));
+    assert_eq!(diff["old_record"], old.as_str(), "{diff}");
+    assert!(diff["records"].is_null(), "{diff}");
 }
 
 fn write_record(tree: &PathBuf, actor: &str, file: &str) {
@@ -1382,6 +1389,12 @@ fn records_of_the_stream_and_of_other_tasks_are_no_work_of_this_one() {
         "{work}"
     );
     assert_eq!(page["unassigned"].as_array().unwrap().len(), 4);
+    let sync = &page["sync"];
+    assert_eq!(
+        (&sync["ahead"], &sync["behind"]),
+        (&4.into(), &0.into()),
+        "{page}"
+    );
     assert!(page["files"]["files"]
         .as_array()
         .unwrap()
@@ -1406,6 +1419,12 @@ fn records_of_the_stream_and_of_other_tasks_are_no_work_of_this_one() {
     }
     assert!(page["unassigned"].is_null(), "{page}");
     assert_eq!(page["records"].as_array().unwrap().len(), 3);
+    let sync = &page["sync"];
+    assert_eq!(
+        (&sync["ahead"], &sync["behind"]),
+        (&0.into(), &0.into()),
+        "{page}"
+    );
 
     // A checkout that was only moved to the Stream is not the Task's work on it.
     git(&tree, &["checkout", "-q", "--detach", "main~6"]);

@@ -3,7 +3,7 @@ export interface Span { t: "text" | "code" | "strong" | "em" | "a"; s: string; h
 export type Block =
     | { t: "h"; level: number; c: Span[] }
     | { t: "p"; c: Span[] }
-    | { t: "ul" | "ol"; items: { c: Span[]; depth: number }[] }
+    | { t: "ul" | "ol"; items: { c: Span[]; depth: number }[]; start?: number }
     | { t: "code"; s: string }
     | { t: "quote"; c: Span[] }
     | { t: "hr" }
@@ -61,7 +61,7 @@ export function markdown(text: string): Block[] {
                 if (found[2]) items.push({ c: inline(found[3]), depth: Math.min(3, Math.floor(found[1].length / 2)) });
                 else items[items.length - 1].c.push({ t: "text", s: " " }, ...inline(found[3]));
             }
-            out.push({ t: ordered ? "ol" : "ul", items });
+            out.push(ordered ? { t: "ol", items, start: parseInt(item[2], 10) } : { t: "ul", items });
         } else if (line.startsWith(">")) {
             const body: string[] = [];
             for (; at < lines.length && lines[at].startsWith(">"); at++) body.push(lines[at].replace(/^>\s?/, ""));
