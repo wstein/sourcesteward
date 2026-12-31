@@ -183,6 +183,30 @@ fn a_failed_pull_request_or_issue_read_is_one_notice_per_source_and_the_old_fiel
     }
 }
 
+fn assert_deadline_notices(text: &str, notices: &[Value]) {
+    let (count, lines) = text_notices(text);
+    assert_eq!(count, notices.len());
+    assert_eq!(lines.len(), count);
+    assert!(notices
+        .iter()
+        .all(|n| n["message"].as_str().is_some_and(|s| !s.is_empty())));
+    assert_eq!(
+        codes(notices),
+        ["prs-not-read", "issues-not-read", "ci-not-read"]
+    );
+}
+
+#[test]
+fn deadline_comparison_allows_independent_timeout_details() {
+    let text = "Notices (3)\n  deadline: prs\n  deadline: issues\n  deadline: ci";
+    let notices = vec![
+        serde_json::json!({"code":"prs-not-read","message":"client timeout: prs"}),
+        serde_json::json!({"code":"issues-not-read","message":"deadline: issues"}),
+        serde_json::json!({"code":"ci-not-read","message":"deadline: ci"}),
+    ];
+    assert_deadline_notices(text, &notices);
+}
+
 #[test]
 fn the_deadline_is_a_notice_of_the_read_it_cut() {
     let fx = status_fixture();
@@ -191,20 +215,15 @@ fn the_deadline_is_a_notice_of_the_read_it_cut() {
         std::thread::sleep(std::time::Duration::from_secs(3));
         (200, vec![], "[]".into())
     });
-    let a = both(
+    let args = ["status", "--root", &r, "--timeout", "1s"];
+    let text = out(&stw(true, Some(&api.url), &args));
+    let json = json_of(&stw(
         true,
         Some(&api.url),
-        &["status", "--root", &r, "--timeout", "1s"],
-    );
-    assert_eq!(
-        codes(&a),
-        ["prs-not-read", "issues-not-read", "ci-not-read"]
-    );
-    assert!(
-        a.iter()
-            .all(|x| x["message"].as_str().unwrap().contains("deadline:")),
-        "{a:?}"
-    );
+        &[&args[..], &["--json"]].concat(),
+    ));
+    let notices = json["notices"].as_array().unwrap();
+    assert_deadline_notices(&text, notices);
 }
 
 /// ESC, CR, LF and U+202E in the error text of a failed fetch (the URL of the remote carries them).
