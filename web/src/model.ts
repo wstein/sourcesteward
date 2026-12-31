@@ -98,6 +98,10 @@ export function series(key: string): { hue: number; lightness: number } {
     return { hue: HUES[slot], lightness: LIGHTNESS[slot] };
 }
 
+const WORDS: Record<string, string> = { "files-and-lines": "files and lines per Task" };
+/** What the server names as not available, in words; a name this page does not know stands as it is. */
+export const unavailable = (ids: string[]) => ids.map(id => WORDS[id] ?? id).join(", ");
+
 /** The light of a repository line. */
 export function repoTone(repo: WebRepository): "bad" | "local" | "pending" | "clean" {
     const tracked = repo.ahead !== null && repo.behind !== null;

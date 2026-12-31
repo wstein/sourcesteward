@@ -4,7 +4,7 @@
     import type { Overview } from "./api.gen.ts";
     import Fold from "./Fold.svelte";
     import { folds } from "./folds.svelte.ts";
-    import { entries, groups, ORDERS, type Order } from "./model.ts";
+    import { entries, groups, ORDERS, unavailable, type Order } from "./model.ts";
     import Repos from "./Repos.svelte";
     import Row from "./Row.svelte";
 
@@ -110,7 +110,7 @@
                 <li class="side-group"><span class="side-note">No open Tasks.</span></li>
             {/each}
         </ul>
-        <p class="side-note">Not available yet: {overview.unavailable.join(", ")}.</p>
+        <p class="side-note">Not available yet: {unavailable(overview.unavailable)}.</p>
     </Fold>
     <Fold id="repos" title="Repositories" count={overview.repositories.length}>
         <Repos repos={overview.repositories} />

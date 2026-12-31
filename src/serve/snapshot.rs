@@ -4,13 +4,13 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use stw_model::web::{Overview, TaskState, WebRepository, WebTask};
 
-/// What the present viewer shows and no command records yet.
+/// What the present viewer shows and no command records yet: identifiers, the page has the words.
 const UNAVAILABLE: [&str; 6] = [
     "votes",
     "findings",
     "needs-owner",
     "author",
-    "files and lines per Task",
+    "files-and-lines",
     "activity",
 ];
 

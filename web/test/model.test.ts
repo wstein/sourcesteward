@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Overview, WebRepository, WebTask } from "../src/api.gen.ts";
-import { age, entries, groups, repoTone, tone } from "../src/model.ts";
+import { age, entries, groups, repoTone, tone, unavailable } from "../src/model.ts";
 
 const now = 1_000_000_000;
 const task = (id: string, state: WebTask["state"], since: number | null, holder: string | null = null): WebTask => ({
@@ -50,4 +50,7 @@ test("the light of a repository", () => {
     assert.equal(repoTone({ ...tracked, ahead: 1, behind: 1 }), "bad");
     assert.equal(repoTone({ ...tracked, ahead: null }), "bad");
     assert.equal(repoTone({ ...base, problem: "cannot read the checkout" }), "bad");
+});
+test("the page has the words for what is not available", () => {
+    assert.equal(unavailable(["votes", "files-and-lines", "new-thing"]), "votes, files and lines per Task, new-thing");
 });
