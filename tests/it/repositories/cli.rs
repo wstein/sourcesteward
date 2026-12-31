@@ -452,7 +452,8 @@ fn add_dry_run_checks_and_changes_nothing_and_bad_arguments_exit_2() {
     let fx = root();
     let root_arg = fx.path.to_str().unwrap();
     let o = stw(&[
-        "add",
+        "repo",
+        "attach",
         "--json",
         "--dry-run",
         "--root",
@@ -461,14 +462,22 @@ fn add_dry_run_checks_and_changes_nothing_and_bad_arguments_exit_2() {
     ]);
     assert_eq!(code(&o), 0, "{}", text(&o.stderr));
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
-    assert_eq!(v["command"], "add");
+    assert_eq!(v["command"], "repo attach");
     assert_eq!(v["dry_run"], true);
     assert_eq!(v["url"], "https://github.com/octo/tool.git");
     assert_eq!(v["path"], "projects/tool");
     assert!(v["commit"].is_null());
     assert!(!fx.exists("projects"), "a dry run creates nothing");
     // the owner of the workspace's GitHub origin is the default
-    let o = stw(&["add", "--dry-run", "--root", root_arg, "tool", "libs/tool"]);
+    let o = stw(&[
+        "repo",
+        "attach",
+        "--dry-run",
+        "--root",
+        root_arg,
+        "tool",
+        "libs/tool",
+    ]);
     assert_eq!(code(&o), 0, "{}", text(&o.stderr));
     assert!(
         text(&o.stdout).contains("would add test/tool as libs/tool"),
@@ -477,18 +486,25 @@ fn add_dry_run_checks_and_changes_nothing_and_bad_arguments_exit_2() {
     );
     // usage errors: exit 2, nothing done
     for args in [
-        vec!["add", "--root", root_arg, "octo/tool", "../x"],
-        vec!["add", "--root", root_arg, "octo/tool", "/abs"],
-        vec!["add", "--root", root_arg, "octo/tool", ".git"],
-        vec!["add", "--root", root_arg, "octo/-x"],
-        vec!["add", "--root", root_arg, "a/b/c"],
+        vec!["repo", "attach", "--root", root_arg, "octo/tool", "../x"],
+        vec!["repo", "attach", "--root", root_arg, "octo/tool", "/abs"],
+        vec!["repo", "attach", "--root", root_arg, "octo/tool", ".git"],
+        vec!["repo", "attach", "--root", root_arg, "octo/-x"],
+        vec!["repo", "attach", "--root", root_arg, "a/b/c"],
     ] {
         let o = stw(&args);
         assert_eq!(code(&o), 2, "{args:?}: {}", text(&o.stderr));
     }
     // A refused workspace state leaves the existing files untouched.
     fx.write("projects/tool/f", "x");
-    let o = stw(&["add", "--dry-run", "--root", root_arg, "octo/tool"]);
+    let o = stw(&[
+        "repo",
+        "attach",
+        "--dry-run",
+        "--root",
+        root_arg,
+        "octo/tool",
+    ]);
     assert_eq!(code(&o), 2, "{}", text(&o.stderr));
     assert!(
         text(&o.stderr).contains("exists already"),
@@ -510,7 +526,7 @@ fn add_prefers_the_repository_of_the_current_directory_over_stw_root() {
         .env("HOME", "/nonexistent")
         .env("STW_KEYCHAIN_SERVICE", "stw-test-no-such-service")
         .current_dir(&here.path)
-        .args(["add", "--json", "--dry-run", "octo/tool"])
+        .args(["repo", "attach", "--json", "--dry-run", "octo/tool"])
         .output()
         .unwrap();
     assert_eq!(code(&o), 0, "{}", text(&o.stderr));
@@ -527,7 +543,7 @@ fn add_prefers_the_repository_of_the_current_directory_over_stw_root() {
         .env("GIT_CEILING_DIRECTORIES", nowhere.path().parent().unwrap())
         .env("STW_KEYCHAIN_SERVICE", "stw-test-no-such-service")
         .current_dir(nowhere.path())
-        .args(["add", "--json", "--dry-run", "octo/tool"])
+        .args(["repo", "attach", "--json", "--dry-run", "octo/tool"])
         .output()
         .unwrap();
     assert_eq!(code(&o), 0, "{}", text(&o.stderr));
@@ -540,7 +556,8 @@ fn add_prefers_the_repository_of_the_current_directory_over_stw_root() {
 fn add_dry_run_text_names_the_root() {
     let fx = root();
     let o = stw(&[
-        "add",
+        "repo",
+        "attach",
         "--dry-run",
         "--root",
         fx.path.to_str().unwrap(),
@@ -572,7 +589,7 @@ fn add_run_inside_a_submodule_binds_into_the_superproject() {
         .env("HOME", "/nonexistent")
         .env("STW_KEYCHAIN_SERVICE", "stw-test-no-such-service")
         .current_dir(sup.path.join("projects/sub"))
-        .args(["add", "--json", "--dry-run", "octo/tool"])
+        .args(["repo", "attach", "--json", "--dry-run", "octo/tool"])
         .output()
         .unwrap();
     assert_eq!(code(&o), 0, "{}", text(&o.stderr));
