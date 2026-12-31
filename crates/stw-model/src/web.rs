@@ -26,6 +26,9 @@ record!(WebTask {
 });
 
 record!(WebRepository {
+    /// Of the served folder, stable and its own: two clones of one repository differ only here and in the name.
+    key:String,
+    /// Folder name; folders of the same name carry their parent folders as far as it takes to differ.
     name:String,
     /// The repository ID, or a stable stand-in without `stw init`.
     id:String,

@@ -17,7 +17,7 @@
 </script>
 
 <ul class="side-group">
-    {#each repos as repo (repo.id)}
+    {#each repos as repo (repo.key)}
         {const count = $derived(open(repo).length)}
         <li class="side-repo" data-tone={repoTone(repo)}>
             <div class="side-repo-name" title={words(repo)}>

@@ -15,6 +15,9 @@ export const STATES: [TaskState, string, string, string][] = [
 export interface Entry { repo: WebRepository; task: WebTask }
 export interface Group { key: string; title: string; entries: Entry[]; repo?: WebRepository }
 
+/** A row is a Task in one served folder: clones of one repository share its ID and its Task IDs. */
+export const rowKey = (entry: Entry) => entry.repo.key + "/" + entry.task.id;
+
 /** Ended Tasks are not active work. */
 export const open = (repo: WebRepository) => repo.tasks.filter(task => STATES.some(([state]) => state === task.state));
 export const entries = (overview: Overview): Entry[] =>
@@ -82,7 +85,7 @@ export function groups(list: Entry[], order: Order, now: number): Group[] {
     };
     if (order === "age") return by(() => "age", () => "Time in state");
     if (order === "agent") return by(holder, entry => holder(entry) || "Nobody");
-    if (order === "repo") return by(e => e.repo.id, e => e.repo.name).map(group => ({ ...group, repo: group.entries[0].repo }));
+    if (order === "repo") return by(e => e.repo.key, e => e.repo.name).map(group => ({ ...group, repo: group.entries[0].repo }));
     return by(e => e.task.state, e => STATES[rank(e.task.state)][1]);
 }
 

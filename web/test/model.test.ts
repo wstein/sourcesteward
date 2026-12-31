@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Overview, WebRepository, WebTask } from "../src/api.gen.ts";
-import { age, entries, groups, repoTone, tone, toolOf, unavailable } from "../src/model.ts";
+import { age, entries, groups, repoTone, rowKey, tone, toolOf, unavailable } from "../src/model.ts";
 
 const now = 1_000_000_000;
 const task = (id: string, state: WebTask["state"], since: number | null, holder: string | null = null): WebTask => ({
@@ -9,7 +9,7 @@ const task = (id: string, state: WebTask["state"], since: number | null, holder:
     claimed_at: null, records: null,
 });
 const repo = (name: string, tasks: WebTask[]): WebRepository => ({
-    id: name, name, registered: true, branch: "main", files: 0, upstream: null, ahead: null, behind: null,
+    key: name, id: name, name, registered: true, branch: "main", files: 0, upstream: null, ahead: null, behind: null,
     fetched_at: null, problem: null, tasks,
 });
 const ago = (seconds: number) => now / 1000 - seconds;
@@ -59,4 +59,10 @@ test("a sign only for a known agent name", () => {
     assert.equal(toolOf("sonnet")?.[0], "claude");
     assert.equal(toolOf("codex")?.[0], "codex");
     assert.equal(toolOf("sol"), undefined);
+});
+test("two clones of one repository keep their own rows and groups", () => {
+    const clone = (name: string) => ({ ...repo(name, [task("1", "created", null)]), id: "one repository" });
+    const list = entries({ ...overview, repositories: [clone("x"), clone("y")] });
+    assert.equal(new Set(list.map(rowKey)).size, 2);
+    assert.deepEqual(groups(list, "repo", now).map(group => group.title), ["x", "y"]);
 });

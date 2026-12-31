@@ -328,3 +328,36 @@ fn a_folder_without_a_repository_is_refused_before_listening() {
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     assert!(out.stdout.is_empty());
 }
+
+#[test]
+fn two_clones_of_one_repository_are_told_apart() {
+    let temp = tempfile::tempdir().unwrap();
+    let origin = repository(&temp, "origin");
+    stw(&origin, &["init"]);
+    let planned = stw(&origin, &["task", "create", "planned"]);
+    let clones: Vec<PathBuf> = ["a", "b"]
+        .map(|parent| {
+            let dir = temp.path().join(parent);
+            std::fs::create_dir(&dir).unwrap();
+            git(&dir, &["clone", "-q", origin.to_str().unwrap(), "same"]);
+            let clone = dir.join("same");
+            git(
+                &clone,
+                &["fetch", "-q", "origin", "refs/stw/v2/state:refs/stw/v2/state"],
+            );
+            clone
+        })
+        .into();
+    let server = Server::start(&[&clones[0], &clones[1], &origin]);
+    let found = server.overview();
+    let repos = found["repositories"].as_array().unwrap();
+    for repo in repos {
+        assert_eq!(repo["id"], repos[0]["id"]);
+        assert_eq!(repo["tasks"][0]["id"], planned.as_str(), "{repo}");
+    }
+    let names: Vec<_> = repos.iter().map(|r| r["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["a/same", "b/same", "origin"]);
+    let keys: std::collections::BTreeSet<_> =
+        repos.iter().map(|r| r["key"].as_str().unwrap()).collect();
+    assert_eq!(keys.len(), 3, "{found}");
+}

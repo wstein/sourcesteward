@@ -4,7 +4,7 @@
     import type { Overview } from "./api.gen.ts";
     import Fold from "./Fold.svelte";
     import { folds } from "./folds.svelte.ts";
-    import { entries, groups, ORDERS, unavailable, type Order } from "./model.ts";
+    import { entries, groups, ORDERS, rowKey, unavailable, type Order } from "./model.ts";
     import Repos from "./Repos.svelte";
     import Row from "./Row.svelte";
 
@@ -17,7 +17,9 @@
     };
 
     let overview = $state<Overview | null>(null);
-    let failed = $state(false);
+    let failed = $state("");
+    // Set while the page could not be drawn: draws it again from the next answer.
+    let redraw: (() => void) | null = null;
     let order = $state(remembered());
     let now = $state(Date.now());
 
@@ -39,9 +41,10 @@
             // A slower, older answer must not replace a newer one.
             if (mine !== reading) return;
             overview = found;
-            failed = false;
-        } catch {
-            if (mine === reading) failed = true;
+            failed = "";
+            redraw?.();
+        } catch (error) {
+            if (mine === reading) failed = String(error);
         }
         now = Date.now();
     }
@@ -55,7 +58,7 @@
             if (document.hidden) return;
             events = new EventSource("/api/v1/events");
             events.addEventListener("changed", read);
-            events.onerror = () => { failed = true; };
+            events.onerror = () => { failed = "no events"; };
         };
         document.addEventListener("visibilitychange", listen);
         listen();
@@ -70,10 +73,11 @@
 </script>
 
 {#if failed}
-    <p class="side-note wait-warning" role="status">stw serve does not answer{overview ? "; this is what it said before" : ""}.</p>
+    <p class="side-note wait-warning" role="status">stw serve does not answer ({failed}){overview ? "; this is what it said before" : ""}.</p>
 {/if}
+<svelte:boundary onerror={(_, reset) => { redraw = () => { redraw = null; reset(); }; }}>
 {#if !overview}
-    <p class="side-note" role="status">Reading…</p>
+    {#if !failed}<p class="side-note" role="status">Reading…</p>{/if}
 {:else}
     <section class="waits">
         <Fold id="waits" title="Waits for you">
@@ -103,7 +107,7 @@
                     </div>
                     {#if folds.open(id)}
                         <ul>
-                            {#each group.entries as entry (entry.repo.id + entry.task.id)}
+                            {#each group.entries as entry (rowKey(entry))}
                                 <Row {entry} {now} />
                             {/each}
                         </ul>
@@ -119,3 +123,7 @@
     </Fold>
     <p class="side-note version">stw {overview.version}</p>
 {/if}
+    {#snippet failed(error)}
+        <p class="side-note wait-warning" role="alert">This page cannot show the answer of stw serve: {String(error)}</p>
+    {/snippet}
+</svelte:boundary>

@@ -7,6 +7,7 @@ export interface WebRepository {
   fetched_at: number | null;
   files: number | null;
   id: string;
+  key: string;
   name: string;
   problem: string | null;
   registered: boolean;

@@ -2,7 +2,7 @@
 use crate::overview::{self, State};
 use crate::task_storage::store::STATE;
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use stw_model::web::{Overview, TaskState, WebRepository, WebTask};
 
@@ -30,17 +30,51 @@ pub(super) fn overview(roots: &[PathBuf]) -> Overview {
         api: "v1".into(),
         version: crate::version::full(),
         unavailable: UNAVAILABLE.map(String::from).to_vec(),
-        repositories: roots.iter().map(|root| repository(root)).collect(),
+        repositories: roots
+            .iter()
+            .zip(names(roots))
+            .map(|(root, name)| repository(root, name))
+            .collect(),
     }
 }
 
-fn repository(root: &Path) -> WebRepository {
+/// The shortest tail of each folder that no other served folder has.
+fn names(roots: &[PathBuf]) -> Vec<String> {
+    let folders: Vec<Vec<_>> = roots
+        .iter()
+        .map(|root| {
+            root.components()
+                .filter_map(|part| match part {
+                    Component::Normal(name) => Some(name.to_string_lossy()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect();
+    let tail = |parts: &[_], n: usize| parts[parts.len().saturating_sub(n)..].join("/");
+    folders
+        .iter()
+        .enumerate()
+        .map(|(at, parts)| {
+            (1..parts.len())
+                .map(|n| (n, tail(parts, n)))
+                .find(|(n, name)| {
+                    folders
+                        .iter()
+                        .enumerate()
+                        .all(|(other, parts)| other == at || tail(parts, *n) != *name)
+                })
+                .map_or_else(|| parts.join("/"), |(_, name)| name)
+        })
+        .collect()
+}
+
+fn repository(root: &Path, name: String) -> WebRepository {
+    let key = stand_in(root);
     let mut out = WebRepository {
-        name: root
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-        id: stand_in(root),
+        key: key.clone(),
+        name,
+        id: key,
         registered: false,
         branch: None,
         files: None,

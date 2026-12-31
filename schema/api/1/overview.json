@@ -55,7 +55,12 @@
           "description": "The repository ID, or a stable stand-in without `stw init`.",
           "type": "string"
         },
+        "key": {
+          "description": "Of the served folder, stable and its own: two clones of one repository differ only here and in the name.",
+          "type": "string"
+        },
         "name": {
+          "description": "Folder name; folders of the same name carry their parent folders as far as it takes to differ.",
           "type": "string"
         },
         "problem": {
@@ -89,6 +94,7 @@
         "fetched_at",
         "files",
         "id",
+        "key",
         "name",
         "problem",
         "registered",
