@@ -35,7 +35,7 @@
         <pre class="commit-message">{page.message}</pre>
         {#if page.message_cut}<p class="side-note">Message shortened.</p>{/if}
         {#if page.files}
-            <Files files={page.files} {source} {version} />
+            <Files files={page.files} {source} {version} start />
         {:else}
             <p class="side-note">The files of this commit are not read.</p>
         {/if}

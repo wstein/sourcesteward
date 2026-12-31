@@ -1,23 +1,26 @@
-<!-- The changed files of a Task or of one commit; each diff starts open. -->
+<!-- The changed files of a Task, each diff closed until asked for, or of one commit, each open. As the present viewer. -->
 <script lang="ts">
     import type { WebFiles } from "./api.gen.ts";
     import Diff from "./Diff.svelte";
     import { figure, mark, STATUS } from "./task.ts";
 
-    let { files, source, version }: { files: WebFiles; source: string; version: number } = $props();
-    let closed = $state<Record<string, boolean>>({});
+    let { files, source, version, start = false }: { files: WebFiles; source: string; version: number; start?: boolean } = $props();
+    // What was clicked; the others stay as the list starts.
+    let chosen = $state<Record<string, boolean>>({});
 </script>
 
 {#if !files.files.length}<p class="side-note">No file differs.</p>{/if}
 {#if files.total > files.files.length}<p class="side-note wait-warning">{files.files.length} of {files.total} files are listed.</p>{/if}
 {#each files.files as file, index (file.path + "\0" + (file.old_path ?? ""))}
+    {const open = $derived(chosen[file.path] ?? start)}
     <section class="file">
-        <button type="button" class="file-head" aria-expanded={!closed[file.path]} onclick={() => { closed[file.path] = !closed[file.path]; }}>
+        <button type="button" class="file-head" aria-expanded={open} onclick={() => { chosen[file.path] = !open; }}>
+            <span aria-hidden="true">{open ? "▾" : "▸"}</span>
             <span class="file-status">{STATUS[file.status]}{file.similarity !== null && file.similarity < 100 ? " " + file.similarity + "%" : ""}</span>
             <span class="file-path">{file.old_path ? file.old_path + " → " + file.path : file.path}</span>
             {#if mark(file)}<span class="change-unsaved">{mark(file)}</span>{/if}
             <span class="file-count">{figure(file)}</span>
         </button>
-        {#if !closed[file.path]}<Diff source="{source}/diff/{index}" path={file.path} {version} />{/if}
+        {#if open}<Diff source="{source}/diff/{index}" path={file.path} {version} />{/if}
     </section>
 {/each}

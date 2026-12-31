@@ -246,11 +246,10 @@ a.side-change:focus-visible { outline: 2px solid var(--edge-more); outline-offse
 .file-head { display: flex; flex-wrap: wrap; gap: .2rem .5rem; width: 100%; text-align: start; border: 0; background: var(--quiet-bg); color: var(--ink); font: inherit; padding: .3rem .5rem; cursor: pointer; }
 .file-status { color: var(--muted); }
 .file-path { flex: 1 1 10rem; min-width: 0; overflow-wrap: anywhere; font-family: ui-monospace, monospace; }
-.diff { overflow-x: auto; }
-.diff-lines { font: .78rem/1.45 ui-monospace, monospace; min-width: max-content; }
+.diff-lines { font: .78rem/1.45 ui-monospace, monospace; }
 .diff-line { display: grid; grid-template-columns: 3.5em 3.5em 1.2em minmax(0, 1fr); }
 .diff-no { text-align: end; padding-inline-end: .4em; color: var(--muted); user-select: none; }
-.diff-text { white-space: pre; }
+.diff-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .diff-line[data-kind="added"] { background: var(--add-bg); }
 .diff-line[data-kind="removed"] { background: var(--del-bg); }
 .diff-line[data-kind="hunk"] { background: var(--quiet-bg); color: var(--muted); }

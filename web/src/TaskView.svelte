@@ -91,7 +91,8 @@
                 tabindex={route.tab === tab ? 0 : -1} onkeydown={keys}
                 onclick={() => { location.hash = format({ ...route, tab, commit: null }); }}>
                 {tab === "records" ? counted("Records", records, page.unrecorded?.length ?? 0)
-                    : counted("Files changed", page.files?.total ?? (task.state === "planned" ? 0 : null))}
+                    : page.files ? counted("Files changed", page.files.total - unsaved.length, unsaved.length)
+                        : counted("Files changed", task.state === "planned" ? 0 : null)}
             </button>
         {/each}
     </div>
