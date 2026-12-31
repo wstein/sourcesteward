@@ -311,6 +311,25 @@ author (`null`): a claim says who works now, not who started, so nothing is deri
 `start` would refuse is left out. The `claim` object carries `previous` (`{actor, agent, since}`), the holder
 before this one, when there was one.
 
+## Track, forget and remove files
+
+These commands work in any worktree. `FILE` is relative to the current directory and is taken literally; a
+directory or a submodule is refused. Every file is checked before the first one is written, and `--dry-run` shows
+the steps. Plain Git sees the same index.
+
+- `stw add FILE...` records that a new file is to be tracked, like `git add -N`. Its contents are read at commit,
+  so later edits are part of it. A tracked file stays as it is; a forgotten one is tracked again. An ignored file
+  is refused.
+- `stw forget FILE...` stops tracking and keeps the file. A file that was only added is untracked again. For a
+  committed file the next commit records the removal, and the file is untracked from then on: add it to
+  `.gitignore` or commit with `--tracked`. It refuses staged contents that differ from the worktree.
+- `stw remove FILE...` (`stw rm`) deletes tracked files and registers the removal. It refuses edits and staged
+  contents that no commit holds, and a file that was only added (`stw forget` keeps it). `--after` registers the
+  removal of files that are already missing.
+
+A `stw change commit` that was killed between moving HEAD and writing the index is repaired by these commands
+first.
+
 ## Author and check a Change
 
 A Change has one target, a durable local branch: a default branch or one that `stw.durableBranches` names (without
