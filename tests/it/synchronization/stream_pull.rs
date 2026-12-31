@@ -309,3 +309,5 @@ fn invalid_options_cannot_start_an_update() {
         assert_eq!(f.head(), f.old);
     }
 }
+
+mod safety;

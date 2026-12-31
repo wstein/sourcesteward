@@ -1,0 +1,273 @@
+//! Regression fixtures use only the integration test binary and private local bare remotes.
+use super::*;
+
+impl Fixture {
+    fn send_tip(&self) {
+        self.w.git(
+            &self.w.p("seed"),
+            &[
+                "push",
+                "-q",
+                self.w.p("origin.git").to_str().unwrap(),
+                "HEAD:main",
+            ],
+        );
+    }
+
+    fn command(&self, command: &str) -> Command {
+        assert!(self.local.starts_with(&self.w.base));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_stw"));
+        cmd.fixture_env_clear()
+            .env("STW_ACTOR", "stream-test")
+            .env("HOME", &self.w.home)
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CEILING_DIRECTORIES", &self.w.base)
+            .env("STW_TEST_JOURNAL_NO_FSYNC", "1")
+            .current_dir(&self.local)
+            .arg(command);
+        if command == "sync" {
+            cmd.args(["--root", self.local.to_str().unwrap(), "--json"]);
+        }
+        cmd
+    }
+    fn refuse(&self, command: &str) -> String {
+        let out = self.command(command).output().unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    }
+}
+
+#[test]
+fn intent_from_stw_add_survives_both_entry_points() {
+    for command in ["pull", "sync"] {
+        for (mine, theirs) in [
+            ("new", "new"),
+            ("sub/new", "sub/new"),
+            ("folder/own", "folder"),
+            ("plain", "plain/incoming"),
+        ] {
+            let f = Fixture::new();
+            for (root, file, text) in [(&f.local, mine, "own"), (&f.w.p("seed"), theirs, "remote")]
+            {
+                let path = root.join(file);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, text).unwrap();
+            }
+            let added = f.invoke(&f.local, &["add", mine]);
+            assert!(added.status.success(), "{added:?}");
+            let index = f.w.git(&f.local, &["ls-files", "--stage", "--debug"]);
+            let seed = f.w.p("seed");
+            f.w.git(&seed, &["add", theirs]);
+            f.w.git(&seed, &["commit", "-qm", "incoming"]);
+            f.send_tip();
+            let refusal = f.refuse(command);
+            assert!(refusal.contains(mine), "{command}, {mine}: {refusal}");
+            assert_eq!(f.head(), f.old);
+            assert_eq!(std::fs::read_to_string(f.local.join(mine)).unwrap(), "own");
+            assert_eq!(
+                f.w.git(&f.local, &["ls-files", "--stage", "--debug"]),
+                index
+            );
+            assert_eq!(
+                std::fs::read_to_string(f.local.join("file")).unwrap(),
+                "before\n"
+            );
+        }
+    }
+}
+
+fn superproject() -> Fixture {
+    let f = Fixture::new();
+    let seed = f.w.p("seed");
+    f.w.git(
+        &f.w.base,
+        &["clone", "-q", "--bare", "origin.git", "child.git"],
+    );
+    f.w.git(
+        &seed,
+        &[
+            "submodule",
+            "add",
+            "-q",
+            f.w.p("child.git").to_str().unwrap(),
+            "child",
+        ],
+    );
+    f.w.git(&seed.join("child"), &["checkout", "--detach", &f.old]);
+    f.w.git(&seed, &["add", "child"]);
+    f.w.commit(&seed, "super", "first");
+    f.send_tip();
+    f.w.git(&f.local, &["fetch", "-q", "origin"]);
+    f.w.git(&f.local, &["merge", "--ff-only", "origin/main"]);
+    f.w.git(&f.local, &["submodule", "update", "--init"]);
+    f
+}
+
+#[test]
+fn an_upstream_removal_never_unlinks_a_submodule_directory() {
+    for command in ["pull", "sync"] {
+        let f = superproject();
+        let seed = f.w.p("seed");
+        let child = f.local.join("child");
+        std::fs::write(child.join("artifact"), "mine").unwrap();
+        f.w.git(&seed, &["rm", "-q", "child"]);
+        let next = f.w.commit(&seed, "super", "removed");
+        f.send_tip();
+        let out = f.command(command).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(f.head(), next);
+        assert!(child.join(".git").exists());
+        assert_eq!(
+            std::fs::read_to_string(child.join("artifact")).unwrap(),
+            "mine"
+        );
+        assert_eq!(f.w.git(&child, &["rev-parse", "HEAD"]), f.old);
+        assert_eq!(f.w.git(&f.local, &["ls-files", "--stage", "child"]), "");
+        assert_eq!(f.w.git(&f.local, &["diff", "--name-only"]), "");
+    }
+}
+
+fn advance_pin(f: &Fixture) -> String {
+    let seed = f.w.p("seed");
+    f.w.git(&seed.join("child"), &["checkout", "--detach", &f.tip]);
+    f.w.git(&seed, &["add", "child"]);
+    let next = f.w.commit(&seed, "super", "raised");
+    f.send_tip();
+    next
+}
+
+#[test]
+fn the_superproject_can_catch_up_after_recursive_pull_advanced_the_child() {
+    for command in ["pull", "sync"] {
+        let f = superproject();
+        let child = f.local.join("child");
+        f.w.git(&child, &["checkout", "-B", "main", &f.old]);
+        f.w.git(&child, &["branch", "--set-upstream-to", "origin/main"]);
+        f.pull(&["--recursive"], true);
+        assert_eq!(f.w.git(&child, &["rev-parse", "HEAD"]), f.tip);
+        let next = advance_pin(&f);
+        let out = f.command(command).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(f.head(), next);
+        assert_eq!(f.w.git(&child, &["rev-parse", "HEAD"]), f.tip);
+        assert_eq!(f.w.git(&f.local, &["status", "--porcelain"]), "");
+    }
+}
+
+#[test]
+fn a_local_detached_record_above_the_pin_is_ahead() {
+    let f = superproject();
+    let child = f.local.join("child");
+    let own = f.w.commit(&child, "own", "saved");
+    let result = f.invoke(&child, &["pull"]);
+    assert!(result.status.success(), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stdout).contains("ahead of the recorded"),
+        "{result:?}"
+    );
+    assert_eq!(f.w.git(&child, &["rev-parse", "HEAD"]), own);
+}
+
+#[test]
+fn undo_moves_the_stream_and_checkout_back_without_changing_the_remote() {
+    let f = Fixture::new();
+    let report = f.pull(&[], true);
+    assert!(report.contains("stw undo pull-"), "{report}");
+    let out = f.invoke(&f.local, &["undo"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(f.head(), f.old);
+    assert_eq!(
+        std::fs::read_to_string(f.local.join("file")).unwrap(),
+        "before\n"
+    );
+    assert_eq!(f.w.git(&f.w.p("origin.git"), &["rev-parse", "main"]), f.tip);
+    assert_eq!(f.w.git(&f.local, &["rev-parse", "origin/main"]), f.tip);
+}
+
+#[test]
+fn the_plan_discloses_unknowns_and_lock_diagnostics_name_the_actual_path() {
+    let f = Fixture::new();
+    let plan = f.pull(&["--dry-run"], true);
+    assert!(
+        plan.contains("local edits") && plan.contains("divergence"),
+        "{plan}"
+    );
+    for rel in ["index.lock", "packed-refs.lock"] {
+        let lock = f.local.join(".git").join(rel);
+        std::fs::write(&lock, "busy").unwrap();
+        let msg = f.pull(&[], false);
+        assert!(
+            msg.contains(lock.to_str().unwrap()) && msg.contains("still be running"),
+            "{msg}"
+        );
+        assert!(!msg.contains("manual deletion"));
+        assert_eq!(std::fs::read_to_string(&lock).unwrap(), "busy");
+        std::fs::remove_file(lock).unwrap();
+    }
+}
+
+#[test]
+fn a_kill_during_update_never_turns_a_mixed_checkout_into_apparent_success() {
+    for command in ["pull", "sync"] {
+        for step in [
+            "ff-after-ref",
+            "ff-after-checkout",
+            "ff-before-index",
+            "ff-after-index",
+        ] {
+            let f = Fixture::new();
+            let killed = f
+                .command(command)
+                .env("STW_UNDO_KILL_AT", step)
+                .output()
+                .unwrap();
+            assert!(
+                killed.status.code().is_none(),
+                "{command} {step}: {killed:?}"
+            );
+            assert_eq!(f.head(), f.tip);
+            std::fs::write(f.local.join("file"), "my later change").unwrap();
+            let index = std::fs::read(f.local.join(".git/index")).unwrap();
+            let retry = f.refuse(command);
+            assert!(
+                retry.contains("interrupted") && retry.contains("backup"),
+                "{retry}"
+            );
+            assert_eq!(f.head(), f.tip);
+            assert_eq!(std::fs::read(f.local.join(".git/index")).unwrap(), index);
+            assert_eq!(
+                std::fs::read_to_string(f.local.join("file")).unwrap(),
+                "my later change"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_staged_gitlink_is_never_replaced_even_if_the_child_itself_is_clean() {
+    let f = superproject();
+    let previous = f.head();
+    advance_pin(&f);
+    f.w.git(
+        &f.local,
+        &[
+            "update-index",
+            "--cacheinfo",
+            &format!("160000,{previous},child"),
+        ],
+    );
+    let staged = f.w.git(&f.local, &["ls-files", "--stage", "child"]);
+    let refused = f.refuse("pull");
+    assert!(refused.contains("child"), "{refused}");
+    assert_eq!(f.head(), previous);
+    assert_eq!(f.w.git(&f.local, &["ls-files", "--stage", "child"]), staged);
+    assert_eq!(
+        f.w.git(&f.local.join("child"), &["rev-parse", "HEAD"]),
+        f.old
+    );
+}
