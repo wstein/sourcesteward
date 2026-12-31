@@ -545,7 +545,7 @@ pub enum WorktreeOp {
     },
     ResolveCommit(String),
     MissingForCommit,
-    DirtyForCommit,
+    DirtyForCommit(PathBuf),
     StagedForCommit {
         head: Hex40,
         index: Option<PathBuf>,
@@ -755,7 +755,7 @@ impl WorktreeOp {
                 &format!("{revision}^{{commit}}"),
             ]),
             Self::MissingForCommit => v(&["ls-files", "--deleted", "-z"]),
-            Self::DirtyForCommit => v(&[
+            Self::DirtyForCommit(_) => v(&[
                 "diff",
                 "--no-ext-diff",
                 "--no-textconv",
@@ -958,6 +958,7 @@ impl WorktreeOp {
         match self {
             Self::StagedForCommit { index, .. } | Self::LoadIndex { index, .. } => index.as_deref(),
             Self::WriteTree(index)
+            | Self::DirtyForCommit(index)
             | Self::WorktreeChanges(index)
             | Self::CommitChange { index, .. }
             | Self::Capture { index, .. }

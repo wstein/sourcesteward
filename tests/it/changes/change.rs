@@ -2367,3 +2367,25 @@ fn worktree_commit_allows_naming_a_tracked_gitlink_but_not_its_parent_folder() {
     assert_eq!(git(&ws, &["show", "HEAD:a"]), "a");
     assert_eq!(git(&ws, &["status", "--porcelain"]), "M a");
 }
+
+#[test]
+fn worktree_commit_ignores_time_only_changes_with_a_matching_staged_edit() {
+    use std::time::{Duration, SystemTime};
+    let fx = fixture();
+    let (_, ws) = start(&fx.path);
+    commit(&ws, "b", "unchanged\n", "feat: b");
+    for i in 0..20 {
+        let content = format!("version {i}");
+        fs::write(ws.join("a"), &content).unwrap();
+        git(&ws, &["add", "a"]);
+        let touched = fs::File::open(ws.join(if i % 2 == 0 { "b" } else { "a" })).unwrap();
+        touched
+            .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_600_000_000 + i))
+            .unwrap();
+        let out = stw(&ws, &["commit", "-m", "fix: tracked"]);
+        assert!(out.status.success(), "attempt {i}: {out:?}");
+        assert_eq!(git(&ws, &["show", "HEAD:a"]), content);
+        assert_eq!(git(&ws, &["diff", "--cached", "--name-only"]), "");
+        assert_eq!(git(&ws, &["show", "HEAD:b"]), "unchanged");
+    }
+}

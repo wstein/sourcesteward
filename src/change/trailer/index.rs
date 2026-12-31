@@ -181,13 +181,20 @@ impl CommitIndex {
         }
         let mut preserved = Vec::new();
         if !delta.is_empty() {
-            let dirty = git.run(&ctx.top, Op::Worktree(WorktreeOp::DirtyForCommit))?;
+            // Git diff can persist refreshed stat data despite GIT_OPTIONAL_LOCKS=0. Keep
+            // content comparison enabled, but let Git refresh only a private copy.
+            let mut probe = tempfile::NamedTempFile::new_in(admin)?;
+            probe.write_all(&original)?;
+            let dirty = git.run(
+                &ctx.top,
+                Op::Worktree(WorktreeOp::DirtyForCommit(probe.path().to_owned())),
+            )?;
             let changed: std::collections::BTreeSet<_> =
                 dirty.stdout.split(|byte| *byte == 0).collect();
             let mut rows = delta.split(|b| *b == 0);
             let mut conflicts = vec![];
             while let Some(header) = rows.next().filter(|row| !row.is_empty()) {
-                let name = rows.next().ok_or_else(interrupted)?;
+                let name = rows.next().ok_or_else(|| interrupted(admin))?;
                 if changed.contains(name)
                     || header.ends_with(b" U")
                     || (header.ends_with(b" D")
