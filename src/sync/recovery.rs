@@ -34,7 +34,10 @@ pub(super) fn guard(r: &gix::Repository, apply: bool) -> Result<(), String> {
             return Err(refusal(&path));
         }
     }
-    let head = r.head_id().map_err(|e| e.to_string())?.to_string();
+    let Some(current) = r.head().map_err(|e| e.to_string())?.id().map(|id| id.detach()) else {
+        return Ok(());
+    };
+    let head = current.to_string();
     let (records, damaged) =
         journal::list_checked(r).map_err(|why| format!("journal-failed: {why}"))?;
     if let Some(why) = damaged
