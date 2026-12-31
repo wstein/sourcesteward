@@ -93,14 +93,12 @@ fn random_id() -> StoreResult<Id> {
 }
 
 fn open() -> Result<gix::Repository> {
-    gix::discover(".").map_err(|e| {
-        let detail = format!("{e:?}").to_lowercase();
-        if detail.contains("sha256") || detail.contains("sha-256") {
-            Error::preflight("SHA-256 Git repositories are unsupported by this build")
-        } else {
-            Error::preflight(format!("open a Git repository or run git init first: {e}"))
-        }
-    })
+    let repo = crate::repo::discover::discover(std::path::Path::new(".")).ok_or_else(|| {
+        Error::preflight(
+            "open a trusted Git repository or run git init first; this build does not support SHA-256 repositories",
+        )
+    })?;
+    crate::repo::open_for_commit(repo.workdir().unwrap_or(repo.git_dir())).map_err(refusal)
 }
 
 fn snapshot(repo: &gix::Repository) -> StoreResult<Option<gix::ObjectId>> {
