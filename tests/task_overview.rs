@@ -236,6 +236,53 @@ fn a_second_look_reads_only_the_new_steps_of_the_history() {
     ids(3);
 }
 
+/// A damaged old step makes times unknown, never the Tasks.
+#[test]
+fn a_missing_old_folder_in_the_history_leaves_the_tasks_and_hides_only_their_times() {
+    let r = Repo::new();
+    let done = r.run(&["task", "create", "done"]);
+    let other = r.run(&["task", "create", "other"]);
+    // The steps next to the damaged one are unreadable; the creation before them is not.
+    r.close(&done, Lifecycle::Abandoned);
+    r.close(&done, Lifecycle::Landed);
+    let old = r.git(&[
+        "rev-parse",
+        &format!("refs/stw/v2/state~1:tasks/{}", &done[..2]),
+    ]);
+    let file = r.0.join(".git/objects").join(&old[..2]).join(&old[2..]);
+    std::fs::remove_file(file).unwrap();
+    let found = tasks(&r.0).unwrap().unwrap().tasks;
+    assert_eq!(found.len(), 2);
+    let done = found.iter().find(|task| task.id == done).unwrap();
+    // The step that ended it cannot be compared; an older change must not pass for the end.
+    assert_eq!((done.state, done.ended_at), (State::Landed, None));
+    assert!(done.created_at.is_some());
+    assert!(row(&r, &other).created_at.is_some());
+}
+
+#[test]
+fn a_history_that_was_shallow_is_read_again_once_it_is_whole() {
+    let r = Repo::new();
+    for title in ["a", "b", "c"] {
+        r.run(&["task", "create", title]);
+    }
+    let copy = Repo::unregistered();
+    let from = format!("file://{}", r.0.display());
+    let state = "refs/stw/v2/state:refs/stw/v2/state";
+    copy.git(&["fetch", "-q", "--depth=1", &from, state]);
+    let dated = || {
+        let found = tasks(&copy.0).unwrap().unwrap().tasks;
+        assert_eq!(found.len(), 3);
+        found
+            .iter()
+            .filter(|task| task.created_at.is_some())
+            .count()
+    };
+    assert_eq!(dated(), 1);
+    copy.git(&["fetch", "-q", "--unshallow", &from, state]);
+    assert_eq!(dated(), 3);
+}
+
 #[test]
 fn what_cannot_be_read_is_listed_as_unknown() {
     let r = Repo::new();

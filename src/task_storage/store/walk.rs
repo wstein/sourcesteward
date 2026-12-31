@@ -14,6 +14,8 @@ const ACTIVITY_COMMITS: usize = 1000;
 #[derive(Default, Clone)]
 pub(super) struct Walked {
     tip: Option<gix::ObjectId>,
+    /// The shallow border the history was walked under: moving it shows commits that were not there.
+    border: Option<Vec<u8>>,
     /// From the metadata commit that says so.
     pub created: HashMap<String, i64>,
     /// The youngest step that changed the Task file.
@@ -34,12 +36,18 @@ pub(super) fn walk(
 ) -> StoreResult<(Walked, usize)> {
     let mut known = KNOWN.lock().unwrap_or_else(|broken| broken.into_inner());
     let known = known.entry(repo.common_dir().to_owned()).or_default();
+    let border = std::fs::read(repo.common_dir().join("shallow")).ok();
+    if known.border != border {
+        *known = Walked::default();
+    }
     let mut found = Walked::default();
     let mut uncreated: HashSet<&str> = ids.iter().copied().collect();
     let mut unchanged = uncreated.clone();
     let mut recent = ACTIVITY_COMMITS;
     let mut read = 0;
     let mut grown = false;
+    // Set by a step that cannot be compared: an older change must not pass for the youngest.
+    let mut lost = false;
     let mut next = Some(tip);
     let mut tree = None;
     while let Some(id) = next {
@@ -56,8 +64,10 @@ pub(super) fn walk(
         };
         read += 1;
         next = commit.parent_ids().next().map(|parent| parent.detach());
-        let time = commit.time()?.seconds;
-        let message = commit.message_raw()?;
+        let (Ok(time), Ok(message)) = (commit.time(), commit.message_raw()) else {
+            break;
+        };
+        let time = time.seconds;
         if let Some(task) = message
             .to_str_lossy()
             .trim_end()
@@ -75,22 +85,37 @@ pub(super) fn walk(
         let Some(Ok(parent)) = next.map(|id| repo.find_commit(id)) else {
             continue;
         };
-        let new = match tree.take() {
-            Some(tree) => tree,
-            None => commit.tree()?,
+        // A missing or damaged folder costs the times this step would tell, never the Tasks.
+        let compared = (|| -> StoreResult<_> {
+            let new = match tree.take() {
+                Some(tree) => tree,
+                None => commit.tree()?,
+            };
+            let old = parent.tree()?;
+            Ok((changed(repo, &old, &new)?, old))
+        })();
+        let Ok((tasks, old)) = compared else {
+            lost = true;
+            unchanged.clear();
+            continue;
         };
-        let old = parent.tree()?;
-        for task in changed(repo, &old, &new)? {
+        for task in tasks {
             unchanged.remove(task.as_str());
             if recent > 0 {
                 found.activity.entry(task.clone()).or_default().push(time);
             }
             // Walking back, the first change seen is the youngest.
-            found.changed.entry(task).or_insert(time);
+            if !lost {
+                found.changed.entry(task).or_insert(time);
+            }
         }
         tree = Some(old);
     }
     if grown {
+        // Which Tasks a new unreadable step changed is unknown.
+        if lost {
+            known.changed.clear();
+        }
         known.created.extend(found.created);
         known.changed.extend(found.changed);
         for (task, times) in found.activity {
@@ -100,6 +125,7 @@ pub(super) fn walk(
         *known = found;
     }
     known.tip = Some(tip);
+    known.border = border;
     known.activity.retain(|_, times| {
         times.retain(|time| *time >= since);
         times.sort_unstable();
