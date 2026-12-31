@@ -2,6 +2,10 @@
 
 [Source Steward 101](examples.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/) · [Output for agents](status-and-sync.md#output-for-agents)
 
+There is no recommended public release. Build [for evaluation](https://github.com/wstein/sourcesteward#installation)
+in disposable repositories only. The [working model](working-model.md#tasks-on-main)
+separates the Task commands on `main` from planned review and landing.
+
 See the [command reference](https://wstein.github.io/sourcesteward/reference/) for public commands
 and flags. Generate a local copy from the repository root; the site build generates its own copy.
 
@@ -14,8 +18,8 @@ Implementation scope, feature decisions, dependencies, and acceptance gates: [Ru
 
 Planned milestones: [roadmap](../ROADMAP.md). Boundaries of the tool: [what `stw` does not do](what-stw-does-not-do.md).
 
-Everyday git and GitHub workflows for agents and people, in one binary. Written in Rust on
-[gitoxide](https://github.com/GitoxideLabs/gitoxide) (`gix`, pinned to `=0.90.0`) and `clap`.
+Source Steward is a Rust CLI for people and coding agents working in Git repositories. It uses
+[gitoxide](https://github.com/GitoxideLabs/gitoxide) (`gix`, pinned to `=0.91.0`) and `clap`.
 stw starts the installed `git` in one place only, the runner (`src/git_runner.rs`; `tests/it/git_operations/no_binaries.rs` allows a process
 nowhere else): today for the fetch of `sync` with ssh and local-path remotes and for `sync restore` (`git reset --keep`,
 `git update-ref`), and for worktree checkpoint, retirement preview, worktree entry, and resume. The recovery refs and the journal of a `sync` run are written through gix, so a run needs no `git` for them

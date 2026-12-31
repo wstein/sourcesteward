@@ -2,6 +2,10 @@
 
 [Source Steward 101](examples.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/) · [Review state in `stw status --review`](review-and-watch.md#review-state-in-stw-status---review) · [Local rebase proof](worktrees-and-handoff.md#local-rebase-proof-stw-prove-new)
 
+In development builds, `stw pull` fast-forwards the current Stream from its remote
+and leaves Task checkouts alone. Add `--recursive` to visit checked-out submodules.
+See [Tasks on main](working-model.md#tasks-on-main) for the Task workflow.
+
 Without a flag `sync` only fast-forwards: it never merges, rebases, stashes, resets or pushes. It reports one result
 per repository. A repository that cannot be updated is a failed result (exit 1, checkout unchanged) when a tracked
 local change overlaps a file the update touches, when untracked files are in the way, or when a merge, rebase or
@@ -12,8 +16,8 @@ A mismatch or read error stops the update. A missing file marked `skip-worktree`
 its index entry is updated. To replay local commits on a diverged branch, use `--rebase`.
 `sync` never creates a merge commit. The [rebase options](#sync---rebase) control how tracked edits are saved.
 
-Repository discovery follows SourceSteward's own repository trust rules.
-An invocation-specific Git `safe.directory` setting does not necessarily apply to SourceSteward.
+Repository discovery follows Source Steward's own repository trust rules.
+An invocation-specific Git `safe.directory` setting does not necessarily apply to Source Steward.
 
 ## `sync --rebase`
 

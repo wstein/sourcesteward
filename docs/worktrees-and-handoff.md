@@ -2,6 +2,9 @@
 
 [Source Steward 101](examples.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/) · [Carry-over check](review-and-watch.md#carry-over-check-stw-review-carry-over-m4)
 
+For a Task worktree, start with [Tasks on main](working-model.md#tasks-on-main).
+The Change commands below belong to the separate [Change workflow](working-model.md#the-path-of-a-change).
+
 ## Worktree checkpoints
 
 Use `stw worktree add-plan REV DESTINATION --json` to resolve a local
@@ -885,7 +888,7 @@ landing, and `--reviewed` still needs an unchecked-out target
 (`target-checked-out`). After a manual `git merge --ff-only` in the checked-out
 target, `land` without `--reviewed` closes the Change (check the review first
 with `stw review check`); `--reviewed` then refuses with
-`reviewed-land-target-has-head` and names that command. Git commands run independently of SourceSteward can
+`reviewed-land-target-has-head` and names that command. Git commands run independently of Source Steward can
 still race worktree checks or the later close.
 
 ## Local rebase proof: `stw prove` (new)

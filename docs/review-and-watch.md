@@ -2,6 +2,9 @@
 
 [Source Steward 101](examples.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/) · [GitHub access](status-and-sync.md#github-access)
 
+These review commands cover Changes and pull requests. Independent review of a
+[saved Task Revision](working-model.md#tasks-on-main) is planned.
+
 ## Review a local Change
 
 For a release note, include `--changelog "List Changes by topic."` or `--changelog-skip` on
@@ -42,7 +45,7 @@ event have null projections. The text command still prints the canonical events.
 entry under `updated` and `oversized`. On refusal, `data` is null and `error.next`
 lists the suggested commands.
 
-The local `stw review` commands work on saved SourceSteward Change patch sets. Use `stw claim`
+The local `stw review` commands work on saved Source Steward Change patch sets. Use `stw claim`
 to name the owner (`stw review start` hands the claim to the first named reviewer, and the claim goes
 back to the owner when that reviewer posts; see [Claim a local branch or Change](worktrees-and-handoff.md#claim-a-local-branch-or-change)),
 `stw review start CHANGE --reviewer AGENT` to request review, and
@@ -394,7 +397,7 @@ A wake grants no authority. The recipient checks its own inbox and applies its o
 
 The executable must be absolute. Keep it and the configuration outside checkouts, with
 write access restricted to the user. Both must be owned by the current user and be regular files with one hard link.
-For a program owned by root, use a user-owned wrapper script outside checkouts. SourceSteward calls the program directly with the
+For a program owned by root, use a user-owned wrapper script outside checkouts. Source Steward calls the program directly with the
 configured arguments, in the configuration directory, with standard input closed. It
 provides no message content, sender, subject or repository name. The program handles its
 own session selection and fixed notification text. Its output stays private. A missing

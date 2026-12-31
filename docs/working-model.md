@@ -2,11 +2,36 @@
 
 [Source Steward 101](examples.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/)
 
-A Change is the unit of work, instead of a branch. People and agents use the same few steps: start a Change, commit in
-its worktree, save, ask for an independent review, land. This page shows the whole path once and links to the guide that
-holds the details of each step. Every command and option is as the `--help` of that command prints it. The terms are in the [glossary](glossary.md).
+There is no recommended public release. Development builds are for evaluation and testing
+in disposable repositories only. See the [glossary](glossary.md) for the terms used below.
+
+## Tasks on main
+
+A Task groups the Records of one unit of work. Its target Stream names the history where
+the work belongs. In a disposable repository with a registered Stream and an upstream,
+the author can run the following commands on a development build.
+
+```sh
+stw pull --recursive
+stw task create "Handle empty parser input" --start
+# Enter the new Task worktree, implement the fix and test it.
+stw commit -m "fix: handle empty parser input"
+stw task finish --save
+```
+
+Starting the Task claims it and checks out a separate worktree. Each time you commit,
+Git stores a Record. Finishing with `--save` saves an immutable Revision. Use
+`stw serve` to [inspect Tasks in the browser](examples.md#see-the-tasks-in-a-browser).
+
+**Task review and landing are planned.** An independent reviewer will check the exact
+saved Revision. The coordinator will land a Task in its Stream, alone or with other Tasks
+in a Topic. The [target workflow](https://github.com/wstein/sourcesteward#quick-start) marks each planned command.
 
 ## The path of a Change
+
+The rest of this page describes the separate Change workflow in development builds.
+Its review and landing commands act on Changes. For the historical release, see the
+[v0.7.0 working model](https://github.com/wstein/sourcesteward/blob/v0.7.0/docs/working-model.md).
 
 | Step | Command | What it does |
 | --- | --- | --- |

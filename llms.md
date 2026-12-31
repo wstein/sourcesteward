@@ -1,4 +1,8 @@
-# SourceSteward for agents
+# Source Steward for agents
+
+There is no recommended public release. Evaluate development builds in disposable repositories only.
+For Tasks on `main`, [follow a Task through saving a Revision](docs/working-model.md#tasks-on-main).
+Task review and landing are planned. The Change commands below apply to the earlier workflow.
 
 Use the installed command's `stw --version` and `stw <command> --help` to
 check the available interface. The documentation on main can be newer than

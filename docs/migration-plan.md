@@ -1,4 +1,4 @@
-# SourceSteward Rust implementation plan
+# Source Steward Rust implementation plan
 
 Assessment: 2026-11-07. Workspace baseline: `9daec32` (`main`). This is an implementation plan,
 not a handoff or a claim of completed migration. The milestones are numbered M0–M13.
@@ -271,7 +271,7 @@ case with the same scenario, or a named deviation. Where the Rust rules are stri
 
 The inventory records the decisions under [#32](https://github.com/wstein/whr-anchorage/issues/32). Follow-up work is tracked separately.
 
-- **Command reference.** Publish [Markdown in the SourceSteward docs](https://wstein.github.io/sourcesteward/reference/).
+- **Command reference.** Publish [Markdown in the Source Steward docs](https://wstein.github.io/sourcesteward/reference/).
   Generate it from the Rust CLI definitions during the site build and keep
   the generated CLI output stable with its test snapshot. [#39](https://github.com/wstein/whr-anchorage/issues/39)
 - **PR triage.** The trial covered 76 open PRs. Use `stw status --review` for the list,
