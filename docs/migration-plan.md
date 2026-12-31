@@ -324,10 +324,12 @@ cover all 34 inventory items, every flag row, and the two extra binaries. Then:
 ### CI and release
 
 The owner chose CI first on 2026-11-26. The [SourceSteward CI workflow](../.github/workflows/stw-ci.yml)
-runs `cargo test --locked` on Linux for pushes to `main` and pull requests.
+runs `cargo test --locked` on Linux for pushes to `main`, pull requests, releases and manual runs.
 macOS runs nightly when the same commit has no successful macOS job, on a
 published release, and on manual dispatch. The macOS job has a 60-minute limit.
 The release build requires successful Linux and macOS CI jobs for its exact commit.
+Before a release, manually start SourceSteward CI on `main`, wait for both platforms to pass, then start the release
+build on the same commit and publish the verified release. If `main` moves in between, start the sequence again.
 
 The release build produces four archives for Linux and macOS on x86-64 and
 ARM64, plus `SHA256SUMS`. The owner published

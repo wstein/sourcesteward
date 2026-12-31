@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   linux:
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     name: Rust tests (ubuntu-24.04)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
