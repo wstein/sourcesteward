@@ -1,5 +1,5 @@
 //! The version `stw` reports: the package version plus, when the build knows it, the git hash as SemVer build metadata
-//! (`0.7.0-dev+ab12cd34`, `0.7.0-dev+ab12cd34.dirty` with unsaved work). `build.rs` sets `STW_BUILD_REV`; this file is
+//! (`0.10.0-dev+ab12cd34`, `0.10.0-dev+ab12cd34.dirty` with unsaved work). `build.rs` sets `STW_BUILD_REV`; this file is
 //! also compiled into `build.rs`, so the pure parts below are tested here.
 
 /// Build revision of this binary (set by `build.rs`), `None` when it was built without one.
