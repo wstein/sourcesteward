@@ -227,6 +227,7 @@ a.side-change:focus-visible { outline: 2px solid var(--edge-more); outline-offse
 .task-head h1 .change-id { font-weight: 400; }
 .task-facts, .task-count, .change-sync { display: flex; flex-wrap: wrap; gap: .2rem .7rem; align-items: center; }
 .task-facts { margin-block: .1rem .25rem; }
+.task-facts .change-review-badge { flex: 0 1 auto; white-space: normal; }
 .task-count .sheets { display: inline-flex; align-items: center; gap: .2rem; }
 .task-place { font-size: .8rem; color: var(--muted); overflow-wrap: anywhere; }
 .change-sync { font-size: .8rem; color: var(--muted); }

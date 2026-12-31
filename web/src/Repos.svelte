@@ -6,7 +6,7 @@
     let { repos }: { repos: WebRepository[] } = $props();
     
     const words = (repo: WebRepository) => [
-        repo.name, repo.branch ?? "no branch",
+        repo.name, repo.branch ?? "no Git branch",
         repo.upstream === null ? "No upstream" : repo.behind === null ? "Unreadable status"
             : repo.behind + " behind, " + repo.ahead + " ahead of " + repo.upstream,
         repo.files === null ? "" : repo.files + " changed files",

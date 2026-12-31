@@ -1302,6 +1302,11 @@ fn a_task_says_where_its_youngest_record_stands() {
 
     git(&one, &["update-ref", "refs/remotes/origin/main", &head]);
     assert_eq!(server.get(&address).1["sync"]["pushed"], true);
+
+    // With only the Stream holding it, there is no row of Git branches.
+    git(&one, &["branch", "-q", "-D", "kept"]);
+    git(&one, &["merge", "-q", "--no-edit", &head]);
+    assert_eq!(server.get(&address).1["branches"], serde_json::json!([]));
 }
 
 #[test]

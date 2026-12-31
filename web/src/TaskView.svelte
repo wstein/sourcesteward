@@ -107,8 +107,9 @@
             <p class="change-sync">
                 {#if page.sync}
                     {#if page.sync.pushed !== null}<span class="push-badge" data-pushed={page.sync.pushed}>{page.sync.pushed ? "Pushed" : "Unpushed"}</span>{/if}
-                    <span>{page.sync.ahead} ahead, {page.sync.behind} behind {task.stream}</span>
+                    <span>{page.sync.ahead} ahead, {page.sync.behind} behind Stream {task.stream}</span>
                 {/if}
+                {#if page.branches.length}<span>Git branches</span>{/if}
                 {#each page.branches as name (name)}<span class="branch-chip">{name}</span>{/each}
             </p>
         {/if}

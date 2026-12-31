@@ -393,8 +393,15 @@ fn raised(folder: &Path, path: &gix::bstr::BStr, out: &mut WebDiff) {
     out.records = Some(commits);
 }
 
-fn branches(repo: &gix::Repository, record: ObjectId, deadline: Instant) -> Vec<String> {
-    repo::local_branches(repo)
+/// The local Git branches that hold the Record; empty when only the Stream's own one does.
+fn branches(
+    repo: &gix::Repository,
+    record: ObjectId,
+    stream: Option<&str>,
+    deadline: Instant,
+) -> Vec<String> {
+    let own = stream.and_then(|branch| branch.strip_prefix("refs/heads/"));
+    let found: Vec<String> = repo::local_branches(repo)
         .unwrap_or_default()
         .into_iter()
         .filter(|(_, tip)| {
@@ -402,7 +409,11 @@ fn branches(repo: &gix::Repository, record: ObjectId, deadline: Instant) -> Vec<
         })
         .map(|(name, _)| name)
         .take(BRANCHES)
-        .collect()
+        .collect();
+    match found.iter().all(|name| Some(name.as_str()) == own) {
+        true => Vec::new(),
+        false => found,
+    }
 }
 
 fn sync(repo: &gix::Repository, branch: &str, record: ObjectId) -> Option<WebSync> {
@@ -518,7 +529,7 @@ pub(super) fn task(
             .task
             .history
             .last()
-            .map(|id| branches(&found.repo, *id, deadline))
+            .map(|id| branches(&found.repo, *id, found.task.branch.as_deref(), deadline))
             .unwrap_or_default(),
         sync: match (found.task.history.last(), &found.task.branch) {
             (Some(id), Some(branch))

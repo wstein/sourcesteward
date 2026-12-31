@@ -18,7 +18,7 @@ const shown = (group: GroupKey, badge: string, label: string, tone: string): Sho
 export const SHOWN: Record<TaskState, Shown | null> = {
     "on-stream": shown("main", "Main", "On main, not closed", "neutral"),
     "not-started": shown("work", "Not started", "Not started · no Records of its own and a clean worktree", "draft"),
-    unsaved: shown("work", "Unsav.", "Unsaved · Records not assigned to this Task yet", "neutral"),
+    unsaved: shown("work", "Unsav.", "Unsaved · Records not assigned yet", "neutral"),
     "in-work": shown("work", "Open", "Open · in work", "neutral"),
     unread: shown("work", "\u2026", "Checkout not read", "neutral"),
     planned: shown("planned", "Plan", "Planned · not started", "neutral"),

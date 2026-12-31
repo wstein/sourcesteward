@@ -220,7 +220,7 @@ stw serve path/to/repo another/repo
 one) at `http://127.0.0.1:8780/`: what waits for you, the open Tasks and the
 repositories. Folders of the same name are shown with their parent folder.
 A click on a Task opens it beside the list with its Records, changed files and
-diffs. Records on its branch that are not assigned to the Task yet are listed
+diffs. Records of its checkout that are not assigned to the Task yet are listed
 apart; those of its Stream and of other Tasks are not counted as its work.
 
 A card shows the state of the Task, the files and lines from its base to its
@@ -228,7 +228,7 @@ checkout, and the signs of the tools of author and holder: from the holder's
 name, else from the `Co-Authored-By` line of the youngest Record. Its twelve
 bars count what stw recorded about the Task in the last hour (create, start,
 commit); a commit made with plain `git commit` is seen once stw records it. A
-star marks a Task in this browser. Records of a default branch that its
+star marks a Task in this browser. Records of a local default Stream that its
 upstream lacks wait at the top, with the command to push them. The foot of the
 page names what it does not have yet.
 
