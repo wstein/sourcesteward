@@ -36,6 +36,7 @@ mod lookup;
 pub(crate) mod membership;
 mod message;
 pub(crate) mod meta;
+pub(crate) mod native_task;
 mod proof;
 mod publish;
 mod rebase;

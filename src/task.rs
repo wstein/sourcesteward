@@ -10,6 +10,23 @@ use serde_json::json;
 
 #[derive(clap::Subcommand)]
 pub(crate) enum Action {
+    /// Finish the Task in this worktree without landing it.
+    Finish {
+        /// Record an intentional finish without new records.
+        #[arg(long)]
+        no_change: bool,
+        /// Save the finished state as a revision.
+        #[arg(long)]
+        save: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Save a finished Task as a reviewable revision.
+    Save {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
     /// Claim a planned Task and check out its current Stream tip in a new detached worktree.
     ///
     /// The checkout is a sibling of the repository. Set STW_TASK_WORKTREES to an
@@ -35,7 +52,43 @@ pub(crate) enum Action {
 }
 
 pub(crate) fn run(action: Action) -> Result<u8> {
+    if let Action::Finish {
+        no_change,
+        save,
+        json,
+    } = &action
+    {
+        let finished = crate::change::native_task::finish(&std::env::current_dir()?, *no_change);
+        let result = finished.and_then(|id| {
+            if *save {
+                store::save::save(&id).map_err(|e| {
+                    Error::preflight(format!(
+                        "Task {id} finished; save failed: {e}; retry stw task save {id}"
+                    ))
+                })
+            } else {
+                Ok(id)
+            }
+        });
+        if !json {
+            println!("{}", result?);
+            return Ok(0);
+        }
+        return report("task finish", result.map(|value| json!({"result":value})));
+    }
+    if let Action::Save { id, json } = &action {
+        let saved = store::save::save(id);
+        if !json {
+            println!("{}", saved?);
+            return Ok(0);
+        }
+        return report(
+            "task save",
+            saved.map(|revision| json!({"revision":revision})),
+        );
+    }
     let (command, json, result) = match action {
+        Action::Save { .. } | Action::Finish { .. } => unreachable!(),
         Action::Start { id, json } => ("task start", json, store::start::start(&id)),
         Action::Create {
             title,

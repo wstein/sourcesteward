@@ -17,8 +17,10 @@ fn oid(id: ObjectId) -> Result<Oid> {
     Ok(Oid::Sha1(id.as_slice().try_into().map_err(refusal)?))
 }
 
+const TASK_BINDING: &str = "stw-task-binding";
+
 pub(crate) fn binding(repo: &gix::Repository) -> Result<String> {
-    let marker = std::fs::read_to_string(repo.git_dir().join("stw-task-binding"))
+    let marker = std::fs::read_to_string(repo.git_dir().join(TASK_BINDING))
         .map_err(|_| Error::preflight("commit in the active Task worktree"))?;
     let (id, _) = marker
         .split_once(' ')
@@ -31,6 +33,20 @@ pub(crate) fn binding(repo: &gix::Repository) -> Result<String> {
         return Err(Error::preflight("invalid Task binding"));
     }
     Ok(id.into())
+}
+
+/// Remove only the local binding whose generation was just finished.
+pub(crate) fn clear_binding(repo: &gix::Repository, id: &str, generation: &str) -> Result<()> {
+    let path = repo.git_dir().join(TASK_BINDING);
+    let value = match std::fs::read_to_string(&path) {
+        Ok(value) => value,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(refusal(error)),
+    };
+    if value != format!("{id} {generation}") {
+        return Err(Error::preflight("local Task binding changed after finish"));
+    }
+    std::fs::remove_file(path).map_err(refusal)
 }
 
 pub(crate) fn active(
@@ -545,6 +561,84 @@ impl Active {
 
     pub(crate) fn check(&self, repo: &gix::Repository, top: &Path) -> Result<()> {
         self.latest(repo, top).map(|_| ())
+    }
+
+    /// Close the caller's active Task and protect its final Git head in the State history.
+    pub(crate) fn finish(
+        self,
+        repo: &gix::Repository,
+        top: &Path,
+        head: ObjectId,
+        no_change: bool,
+    ) -> Result<String> {
+        let base = self
+            .task
+            .base
+            .ok_or_else(|| Error::preflight("missing Task base"))?;
+        let records = self
+            .task
+            .records
+            .as_ref()
+            .ok_or_else(|| Error::preflight("missing Task records"))?;
+        if records.last().copied().unwrap_or(base) != oid(head)? {
+            return Err(Error::preflight("Task head changed while finishing"));
+        }
+        if records.is_empty() && !no_change {
+            return Err(Error::preflight(
+                "no records to finish; use stw task finish --no-change",
+            ));
+        }
+        if !records.is_empty() && no_change {
+            return Err(Error::preflight(
+                "Task has records; finish without --no-change",
+            ));
+        }
+        let actor = self.claim["actor"]
+            .as_str()
+            .ok_or_else(|| Error::preflight("missing Task author"))?;
+        let event = super::save::Finish {
+            version: 1,
+            task: self.id.clone(),
+            actor: actor.to_owned(),
+            generation: self.generation.clone(),
+            base: base.hex(),
+            head: oid(head)?.hex(),
+            records: records.iter().map(Oid::hex).collect(),
+            evidence: random_id().map_err(refusal)?.0,
+            at: gix::date::Time::now_local_or_utc().seconds,
+            no_change,
+        };
+        let task_data = Entry::Task(self.task.clone()).bytes().map_err(refusal)?;
+        for attempt in 0..32 {
+            let current = self.latest(repo, top)?;
+            let tree = repo.find_commit(current)?.tree()?;
+            let original = repo.find_commit(self.old)?.tree()?;
+            let pointer = format!("finished/{}/current.json", self.id);
+            let before = original
+                .lookup_entry_by_path(pointer.as_str())
+                .map_err(refusal)?
+                .map(|e| e.id().detach());
+            let now = tree
+                .lookup_entry_by_path(pointer.as_str())
+                .map_err(refusal)?
+                .map(|e| e.id().detach());
+            if before != now {
+                return Err(Error::preflight("finish evidence changed while finishing"));
+            }
+            if super::save::publish_finish(
+                repo,
+                current,
+                &tree,
+                &self.path,
+                task_data.clone(),
+                &event,
+                head,
+            )? {
+                return Ok(self.generation.clone());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2 + attempt));
+        }
+        Err(contention(repo))
     }
 
     pub(crate) fn advance(

@@ -1,0 +1,77 @@
+//! Finish the Task bound to this worktree without moving its Git HEAD.
+mod locks;
+use super::{store::Ctx, trailer};
+use crate::error::{Error, Result};
+use crate::task_storage::store::commit as native;
+use std::path::Path;
+
+fn refusal(error: impl std::fmt::Display) -> Error {
+    Error::preflight(error.to_string())
+}
+
+pub(crate) fn finish(cwd: &Path, no_change: bool) -> Result<String> {
+    let ctx = Ctx::open(cwd).map_err(|e| Error::preflight(e.message))?;
+    let id = native::binding(&ctx.repo)?;
+    let _task_lock = ctx.lock(&id).map_err(|e| Error::preflight(e.message))?;
+    let admin = ctx.repo.git_dir().canonicalize().map_err(refusal)?;
+    let binding = std::fs::read_to_string(admin.join("stw-task-binding")).map_err(refusal)?;
+    if locks::pending(&admin)? {
+        // Validate the caller and generation before removing this Task's abandoned locks.
+        let (_, generation) = binding
+            .split_once(' ')
+            .ok_or_else(|| Error::preflight("invalid Task binding"))?;
+        let current =
+            trailer::detached_head(&ctx, &admin).map_err(|e| Error::preflight(e.message))?;
+        if let Err(active_error) = native::active(&ctx.repo, &ctx.top, &id, current) {
+            let Some(finish) =
+                crate::task_storage::store::save::finished_for(&ctx.repo, &id, generation)?
+            else {
+                return Err(active_error);
+            };
+            if finish.no_change != no_change {
+                return Err(Error::preflight(format!(
+                    "Task {id} already finished with different options; run stw task save {id}"
+                )));
+            }
+            if finish.head != current.to_string() {
+                return Err(Error::preflight("Task finished, but its worktree HEAD moved; inspect the worktree before retrying"));
+            }
+            locks::recover(&admin, &binding)?;
+            native::clear_binding(&ctx.repo, &id, generation)?;
+            return Ok(id);
+        }
+        locks::recover(&admin, &binding)?;
+    }
+    crate::record::publish::recover(&ctx.top, &admin).map_err(|e| Error::preflight(e.message))?;
+    let locks = locks::Locks::acquire(&admin, &binding)?;
+    let head = trailer::detached_head(&ctx, &admin).map_err(|e| Error::preflight(e.message))?;
+    let changes = crate::status::changes(&ctx.repo, true)?;
+    if changes.staged + changes.unstaged + changes.untracked + changes.conflicts != 0 {
+        return Err(Error::preflight(
+            "local changes remain; record them or leave the Task active",
+        ));
+    }
+    let active = native::active(&ctx.repo, &ctx.top, &id, head)?;
+    crate::journal::kill_point("before-task-finish");
+    let generation = active.finish(&ctx.repo, &ctx.top, head, no_change)?;
+    crate::journal::kill_point("after-task-finish");
+    if let Err(error) = locks.release() {
+        eprintln!("warning: Task {id} finished, but its locks need inspection: {error}; then run stw task save {id}");
+        return Ok(id);
+    }
+    if let Err(error) = native::clear_binding(&ctx.repo, &id, &generation) {
+        eprintln!("warning: Task {id} finished, but its local binding was not removed: {error}");
+    }
+    Ok(id)
+}
+
+/// Clear only a finished Task's verified stale local locks, if its checkout is present here.
+pub(crate) fn recover_finished(repo: &gix::Repository, id: &str, generation: &str) -> Result<()> {
+    let Some(top) = crate::task::checkout::local(repo, id, generation) else {
+        return Ok(());
+    };
+    let linked = crate::repo::open_isolated(&top).map_err(refusal)?;
+    let admin = linked.git_dir().canonicalize().map_err(refusal)?;
+    locks::recover(&admin, &format!("{id} {generation}"))?;
+    native::clear_binding(&linked, id, generation)
+}

@@ -218,6 +218,13 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Save a finished Task (short for `stw task save`)
+    Save {
+        id: String,
+        /// Print a machine-readable result.
+        #[arg(long)]
+        json: bool,
+    },
     /// Plan work in a repository with registered Streams
     Task {
         #[command(subcommand)]
@@ -340,6 +347,7 @@ fn git_command_label(command: &Command) -> &'static str {
         Command::Worktree { .. } => "worktree",
         Command::Init { .. } => "init",
         Command::Task { .. } => "task",
+        Command::Save { .. } => "task save",
         Command::Serve(_) => "serve",
         Command::Change(_) => "change",
         Command::Edits(_) => "edits",
@@ -506,6 +514,7 @@ fn run(command: Command) -> Result<u8> {
         })),
         Command::Init { json, stream } => crate::task::init(stream.as_deref(), json),
         Command::Task { command } => crate::task::run(command),
+        Command::Save { id, json } => crate::task::run(crate::task::Action::Save { id, json }),
         Command::Serve(args) => crate::serve::run(args),
         Command::Change(args) => run_change(args),
         Command::Edits(args) => Ok(crate::change::edits::run(args, |root, name| {
