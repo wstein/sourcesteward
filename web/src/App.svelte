@@ -17,7 +17,7 @@
     };
 
     let overview = $state<Overview | null>(null);
-    let failed = $state("");
+    let trouble = $state("");
     // Set while the page could not be drawn: draws it again from the next answer.
     let redraw: (() => void) | null = null;
     let order = $state(remembered());
@@ -41,10 +41,10 @@
             // A slower, older answer must not replace a newer one.
             if (mine !== reading) return;
             overview = found;
-            failed = "";
+            trouble = "";
             redraw?.();
         } catch (error) {
-            if (mine === reading) failed = String(error);
+            if (mine === reading) trouble = String(error);
         }
         now = Date.now();
     }
@@ -58,7 +58,7 @@
             if (document.hidden) return;
             events = new EventSource("/api/v1/events");
             events.addEventListener("changed", read);
-            events.onerror = () => { failed = "no events"; };
+            events.onerror = () => { trouble = "no events"; };
         };
         document.addEventListener("visibilitychange", listen);
         listen();
@@ -72,12 +72,12 @@
     });
 </script>
 
-{#if failed}
-    <p class="side-note wait-warning" role="status">stw serve does not answer ({failed}){overview ? "; this is what it said before" : ""}.</p>
+{#if trouble}
+    <p class="side-note wait-warning" role="status">stw serve does not answer ({trouble}){overview ? "; this is what it said before" : ""}.</p>
 {/if}
 <svelte:boundary onerror={(_, reset) => { redraw = () => { redraw = null; reset(); }; }}>
 {#if !overview}
-    {#if !failed}<p class="side-note" role="status">Reading…</p>{/if}
+    {#if !trouble}<p class="side-note" role="status">Reading…</p>{/if}
 {:else}
     <section class="waits">
         <Fold id="waits" title="Waits for you">
