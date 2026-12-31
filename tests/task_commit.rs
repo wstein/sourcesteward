@@ -175,7 +175,8 @@ fn metadata_contention_reports_the_written_head_and_recovery() {
     let message = String::from_utf8_lossy(&result.stderr);
     assert!(message.contains(&head), "{message}");
     assert!(!message.contains("stw undo "), "{message}");
-    assert!(message.contains("next stw commit"), "{message}");
+    assert!(message.contains("Inspect stw status"), "{message}");
+    assert!(!message.contains("after contention clears"), "{message}");
     std::fs::remove_file(lock).unwrap();
     r.run(&["undo"]);
     assert_eq!(r.git(&["rev-parse", "HEAD"]), old);
@@ -802,4 +803,25 @@ fn unrecorded_rebase_target_and_fast_forward_cherry_pick_are_refused() {
         r.run(&["commit", "-m", "own"]);
         assert!(r.contains(&owner, &foreign));
     }
+}
+
+#[test]
+fn a_foreign_record_names_its_owning_task() {
+    let mut repo = Repo::new();
+    let (owner, first) = repo.start();
+    let (_, second) = repo.start();
+    repo.0 = first;
+    std::fs::write(repo.0.join("foreign"), "owner").unwrap();
+    repo.git(&["add", "foreign"]);
+    repo.run(&["commit", "-m", "owner"]);
+    let foreign = repo.git(&["rev-parse", "HEAD"]);
+    repo.0 = second;
+    repo.git(&["checkout", "--detach", &foreign]);
+    std::fs::write(repo.0.join("own"), "next").unwrap();
+    repo.git(&["add", "own"]);
+    let out = repo.cmd(&["commit", "-m", "next"]).output().unwrap();
+    assert!(!out.status.success());
+    let message = String::from_utf8_lossy(&out.stderr);
+    assert!(message.contains(&owner), "{message}");
+    assert!(message.contains(&foreign), "{message}");
 }
