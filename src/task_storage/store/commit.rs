@@ -83,33 +83,22 @@ pub(crate) fn active(
         .records
         .as_ref()
         .ok_or_else(|| Error::preflight("missing Task records"))?;
-    // Before the first Record, moving onto this Stream or its configured
-    // tracking ref advances the Task base rather than claiming Stream work.
-    let advance_empty = if previous.is_empty()
-        && oid(head)? != base
-        && crate::repo::is_ancestor(repo, object(base)?, head)?
-    {
-        if crate::repo::is_ancestor(repo, head, tip)? {
-            true
-        } else {
-            let tracking = crate::repo::upstream_of(repo, &stream.name);
-            match (tracking.full, tracking.tip) {
-                (Some(_), Some(remote)) => crate::repo::is_ancestor(repo, head, remote)?,
-                _ => false,
-            }
-        }
-    } else {
-        false
+    let targets = StreamTips {
+        local: tip,
+        tracking: tracking_tip(repo, &stream.name),
     };
-    let (new_base, records) = if advance_empty {
-        (oid(head)?, Vec::new())
-    } else {
-        let recorded = previous.last().copied().unwrap_or(base);
-        let anchor = replay_anchor(repo, head, recorded, tip, &stream.name)?;
-        let (new_base, records) = sequence(repo, &tree, &path, head, base, anchor)?;
-        reconcile(repo, top, id, previous, &records, base, new_base)?;
-        (new_base, records)
-    };
+    let recorded = previous.last().copied().unwrap_or(base);
+    validate_replay_target(repo, head, recorded, &targets)?;
+    let (new_base, records) = sequence(
+        repo,
+        &tree,
+        &path,
+        head,
+        base,
+        &targets,
+        previous.is_empty(),
+    )?;
+    reconcile(repo, top, id, previous, &records, base, new_base)?;
     task.base = Some(new_base);
     task.records = Some(records);
     Ok(Active {
@@ -124,6 +113,32 @@ pub(crate) fn active(
 
 fn object(id: Oid) -> Result<ObjectId> {
     ObjectId::from_hex(id.hex().as_bytes()).map_err(refusal)
+}
+
+fn tracking_tip(repo: &gix::Repository, stream: &str) -> Option<ObjectId> {
+    let tracking = crate::repo::upstream_of(repo, stream);
+    match tracking.full {
+        Some(_) => tracking.tip,
+        None => repo
+            .find_remote("origin")
+            .ok()
+            .and_then(|_| crate::repo::resolve(repo, &format!("refs/remotes/origin/{stream}"))),
+    }
+}
+
+struct StreamTips {
+    local: ObjectId,
+    tracking: Option<ObjectId>,
+}
+
+fn on_stream(repo: &gix::Repository, commit: ObjectId, tips: &StreamTips) -> Result<bool> {
+    if crate::repo::is_ancestor(repo, commit, tips.local)? {
+        return Ok(true);
+    }
+    match tips.tracking {
+        Some(remote) => crate::repo::is_ancestor(repo, commit, remote),
+        None => Ok(false),
+    }
 }
 
 /// Git records the invocation, including options, before the pull step.
@@ -142,15 +157,14 @@ fn replay_step(message: &[u8]) -> Option<&[u8]> {
         .then_some(step)
 }
 
-/// A replay starts by checking out its target. The target and all its ancestors
-/// belong below the Task even when the local Stream branch is still behind.
-fn replay_anchor(
+/// A replay target outside the Stream cannot establish Task ownership. This
+/// additional check never chooses the base, which comes from the Git graph.
+fn validate_replay_target(
     repo: &gix::Repository,
     head: ObjectId,
     recorded: Oid,
-    tip: ObjectId,
-    stream: &str,
-) -> Result<ObjectId> {
+    tips: &StreamTips,
+) -> Result<()> {
     let reference = repo.find_reference("HEAD")?;
     let mut log = reference.log_iter();
     let mut cursor = head;
@@ -165,25 +179,15 @@ fn replay_anchor(
             }
             if replay_step(&line.message).is_some_and(|step| step.starts_with(b"start): checkout "))
             {
-                if crate::repo::is_ancestor(repo, cursor, tip)? {
-                    return Ok(tip);
+                if on_stream(repo, cursor, tips)? {
+                    return Ok(());
                 }
-                let tracking = crate::repo::upstream_of(repo, stream);
-                let remote = match tracking.full {
-                    Some(_) => tracking.tip,
-                    None => crate::repo::resolve(repo, &format!("refs/remotes/origin/{stream}")),
-                };
-                if let Some(remote) = remote {
-                    if crate::repo::is_ancestor(repo, cursor, remote)? {
-                        return Ok(remote);
-                    }
-                }
-                return Err(Error::preflight(format!("rebase target {cursor} is outside the Stream and its tracking branch. Inspect git reflog show HEAD and restore the Task tip {}",recorded.hex())));
+                return Err(Error::preflight(format!("rebase target {cursor} is outside the Stream and its tracking branch. Saved Task tip: {}. No work was changed. Inspect git status and git reflog show HEAD.", recorded.hex())));
             }
             cursor = line.previous_oid;
         }
     }
-    Ok(tip)
+    Ok(())
 }
 
 /// Walk only the linear work above the point shared with the target Stream.
@@ -193,7 +197,8 @@ fn sequence(
     path: &str,
     head: ObjectId,
     base: Oid,
-    tip: ObjectId,
+    tips: &StreamTips,
+    empty_task: bool,
 ) -> Result<(Oid, Vec<Oid>)> {
     let mut foreign = std::collections::BTreeSet::new();
     for file in tree.traverse().breadthfirst.files()? {
@@ -220,11 +225,14 @@ fn sequence(
             records.reverse();
             return Ok((base, records));
         }
-        if crate::repo::is_ancestor(repo, cursor, tip)? {
-            if records.is_empty() || !crate::repo::is_ancestor(repo, object(base)?, cursor)? {
-                return Err(Error::preflight(
-                    "Stream checkout or fast-forward: restore the Task HEAD before committing",
-                ));
+        if on_stream(repo, cursor, tips)? {
+            if (records.is_empty() && !empty_task)
+                || !crate::repo::is_ancestor(repo, object(base)?, cursor)?
+            {
+                return Err(Error::preflight(format!(
+                    "Stream checkout or fast-forward at {cursor}; saved Task base is {}. Inspect git status and git branch -vv before continuing.",
+                    base.hex()
+                )));
             }
             records.reverse();
             return Ok((current, records));
@@ -299,11 +307,18 @@ fn reconcile(
     new_base: Oid,
 ) -> Result<()> {
     let head = records.last().copied().unwrap_or(new_base);
+    let was_empty = previous.is_empty();
+    if was_empty && records.is_empty() {
+        // The graph established this new base on the Stream. There is no
+        // Task work whose ownership or retention needs reconciling.
+        return Ok(());
+    }
     if head == previous.last().copied().unwrap_or(base) {
         return Ok(());
     }
     let previous = after_undo(repo, top, id, previous, base)?;
     let old_head = previous.last().copied().unwrap_or(base);
+    let proof_base = if was_empty { new_base } else { old_head };
     if head == old_head {
         return Ok(());
     }
@@ -343,7 +358,7 @@ fn reconcile(
             if !produced && !squash_reset {
                 break;
             }
-            if prior == old_head && (!shortened || equivalent_squash || squash_reset) {
+            if prior == proof_base && (!shortened || equivalent_squash || squash_reset) {
                 return Ok(());
             }
             cursor = prior;
@@ -356,7 +371,7 @@ fn reconcile(
         "the worktree HEAD reflog cannot confirm this Git history"
     };
     Err(Error::preflight(format!(
-        "{why}. Inspect git reflog show HEAD. Preserve the current sequence with git branch backup-task HEAD and back up local edits. To restore the Task, run git reset --hard {recorded}. To keep working on the saved sequence, run git worktree add ../backup-task backup-task."
+        "{why}. Saved Task tip: {recorded}. No work was changed. Preserve the current HEAD with git branch backup-task HEAD; inspect git status and git reflog show HEAD before continuing."
     )))
 }
 
