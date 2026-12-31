@@ -1845,7 +1845,8 @@ fn a_second_handle_in_the_same_process_is_locked_out_and_sees_the_pid() {
     assert_eq!(holder(t.path()), None);
     let again = acquire_with(t.path(), 1, NO_WAIT).unwrap();
     drop(again);
-    acquire_with(t.path(), 1, NO_WAIT).unwrap(); // dropping releases too
+    // A briefly inherited descriptor can delay release in a concurrent child.
+    acquire_with(t.path(), 20, Duration::from_millis(50)).unwrap(); // dropping releases too
 }
 
 #[test]
