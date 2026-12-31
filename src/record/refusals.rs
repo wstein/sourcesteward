@@ -2,7 +2,7 @@
 use super::domain::Unready;
 use super::publish::Refusal;
 
-pub(crate) fn unready(why: Unready, paths: &[String]) -> Refusal {
+pub(crate) fn unready(why: Unready, paths: &[String], amend: bool) -> Refusal {
     let paths: Vec<String> = paths.iter().map(|path| super::git::shown(path)).collect();
     let files = paths.join(", ");
     let quoted = paths
@@ -49,7 +49,11 @@ pub(crate) fn unready(why: Unready, paths: &[String]) -> Refusal {
         Unready::Changed => Refusal::new(
             "plan-changed",
             "The worktree, the index or HEAD changed since the plan. Make a new one.",
-            "stw commit --dry-run --json",
+            if amend {
+                "stw amend --dry-run --json"
+            } else {
+                "stw commit --dry-run --json"
+            },
         ),
     }
 }

@@ -1052,7 +1052,7 @@ fn rewrite(fx: &Fx, ws: &std::path::Path, how: Rewrite) {
         Rewrite::Amend => {
             std::fs::write(ws.join("added"), "added\n").unwrap();
             git(ws, &["add", "-A"]);
-            change(ws, &["commit", "--amend", "-m", "Amended"], 0);
+            change(ws, &["amend", "-m", "Amended"], 0);
         }
         Rewrite::Absorb => {
             std::fs::write(ws.join("note"), "one better\n").unwrap();
@@ -1125,7 +1125,7 @@ fn a_rewritten_conflict_commit_still_blocks_the_landing() {
             if file == "f" && theirs.is_some() && matches!(how, Rewrite::Amend) {
                 std::fs::write(ws.join("f"), "by hand\n").unwrap();
                 git(&ws, &["add", "-A"]);
-                change(&ws, &["commit", "--amend", "-m", "By hand"], 0);
+                change(&ws, &["amend", "-m", "By hand"], 0);
             }
             change(&ws, &["save", &id], 0);
             let shown = change(&fx.path, &["show", &id], 0);

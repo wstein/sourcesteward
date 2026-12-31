@@ -1028,15 +1028,13 @@ fn signed_commits_of_absorb_and_reword_stay_the_changes_under_a_branch() {
     }
 }
 
-/// `change commit` in the worktree, with a staged file; `--amend` where `amend`.
+/// `commit` in the worktree, with a staged file; `amend` where `amend`.
 fn commit_with(s: &Signing, amend: bool, exit: i32, env: &[(&str, &Path)]) -> (Value, String) {
     fs::write(s.ws.join("c"), format!("{amend}\n")).unwrap();
     git(&s.ws, &["add", "c"]);
     let mut command = s.command(&s.ws);
-    command.args(["change", "commit", "-m", "work", "--json"]);
-    if amend {
-        command.arg("--amend");
-    }
+    let verb = if amend { "amend" } else { "commit" };
+    command.args([verb, "-m", "work", "--json"]);
     for (name, value) in env {
         command.env(name, value);
     }
@@ -1203,7 +1201,7 @@ fn change_commit_does_not_mistake_a_hook_refusal_for_a_signing_failure() {
     let before = s.state();
     let out = s
         .command(&s.ws)
-        .args(["change", "commit", "-m", "work", "--json"])
+        .args(["commit", "-m", "work", "--json"])
         .output()
         .unwrap();
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -1224,7 +1222,7 @@ fn change_commit_names_a_missing_ssh_key_as_a_signing_failure() {
     let before = s.state();
     let out = s
         .command(&s.ws)
-        .args(["change", "commit", "-m", "work", "--json"])
+        .args(["commit", "-m", "work", "--json"])
         .output()
         .unwrap();
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -1255,7 +1253,7 @@ fn change_commit_does_not_blame_the_signer_for_an_object_store_it_cannot_write()
     mode(0o500);
     let out = s
         .command(&s.ws)
-        .args(["change", "commit", "-m", "work", "--json"])
+        .args(["commit", "-m", "work", "--json"])
         .output()
         .unwrap();
     mode(0o755);
@@ -1271,7 +1269,7 @@ fn two_saved() -> Signing {
     s
 }
 
-/// `change rewrite reword` of the two commits, then `change commit`, each with `env`: the error document of a refusal,
+/// `change rewrite reword` of the two commits, then `commit`, each with `env`: the error document of a refusal,
 /// or `None` where the command wrote its commit.
 fn commit_and_reword(s: &Signing, env: &[(&str, &str)]) -> [Option<Value>; 2] {
     let run = |args: &[&str]| {
@@ -1303,7 +1301,7 @@ fn commit_and_reword(s: &Signing, env: &[(&str, &str)]) -> [Option<Value>; 2] {
     fs::write(s.ws.join("c"), "c\n").unwrap();
     git(&s.ws, &["add", "c"]);
     let before = s.whole(&s.ws);
-    let committed = run(&["change", "commit", "-m", "work"]);
+    let committed = run(&["commit", "-m", "work"]);
     if committed.is_err() {
         assert_eq!(s.whole(&s.ws), before);
     }
@@ -1412,7 +1410,7 @@ fn a_signing_program_of_any_format_from_the_repository_is_refused() {
     }
 }
 
-/// Key, format and program from the repository, the global and the system config: `change commit` and reword do the
+/// Key, format and program from the repository, the global and the system config: `commit` and reword do the
 /// same.
 #[test]
 fn change_commit_and_reword_take_each_signing_setting_from_the_same_places() {
@@ -1465,7 +1463,7 @@ fn change_commit_and_reword_take_each_signing_setting_from_the_same_places() {
                 continue;
             }
             assert_eq!(outcomes, [None, None], "{case}");
-            // the commit of `change commit` and the one reword wrote below it
+            // the commit of `commit` and the one reword wrote below it
             assert_eq!(signed_by(&s, "HEAD"), signed_by(&s, "HEAD~1"), "{case}");
             assert_eq!(mark.exists(), what == "gpg.ssh.program", "{case}");
         }

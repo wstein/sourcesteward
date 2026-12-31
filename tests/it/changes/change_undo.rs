@@ -1,4 +1,4 @@
-//! `stw undo` and `stw redo` in the worktree of a change: an unsaved `change commit` and `change absorb` move only the
+//! `stw undo` and `stw redo` in the worktree of a change: an unsaved `commit` and `change absorb` move only the
 //! detached HEAD back; a saved stand, another worktree and a moved HEAD are refused.
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -211,7 +211,7 @@ fn undo_of_an_amend_returns_the_commit_before_it() {
     let first = commit(&ws, "g", "g\n", "feat: g");
     fs::write(ws.join("g"), "g2\n").unwrap();
     git(&ws, &["add", "g"]);
-    json(&ws, &["commit", "--amend", "-m", "feat: g2"], 0);
+    json(&ws, &["amend", "-m", "feat: g2"], 0);
     run(&ws, &["undo"], 0);
     assert_eq!(head(&ws), first);
     assert_eq!(git(&ws, &["diff", "--cached", "--name-only"]), "g");
@@ -330,7 +330,7 @@ fn an_amend_undone_and_redone_leaves_one_work_head() {
         let first = commit(&ws, "g", "g\n", "feat: g");
         fs::write(ws.join("g"), "g2\n").unwrap();
         git(&ws, &["add", "g"]);
-        json(&ws, &["commit", "--amend", "-m", "feat: g2"], 0);
+        json(&ws, &["amend", "-m", "feat: g2"], 0);
         let amended = head(&ws);
         run(&ws, &["undo"], 0);
         if redo {

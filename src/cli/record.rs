@@ -1,4 +1,4 @@
-//! `stw record commit` and its alias `stw commit`.
+//! `stw record commit` and `amend`, with their aliases `stw commit` and `stw amend`.
 use std::io::Read;
 use std::path::PathBuf;
 
@@ -7,11 +7,17 @@ use crate::error::{Error, Result};
 use crate::record::git;
 use crate::record::publish::Refusal;
 
+pub(super) const AMEND_HELP: &str =
+    "Without -m or -F the message stays. For an earlier message see stw change rewrite reword.";
+
 #[derive(clap::Subcommand)]
 pub(super) enum RecordAction {
     /// Changes the Task: commit the current contents of its tracked files
     #[command(after_help = super::EXIT_CODES)]
     Commit(CommitArgs),
+    /// Changes the Task: replace your own head commit; without -m or -F its message stays
+    #[command(before_help = AMEND_HELP, after_help = super::EXIT_CODES)]
+    Amend(CommitArgs),
 }
 
 #[derive(clap::Args)]
@@ -45,9 +51,11 @@ pub(super) struct CommitArgs {
     json: bool,
 }
 
-fn message(args: &CommitArgs) -> Result<String> {
+/// `None`: no message source was chosen.
+fn message(args: &CommitArgs) -> Result<Option<String>> {
     let Some(path) = &args.message_file else {
-        return Ok(args.message.join("\n\n"));
+        let given = !args.message.is_empty();
+        return Ok(given.then(|| args.message.join("\n\n")));
     };
     let mut text = String::new();
     if path.as_os_str() == "-" {
@@ -56,21 +64,28 @@ fn message(args: &CommitArgs) -> Result<String> {
         text = std::fs::read_to_string(path)
             .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
     }
-    Ok(text)
+    Ok(Some(text))
 }
 
-pub(super) fn commit(args: CommitArgs) -> Result<u8> {
+pub(super) fn commit(args: CommitArgs, amend: bool) -> Result<u8> {
     let cwd = std::env::current_dir()?.canonicalize()?;
     let json = args.json;
     let refuse = |code, message: String, next: &str| {
         Ok(record_store::refuse(
+            amend,
             json,
             Refusal::new(code, message, next),
         ))
     };
-    let (top, _) = match record_store::open(&cwd, !args.dry_run && !args.list_hunks) {
-        Ok(found) => found,
-        Err(refusal) => return Ok(record_store::refuse(json, refusal)),
+    // a command that commits repairs an interrupted commit itself and reports in its own form
+    let top = match record_store::top(&cwd) {
+        Ok(top) => top,
+        Err(refusal) => return Ok(record_store::refuse(amend, json, refusal)),
+    };
+    let help = if amend {
+        "stw amend --help"
+    } else {
+        "stw commit --help"
     };
     let mut named = Vec::new();
     for file in &args.files {
@@ -82,21 +97,21 @@ pub(super) fn commit(args: CommitArgs) -> Result<u8> {
     }
     if !args.hunk.is_empty() && !named.is_empty() {
         let message = "--hunk chooses the files itself; leave out the paths".into();
-        return refuse("usage", message, "stw commit --help");
+        return refuse("usage", message, help);
     }
     if args.list_hunks {
         return Ok(record_store::list_hunks(&cwd, &named));
     }
     let message = match message(&args) {
         Ok(message) => message,
-        Err(error) => return refuse("file-required", error.to_string(), "stw commit --help"),
+        Err(error) => return refuse("file-required", error.to_string(), help),
     };
     let ask = Ask {
         message,
         named,
         hunks: args.hunk,
         tracked: args.tracked,
-        amend: false,
+        amend,
         dry_run: args.dry_run,
         plan_sum: args.plan_sum,
     };

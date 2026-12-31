@@ -312,7 +312,6 @@ fn writing_commands(head: &str) -> Vec<Vec<String>> {
         v(&["label", "ID", "add", "x"]),
         v(&["save", "ID"]),
         v(&["repair", "ID", "--dry-run"]),
-        v(&["commit", "ID", "-m", "x"]),
         v(&["reconcile", "ID", "--dry-run"]),
     ]
 }

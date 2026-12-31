@@ -410,7 +410,7 @@ fn an_amend_takes_the_removal_of_a_replaced_file_only() {
     fs::create_dir(ws.join("a")).unwrap();
     fs::write(ws.join("a/x.key"), "secret\n").unwrap();
     ok(&ws, &["rm", "--after", "a"]);
-    ok(&ws, &["change", "commit", "-m", "m", "--amend"]);
+    ok(&ws, &["amend", "-m", "m"]);
     assert_eq!(changed(&ws), "D\ta\nM\tsub/b");
 }
 
@@ -519,7 +519,7 @@ fn a_sparse_checkout_commits_with_and_without_a_sparse_index() {
         assert_eq!(status(&ws), "", "{sparse}");
         assert_eq!(git(&ws, &["show", "HEAD:sub/b"]), "b", "{sparse}");
         fs::write(ws.join("keep/k"), "again\n").unwrap();
-        ok(&ws, &["change", "commit", "-m", "m", "--amend"]);
+        ok(&ws, &["amend", "-m", "m"]);
         assert_eq!(status(&ws), "", "{sparse}");
     }
 }
@@ -534,10 +534,11 @@ enum Kill {
 
 #[test]
 fn a_killed_commit_or_amend_loses_nothing() {
-    let kinds: [&[&str]; 3] = [
+    let kinds: [&[&str]; 4] = [
         &["commit", "-m", "two"],
         &["commit", "-m", "two", "--hunk"],
-        &["change", "commit", "-m", "two", "--amend"],
+        &["amend", "-m", "two"],
+        &["amend", "-m", "two", "--hunk"],
     ];
     for args in kinds {
         for point in [Kill::Reading, Kill::BeforeCommit, Kill::AfterCommit] {
@@ -635,4 +636,47 @@ fn a_rename_that_changes_only_the_case_is_committed_whole() {
         assert_eq!(git(&ws, &["show", "HEAD:A"]), "a", "{by_git}");
         assert_eq!(status(&ws), "", "{by_git}");
     }
+}
+
+#[test]
+fn amend_keeps_the_message_and_writes_nothing_without_a_difference() {
+    let fx = repo();
+    let (_, ws) = start(&fx.path);
+    fs::write(ws.join("a"), "one\n").unwrap();
+    record(&ws, &["commit", "-m", "feat: a\n\n# kept\n"], 0);
+    let message = git(&ws, &["log", "-1", "--format=%B"]);
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    let doc = record(&ws, &["amend"], 0);
+    assert_eq!(doc["head"], head, "{doc}");
+    assert_eq!(doc["writes"], serde_json::json!([]), "{doc}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
+    fs::write(ws.join("a"), "two\n").unwrap();
+    record(&ws, &["amend"], 0);
+    assert_ne!(git(&ws, &["rev-parse", "HEAD"]), head);
+    assert_eq!(git(&ws, &["show", "HEAD:a"]), "two");
+    assert_eq!(git(&ws, &["log", "-1", "--format=%B"]), message);
+}
+
+#[test]
+fn a_refused_amend_names_its_own_commands() {
+    let (fx, ws) = replaceable();
+    fs::write(ws.join("a"), "one\n").unwrap();
+    record(&ws, &["commit", "-m", "one"], 0);
+    let next = |args: &[&str], code: &str| {
+        let doc = record(&ws, args, 2);
+        assert_eq!(doc["error"]["code"], code, "{doc}");
+        doc["error"]["next"].as_str().unwrap().to_owned()
+    };
+    let stale = "0".repeat(64);
+    let sum = next(&["amend", "--plan-sum", &stale], "plan-changed");
+    assert_eq!(sum, "stw amend --dry-run --json");
+    let empty = next(&["amend", "-m", ""], "empty-message");
+    assert_eq!(empty, "stw amend --help");
+    // undoing the only change would leave an empty commit
+    fs::write(ws.join("a"), "a\n").unwrap();
+    next(&["amend"], "nothing-to-commit");
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    git(&fx.path, &["merge", "-q", "--ff-only", &head]);
+    next(&["amend", "-m", "again"], "commit-landed");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
 }

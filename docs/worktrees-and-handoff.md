@@ -327,7 +327,7 @@ the steps. Plain Git sees the same index.
   contents that no commit holds, and a file that was only added (`stw forget` keeps it). `--after` registers the
   removal of files that are already missing.
 
-A `stw change commit` that was killed between moving HEAD and writing the index is repaired by these commands
+A `stw commit` that was killed between moving HEAD and writing the index is repaired by these commands
 first.
 
 ## Author and check a Change
@@ -351,20 +351,11 @@ an empty name is read and shown as before. The name is stored without surroundin
 refused with `bad-name`.
 
 Run these commands in the detached worktree created by `stw change start`.
-Run `stw change commit` directly on the files in the worktree. Without paths, it commits changes to
-tracked files and new files marked with `git add -N` (intent to add). After `--`, name only the files
-to commit, relative to the worktree root. Git applies attributes, runs the commit hooks and signs as configured.
-
-For a new file, run `git add -N -- path/to/file` to include it with your tracked edits, or use
-`--tracked` to leave unknown new files out this time. The next commit checks again. Giving paths after
-`--` limits the commit to those files, including any new files you name. Confirm missing tracked files
-by naming them after `--` or recording the deletion with `git rm`.
-
-Staged additions, renames, removals and edits are accepted when they match the worktree. A path left
-out of the selection keeps its staged version. If any staged path differs from the worktree, the command
-lists the affected paths and refuses the commit. Compare `git diff --cached` with `git diff` and save
-any separate staged edits before using `git restore --staged -- path/to/file`. The index then agrees
-with HEAD for the committed paths. [Recover an interrupted commit](cleanup-and-recovery.md#an-interrupted-change-commit).
+Run `stw commit` in the worktree; [its rules](#commit-stw-record-commit) say which files it takes. Git applies
+attributes, runs the commit hooks and signs as configured. A path left out of the selection keeps its staged
+version. If any staged path differs from the worktree, the command lists the paths and refuses; compare
+`git diff --cached` with `git diff` and save any separate staged edits before `git restore --staged -- path/to/file`.
+[Recover an interrupted commit](cleanup-and-recovery.md#an-interrupted-change-commit).
 
 The local record of a Change (`<git common dir>/stw/changes/<id>.json`) keeps the path of the worktree under the key
 `worktree`. A record written before the rename has the key `workspace`: it is read as `worktree` (a record is data,
@@ -373,7 +364,7 @@ worktrees below its own work tree (`<work tree>/.worktrees/<id>`); stw takes tha
 the config of the submodule's git dir, also when it runs inside a worktree of the Change.
 
 ```sh
-stw change commit -m "fix: describe the change" -- path/to/file
+stw commit -m "fix: describe the change" -- path/to/file
 stw change save
 stw change check --base "$base"
 ```
@@ -382,22 +373,15 @@ Use the full commit ID directly before the work as `$base`. The check prints
 the exact HEAD for review after verifying each commit in the linear range
 (up to 200). After a rebase, check against the new base and review its new HEAD.
 
-By default `--amend` also includes every tracked worktree edit. Use paths to limit the edits.
-For the message alone use `stw change rewrite reword`.
+`stw amend` (`stw record amend`) replaces your own head commit of the Change with it plus what `stw commit` would
+take now, chosen the same way. Without `-m` or `-F` the message stays as it is, an empty one too. When neither
+content nor message would change, nothing is written. A commit at or below the base is refused
+(`amend-outside-change`), as is one that already landed (`commit-landed`). For an earlier message use `stw change rewrite reword`.
 
-`stw change commit --amend -m "updated message"` replaces a commit that
-carries the same Change trailer or no `Stw-Id` line; in the second case the
-trailer is added to the new message. A commit with another Change's trailer or a
-malformed one is refused (`invalid-change-trailer`). The base commit and a head
-that is outside the Change's range are refused (`amend-outside-change`). Commit hooks and configured signing
-run as with a Git commit. If a hook removes or changes the trailer, the command
-reports the new commit ID and leaves it in the worktree for inspection.
-Commit and amend leave saving the Change record to `stw change save`.
-
-`stw change commit` checks the message Git wrote, including edits by a hook.
+`stw commit` checks the message Git wrote, including edits by a hook.
 `stw change prepare` checks the commits in the resulting landing range.
 Use a Conventional Commits subject such as `fix(cli): show the target`.
-At commit time, both the hook and `stw change commit` leave `fixup! `,
+At commit time, both the hook and `stw commit` leave `fixup! `,
 `squash! ` and `amend! ` subjects alone for Git's autosquash. If one remains
 in the landing range, `prepare` warns about it. The [release entry belongs to the Change](review-and-watch.md#review-a-local-change).
 For compatibility with drafts based on commit messages, `feat` and `fix` still warn about a missing
@@ -509,7 +493,7 @@ ends the command with `signing-failed` (`--json`: `error.code`) before any ref, 
 under `refs/stw/`, checkpoints, backups (also those of an open resolve) and previews stay unsigned. A `--done` that
 cannot sign leaves the resolve open with the edited files.
 
-`change commit` (also `--amend`) runs `git commit`, which signs itself and runs its hooks. It signs with the same rules:
+`stw commit` and `stw amend` run `git commit`, which signs itself and runs its hooks. It signs with the same rules:
 stw reads and checks the setting first and tells Git on its command line whether to sign, so nothing of that reaches the
 commits that hooks make. Git gets `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM` and `GIT_CONFIG_NOSYSTEM` as stw read them,
 and the signer the same environment. A signature that fails ends the command with `signing-failed`, with `HEAD` and the
@@ -518,7 +502,7 @@ signer.
 
 Git runs and signs the rebase requested with `sync --rebase`. stw checks the setting as above and refuses
 before anything moves, says `--gpg-sign` on the command line and gives Git the config files and the signer the
-environment as for `change commit`. Where Git cannot sign, stw aborts the rebase (`signing-failed`): branch,
+environment as for `stw commit`. Where Git cannot sign, stw aborts the rebase (`signing-failed`): branch,
 files and index return to their previous state.
 
 Ctrl-C and a closed terminal also reach Git. If the signal stops Git, stw tries to abort the rebase,
@@ -1193,7 +1177,7 @@ the worktree of that Change. Without `FILE` it takes all tracked changes and ref
 current directory, it commits only those files; naming a missing file records its removal. A file that stopped being
 tracked (`stw forget`, `git rm --cached`) is committed as removed and stays in the worktree. A staged content that
 differs from the worktree refuses the commit (`staged-changes`). Give the message with `-m` (repeat it for further
-paragraphs) or `-F FILE` (`-` reads standard input). There is no `--addremove` and no `-e` yet.
+paragraphs) or `-F FILE` (`-` reads standard input). There is no `--addremove` and no `-e` yet. `stw amend` takes the same choice of files and hunks.
 
 Where a directory or a link took the place of a tracked file, or of a directory above it, the commit records the
 removal of the file only. What stands there now is untracked: `stw add` it, and ignored files stay out.

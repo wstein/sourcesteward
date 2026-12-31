@@ -152,7 +152,7 @@ fn land_refuses_a_foreign_trailer_and_names_the_fix() {
     assert!(
         doc["error"]["next"][0]["command"]
             .as_str()
-            .is_some_and(|n| n.starts_with("stw change")),
+            .is_some_and(|n| n.starts_with("stw amend")),
         "{doc}"
     );
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), foreign);

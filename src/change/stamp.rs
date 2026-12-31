@@ -43,7 +43,7 @@ pub(super) fn missing(
                 "invalid-change-trailer",
                 format!(
                     "commit {oid} of change {cid} has a Stw-Id line that is not `Stw-Id: {cid}`; \
-                     reword the commit with `stw change commit --amend` (the head) or an interactive rebase; \
+                     reword the commit with `stw amend -m` (the head) or an interactive rebase; \
                      a commit of a parent Change below yours is no error: name the base with `stw change save {cid} --base REV`"
                 ),
                 "git log -1 --format=%B",
@@ -54,7 +54,7 @@ pub(super) fn missing(
         return Err(Refusal::new(
             "change-has-merge",
             format!("change {cid} has a merge commit; add `Stw-Id: {cid}` to its commits by hand"),
-            "stw change commit --help",
+            "stw amend --help",
         ));
     }
     if !out.is_empty() {

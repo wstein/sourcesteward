@@ -608,9 +608,9 @@ pub(super) fn require_all(
                 "foreign-change-trailer",
                 format!(
                     "commit {oid} of change {cid} has a Stw-Id line that is not `Stw-Id: {cid}`{named}; \
-                     reword the commit with `stw change commit --amend` (the head) or an interactive rebase, then save"
+                     reword the commit with `stw amend -m` (the head) or an interactive rebase, then save"
                 ),
-                "stw change commit --help",
+                "stw amend --help",
             ));
         }
     }

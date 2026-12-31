@@ -1,5 +1,5 @@
 //! `stw undo [ID]`: take back one operation of the common journal (`crate::journal`). Design: `spikes/stw/cli/README.md`,
-//! section 6 (D-20261214-08). Covered: `sync`, `tidy`, `absorb`, `restack`, `change commit`, `change absorb`, `change save`
+//! section 6 (D-20261214-08). Covered: `sync`, `tidy`, `absorb`, `restack`, `commit`, `amend`, `change absorb`, `change save`
 //! (the commands that write the journal; the two before the last move the HEAD of a change worktree, the last the saved
 //! head of a change, see `crate::change::stand`).
 //!
@@ -82,7 +82,7 @@ impl Cmd {
 }
 
 pub(crate) const HELP: &str = "\
-Changes the repository: takes back an operation of `sync`, `tidy` or `restack`, and a `change commit`,
+Changes the repository: takes back an operation of `sync`, `tidy` or `restack`, and a `commit`, `amend`,
 `change absorb`, `change save`, `change rebase`, `change restack` or `change resolve --done` (the journal in <git dir>/stw/journal, 30 days and at least 50
 operations are kept). Without an ID it undoes the newest operation of this
 worktree that is not undone, and says which. With an ID it undoes that one, also an older one, as long as every
@@ -160,14 +160,14 @@ undo, as printed by `stw undo` and listed by `stw oplog operations`). Afterwards
 A ref that moved since the undo (a new commit, another operation) is refused with `moved-since` and nothing is
 written; a redo never overwrites. An undo of another worktree is refused with `foreign-operation`; `--force` overrides
 only that. A branch that is checked out in another worktree is refused with `checked-out-elsewhere`; `--force` does not
-override it. A new operation of `stw` after the undo (`sync`, `tidy`, `restack` that moved a ref, or a `change
-commit` or `change absorb` in the same worktree) is refused as
+override it. A new operation of `stw` after the undo (`sync`, `tidy`, `restack` that moved a ref, or a `commit`,
+`amend` or `change absorb` in the same worktree) is refused as
 `moved-since`, with or without an ID. Other refusals: `nothing-to-redo` (no undo to redo), `already-redone`, `not-an-undo`
 (the ID names an operation or a redo), `values-gone` (the commits of the operation are no longer in the repository),
 `file-in-the-way` (an untracked or ignored file stands where `sync` put a file), `unfinished-undo` (an interrupted undo
 is finished by `stw undo` first), `unfinished-redo` (an interrupted redo is finished by `stw redo` first). Only the ref moves, unless the operation moved index and files
 (`sync`): then `git reset --keep` runs in that worktree and a changed tracked file refuses with `dirty-worktree`. The
-operations are the ones `stw undo` covers: `sync`, `tidy`, `restack`, `change commit`, `change absorb`,
+operations are the ones `stw undo` covers: `sync`, `tidy`, `restack`, `commit`, `amend`, `change absorb`,
 `change save`, `change rebase`, `change restack` and `change resolve` (including automatic rerere).
 
 A kill during a redo leaves a record that the next `stw redo` finishes; both values stay held below refs/stw/op/ (for the

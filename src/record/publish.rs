@@ -385,6 +385,25 @@ impl CommitIndex {
         }))
     }
 
+    /// Whether the index for `git commit` holds just what the parent of `head` holds.
+    pub(crate) fn adds_nothing_to_parent_of(&self, head: ObjectId) -> Result<bool> {
+        let repo = crate::repo::open(&self.top).map_err(failed)?;
+        let commit = repo.find_commit(head).map_err(failed)?;
+        let Some(parent) = commit.parent_ids().next() else {
+            return Ok(false);
+        };
+        let tree = parent
+            .object()
+            .map_err(failed)?
+            .peel_to_tree()
+            .map_err(failed)?;
+        let held: BTreeMap<_, _> = files(&self.top, &self.committed)?
+            .into_iter()
+            .map(|(path, entry)| (path, (entry.mode, entry.id)))
+            .collect();
+        Ok(held == super::git::files_of(&tree).map_err(failed)?)
+    }
+
     /// The paths that the index for `git commit` holds otherwise than the last commit.
     pub(crate) fn changed(&self) -> Result<Vec<Vec<u8>>> {
         let mut before = self.recorded.clone();

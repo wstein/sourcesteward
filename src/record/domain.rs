@@ -213,13 +213,20 @@ pub(crate) trait RecordStore: FileStore {
     fn plan_sum(&mut self, paths: &[String]) -> Result<String, Self::Error>;
     fn prepare(&mut self, paths: &[String]) -> Result<Self::Prepared, Self::Error>;
     /// Whether the prepared record takes nothing but `paths`, and what they hold now.
+    /// Whether the record an amend would replace has this message already.
+    fn says_the_same(&mut self) -> Result<bool, Self::Error>;
     fn holds(&mut self, prepared: &Self::Prepared, paths: &[String]) -> Result<bool, Self::Error>;
     fn write(&mut self, prepared: Self::Prepared) -> Result<Self::Receipt, Self::Error>;
 }
 
 #[derive(Debug)]
 pub(crate) enum Recorded<R> {
-    Planned { paths: Vec<String>, sum: String },
+    Planned {
+        paths: Vec<String>,
+        sum: String,
+    },
+    /// An amend without a difference: nothing was written.
+    Unchanged,
     Written(R),
 }
 
@@ -332,6 +339,9 @@ pub(crate) fn commit<S: RecordStore>(
             paths,
             sum: planned,
         });
+    }
+    if request.empty && paths.is_empty() && store.says_the_same().map_err(NoRecord::Store)? {
+        return Ok(Recorded::Unchanged);
     }
     let prepared = match store.prepare(&paths) {
         Ok(prepared) => prepared,

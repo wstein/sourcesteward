@@ -128,23 +128,6 @@ pub(super) enum ChangeCommand {
         #[command(subcommand)]
         action: HookCommand,
     },
-    /// Changes the worktree: commit tracked edits and intent-to-add files with the Change's Stw-Id trailer
-    Commit {
-        /// Change id or unique prefix [default: that of the current worktree]
-        id: Option<String>,
-        /// Commit message (subject and optional body)
-        #[arg(short, long, value_name = "TEXT")]
-        message: String,
-        /// Replace the tip with all tracked edits unless paths limit them. For the message alone use change rewrite reword.
-        #[arg(long)]
-        amend: bool,
-        /// Leave unknown new files out this time. Name missing files explicitly to confirm their removal.
-        #[arg(long)]
-        tracked: bool,
-        /// Commit only these files relative to the worktree root. Name new files or mark them with git add -N. Staged edits must match the worktree.
-        #[arg(last = true, value_name = "PATH")]
-        paths: Vec<String>,
-    },
     /// Changes the worktree or your own branch: fold the staged changes into your own commits (a plan; --apply folds)
     #[command(after_help = ABSORB_HELP)]
     Absorb {

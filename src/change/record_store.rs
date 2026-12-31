@@ -20,9 +20,15 @@ pub(crate) struct Ask {
     pub(crate) hunks: Vec<String>,
     pub(crate) tracked: bool,
     pub(crate) amend: bool,
-    pub(crate) message: String,
+    /// `None`: an amend keeps the message of the commit it replaces.
+    pub(crate) message: Option<String>,
     pub(crate) dry_run: bool,
     pub(crate) plan_sum: Option<String>,
+}
+
+/// The root of the worktree at `cwd`; nothing is repaired here.
+pub(crate) fn top(cwd: &Path) -> Result<PathBuf> {
+    Ok(Ctx::open(cwd)?.top)
 }
 
 /// The root and the Git directory of the worktree at `cwd`. With `repair` an interrupted commit is
@@ -53,24 +59,42 @@ pub(crate) fn list_hunks(cwd: &Path, only: &[String]) -> u8 {
             );
             crate::error::exit::OK
         }
-        Err(refusal) => refuse(true, refusal),
+        Err(refusal) => refuse(false, true, refusal),
     }
 }
 
-/// A refusal of `stw record commit` in the form of its report.
-pub(crate) fn refuse(json: bool, refusal: Refusal) -> u8 {
-    render_report("record commit", json, Err(refusal))
+fn command(amend: bool) -> &'static str {
+    if amend {
+        "record amend"
+    } else {
+        "record commit"
+    }
+}
+
+/// A refusal of `record commit` or `amend` in the form of its report.
+pub(crate) fn refuse(amend: bool, json: bool, refusal: Refusal) -> u8 {
+    render_report(command(amend), json, Err(refusal))
 }
 
 /// `stw record commit` in the worktree at `cwd`.
 pub(crate) fn record(cwd: &Path, ask: Ask, json: bool) -> u8 {
-    let result = Ctx::open(cwd).and_then(|ctx| commit(&ctx, None, ask));
-    render_report("record commit", json, result)
+    let command = command(ask.amend);
+    let result = Ctx::open(cwd).and_then(|ctx| commit(&ctx, ask));
+    render_report(command, json, result)
 }
 
-pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, ask: Ask) -> Result<Report> {
+fn commit(ctx: &Ctx, ask: Ask) -> Result<Report> {
     super::require_readable_refs(ctx, &[])?;
-    let cid = trailer::selected_id(ctx, typed, shortid::Access::Write)?;
+    let cid = trailer::selected_id(ctx, None, shortid::Access::Write).map_err(|refusal| {
+        if refusal.code != "usage" {
+            return refusal;
+        }
+        Refusal::new(
+            "change-worktree-required",
+            "run inside the worktree of a change",
+            "stw change list",
+        )
+    })?;
     let _lock = ctx.lock(&cid)?;
     crate::signals::arm_stop().map_err(Refusal::failed)?;
     let admin = trailer::worktree(ctx, &cid)?;
@@ -87,18 +111,27 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, ask: Ask) -> Result<Report>
             trailer::verify(ctx, &cid, before)?;
         }
     }
-    let message = ask.message.trim_end_matches('\n');
     let mut prepared = Vec::new();
     if !ask.dry_run {
-        if message.trim().is_empty() {
-            return Err(Refusal::usage(
-                "empty-message",
-                "provide a commit subject",
-                "stw commit --help",
-            ));
-        }
-        prepared = trailer::prepared_message(ctx, &cid, message.as_bytes())?;
-        prepared.push(b'\n');
+        let given = ask.message.as_deref().map(|m| m.trim_end_matches('\n'));
+        prepared = match given {
+            Some(message) if !message.trim().is_empty() => {
+                line_ended(trailer::prepared_message(ctx, &cid, message.as_bytes())?)
+            }
+            None if ask.amend => kept_message(ctx, &cid, before)?,
+            _ => {
+                let help = if ask.amend {
+                    "stw amend --help"
+                } else {
+                    "stw commit --help"
+                };
+                return Err(Refusal::usage(
+                    "empty-message",
+                    "provide a commit subject",
+                    help,
+                ));
+            }
+        };
     }
     trailer::require_same_head(ctx, &admin, before)?;
     let ledger = V1Ledger {
@@ -120,6 +153,13 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, ask: Ask) -> Result<Report>
         expected: ask.plan_sum,
     };
     match domain::commit(&mut store, &request) {
+        Ok(Recorded::Unchanged) => {
+            let mut report = Report::new("done");
+            report.field("id", json!(cid));
+            report.field("head", json!(before.to_string()));
+            report.text = format!("{before}\n");
+            Ok(report)
+        }
         Ok(Recorded::Written(report)) => Ok(report),
         Ok(Recorded::Planned { paths, sum }) => {
             let mut report = Report::new("planned");
@@ -138,9 +178,24 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, ask: Ask) -> Result<Report>
                 .collect();
             Ok(report)
         }
-        Err(NoRecord::Unready(why, paths)) => Err(refusals::unready(why, &paths)),
+        Err(NoRecord::Unready(why, paths)) => Err(refusals::unready(why, &paths, ask.amend)),
         Err(NoRecord::Store(refusal)) => Err(refusal),
     }
+}
+
+fn line_ended(mut message: Vec<u8>) -> Vec<u8> {
+    message.push(b'\n');
+    message
+}
+
+/// The message of `head` as it is, an empty one too; only a missing trailer is added.
+fn kept_message(ctx: &Ctx, cid: &str, head: ObjectId) -> Result<Vec<u8>> {
+    let raw = ctx.repo.find_commit(head)?.message_raw()?.to_vec();
+    if !trailer::lacks_trailer(ctx, head)? {
+        return Ok(raw);
+    }
+    let body = raw.trim_ascii_end();
+    Ok(line_ended(trailer::prepared_message(ctx, cid, body)?))
 }
 
 struct V1Ledger<'a> {
@@ -238,25 +293,26 @@ impl CommitRecord {
     }
 }
 
-/// `--amend` replaces a commit of this Change: above its base, never the base itself or a commit
-/// that does not descend from it.
+/// An amend replaces a commit of this Change: above its base, never the base itself, a commit
+/// that does not descend from it or one that landed.
 fn require_amendable(ctx: &Ctx, cid: &str, head: ObjectId) -> Result<()> {
     let base = ctx.load(cid)?.base()?;
     let outside = || {
         Refusal::new(
             "amend-outside-change",
             format!("commit {head} is not a commit of change {cid} above its base {base}; amend only your own commits"),
-            "stw commit --help",
+            "stw amend --help",
         )
     };
     let mut cursor = head;
+    let mut above_base = false;
     for _ in 0..=REVIEW_LIMIT {
         if cursor == base {
-            return if cursor == head {
-                Err(outside())
-            } else {
-                Ok(())
-            };
+            if cursor == head {
+                return Err(outside());
+            }
+            above_base = true;
+            break;
         }
         let commit = ctx.repo.find_commit(cursor)?;
         let parent = commit.parent_ids().next().map(gix::Id::detach);
@@ -265,5 +321,15 @@ fn require_amendable(ctx: &Ctx, cid: &str, head: ObjectId) -> Result<()> {
             None => break,
         }
     }
-    Err(outside())
+    if !above_base {
+        return Err(outside());
+    }
+    if trailer::landed(ctx, head)? {
+        return Err(Refusal::new(
+            "commit-landed",
+            format!("{head} is on a default branch or landed: a landed commit is never rewritten"),
+            "stw amend --help",
+        ));
+    }
+    Ok(())
 }

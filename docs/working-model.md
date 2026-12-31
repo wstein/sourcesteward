@@ -11,7 +11,7 @@ holds the details of each step. Every command and option is as the `--help` of t
 | Step | Command | What it does |
 | --- | --- | --- |
 | Start | `stw change start --name "fix: what it does"` | Writes the record, takes the claim and makes a detached worktree in `.worktrees/ID`. |
-| Work | `stw change commit -m "fix: ..."` | Commits tracked worktree changes and intent-to-add files with the Change’s `Stw-Id` trailer. Name new or missing files after `--`. Use `--tracked` to leave unknown new files out once. Staged edits must match the worktree. |
+| Work | `stw commit -m "fix: ..."` | Commits the tracked files with the Change’s `Stw-Id` trailer. `stw add` tracks a new file; name files after `--` to commit only those, or use `--tracked` to leave untracked files out. Staged edits must match the worktree. `stw amend` replaces your own head commit. |
 | Save | `stw change save` | Records the head of the worktree as the next patch set. |
 | Check | `stw change check --base BASE` | Verifies the trailers of the range and prints the exact head for review. |
 | Prepare | `stw change prepare ID --into REF --expect-head SHA --expect-target SHA` | Rebases and saves the Change for review without moving the target. |
@@ -34,7 +34,7 @@ A commit of a Change goes from the worktree to the target branch in these steps.
 
 ```text
 file edits in the worktree             uncommitted
-  |  stw change commit
+  |  stw commit
   v
 commit on the detached HEAD            committed, not saved: the Change does not record it yet
   |  stw change save
@@ -180,7 +180,7 @@ error too). The failed check makes `land` refuse.
 
 ## Take it back
 
-`stw undo` takes back the newest operation of `sync`, `tidy`, `absorb`, `restack`, `change commit`, `change absorb`,
+`stw undo` takes back the newest operation of `sync`, `tidy`, `absorb`, `restack`, `commit`, `amend`, `change absorb`,
 `change rewrite reword` or `change save` in
 the current worktree, or the one named by its ID; `stw redo` puts it back. A moved ref normally stops undo with
 `moved-since`. When `restack --onto` changed only the parent link, undo keeps later additions such as labels

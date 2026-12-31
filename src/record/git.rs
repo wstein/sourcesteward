@@ -129,6 +129,13 @@ fn tree_files(tree: &gix::Tree<'_>, prefix: &[u8], found: &mut Files) -> Result<
     Ok(())
 }
 
+/// Mode and object of every file of `tree`.
+pub(super) fn files_of(tree: &gix::Tree<'_>) -> Result<Files> {
+    let mut found = Files::new();
+    tree_files(tree, b"", &mut found)?;
+    Ok(found)
+}
+
 /// Mode and object of every file in the last commit; nothing before the first one.
 pub(crate) fn recorded(repo: &gix::Repository) -> Result<Files> {
     let mut found = Files::new();

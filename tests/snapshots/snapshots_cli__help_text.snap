@@ -14,8 +14,9 @@ Commands:
   add          Changes the index: track new files, their contents are read at commit
   forget       Changes the index: stop tracking files and keep them
   remove       Changes the worktree and index: delete tracked files whose contents a commit holds [alias: rm]
-  record       Commits of the current Task: `record commit`
+  record       Commits of the current Task: `record commit`, `record amend`
   commit       Changes the Task: exact alias of `record commit`
+  amend        Changes the Task: exact alias of `record amend`
   ci           The tested commits of the default branch with their CI runs, jobs and change (read-only)
   ready-check  Check the read-only preconditions for marking a pull request ready
   review       Review saved Changes locally or compare pull-request heads

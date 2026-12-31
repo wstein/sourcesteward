@@ -145,7 +145,6 @@ pub(crate) fn run(
             args::HookCommand::Install { .. } => "change hook install",
             args::HookCommand::Remove => "change hook remove",
         },
-        Some(ChangeCommand::Commit { .. }) => "change commit",
         Some(ChangeCommand::Check { .. }) => "change check",
         Some(ChangeCommand::List { .. }) => "change list",
         Some(ChangeCommand::Label { .. }) => "change label",
@@ -320,23 +319,6 @@ fn execute(
             Some(head) => repair::discard(&ctx, id.as_deref(), &head, dry_run),
             None => repair::run(&ctx, id.as_deref(), dry_run),
         },
-        Some(ChangeCommand::Commit {
-            id,
-            message,
-            amend,
-            tracked,
-            paths,
-        }) => record_store::commit(
-            &ctx,
-            id.as_deref(),
-            record_store::Ask {
-                named: paths,
-                tracked,
-                amend,
-                message,
-                ..Default::default()
-            },
-        ),
         Some(ChangeCommand::Absorb {
             apply,
             plan_sum,

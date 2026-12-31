@@ -152,8 +152,8 @@ fn authored_commits_amend_and_check_a_multi_commit_range() {
         format!("one\n\nStw-Id: {id}")
     );
     stage(&ws, "two");
-    json(&ws, &["commit", &id, "-m", "two"], 0);
-    let amended = json(&ws, &["commit", "--amend", "-m", "two revised"], 0);
+    json(&ws, &["commit", "-m", "two"], 0);
+    let amended = json(&ws, &["amend", "-m", "two revised"], 0);
     let head = git(&ws, &["rev-parse", "HEAD"]);
     assert_eq!(amended["head"], head);
     assert_eq!(
@@ -211,7 +211,7 @@ fn refuses_foreign_worktree_imports_and_noncanonical_trailers() {
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     let (id, ws) = start(&fx.path);
     assert_eq!(
-        json(&fx.path, &["commit", &id, "-m", "wrong place"], 2)["error"]["code"],
+        json(&fx.path, &["commit", "-m", "wrong place"], 2)["error"]["code"],
         "change-worktree-required"
     );
     stage(&ws, "one");
@@ -341,7 +341,7 @@ fn amend_adds_a_missing_trailer_to_the_head_and_keeps_other_trailers() {
         "invalid-change-trailer"
     );
     let message = "fixed\n\nGoal.\n\nCo-Authored-By: A <a@example.org>\nUser-visible: one sentence";
-    let amended = json(&ws, &["commit", "--amend", "-m", message], 0);
+    let amended = json(&ws, &["amend", "-m", message], 0);
     let head = git(&ws, &["rev-parse", "HEAD"]);
     assert_eq!(amended["head"], head);
     assert_eq!(git(&ws, &["rev-parse", "HEAD^"]), base);
@@ -353,7 +353,7 @@ fn amend_adds_a_missing_trailer_to_the_head_and_keeps_other_trailers() {
     );
     assert_eq!(json(&ws, &["check", "--base", &base], 0)["head"], head);
 
-    let again = json(&ws, &["commit", "--amend", "-m", "fixed again"], 0);
+    let again = json(&ws, &["amend", "-m", "fixed again"], 0);
     assert_eq!(again["head"], git(&ws, &["rev-parse", "HEAD"]));
     assert_eq!(
         git(&ws, &["log", "-1", "--format=%B"]),
@@ -378,7 +378,7 @@ fn amend_refuses_a_head_with_a_foreign_trailer_and_leaves_it() {
         "imported",
         "imported\n\nStw-Id: NOTTHISID000",
     );
-    let refused = json(&ws, &["commit", "--amend", "-m", "replaced"], 2);
+    let refused = json(&ws, &["amend", "-m", "replaced"], 2);
     assert_eq!(refused["error"]["code"], "invalid-change-trailer");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), foreign);
 }
@@ -388,14 +388,14 @@ fn amend_refuses_a_head_that_is_the_base_or_not_above_it() {
     let fx = fixture();
     let (_id, ws) = start(&fx.path);
     let base = git(&ws, &["rev-parse", "HEAD"]);
-    let refused = json(&ws, &["commit", "--amend", "-m", "rewrites the base"], 2);
+    let refused = json(&ws, &["amend", "-m", "rewrites the base"], 2);
     assert_eq!(refused["error"]["code"], "amend-outside-change");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), base);
 
     let tree = git(&ws, &["rev-parse", "HEAD^{tree}"]);
     let other = git(&ws, &["commit-tree", &tree, "-m", "unrelated root"]);
     git(&ws, &["checkout", "--quiet", "--detach", &other]);
-    let refused = json(&ws, &["commit", "--amend", "-m", "not mine"], 2);
+    let refused = json(&ws, &["amend", "-m", "not mine"], 2);
     assert_eq!(refused["error"]["code"], "amend-outside-change");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), other);
 }

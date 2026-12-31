@@ -13,7 +13,7 @@ The terms of `stw`, with one place each where the details are. A term marked **p
 - **CLEAR**: `Code-Review=+2` with an explanation on one exact head, by someone other than the author and the owner of
   the Change; +1 is not enough. A pure rebase takes it along.
   See [Review a local Change](review-and-watch.md#review-a-local-change).
-- **commit**: a Git commit. In a Change, `stw change commit` writes it with the `Stw-Id` trailer.
+- **commit**: a Git commit. In a Change, `stw commit` writes it with the `Stw-Id` trailer.
   See [Author and check a Change](worktrees-and-handoff.md#author-and-check-a-change).
 - **conflict**: a place where a rebase of a Change could not merge. It is recorded with the Change and blocks landing
   until `stw change resolve` solves it or `stw undo` takes the rebase back. See [What an open conflict blocks](worktrees-and-handoff.md#what-an-open-conflict-blocks).

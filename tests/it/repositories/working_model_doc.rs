@@ -185,7 +185,7 @@ fn the_working_model_draws_the_life_of_a_commit_and_of_a_change() {
     for step in [
         "uncommitted",
         "committed, not saved",
-        "stw change commit",
+        "stw commit",
         "stw change save",
         "patch set",
         "stw review start",

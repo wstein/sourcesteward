@@ -143,10 +143,10 @@ fn after_an_undo_land_sees_one_work_head() {
     for committed in [false, true] {
         let (fx, id, ws, _, _) = two_stands();
         if committed {
-            // the same for an unsaved `stw change commit`
+            // the same for an unsaved `stw commit`
             fs::write(ws.join("h"), "h\n").unwrap();
             git(&ws, &["add", "h"]);
-            run(&ws, &["change", "commit", "-m", "feat: h"], 0);
+            run(&ws, &["commit", "-m", "feat: h"], 0);
         }
         run(&ws, &["undo"], 0);
         git(&ws, &["reset", "-q", "--hard"]);

@@ -85,8 +85,8 @@ fn a_git_amend_with_other_content_replaces_the_old_head() {
 fn a_stw_amend_with_other_content_replaces_the_old_head() {
     let (fx, id, ws, old) = saved(1);
     write_f(&ws, 8, "l08 more");
-    json(&ws, &["commit", "--amend", "-m", "own1, changed"], 0);
-    assert_replaced(&fx, &id, &ws, &old, "stw commit --amend");
+    json(&ws, &["amend", "-m", "own1, changed"], 0);
+    assert_replaced(&fx, &id, &ws, &old, "stw amend");
 }
 
 #[test]

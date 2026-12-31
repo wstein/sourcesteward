@@ -83,7 +83,7 @@ fn in_change(ctx: &Ctx, cid: &str, request: &Request) -> Result<Report> {
         ));
     }
     let _lock = request.apply.then(|| ctx.lock(cid)).transpose()?;
-    // the same checks as `change commit`: an open change, its recorded worktree, a detached HEAD, no Git operation
+    // the same checks as `record commit`: an open change, its recorded worktree, a detached HEAD, no Git operation
     let admin = trailer::worktree(ctx, cid)?;
     let tip = trailer::detached_head(ctx, &admin)?;
     let change = ctx.load(cid)?;

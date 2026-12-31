@@ -161,7 +161,7 @@ fn kept_after_reset(same: bool) -> (Fx, String, String) {
     if same {
         fs::write(ws.join("f"), &text).unwrap();
         git(&ws, &["add", "-A"]);
-        json(&ws, &["commit", "--amend", "-m", "own1"], 0);
+        json(&ws, &["amend", "-m", "own1"], 0);
     } else {
         let other = with_line(&fs::read_to_string(ws.join("f")).unwrap(), 5, "l05 other");
         own(&ws, &other, "other");

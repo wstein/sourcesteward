@@ -51,13 +51,21 @@ fn caller(args: &[&str]) -> Option<(&'static str, &'static str)> {
     }
 }
 
+/// `commit` and `amend` are commands of their own; everything else here is `stw change`.
+fn group(args: &[&str]) -> &'static [&'static str] {
+    match args.first() {
+        Some(&("commit" | "amend")) => &[],
+        _ => &["change"],
+    }
+}
+
 pub(crate) fn stw(dir: &Path, args: &[&str]) -> Output {
     assert!(dir.is_absolute(), "unconfined");
     Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(dir)
         .envs(caller(args))
         .stdin(Stdio::null())
-        .arg("change")
+        .args(group(args))
         .args(args)
         .output()
         .unwrap()
@@ -129,7 +137,7 @@ pub(crate) fn run_with_path(dir: &Path, args: &[&str], path: &str) -> Output {
         .env("PATH", path)
         .envs(caller(args))
         .stdin(Stdio::null())
-        .arg("change")
+        .args(group(args))
         .args(args)
         .output()
         .unwrap()
@@ -199,7 +207,7 @@ pub(crate) fn start_on(dir: &Path, branch: &str) -> (String, PathBuf) {
     (id, ws)
 }
 
-/// A commit in `ws`. In the worktree of a change it is made with `stw change commit` (with its `Stw-Id` trailer): `save`,
+/// A commit in `ws`. In the worktree of a change it is made with `stw commit` (with its `Stw-Id` trailer): `save`,
 /// `prepare` and `land` take a commit without one only after `save` has added it.
 pub(crate) fn commit(ws: &Path, file: &str, content: &str, message: &str) -> String {
     fs::write(ws.join(file), content).unwrap();
@@ -222,15 +230,15 @@ pub(crate) fn gcommit(ws: &Path, file: &str, content: &str, message: &str) -> St
     git(ws, &["rev-parse", "HEAD"])
 }
 
-/// Commits the tracked edits in the worktree of a change with `stw change commit`.
+/// Commits the tracked edits in the worktree of a change with `stw commit`.
 pub(crate) fn wcommit(ws: &Path, message: &str) {
     let doc = json(ws, &["commit", "-m", message], 0);
     assert_eq!(doc["outcome"], "done", "{doc}");
 }
 
-/// Replaces the commit at HEAD of the worktree of a change with `stw change commit --amend`.
+/// Replaces the commit at HEAD of the worktree of a change with `stw amend`.
 pub(crate) fn wamend(ws: &Path, message: &str) {
-    let doc = json(ws, &["commit", "--amend", "-m", message], 0);
+    let doc = json(ws, &["amend", "-m", message], 0);
     assert_eq!(doc["outcome"], "done", "{doc}");
 }
 
@@ -2301,17 +2309,17 @@ fn worktree_commit_amend_takes_tracked_edits_and_reword_is_named_in_help() {
     commit(&ws, "b", "first", "feat: b");
     fs::write(ws.join("a"), "updated").unwrap();
     fs::write(ws.join("new"), "new").unwrap();
-    let refused = json(&ws, &["commit", "--amend", "-m", "fix: edit"], 2);
+    let refused = json(&ws, &["amend", "-m", "fix: edit"], 2);
     assert_eq!(refused["error"]["next"], "stw add -- new");
     git(&ws, &["add", "-N", "--", "new"]);
-    json(&ws, &["commit", "--amend", "-m", "fix: edit"], 0);
+    json(&ws, &["amend", "-m", "fix: edit"], 0);
     assert_eq!(git(&ws, &["show", "HEAD:a"]), "updated");
     assert_eq!(git(&ws, &["show", "HEAD:new"]), "new");
     assert_eq!(git(&ws, &["status", "--porcelain"]), "");
-    let help = stw(&ws, &["commit", "--help"]);
+    let help = stw(&ws, &["amend", "--help"]);
     let text = String::from_utf8(help.stdout).unwrap();
     assert!(
-        text.contains("all tracked edits") && text.contains("change rewrite reword"),
+        text.contains("message stays") && text.contains("change rewrite reword"),
         "{text}"
     );
 }

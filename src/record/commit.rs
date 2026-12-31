@@ -201,6 +201,17 @@ impl<L: Ledger> RecordStore for GitRecord<L> {
         Ok((signer, index))
     }
 
+    fn says_the_same(&mut self) -> Result<bool> {
+        let repo = crate::repo::open(&self.top).map_err(store_failed)?;
+        let head = repo
+            .find_commit(self.before)
+            .map_err(|e| Refusal::failed(e.to_string()))?;
+        let said = head
+            .message_raw()
+            .map_err(|e| Refusal::failed(e.to_string()))?;
+        Ok(said == self.message.as_slice())
+    }
+
     fn holds(&mut self, (_, index): &Self::Prepared, paths: &[String]) -> Result<bool> {
         let names: std::collections::BTreeSet<_> =
             paths.iter().map(|path| super::git::name(path)).collect();
@@ -221,6 +232,15 @@ impl<L: Ledger> RecordStore for GitRecord<L> {
 
     fn write(&mut self, (signer, mut index): Self::Prepared) -> Result<L::Receipt> {
         let before = self.before;
+        if self.amend && index.adds_nothing_to_parent_of(before)? {
+            let mut failure = Refusal::new(
+                "nothing-to-commit",
+                "The amend would leave the commit without a change; nothing was written.",
+                "stw amend --help",
+            );
+            failure.exit = crate::error::exit::USAGE;
+            return Err(failure);
+        }
         self.ledger.require_same_head()?;
         self.ledger.begin()?;
         let result = git_runner::shared().run_with_stdin(
