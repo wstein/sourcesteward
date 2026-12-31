@@ -116,9 +116,11 @@ fn preview_reads_an_amend_and_reset_needs_a_correction() {
     r.run(&["commit", "-m", "second"]);
     assert_eq!(r.git(&["rev-parse", "HEAD^"]), amended);
     let state = r.git(&["rev-parse", "refs/stw/v2/state"]);
+    let lost = r.git(&["rev-parse", "HEAD"]);
     r.git(&["reset", "--soft", "HEAD^"]);
     let result = r.cmd(&["commit", "-m", "third"]).output().unwrap();
     assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains(&lost));
     assert!(
         String::from_utf8_lossy(&result.stderr).contains("shortened"),
         "{result:?}"
@@ -148,7 +150,7 @@ fn checking_out_another_tip_is_not_an_amend() {
 }
 
 #[test]
-fn metadata_contention_reports_the_written_head_and_undo() {
+fn metadata_contention_reports_the_written_head_and_recovery() {
     let mut r = Repo::new();
     let id = r.run(&["task", "create", "planned"]);
     let started: serde_json::Value =
@@ -168,7 +170,8 @@ fn metadata_contention_reports_the_written_head_and_undo() {
     assert_ne!(head, old);
     let message = String::from_utf8_lossy(&result.stderr);
     assert!(message.contains(&head), "{message}");
-    assert!(message.contains("stw undo "), "{message}");
+    assert!(!message.contains("stw undo "), "{message}");
+    assert!(message.contains("next stw commit"), "{message}");
     std::fs::remove_file(lock).unwrap();
     r.run(&["undo"]);
     assert_eq!(r.git(&["rev-parse", "HEAD"]), old);
@@ -207,4 +210,191 @@ fn interrupted_publication_preserves_the_git_commit_for_the_next_write() {
     assert!(data
         .windows(20)
         .any(|s| s == gix::ObjectId::from_hex(head.as_bytes()).unwrap().as_slice()));
+}
+
+impl Repo {
+    fn start(&self) -> (String, std::path::PathBuf) {
+        let id = self.run(&["task", "create", "planned"]);
+        let doc: serde_json::Value =
+            serde_json::from_str(&self.run(&["task", "start", &id, "--json"])).unwrap();
+        (id, doc["worktree"].as_str().unwrap().into())
+    }
+
+    fn task_bytes(&self, id: &str) -> Vec<u8> {
+        let addr = format!("refs/stw/v2/state:tasks/{}/{id}.cbor", &id[..2]);
+        Command::new("git")
+            .current_dir(&self.0)
+            .args(["show", &addr])
+            .output()
+            .unwrap()
+            .stdout
+    }
+
+    fn contains(&self, id: &str, head: &str) -> bool {
+        let oid = gix::ObjectId::from_hex(head.as_bytes()).unwrap();
+        self.task_bytes(id).windows(20).any(|s| s == oid.as_slice())
+    }
+}
+
+#[test]
+fn moved_stream_is_the_new_base_and_never_own_work() {
+    let mut r = Repo::new();
+    let (id, dir) = r.start();
+    let original = r.git(&["rev-parse", "HEAD"]);
+    r.git(&["commit", "--allow-empty", "-m", "upstream"]);
+    let stream = r.git(&["rev-parse", "HEAD"]);
+    r.0 = dir;
+    r.git(&["commit", "--allow-empty", "-m", "own"]);
+    r.git(&["rebase", "main"]);
+    std::fs::write(r.0.join("file"), "test").unwrap();
+    r.git(&["add", "file"]);
+    r.run(&["commit", "-m", "native"]);
+    assert!(!r.contains(&id, &original));
+    assert!(r.contains(&id, &stream));
+    assert!(r.contains(&id, &r.git(&["rev-parse", "HEAD^"])));
+}
+
+#[test]
+fn fast_forward_and_foreign_tip_are_refused() {
+    let mut r = Repo::new();
+    let (id, first) = r.start();
+    let (_, second) = r.start();
+    r.git(&["commit", "--allow-empty", "-m", "upstream"]);
+    r.0 = first;
+    r.git(&["merge", "--ff-only", "main"]);
+    std::fs::write(r.0.join("file"), "test").unwrap();
+    r.git(&["add", "file"]);
+    assert!(!r
+        .cmd(&["commit", "-m", "native"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    r.git(&["reset", "--hard", "HEAD^"]);
+    std::fs::write(r.0.join("file"), "foreign").unwrap();
+    r.git(&["add", "file"]);
+    r.run(&["commit", "-m", "foreign"]);
+    let foreign = r.git(&["rev-parse", "HEAD"]);
+    assert!(r.contains(&id, &foreign));
+    r.0 = second;
+    r.git(&["checkout", "--detach", &foreign]);
+    std::fs::write(r.0.join("file"), "test").unwrap();
+    assert!(!r
+        .cmd(&["commit", "-m", "native"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+}
+
+#[test]
+fn squash_with_identical_tree_and_followup_commit() {
+    let mut r = Repo::new();
+    let (_, dir) = r.start();
+    r.0 = dir;
+    std::fs::write(r.0.join("file"), "first").unwrap();
+    r.git(&["add", "file"]);
+    r.run(&["commit", "-m", "first"]);
+    std::fs::write(r.0.join("file"), "second").unwrap();
+    r.run(&["commit", "-m", "second"]);
+    r.git(&["reset", "--soft", "HEAD~2"]);
+    r.git(&["commit", "-m", "squash"]);
+    std::fs::write(r.0.join("file"), "third").unwrap();
+    r.run(&["commit", "-m", "third"]);
+}
+
+#[test]
+fn simultaneous_tasks_publish_both_records() {
+    let mut r = Repo::new();
+    let (a, one) = r.start();
+    let (b, two) = r.start();
+    let mut children = Vec::new();
+    for dir in [one.clone(), two.clone()] {
+        r.0 = dir;
+        std::fs::write(r.0.join("file"), r.0.display().to_string()).unwrap();
+        r.git(&["add", "file"]);
+        children.push(
+            r.cmd(&["commit", "-m", "own"])
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+    }
+    for (mut child, (id, dir)) in children.drain(..).zip([(a, one), (b, two)]) {
+        assert!(child.wait().unwrap().success());
+        r.0 = dir;
+        assert!(r.contains(&id, &r.git(&["rev-parse", "HEAD"])));
+    }
+}
+
+#[test]
+fn task_message_edits_name_the_git_command() {
+    let mut r = Repo::new();
+    let (_, dir) = r.start();
+    r.0 = dir;
+    for args in [
+        &["amend", "-m", "subject"][..],
+        &["change", "rewrite", "reword", "HEAD", "-m", "subject"][..],
+    ] {
+        let out = r.cmd(args).output().unwrap();
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("git commit --amend"),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
+fn init_names_open_v1_changes_before_switching_storage() {
+    let r = Repo::new();
+    let old = r.git(&["rev-parse", "HEAD"]);
+    r.git(&["update-ref", "-d", "refs/stw/v2/state"]);
+    let created: serde_json::Value =
+        serde_json::from_str(&r.run(&["change", "start", "--name", "legacy", "--json"])).unwrap();
+    let id = created["change"]["id"].as_str().unwrap();
+    let out = r.cmd(&["init"]).output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains(id), "{out:?}");
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), old);
+}
+
+#[test]
+fn resolved_rebase_moves_the_base_and_excludes_the_stream() {
+    let mut r = Repo::new();
+    std::fs::write(r.0.join("file"), "base").unwrap();
+    r.git(&["add", "file"]);
+    r.git(&["commit", "-m", "base"]);
+    let old = r.git(&["rev-parse", "HEAD"]);
+    let (id, dir) = r.start();
+    let main = r.0.clone();
+    r.0 = dir.clone();
+    std::fs::write(r.0.join("file"), "ours").unwrap();
+    r.run(&["commit", "-m", "own"]);
+    r.0 = main;
+    std::fs::write(r.0.join("file"), "stream").unwrap();
+    r.git(&["commit", "-am", "upstream"]);
+    let tip = r.git(&["rev-parse", "HEAD"]);
+    r.0 = dir;
+    let conflict = Command::new("git")
+        .current_dir(&r.0)
+        .args(["rebase", "main"])
+        .output()
+        .unwrap();
+    assert!(!conflict.status.success());
+    std::fs::write(r.0.join("file"), "resolved").unwrap();
+    r.git(&["add", "file"]);
+    let continued = Command::new("git")
+        .current_dir(&r.0)
+        .args(["rebase", "--continue"])
+        .env("GIT_EDITOR", "true")
+        .output()
+        .unwrap();
+    assert!(continued.status.success(), "{continued:?}");
+    let replayed = r.git(&["rev-parse", "HEAD"]);
+    std::fs::write(r.0.join("file"), "next").unwrap();
+    r.run(&["commit", "-m", "after conflict"]);
+    assert!(!r.contains(&id, &old));
+    assert!(r.contains(&id, &tip));
+    assert!(r.contains(&id, &replayed));
 }
