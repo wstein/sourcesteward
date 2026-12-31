@@ -1,4 +1,4 @@
-//! `stw add`: an existing repository becomes a submodule of a workspace, in one local commit, and a refused or
+//! `stw repo attach`: an existing repository becomes a submodule of a workspace, in one local commit, and a refused or
 //! failed run leaves the workspace as it was. The clone itself is replaced by a local cloner (no network); the
 //! git steps (`reset`, `submodule add`, `absorbgitdirs`, `commit`) run through the real runner and the real git.
 use std::cell::Cell;
@@ -7,7 +7,7 @@ use std::ffi::OsString;
 use std::path::Path;
 
 use crate::common::*;
-use stw::add::{self, CanonicalUrl, Cloner, RepoName, Request, SubPath};
+use stw::attach::{self, CanonicalUrl, Cloner, RepoName, Request, SubPath};
 use stw::error::Kind;
 use stw::git_runner::Runner;
 
@@ -135,8 +135,8 @@ fn env() -> Env {
 }
 
 impl Env {
-    fn run(&self, c: &dyn Cloner, r: &Request, dry: bool) -> stw::error::Result<add::Report> {
-        add::add(&self.ws.path, r, c, &runner(self.home.path()), dry)
+    fn run(&self, c: &dyn Cloner, r: &Request, dry: bool) -> stw::error::Result<attach::Report> {
+        attach::attach(&self.ws.path, r, c, &runner(self.home.path()), dry)
     }
 }
 
@@ -735,16 +735,16 @@ fn names_and_paths_are_validated() {
         "projects/tool"
     );
     // owner from the origin, default path
-    let r = add::parse_request("tool", None, Some("octo")).unwrap();
+    let r = attach::parse_request("tool", None, Some("octo")).unwrap();
     assert_eq!(
         (r.owner.as_str(), r.repo.as_str(), r.path.as_str()),
         ("octo", "tool", "projects/tool")
     );
     assert_eq!(r.url().as_str(), "https://github.com/octo/tool.git");
-    let r = add::parse_request("a/b", Some("x/y"), None).unwrap();
+    let r = attach::parse_request("a/b", Some("x/y"), None).unwrap();
     assert_eq!(r.path.as_str(), "x/y");
-    assert!(add::parse_request("tool", None, None).is_err());
-    assert!(add::parse_request("a/b/c", None, None).is_err());
+    assert!(attach::parse_request("tool", None, None).is_err());
+    assert!(attach::parse_request("a/b/c", None, None).is_err());
 }
 
 #[test]
@@ -752,11 +752,11 @@ fn a_relative_or_non_repository_workspace_is_a_usage_error() {
     let c = cloner(|_, _| panic!("not cloned"));
     let home = scratch();
     let r = req("octo", "tool", "projects/tool");
-    let e = add::add(Path::new("rel"), &r, &c, &runner(home.path()), false).unwrap_err();
+    let e = attach::attach(Path::new("rel"), &r, &c, &runner(home.path()), false).unwrap_err();
     assert_eq!(e.kind(), Kind::Usage);
-    let e = add::add(Path::new(""), &r, &c, &runner(home.path()), false).unwrap_err();
+    let e = attach::attach(Path::new(""), &r, &c, &runner(home.path()), false).unwrap_err();
     assert_eq!(e.kind(), Kind::Usage);
-    let e = add::add(home.path(), &r, &c, &runner(home.path()), false).unwrap_err();
+    let e = attach::attach(home.path(), &r, &c, &runner(home.path()), false).unwrap_err();
     assert_eq!(e.kind(), Kind::Usage);
 }
 
@@ -1068,7 +1068,7 @@ fn the_json_report_says_what_ran_and_whether_it_wrote() {
     assert_eq!(done["read_only"], false);
     assert_eq!(done["via"], "git");
     assert_eq!(done["clone_via"], "gix");
-    assert_eq!(done["command"], "add");
+    assert_eq!(done["command"], "repo attach");
 }
 
 #[test]
@@ -1115,19 +1115,19 @@ fn an_index_entry_below_path_refuses_even_without_the_directory() {
 #[test]
 fn clone_errors_hide_the_token_and_say_what_a_missing_credential_means() {
     let creds = Some(("x-access-token".to_string(), "tok_SECRET_123".to_string()));
-    let m = add::clone_message("request to tok_SECRET_123 failed", creds.as_ref());
+    let m = attach::clone_message("request to tok_SECRET_123 failed", creds.as_ref());
     assert!(!m.contains("tok_SECRET_123"), "{m}");
-    let m = add::clone_message("No credentials were returned at all as if x", None);
+    let m = attach::clone_message("No credentials were returned at all as if x", None);
     assert!(m.contains("not found or no access"), "{m}");
     assert!(m.contains("no token"), "{m}");
-    let m = add::clone_message(
+    let m = attach::clone_message(
         "No credentials were returned at all as if x",
         creds.as_ref(),
     );
     assert!(m.contains("not found or no access"), "{m}");
     assert!(!m.contains("no token"), "{m}");
     assert_eq!(
-        add::clone_message("connection refused", None),
+        attach::clone_message("connection refused", None),
         "connection refused"
     );
 }
@@ -1163,7 +1163,7 @@ fn a_commit_that_exists_is_never_rolled_back_even_when_git_reports_failure() {
         ),
     );
     let c = local(&src, "octo", "tool");
-    let err = add::add(
+    let err = attach::attach(
         &e.ws.path,
         &req("octo", "tool", "projects/tool"),
         &c,
@@ -1216,7 +1216,7 @@ fn a_failing_or_silent_check_attr_refuses() {
             ),
         );
         let c = cloner(|_, _| panic!("refused before the clone"));
-        let err = add::add(
+        let err = attach::attach(
             &e.ws.path,
             &req("octo", "tool", "projects/tool"),
             &c,
@@ -1463,7 +1463,7 @@ fn the_commit_of_add_is_signed_or_the_run_is_taken_back() {
         let out = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "absorption::add::the_commit_of_add_is_signed_or_the_run_is_taken_back",
+                "repositories::attach::the_commit_of_add_is_signed_or_the_run_is_taken_back",
             ])
             .env(CASE, case)
             .env("HOME", home.path())

@@ -79,11 +79,11 @@ nearest repository counts: a repository in between that has no gitlink there end
 Nested gitlinks (in a submodule's own index) are listed depth first, after the submodule that holds them, named `outer/inner`
 (`repo::list_repos`); a gitlink without a checkout is never descended into. More than 256 repositories (the root included) is
 a usage error (exit 2, text on stderr). Go fails the run with exit 1 and the JSON error code `sync-limit`, and it counts
-uninitialized and unreachable entries too; Rust counts only checked-out repositories. Only `stw add` still reads `.gitmodules` (it refuses a path that the file names
+uninitialized and unreachable entries too; Rust counts only checked-out repositories. Only `stw repo attach` still reads `.gitmodules` (it refuses a path that the file names
 already) and still takes the nearest superproject as its target.
 
 A gitlink path is untrusted (a repository can name it). It becomes a repository of `status`, `sync`, `tidy plan` and `tidy apply` only if it
-passes the rules of `stw add` (`[A-Za-z0-9._/-]`, relative, no `..`, no `-x` component, no git-special name), no component
+passes the rules of `stw repo attach` (`[A-Za-z0-9._/-]`, relative, no `..`, no `-x` component, no git-special name), no component
 is a symbolic link, and the real path of the directory is below the real path of the workspace root. Any other path is
 never listed and nothing there is read or written (no fetch, no fast-forward, no PR lookup). The repository name is the
 normalized path (no trailing `/`); a directory named twice is listed once. The refusal is reported once per path, escaped,
@@ -108,7 +108,7 @@ The workspace root of a checkout is found by repeating the nearest-superproject 
 --show-superproject-working-tree`, `sync.go:215`); the two agree on a plain nested checkout. They differ for a
 superproject that is a linked worktree: Go resolves the main worktree at every level (`mainWorktree`), Rust takes the
 linked worktree itself (covered by `a_submodule_of_a_linked_worktree_uses_that_checkout_as_superproject`). An unreadable index gives an empty list (Go: the run fails with `cannot list the submodules`, `sync.go:265`).
-Not nested-aware: `stw add` (target: the nearest superproject). `tidy plan` and `tidy apply` name repositories through
+Not nested-aware: `stw repo attach` (target: the nearest superproject). `tidy plan` and `tidy apply` name repositories through
 `list_repos` and therefore accept a nested one (`--repo outer/inner`); how `tidy apply` treats a repository that contains
 a checked-out submodule is unchanged (`tidy_apply.rs`), and its behavior on a nested repository is UNKNOWN (not tested). `lint-pr` counts the GitHub slugs of all repositories of
 the walk, nested ones included, and refuses a workspace with more than one slug without `--repo`.
@@ -761,7 +761,7 @@ Open questions (recommendation each):
 - Exit code above `--limit` (deviation 6): recommendation 2.
 - Should `kind` and `depth` also be in the default `status --json` (additive, the walk is nested there too)? Recommendation: yes,
   later, with `stack`.
-- Mutations of this flag have the prefix `AL` (`SA` is taken by `stw add`).
+- Mutations of this flag have the prefix `AL` (`SA` is taken by `stw repo attach`).
 
 ## GitHub access
 
@@ -793,9 +793,9 @@ workspace commit, or null in a preview. A preview has `outcome: planned` and `dr
 Even then, `writes` includes `local-ref` if the fetch changed origin tracking refs.
 If the commit succeeds and the index update fails, `outcome` is `failed` and `commit` still names it.
 
-## stw add
+## stw repo attach
 
-`stw add OWNER/REPO [PATH]` (`REPO` alone takes the owner of the workspace's GitHub origin; `PATH` defaults to
+`stw repo attach OWNER/REPO [PATH]` (`REPO` alone takes the owner of the workspace's GitHub origin; `PATH` defaults to
 `projects/REPO`, relative to the workspace root, which must be the top level of a git repository with a `.git`
 directory). The root is `--root`, else the superproject of the repository of the current directory, else that
 repository (a workspace without `.gitmodules` is fine), and only without any repository `$STW_ROOT`. It never creates a repository (that stays in `whr-add`) and needs read access only.

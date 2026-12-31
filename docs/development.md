@@ -43,7 +43,7 @@ detection, no warning, no test).
 | `tidy apply` | carries the plan out: deletes the local branches it marks `delete`, removes clean linked worktrees of such branches and dead worktree registrations. No confirmation flag; `--yes` is an unknown flag | local branches, worktrees, a manifest outside the repository |
 | `tidy restore` | re-creates the branches of a run from its manifest | local branches |
 | `tidy history` | lists the stored manifests (the journals of `tidy apply`), newest first, with the branches each recorded and how many `tidy restore` could create now | nothing |
-| `add` | binds an EXISTING GitHub repository as a project (git submodule) of the workspace, see "stw add" | the clone directory, `.gitmodules`, the index, `.git/modules`, one local commit |
+| `repo attach` | binds an EXISTING GitHub repository as a project (git submodule) of the workspace, see "stw repo attach" | the clone directory, `.gitmodules`, the index, `.git/modules`, one local commit |
 | `prove` | new, no Go counterpart: proves locally that a rewritten branch is the old one rebased and nothing else (eight checks, one `Carried-over:` line for `proved`), see "Local rebase proof" | nothing |
 | `restack plan` | port of the single-branch prediction of the Go `restack plan` plus a whole-stack preview (new): which level of a stack of branches rebases cleanly onto a new base, where a conflict arises (files) and which level only inherits it, see "Stack preview" | nothing (no ref, no file, no object) |
 | `restack prepare`, `apply`, `undo` | replay one direct local branch onto one direct local branch, move it, and move it back. See [restack apply](restack-apply.md) | the plan file, `refs/stw/restack-prepared/<id>`, `refs/stw/restack-applied/<id>`, `refs/stw/backup/<run>`, the branch. Apply runs no hooks |
@@ -113,13 +113,13 @@ version text that cannot be read, is refused (fail closed, `git_error: version`,
 | `status`, `tidy`, `restack plan`, `lint pr`, `lint pr-text`, `review lines` | none (no Git call) | gix only | `tests/it/git_operations/no_binaries.rs` |
 | `lint review` with `--base` and `--head` | 2.30 | `git diff` and `git patch-id --stable`, the fail-closed value; without those two flags no Git call | `tests/it/reviews/lint_files.rs` |
 | `status --fetch`, `sync` (default), `sync --prune`, `--no-prune` | 2.30 | `fetch --prune --no-prune-tags` (2.17); 2.30 is the fail-closed value, formally 2.17 | 2.17.0 |
-| `sync --submodules`, `sync restore`, `add` | 2.36 | `-c core.fsmonitor=false` is a boolean only since 2.36 (before, the value names a hook command); these ops read the index | 2.36.0 (config/core) |
+| `sync --submodules`, `sync restore`, `repo attach` | 2.36 | `-c core.fsmonitor=false` is a boolean only since 2.36 (before, the value names a hook command); these ops read the index | 2.36.0 (config/core) |
 | `worktree` | 2.46 | `GIT_NO_LAZY_FETCH` prevents local checkpoint and resume from fetching missing objects | 2.46.0 |
 | `absorb` | 2.46 | `GIT_NO_LAZY_FETCH` is honored since 2.46; an older git would fetch the missing objects of a partial clone; the one call is `git blame` | 2.46.0 (backends.md of the Go repository) |
 | `review carry-over` (with and without `--fetch`), `prove` | 2.41 | `GIT_ATTR_SOURCE` (2.40 ignores it silently, so a `-diff` attribute could hide a change from `range-diff`) | 2.41.0 |
 | `restack prepare` | 2.41 | the printed `range-diff` (`--no-color --no-patch --no-notes`); apply and undo call no git | 2.41.0 |
 
-The 2.36 bound is documentary: with Git 2.35.3 no test of `add`, `sync --submodules` or `sync restore` failed (48 failures,
+The 2.36 bound is documentary: with Git 2.35.3 no test of `repo attach`, `sync --submodules` or `sync restore` failed (48 failures,
 all range-diff or merge-tree tests that need 2.40/2.41; calls seen: check-attr 146, reset --keep 32, reset --hard 19,
 submodule add 19, absorbgitdirs 17, commit 17, submodule sync 5, update 4), so no failure was observed there.
 The 2.41 bound was shown: with 2.40.1 a worktree `.gitattributes` with `* -diff` made `range-diff` report "equal" for a
@@ -136,7 +136,7 @@ Test-only requirements (not needed at run time):
 
 Distributions (not checked against their packages): Ubuntu 24.04 ships Git 2.43.0 and covers every command. Debian 12 ships
 2.39.x and loses `review carry-over` and `prove` (shown by the version check with a 2.39.2 build, not by the Debian package);
-`sync --submodules`, `sync restore` and `add` stay available there. The suite ran green with 2.43.0 and 2.41.0, and with
+`sync --submodules`, `sync restore` and `repo attach` stay available there. The suite ran green with 2.43.0 and 2.41.0, and with
 2.40.1 the carry-over and prove tests fail at the version check (they need 2.41) and the rest passes.
 
 ## Build and test
@@ -306,12 +306,12 @@ Oracles (read-only on real repositories, throwaway repositories under `/tmp/stw-
 
 ## Not verified
 
-`stw add`: the gix clone over https was not run in the test suite (the tests replace the clone by a local copy; the
+`stw repo attach`: the gix clone over https was not run in the test suite (the tests replace the clone by a local copy; the
 checks, the git steps and the rollback run for real); a run against a live GitHub repository is a manual check. Git
 older than 2.47.3, macOS, a `url.<x>.insteadOf` rewrite (the clone ignores the user's config), concurrent runs on one
 `PATH`, and a race between the checks and the removal of a clone directory are not covered. The clone's attribute
 scan refuses a little too much (a line naming `filter` anywhere, also in an unrelated pattern); `git check-attr` is
-trusted for the workspace (its `text`/`eol`/`working-tree-encoding` effects on `.gitmodules` are not asked). `GIT_ATTR_NOSYSTEM=1` keeps `/etc/gitattributes` out of every git step of `stw add`; that this works against a real system attributes file was not checked live (no root). The
+trusted for the workspace (its `text`/`eol`/`working-tree-encoding` effects on `.gitmodules` are not asked). `GIT_ATTR_NOSYSTEM=1` keeps `/etc/gitattributes` out of every git step of `stw repo attach`; that this works against a real system attributes file was not checked live (no root). The
 `.git/modules` check before the absorb narrows the race window but does not close
 it (no `dirfd`/`O_NOFOLLOW`).
 

@@ -12,7 +12,7 @@ use crate::github::GithubState;
 use crate::output::{self, print_json};
 use crate::repo::{self, RepoRef};
 use crate::{
-    absorb, add, carryover, dev, git_runner, lint_files, lint_pr, lint_pr_cmd, oplog, prove,
+    absorb, attach, carryover, dev, git_runner, lint_files, lint_pr, lint_pr_cmd, oplog, prove,
     restack_apply, restack_plan, status, status_all, status_review, status_stats, sync, tidy,
     tidy_apply, tidy_history, tidy_similarity,
 };
@@ -81,9 +81,8 @@ use tidy_cmd::*;
 mod sync_cmd;
 use sync_cmd::*;
 
-#[path = "cli/add.rs"]
-mod add_cmd;
-use add_cmd::*;
+#[path = "cli/attach.rs"]
+mod attach_cmd;
 
 #[path = "cli/inspect.rs"]
 mod inspect_cmd;
@@ -123,7 +122,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Update existing workspace submodules
+    /// Attach and update workspace submodules
     #[command(subcommand)]
     Repo(repo_cmd::Action),
     /// Where am I in every repository (read-only)
@@ -138,9 +137,6 @@ enum Command {
     /// Fast-forward every repository to its upstream (--plan or --dry-run only shows what it would do)
     #[command(after_help = EXIT_CODES)]
     Sync(SyncArgs),
-    /// Bind an existing GitHub repository as a project (git submodule) of the workspace; one local commit
-    #[command(after_help = EXIT_CODES)]
-    Add(AddArgs),
     /// The tested commits of the default branch with their CI runs, jobs and change (read-only)
     Ci(CiArgs),
     /// Check the read-only preconditions for marking a pull request ready
@@ -287,8 +283,8 @@ fn git_command_label(command: &Command) -> &'static str {
     match command {
         Command::Status(a) if a.fetch => "status --fetch",
         Command::Status(_) => "status",
+        Command::Repo(repo_cmd::Action::Attach(_)) => "repo attach",
         Command::Repo(_) => "repo bump",
-        Command::Add(_) => "add",
         Command::Worktree { .. } => "worktree",
         Command::Change(_) => "change",
         Command::Edits(_) => "edits",
@@ -427,7 +423,6 @@ fn run(command: Command) -> Result<u8> {
             Ok(exit::OK)
         }
         Command::Repo(action) => repo_cmd::run(action),
-        Command::Add(a) => run_add(a),
         Command::Worktree { command } => crate::worktree::run(command),
         Command::Undo(args) => Ok(crate::undo::run(args, |root, name| {
             Ok(selected_repo(root, Some(name))?.path)

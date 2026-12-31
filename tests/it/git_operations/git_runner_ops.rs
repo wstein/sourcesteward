@@ -329,8 +329,8 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
     // with 2.35.3 no test of add, sync --submodules or sync restore failed (the 48 failures are range-diff/merge-tree
     // tests that need 2.40/2.41), so the bound is the documented one, not an observed failure.
     // 2.30: the fail-closed value for the fetch/update-ref vectors (their options are older, 2.29 for the fetch).
-    let sub = || stw::add::SubPath::parse("projects/tool").unwrap();
-    let name = || stw::add::RepoName::parse("tool").unwrap();
+    let sub = || stw::attach::SubPath::parse("projects/tool").unwrap();
+    let name = || stw::attach::RepoName::parse("tool").unwrap();
     let ops: Vec<(Op, Version)> = vec![
         (Op::FetchOrigin, Version(2, 30, 0)),
         (Op::FetchOriginPrune { prune: true }, Version(2, 30, 0)),
@@ -357,7 +357,7 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         (Op::CheckoutClone, Version(2, 36, 0)),
         (
             Op::SubmoduleAddExisting {
-                url: stw::add::CanonicalUrl::new(&name(), &name()),
+                url: stw::attach::CanonicalUrl::new(&name(), &name()),
                 path: sub(),
             },
             Version(2, 36, 0),

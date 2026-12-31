@@ -1,8 +1,8 @@
-//! CLI arguments, help and handlers for add.
+//! CLI arguments, help and handler for repo attach.
 use super::*;
 
 #[derive(Args)]
-pub(super) struct AddArgs {
+pub(super) struct AttachArgs {
     /// OWNER/REPO of an existing repository, or REPO (the owner of the workspace's GitHub origin is used)
     pub(super) spec: String,
     /// Where the project goes, relative to the workspace [default: projects/REPO]
@@ -18,7 +18,7 @@ pub(super) struct AddArgs {
     pub(super) root: Option<PathBuf>,
 }
 
-pub(super) fn run_add(a: AddArgs) -> Result<u8> {
+pub(super) fn run(a: AttachArgs) -> Result<u8> {
     let cwd = std::env::current_dir().unwrap_or_default();
     let root = a
         .root
@@ -29,22 +29,22 @@ pub(super) fn run_add(a: AddArgs) -> Result<u8> {
                 "no workspace root: pass --root PATH, run inside the workspace, or set STW_ROOT",
             )
         })?;
-    let root = add::absolute_root(&root)?;
+    let root = attach::absolute_root(&root)?;
     let origin_owner = repo::open_isolated(&root)
         .ok()
         .and_then(|r| repo::slug(&r))
         .and_then(|slug| slug.split('/').next().map(str::to_string));
-    let req = add::parse_request(&a.spec, a.path.as_deref(), origin_owner.as_deref())?;
+    let req = attach::parse_request(&a.spec, a.path.as_deref(), origin_owner.as_deref())?;
     let github = GithubState::discover(false);
-    let cloner = add::GixCloner {
+    let cloner = attach::GixCloner {
         credentials: github.client().map(|c| c.basic_auth()),
     };
-    let report = match add::add(&root, &req, &cloner, git_runner::shared(), a.dry_run) {
+    let report = match attach::attach(&root, &req, &cloner, git_runner::shared(), a.dry_run) {
         Ok(report) => report,
         Err(e) => match e.refusal() {
             Some(r) if a.json => {
                 print_json(&serde_json::json!({
-                    "schema_version": 2, "command": "add", "outcome": "refused",
+                    "schema_version": 2, "command": "repo attach", "outcome": "refused",
                     "error": {"code": r.code, "message": r.message, "next": r.next},
                 }));
                 eprintln!("stw: {e}");

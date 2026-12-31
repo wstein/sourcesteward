@@ -1,4 +1,4 @@
-//! `stw add OWNER/REPO [PATH]`: bind an EXISTING GitHub repository as a project (git submodule) of a Workspace.
+//! `stw repo attach OWNER/REPO [PATH]`: bind an EXISTING GitHub repository as a project (git submodule) of a Workspace.
 //!
 //! Decision (chartroom, 2026-11-08): `stw` never creates repositories (that stays in `whr-add`). Steps:
 //! 1. `gix` clones `https://github.com/OWNER/REPO.git` into `PATH`, a directory this run creates itself, without
@@ -50,7 +50,7 @@ impl RepoName {
     }
 }
 
-/// `https://github.com/OWNER/REPO.git`, the only URL `stw add` clones and records.
+/// `https://github.com/OWNER/REPO.git`, the only URL `stw repo attach` clones and records.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CanonicalUrl(String);
 
@@ -243,7 +243,7 @@ impl Report {
     pub fn to_json(&self, root: &str) -> serde_json::Value {
         let via = |v: &'static str| (!self.dry_run).then_some(v);
         serde_json::json!({
-            "schema_version": 2, "command": "add", "read_only": self.dry_run, "root": root,
+            "schema_version": 2, "command": "repo attach", "read_only": self.dry_run, "root": root,
             "owner": self.owner, "repo": self.repo, "path": self.path, "url": self.url,
             "dry_run": self.dry_run, "commit": self.commit, "gitlink": self.gitlink,
             "clone_via": via("gix"), "via": via(git_runner::VIA),
@@ -256,7 +256,7 @@ fn refused(msg: impl Into<String>) -> Error {
 }
 
 /// Add `req` to the Workspace `ws` (an absolute path, the top level of a git repository).
-pub fn add(
+pub fn attach(
     ws: &Path,
     req: &Request,
     cloner: &dyn Cloner,
@@ -582,7 +582,7 @@ fn check_gitmodules_attributes(ws: &Path, runner: &Runner) -> Result<()> {
         .is_ok_and(|m| m.file_type().is_symlink())
     {
         return Err(refused(
-            ".gitattributes is a symlink; git reads its index copy for .gitmodules and stw add does not run git with it",
+            ".gitattributes is a symlink; git reads its index copy for .gitmodules and stw repo attach does not run git with it",
         ));
     }
     for cached in [false, true] {
@@ -605,7 +605,7 @@ fn check_gitmodules_attributes(ws: &Path, runner: &Runner) -> Result<()> {
             }
             if value != "unspecified" {
                 return Err(refused(format!(
-                    "git applies {attr}: {value} for .gitmodules (an attributes file or info/attributes); stw add does not run git with it"
+                    "git applies {attr}: {value} for .gitmodules (an attributes file or info/attributes); stw repo attach does not run git with it"
                 )));
             }
             seen += 1;
@@ -775,7 +775,7 @@ fn verify_clone(sub: &Path, url: &CanonicalUrl) -> Result<()> {
 
 fn filter_refusal(file: &str) -> Error {
     refused(format!(
-        "{file} of the repository sets a filter (git-lfs, git-crypt); stw add refuses it, because a filter driver would run on checkout"
+        "{file} of the repository sets a filter (git-lfs, git-crypt); stw repo attach refuses it, because a filter driver would run on checkout"
     ))
 }
 

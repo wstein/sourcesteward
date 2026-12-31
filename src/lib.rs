@@ -6,7 +6,7 @@ mod print;
 pub mod absorb;
 pub mod absorb_apply;
 pub mod absorb_commute;
-pub mod add;
+pub mod attach;
 pub mod auth;
 pub mod carryover;
 mod change;

@@ -14,11 +14,10 @@ SourceSteward: Plan Git changes, inspect branch history, and hand off work acros
 Usage: stw <COMMAND>
 
 Commands:
-  repo         Update existing workspace submodules
+  repo         Attach and update workspace submodules
   status       Where am I in every repository (read-only)
   tidy         Branch cleanup: `plan` shows it, `apply` carries it out, `restore` undoes it
   sync         Fast-forward every repository to its upstream (--plan or --dry-run only shows what it would do)
-  add          Bind an existing GitHub repository as a project (git submodule) of the workspace; one local commit
   ci           The tested commits of the default branch with their CI runs, jobs and change (read-only)
   ready-check  Check the read-only preconditions for marking a pull request ready
   review       Review saved Changes locally or compare pull-request heads
@@ -64,17 +63,57 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw repo`
 
 ```text
-Update existing workspace submodules
+Attach and update workspace submodules
 
 Usage: stw repo <COMMAND>
 
 Commands:
-  bump  Fetch origin, verify ancestry and commit only the existing gitlink locally
-  help  Print this message or the help of the given subcommand(s)
+  attach  Bind an existing GitHub repository as a project (git submodule) of the workspace; one local commit
+  bump    Fetch origin, verify ancestry and commit only the existing gitlink locally
+  help    Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help
           Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw repo attach`
+
+```text
+Bind an existing GitHub repository as a project (git submodule) of the workspace; one local commit
+
+Usage: stw repo attach [OPTIONS] <SPEC> [PATH]
+
+Arguments:
+  <SPEC>
+          OWNER/REPO of an existing repository, or REPO (the owner of the workspace's GitHub origin is used)
+
+  [PATH]
+          Where the project goes, relative to the workspace [default: projects/REPO]
+
+Options:
+      --json
+          Print one JSON object instead of text
+
+      --dry-run
+          Run every check and change nothing
+
+      --root <PATH>
+          Workspace root, the top level of its git repository [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Exit codes:
+  0  everything asked for worked
+  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
+     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
+
+--json prints one JSON object with "schema_version" (see README.md).
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -488,45 +527,6 @@ Options:
 
       --root <PATH>
           Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
-
-  -h, --help
-          Print help (see a summary with '-h')
-
-Exit codes:
-  0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
-
---json prints one JSON object with "schema_version" (see README.md).
-
-For AI agents: https://wstein.github.io/sourcesteward/agents/
-```
-
-## `stw add`
-
-```text
-Bind an existing GitHub repository as a project (git submodule) of the workspace; one local commit
-
-Usage: stw add [OPTIONS] <SPEC> [PATH]
-
-Arguments:
-  <SPEC>
-          OWNER/REPO of an existing repository, or REPO (the owner of the workspace's GitHub origin is used)
-
-  [PATH]
-          Where the project goes, relative to the workspace [default: projects/REPO]
-
-Options:
-      --json
-          Print one JSON object instead of text
-
-      --dry-run
-          Run every check and change nothing
-
-      --root <PATH>
-          Workspace root, the top level of its git repository [default: repository or superproject of the current directory, else $STW_ROOT]
 
   -h, --help
           Print help (see a summary with '-h')
@@ -1772,7 +1772,7 @@ Options:
 
 New in stw (no Go counterpart); rules: docs/oplog-format.md, 11. The hooks `post-rewrite` (-> rewrites.log) and
 `reference-transaction` (-> refs.log) are the scripts of the spikes; they never make git fail. Opt-in: only this command
-installs them, `stw add`, `tidy` and `status` never do. No git program runs, no git config is written.
+installs them, `stw repo attach`, `tidy` and `status` never do. No git program runs, no git config is written.
 install    Both hooks into <git-common-dir>/hooks (shared by all linked worktrees), mode 755, plus one `install` line
            in events.log / events-refhook.log. Refused, with nothing written, when core.hooksPath is set (any source,
            also empty), when the hooks directory is a symbolic link, or when a hook of that name exists that is not ours
@@ -1811,7 +1811,7 @@ Options:
 
 New in stw (no Go counterpart); rules: docs/oplog-format.md, 11. The hooks `post-rewrite` (-> rewrites.log) and
 `reference-transaction` (-> refs.log) are the scripts of the spikes; they never make git fail. Opt-in: only this command
-installs them, `stw add`, `tidy` and `status` never do. No git program runs, no git config is written.
+installs them, `stw repo attach`, `tidy` and `status` never do. No git program runs, no git config is written.
 install    Both hooks into <git-common-dir>/hooks (shared by all linked worktrees), mode 755, plus one `install` line
            in events.log / events-refhook.log. Refused, with nothing written, when core.hooksPath is set (any source,
            also empty), when the hooks directory is a symbolic link, or when a hook of that name exists that is not ours
@@ -1853,7 +1853,7 @@ Options:
 
 New in stw (no Go counterpart); rules: docs/oplog-format.md, 11. The hooks `post-rewrite` (-> rewrites.log) and
 `reference-transaction` (-> refs.log) are the scripts of the spikes; they never make git fail. Opt-in: only this command
-installs them, `stw add`, `tidy` and `status` never do. No git program runs, no git config is written.
+installs them, `stw repo attach`, `tidy` and `status` never do. No git program runs, no git config is written.
 install    Both hooks into <git-common-dir>/hooks (shared by all linked worktrees), mode 755, plus one `install` line
            in events.log / events-refhook.log. Refused, with nothing written, when core.hooksPath is set (any source,
            also empty), when the hooks directory is a symbolic link, or when a hook of that name exists that is not ours
@@ -1895,7 +1895,7 @@ Options:
 
 New in stw (no Go counterpart); rules: docs/oplog-format.md, 11. The hooks `post-rewrite` (-> rewrites.log) and
 `reference-transaction` (-> refs.log) are the scripts of the spikes; they never make git fail. Opt-in: only this command
-installs them, `stw add`, `tidy` and `status` never do. No git program runs, no git config is written.
+installs them, `stw repo attach`, `tidy` and `status` never do. No git program runs, no git config is written.
 install    Both hooks into <git-common-dir>/hooks (shared by all linked worktrees), mode 755, plus one `install` line
            in events.log / events-refhook.log. Refused, with nothing written, when core.hooksPath is set (any source,
            also empty), when the hooks directory is a symbolic link, or when a hook of that name exists that is not ours
@@ -1929,7 +1929,7 @@ Options:
 
 New in stw (no Go counterpart); rules: docs/oplog-format.md, 11. The hooks `post-rewrite` (-> rewrites.log) and
 `reference-transaction` (-> refs.log) are the scripts of the spikes; they never make git fail. Opt-in: only this command
-installs them, `stw add`, `tidy` and `status` never do. No git program runs, no git config is written.
+installs them, `stw repo attach`, `tidy` and `status` never do. No git program runs, no git config is written.
 install    Both hooks into <git-common-dir>/hooks (shared by all linked worktrees), mode 755, plus one `install` line
            in events.log / events-refhook.log. Refused, with nothing written, when core.hooksPath is set (any source,
            also empty), when the hooks directory is a symbolic link, or when a hook of that name exists that is not ours

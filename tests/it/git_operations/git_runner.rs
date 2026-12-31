@@ -1364,14 +1364,14 @@ fn foreground_mode_kills_only_git_on_timeout_and_never_its_own_group() {
     // this process is in the group that must not be killed: still running proves it
 }
 
-// ---------------------------------------------------------------------------------------------- stw add
+// ---------------------------------------------------------------------------------------------- stw repo attach
 
 fn add_ops() -> Vec<Op> {
-    let url = stw::add::CanonicalUrl::new(
-        &stw::add::RepoName::parse("octo").unwrap(),
-        &stw::add::RepoName::parse("tool").unwrap(),
+    let url = stw::attach::CanonicalUrl::new(
+        &stw::attach::RepoName::parse("octo").unwrap(),
+        &stw::attach::RepoName::parse("tool").unwrap(),
     );
-    let path = stw::add::SubPath::parse("projects/tool").unwrap();
+    let path = stw::attach::SubPath::parse("projects/tool").unwrap();
     vec![
         Op::CheckAttrGitmodules { cached: false },
         Op::CheckAttrGitmodules { cached: true },
@@ -1382,7 +1382,7 @@ fn add_ops() -> Vec<Op> {
         },
         Op::AbsorbGitDirs { path: path.clone() },
         Op::CommitSubmodule {
-            name: stw::add::RepoName::parse("tool").unwrap(),
+            name: stw::attach::RepoName::parse("tool").unwrap(),
             path,
         },
     ]
@@ -1720,7 +1720,7 @@ fn output_that_arrives_after_git_exited_is_still_read() {
         .run(
             &repo,
             Op::SubmoduleSync {
-                path: stw::add::SubPath::parse("sub").unwrap(),
+                path: stw::attach::SubPath::parse("sub").unwrap(),
             },
         )
         .unwrap();

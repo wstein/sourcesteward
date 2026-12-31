@@ -677,57 +677,57 @@ m VC16 'an invalid carry-over to the source ends the search instead of falling b
                     if let Ok(mut src) = self.valid(q) {' \
   review_states 'run::invalid_carry_to_source_is_skipped_for_an_earlier_line.json'
 
-m SA1 'stw add: a filter attribute in the tree is not refused' src/add.rs \
+m SA1 'stw repo attach: a filter attribute in the tree is not refused' src/attach.rs \
   'if sets_filter(&String::from_utf8_lossy(&obj.data)) {' 'if false {' \
   add 'a_tracked_filter_attribute_is_refused_before_the_work_tree_is_written'
-m SA2 'stw add: the origin of the clone is not compared' src/add.rs \
+m SA2 'stw repo attach: the origin of the clone is not compared' src/attach.rs \
   'if origin.as_deref() != Some(url.as_str()) {' 'if false {' \
   add 'a_clone_with_another_origin_is_refused'
-m SA3 'stw add: rollback keeps the changed workspace config' src/add.rs \
+m SA3 'stw repo attach: rollback keeps the changed workspace config' src/attach.rs \
   '            restore(self.gitdir.join("config"), &snap.config, &mut problems);
 ' '' \
   add 'a_failure_after_the_add_restores_gitmodules_index_config_and_the_git_dir'
-m SA4 'stw add: rollback keeps .git/modules/PATH' src/add.rs \
+m SA4 'stw repo attach: rollback keeps .git/modules/PATH' src/attach.rs \
   'if let Err(e) = std::fs::remove_dir_all(&self.modules) {' 'if let Err(e) = Ok::<(), std::io::Error>(()) {' \
   add 'a_failure_after_the_add_restores_gitmodules_index_config_and_the_git_dir'
-m SA5 'stw add: the workspace config is not checked' src/add.rs \
+m SA5 'stw repo attach: the workspace config is not checked' src/attach.rs \
   'git_runner::check_config_for_add(ws, false).map_err(|e| refused(e.to_string()))?;' '' \
   add 'a_workspace_config_that_runs_a_program_is_refused_before_anything_is_cloned'
-m SA6 'stw add: mergetool/difftool cmd key is not refused' src/git_runner.rs \
+m SA6 'stw repo attach: mergetool/difftool cmd key is not refused' src/git_runner.rs \
   'key == TOOL_COMMAND_KEY' 'false' \
   git_runner 'the_add_config_check_refuses_program_keys_in_workspace_and_clone'
-m SA7 'stw add: the commit takes every tracked change (no pathspec)' src/git_runner.rs \
+m SA7 'stw repo attach: the commit takes every tracked change (no pathspec)' src/git_runner.rs \
   'a.extend(v(&["--", ".gitmodules"]));
                 a.push(path.as_str().to_string());' 'a.extend(v(&["-a"]));' \
   add 'other_staged_and_unstaged_changes_stay_out_of_the_commit_and_stay_as_they_were'
-m SA8 'stw add: the local steps may use a transport' src/git_runner.rs \
+m SA8 'stw repo attach: the local steps may use a transport' src/git_runner.rs \
   '_ => "none",' '_ => "file:ssh:git:http:https",' \
   git_runner 'the_add_vectors_are_fixed_unsigned_filterless_and_without_a_transport'
 
-m SA11 'stw add: STW_ROOT wins over the repository of the current directory' src/cli/add.rs \
+m SA11 'stw repo attach: STW_ROOT wins over the repository of the current directory' src/cli/attach.rs \
   'repo::add_root(&cwd))' 'repo::default_root(&cwd)).or_else(|| repo::top_level(&cwd))' \
   cli 'add_prefers_the_repository_of_the_current_directory_over_stw_root'
-m SA13 'stw add: the token is not masked in clone errors' src/add.rs \
+m SA13 'stw repo attach: the token is not masked in clone errors' src/attach.rs \
   'let secrets: Vec<String> = credentials.map(|(_, t)| t.clone()).into_iter().collect();' 'let secrets: Vec<String> = Vec::new();' \
   add 'clone_errors_hide_the_token_and_say_what_a_missing_credential_means'
-m SA14 'stw add: an index entry below PATH is not seen' src/add.rs \
+m SA14 'stw repo attach: an index entry below PATH is not seen' src/attach.rs \
   'if path == p || path.starts_with(&prefix) {' 'if path == p {' \
   add 'an_index_entry_below_path_refuses_even_without_the_directory'
-m SA15 'stw add: the rollback removes a .git/modules/PATH it did not create' src/add.rs \
+m SA15 'stw repo attach: the rollback removes a .git/modules/PATH it did not create' src/attach.rs \
   'if self.modules_owned' 'if true' \
   add 'a_git_dir_that_appears_during_the_run_is_refused_and_never_removed'
-m SA16 'stw add: .git/modules is not checked again before the absorb' src/add.rs \
+m SA16 'stw repo attach: .git/modules is not checked again before the absorb' src/attach.rs \
   '    modules_clear(gitdir, req)?;
     undo.own_modules();' '    undo.own_modules();' \
   add 'a_git_dir_that_appears_during_the_run_is_refused_and_never_removed'
 
-m SA9 'stw add: the check-attr answer is ignored' src/add.rs \
+m SA9 'stw repo attach: the check-attr answer is ignored' src/attach.rs \
   'if value != "unspecified" {' 'if false {' \
   add 'every_way_to_attach_a_filter_to_gitmodules_is_refused_and_no_filter_runs'
-m SA10 'stw add: a failing check-attr is not a refusal' src/add.rs \
+m SA10 'stw repo attach: a failing check-attr is not a refusal' src/attach.rs \
   '            .map_err(|e| refused(format!("git check-attr failed: {e}")))?;' '            .unwrap_or(git_runner::Output { stdout: b".gitmodules: filter: unspecified\n.gitmodules: diff: unspecified\n.gitmodules: merge: unspecified\n".to_vec(), stderr: String::new() });' \
   add 'a_failing_or_silent_check_attr_refuses'
-m SA20 'stw add: a symlinked .gitattributes is not refused' src/add.rs \
+m SA20 'stw repo attach: a symlinked .gitattributes is not refused' src/attach.rs \
   '        .is_ok_and(|m| m.file_type().is_symlink())
     {
         return Err(refused(
@@ -736,7 +736,7 @@ m SA20 'stw add: a symlinked .gitattributes is not refused' src/add.rs \
         return Err(refused(
             ".gitattributes is a symlink' \
   add 'every_way_to_attach_a_filter_to_gitmodules_is_refused_and_no_filter_runs'
-m SA12 'stw add: the rollback state is saved before the clone' src/add.rs \
+m SA12 'stw repo attach: the rollback state is saved before the clone' src/attach.rs \
 '            snapshot: None,
             created: Vec::new(),
             head_before: head_of(ws),
@@ -821,20 +821,20 @@ m SA12 'stw add: the rollback state is saved before the clone' src/add.rs \
         }
 ' \
   add 'changes_made_while_the_clone_runs_survive_a_later_failure'
-m SA17 'stw add: a filter after a closing quote is not seen in the clone' src/add.rs \
+m SA17 'stw repo attach: a filter after a closing quote is not seen in the clone' src/attach.rs \
   "matches!(c, '\"' | '-' | '!')" "matches!(c, '-' | '!')" \
   add 'a_filter_in_the_clones_attributes_is_found_however_it_is_written'
-m SA18 'stw add: a commit that exists is rolled back' src/add.rs \
+m SA18 'stw repo attach: a commit that exists is rolled back' src/attach.rs \
   '*now != self.head_before' 'false' \
   add 'a_commit_that_exists_is_never_rolled_back_even_when_git_reports_failure'
-m SA19 'stw add: the superproject of a submodule is not used' src/repo/mod.rs \
+m SA19 'stw repo attach: the superproject of a submodule is not used' src/repo/mod.rs \
   'Some(superproject_of(&top).unwrap_or(top))' 'Some(top)' \
   cli 'add_run_inside_a_submodule_binds_into_the_superproject'
 
-m SA21 'stw add: the --cached check-attr run is skipped' src/add.rs \
+m SA21 'stw repo attach: the --cached check-attr run is skipped' src/attach.rs \
   'for cached in [false, true] {' 'for cached in [false] {' \
   add 'every_way_to_attach_a_filter_to_gitmodules_is_refused_and_no_filter_runs'
-m SA22 'stw add: the system attributes file is not switched off' src/git_runner.rs \
+m SA22 'stw repo attach: the system attributes file is not switched off' src/git_runner.rs \
   'set("GIT_ATTR_NOSYSTEM", "1".into());' 'let _ = ();' \
   git_runner 'the_add_vectors_are_fixed_unsigned_filterless_and_without_a_transport'
 
@@ -1089,7 +1089,7 @@ m SM14 "URL userinfo is printed in the rewrite note" src/sync/submodules.rs \
 m SM15 "a move that did not land is reported as moved" src/sync/submodules.rs \
   '    if landed != Some(recorded) {' '    if false && landed != Some(recorded) {' \
   sync_flags a_move_that_git_did_not_do_is_a_failure_not_a_success
-m SM16 "a submodule path with spaces is accepted" src/add.rs \
+m SM16 "a submodule path with spaces is accepted" src/attach.rs \
   "if !s
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/'))" "if false && !s
@@ -1118,8 +1118,8 @@ m SH1 "list_repos lists a refused path as a repository" src/repo/mod.rs \
         }
         let name = p.clone();' \
   submodule_paths sync_apply_hints_at_refused_paths_and_leaves_their_repositories_alone
-m SH2 "the path rules of stw add are not applied to .gitmodules paths" src/repo/mod.rs \
-  "let Ok(sub) = crate::add::SubPath::parse(p) else {" "let Ok(sub) = crate::add::SubPath::parse(\"x\") else {" \
+m SH2 "the path rules of stw repo attach are not applied to .gitmodules paths" src/repo/mod.rs \
+  "let Ok(sub) = crate::attach::SubPath::parse(p) else {" "let Ok(sub) = crate::attach::SubPath::parse(\"x\") else {" \
   submodule_paths path_rejection_rules
 m SH3 "a symbolic link among the components is accepted" src/repo/mod.rs \
   "if std::fs::symlink_metadata(&cur).is_ok_and(|m| m.file_type().is_symlink()) {
@@ -2345,7 +2345,7 @@ m GL7 'a gitlink without a .gitmodules entry is left out' src/repo/mod.rs \
         .map(|e| e.path(&index).to_str_lossy().into_owned())' \
   gitlinks a_gitlink_without_a_gitmodules_entry_is_a_repository
 
-m GL8 'add looks for the path among the gitlinks, not among the .gitmodules entries' src/add.rs \
+m GL8 'add looks for the path among the gitlinks, not among the .gitmodules entries' src/attach.rs \
   'crate::repo::gitmodules_paths(ws).iter().any(|s| s == p)' 'crate::repo::submodule_paths(ws).iter().any(|s| s == p)' \
   add a_gitmodules_entry_for_path_refuses_even_without_a_gitlink
 
@@ -2558,7 +2558,7 @@ m OL48 'oplog: a line of white space is skipped like an empty one' src/oplog/par
 m OL49 'oplog: an empty line is a bad line in the gaps section of the timeline' src/oplog/parse.rs \
   '        .filter(|l| !l.is_empty())' '        .filter(|_| true)' \
   oplog_read empty_lines_are_not_bad_lines
-# `stw status PATH..` (prefix AL: SA is taken by `stw add`)
+# `stw status PATH..` (prefix AL: SA is taken by `stw repo attach`)
 m AL1 'the depth bound does not cut the walk of the submodules' src/repo/mod.rs \
   '    if depth >= w.max_depth {' '    if false && depth >= w.max_depth {' \
   status_all the_depth_bounds_the_scan_and_a_cut_is_a_notice

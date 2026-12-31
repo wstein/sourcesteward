@@ -69,7 +69,7 @@ fn the_new_operations_have_fixed_argument_vectors() {
             "origin"
         ]
     );
-    let path = stw::add::SubPath::parse("projects/c").unwrap();
+    let path = stw::attach::SubPath::parse("projects/c").unwrap();
     assert_eq!(
         tail(&argv(Op::SubmoduleSync { path: path.clone() }), "submodule"),
         ["submodule", "sync", "--", "projects/c"]
@@ -109,7 +109,7 @@ fn the_submodule_operations_allow_no_transport_and_prune_keeps_the_fetch_transpo
             .find(|(k, _)| k == "GIT_ALLOW_PROTOCOL")
             .map(|(_, v)| v.to_string_lossy().into_owned())
     };
-    let path = stw::add::SubPath::parse("c").unwrap();
+    let path = stw::attach::SubPath::parse("c").unwrap();
     assert_eq!(
         allow(&Op::SubmoduleSync { path: path.clone() }).as_deref(),
         Some("none")
@@ -143,7 +143,7 @@ fn a_submodule_update_refuses_a_filter_driver_in_the_submodule_config() {
         .run(
             &ws,
             Op::SubmoduleUpdate {
-                path: stw::add::SubPath::parse("c").unwrap(),
+                path: stw::attach::SubPath::parse("c").unwrap(),
             },
         )
         .unwrap_err();

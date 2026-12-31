@@ -67,7 +67,7 @@ fn superproject_of(top: &Path) -> Option<PathBuf> {
         .then_some(dir)
 }
 
-/// Root for `stw add`: the superproject of the repository of `cwd`, else that repository's top level (a
+/// Root for `stw repo attach`: the superproject of the repository of `cwd`, else that repository's top level (a
 /// workspace without `.gitmodules` yet is a valid target), and only without any repository `$STW_ROOT`.
 pub fn add_root(cwd: &Path) -> Option<PathBuf> {
     if let Some(top) = top_level(cwd) {
@@ -76,7 +76,7 @@ pub fn add_root(cwd: &Path) -> Option<PathBuf> {
     std::env::var_os("STW_ROOT").map(PathBuf::from)
 }
 
-/// `submodule.*.path` values of `<root>/.gitmodules`. Only `stw add` reads them (it writes the file and the
+/// `submodule.*.path` values of `<root>/.gitmodules`. Only `stw repo attach` reads them (it writes the file and the
 /// gitlink together); the repositories of a workspace come from `submodule_paths`.
 pub fn gitmodules_paths(root: &Path) -> Vec<String> {
     let file = root.join(".gitmodules");
@@ -123,7 +123,7 @@ pub fn submodule_paths(root: &Path) -> Vec<String> {
 }
 
 /// Why a gitlink path is not accepted as a repository of the workspace; None when it is. The text of the
-/// path is untrusted: the rules of `stw add` (`SubPath::parse`: `[A-Za-z0-9._/-]`, relative, no `..`, no `-x`
+/// path is untrusted: the rules of `stw repo attach` (`SubPath::parse`: `[A-Za-z0-9._/-]`, relative, no `..`, no `-x`
 /// component, no git-special name), no symbolic link among its components, and the real path of an existing
 /// directory stays below the real path of the root. The reason does not repeat the path.
 pub fn path_rejection(root: &Path, p: &str) -> Option<String> {
@@ -132,7 +132,7 @@ pub fn path_rejection(root: &Path, p: &str) -> Option<String> {
     {
         return Some("rename with git mv; stw handles only [A-Za-z0-9._/-]".into());
     }
-    let Ok(sub) = crate::add::SubPath::parse(p) else {
+    let Ok(sub) = crate::attach::SubPath::parse(p) else {
         return Some(
             "not a plain relative path (no empty, '.', '..' or '-x' component, no git-special name)"
                 .into(),
@@ -327,7 +327,7 @@ pub fn accepted_name(root: &Path, p: &str) -> Option<String> {
     if path_rejection(root, p).is_some() {
         return None;
     }
-    crate::add::SubPath::parse(p)
+    crate::attach::SubPath::parse(p)
         .ok()
         .map(|s| s.as_str().to_string())
 }
@@ -400,7 +400,7 @@ pub(crate) fn open_for_commit(path: &Path) -> Result<gix::Repository> {
 }
 
 /// Open a repository reading only its own config files (no user, no system config, no environment
-/// selectors). For `stw add`, which inspects a fresh clone and the workspace before any git program runs.
+/// selectors). For `stw repo attach`, which inspects a fresh clone and the workspace before any git program runs.
 pub fn open_isolated(path: &Path) -> Result<gix::Repository> {
     Ok(gix::open_opts(path, gix::open::Options::isolated())?)
 }

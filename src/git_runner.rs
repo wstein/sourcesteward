@@ -309,7 +309,7 @@ pub const PULL_HEAD_NAMESPACE: &str = "refs/stw/carry-over/";
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 /// The operations that run through `git`. Each has a fixed argument vector and its own minimum version.
-/// The operations of `stw add` carry validated values (`add::CanonicalUrl`, `add::SubPath`,
+/// The operations of `stw repo attach` carry validated values (`add::CanonicalUrl`, `add::SubPath`,
 /// `add::RepoName`), never free text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Op {
@@ -332,37 +332,37 @@ pub enum Op {
     /// `git submodule sync -- <path>` in the superproject: rewrites the submodule's `remote.origin.url` and the
     /// superproject's `submodule.<name>.url` from `.gitmodules`. Local, no network (`stw sync --submodules`).
     SubmoduleSync {
-        path: crate::add::SubPath,
+        path: crate::attach::SubPath,
     },
     /// `git submodule update --no-fetch --checkout -- <path>` in the superproject: the initialized submodule goes to
     /// the commit the superproject records. No fetch, no init, no clone, no recursion; `--checkout` wins over a
     /// configured `submodule.<name>.update`. The submodule's own config is checked like the superproject's, and
     /// refused when it names a `filter.*` driver (a checkout would start it).
     SubmoduleUpdate {
-        path: crate::add::SubPath,
+        path: crate::attach::SubPath,
     },
     /// `git check-attr filter diff merge -- .gitmodules` (`cached`: from the index only): what git itself would
-    /// apply to `.gitmodules` when `stw add` commits it. Prints one `path: attribute: value` line per attribute.
+    /// apply to `.gitmodules` when `stw repo attach` commits it. Prints one `path: attribute: value` line per attribute.
     CheckAttrGitmodules {
         cached: bool,
     },
-    /// `git reset --hard HEAD` in a fresh clone that was fetched without a work tree (`stw add`). Runs
+    /// `git reset --hard HEAD` in a fresh clone that was fetched without a work tree (`stw repo attach`). Runs
     /// with `core.attributesFile=/dev/null`; the caller has verified that no attribute file of the tree
     /// sets a filter.
     CheckoutClone,
     /// `git submodule add -- <url> <path>` on the present clone at `<path>`: local, no network.
     SubmoduleAddExisting {
-        url: crate::add::CanonicalUrl,
-        path: crate::add::SubPath,
+        url: crate::attach::CanonicalUrl,
+        path: crate::attach::SubPath,
     },
     /// `git submodule absorbgitdirs -- <path>`: the clone's git dir moves to `.git/modules/<path>`.
     AbsorbGitDirs {
-        path: crate::add::SubPath,
+        path: crate::attach::SubPath,
     },
-    /// The one commit of `stw add`: `commit -m "add <name> submodule" -- .gitmodules <path>`.
+    /// The one commit of `stw repo attach`: `commit -m "add <name> submodule" -- .gitmodules <path>`.
     CommitSubmodule {
-        name: crate::add::RepoName,
-        path: crate::add::SubPath,
+        name: crate::attach::RepoName,
+        path: crate::attach::SubPath,
     },
     /// `git range-diff OLD_BASE..OLD_HEAD NEW_BASE..NEW_HEAD`, rows only (`--no-patch`); carry-over. `via: git`.
     RangeDiff {
@@ -1448,7 +1448,7 @@ impl Op {
         }
     }
 
-    /// Extra `-c` pairs after the shared leading ones. The `stw add` operations never sign, never use
+    /// Extra `-c` pairs after the shared leading ones. The `stw repo attach` operations never sign, never use
     /// a configured or global attributes file (it would attach filter drivers) and never use a pager.
     fn extra_leading(&self, eol: WorktreeEol) -> &'static [&'static str] {
         match self {
@@ -1548,7 +1548,7 @@ impl Op {
         }
     }
 
-    /// Value of `GIT_ALLOW_PROTOCOL` of the child. The `stw add` operations are local: no transport at all.
+    /// Value of `GIT_ALLOW_PROTOCOL` of the child. The `stw repo attach` operations are local: no transport at all.
     fn allow_protocol(&self) -> &'static str {
         match self {
             Op::FetchOrigin
@@ -2275,7 +2275,7 @@ impl Runner {
         set("GIT_PAGER", "cat".into());
         set("GIT_EDITOR", "true".into());
         set("GIT_ALLOW_PROTOCOL", op.allow_protocol().into());
-        // the operations of `stw add` evaluate attributes: no system attributes file (`/etc/gitattributes`)
+        // the operations of `stw repo attach` evaluate attributes: no system attributes file (`/etc/gitattributes`)
         if !matches!(
             op,
             Op::FetchOrigin
@@ -3003,7 +3003,7 @@ fn refuse_info_attributes(repo: &Path) -> std::result::Result<(), GitError> {
 /// refuses the literal shell name anywhere in this file; this is a config key, not a program.
 const TOOL_COMMAND_KEY: &str = concat!("c", "md");
 
-/// Keys that `stw add` refuses in the repository's own config (local and worktree scope) on top of
+/// Keys that `stw repo attach` refuses in the repository's own config (local and worktree scope) on top of
 /// `runs_a_command`: filter drivers, signing programs, diff/merge/tool commands, program-starting `core` keys,
 /// aliases, pagers, trailers, per-remote programs and submodule update commands. The list is by key name
 /// (conservative: `core.fsmonitor=true` is refused, `=false` too). The user's own config is not scanned.
@@ -3030,7 +3030,7 @@ fn refused_by_add(section: &str, sub: Option<&str>, key: &str) -> bool {
     }
 }
 
-/// The config check of `stw add`, for the Workspace (`clone = false`) and for the fresh clone
+/// The config check of `stw repo attach`, for the Workspace (`clone = false`) and for the fresh clone
 /// (`clone = true`, where `core.worktree` is refused too: a clone made by this run has none).
 pub fn check_config_for_add(repo: &Path, clone: bool) -> std::result::Result<(), GitError> {
     refuse_config(repo, &|section, sub, key| {

@@ -1,3 +1,4 @@
+pub(crate) mod attach;
 pub(crate) mod cli;
 pub(crate) mod discover_cli;
 pub(crate) mod gitlinks;

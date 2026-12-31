@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use super::{Opts, SyncRec};
-use crate::add::SubPath;
+use crate::attach::SubPath;
 use crate::git_runner::{self, Op};
 use crate::github::reads::escape_untrusted;
 use crate::repo;

@@ -81,7 +81,7 @@ Exit codes:
 pub(super) const OPLOG_HOOKS_HELP: &str = "\
 New in stw (no Go counterpart); rules: docs/oplog-format.md, 11. The hooks `post-rewrite` (-> rewrites.log) and
 `reference-transaction` (-> refs.log) are the scripts of the spikes; they never make git fail. Opt-in: only this command
-installs them, `stw add`, `tidy` and `status` never do. No git program runs, no git config is written.
+installs them, `stw repo attach`, `tidy` and `status` never do. No git program runs, no git config is written.
 install    Both hooks into <git-common-dir>/hooks (shared by all linked worktrees), mode 755, plus one `install` line
            in events.log / events-refhook.log. Refused, with nothing written, when core.hooksPath is set (any source,
            also empty), when the hooks directory is a symbolic link, or when a hook of that name exists that is not ours

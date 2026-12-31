@@ -187,7 +187,7 @@ stw tidy plan --root . --offline
 `status` reports local changes, branches, upstream divergence and submodule
 pin drift. With GitHub access it can also list issues and review evidence.
 `tidy plan` explains which branches qualify for cleanup and why.
-`stw sync --plan` previews upstream updates. `stw add` registers an
+`stw sync --plan` previews upstream updates. `stw repo attach` registers an
 existing GitHub repository as a submodule of the workspace.
 
 Run `stw repo bump projects/demo --dry-run` to fetch origin and preview

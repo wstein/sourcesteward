@@ -1,5 +1,5 @@
 //! Repository discovery in the commands: `GIT_CEILING_DIRECTORIES` hides the repository above the start, for
-//! the workspace root (`status`), the root of `stw add` and `review carry-over`. Without the variable the same
+//! the workspace root (`status`), the root of `stw repo attach` and `review carry-over`. Without the variable the same
 //! start finds the repository, so each assertion on the hidden case has its visible counterpart.
 use crate::common::FixtureCommand as _;
 use std::process::{Command, Output};
@@ -50,9 +50,9 @@ fn a_ceiling_hides_the_workspace_root_of_status() {
 #[test]
 fn a_ceiling_hides_the_root_of_add() {
     let (_fx, top, sub) = world();
-    let o = run(&sub, None, &["add", "x/y"]);
+    let o = run(&sub, None, &["repo", "attach", "x/y"]);
     assert!(!text(&o).contains("no workspace root"), "{}", text(&o));
-    let o = run(&sub, Some(&top), &["add", "x/y"]);
+    let o = run(&sub, Some(&top), &["repo", "attach", "x/y"]);
     assert_eq!(o.status.code(), Some(2), "{}", text(&o));
     assert!(text(&o).contains("no workspace root"), "{}", text(&o));
 }

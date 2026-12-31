@@ -1,12 +1,15 @@
 //! Bump a checked-out submodule's recorded commit without changing its checkout.
 use crate::error::{Error, Result};
-use crate::{add, repo, sync::fetch};
+use crate::{attach, repo, sync::fetch};
 use std::path::PathBuf;
 use stw_model::setup::{Bumped, Bumps};
 use stw_model::{CommitId, Envelope, Next, Notice, Outcome, RefName, Repo};
 
 #[derive(clap::Subcommand)]
 pub(super) enum Action {
+    /// Bind an existing GitHub repository as a project (git submodule) of the workspace; one local commit
+    #[command(after_help = super::EXIT_CODES)]
+    Attach(super::attach_cmd::AttachArgs),
     /// Fetch origin, verify ancestry and commit only the existing gitlink locally
     Bump {
         /// Checked-out submodule path relative to the workspace
@@ -27,13 +30,16 @@ pub(super) enum Action {
 }
 
 pub(super) fn run(action: Action) -> Result<u8> {
-    let Action::Bump {
-        repo: path,
-        root,
-        to,
-        dry_run,
-        json,
-    } = action;
+    let (path, root, to, dry_run, json) = match action {
+        Action::Attach(args) => return super::attach_cmd::run(args),
+        Action::Bump {
+            repo,
+            root,
+            to,
+            dry_run,
+            json,
+        } => (repo, root, to, dry_run, json),
+    };
     let mut doc = Envelope {
         schema_version: 5,
         command: "repo bump".into(),
@@ -117,7 +123,7 @@ fn execute(
     let root = root
         .or_else(|| repo::add_root(&std::env::current_dir().ok()?))
         .ok_or_else(|| Error::usage("pass --root PATH or run inside the workspace"))?;
-    let root = add::absolute_root(&root)?;
+    let root = attach::absolute_root(&root)?;
     let child = super::selected_repo(Some(&root), Some(path))?;
     if child.path == root.join(path) && repo::submodule_paths(&root).iter().any(|p| p == path) {
         bump(&root, path, to, dry_run, json, doc, started)?;
@@ -277,7 +283,7 @@ fn bump(
     let mut edit = ws.edit_tree(tree)?;
     edit.upsert(path, gix::objs::tree::EntryKind::Commit, target)?;
     let signer = crate::commit_write::Signer::load(&ws)?;
-    let id = add::commit_binding(
+    let id = attach::commit_binding(
         &ws,
         signer,
         Some(parent.id),

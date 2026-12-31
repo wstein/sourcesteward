@@ -8,5 +8,4 @@ pub(crate) mod absorb_stack;
 pub(crate) mod absorb_sum;
 pub(crate) mod absorb_targets;
 pub(crate) mod absorb_units;
-pub(crate) mod add;
 pub(crate) mod hunk_select;
