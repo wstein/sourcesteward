@@ -31,7 +31,7 @@ pub(crate) fn report(command: &str, json: bool, result: Result<String>) -> Resul
     let (doc, code) = match result {
         Ok(id) => (json!({"schema_version":1,"command":command,"id":id}), 0),
         Err(e) => (
-            json!({"schema_version":1,"command":command,"outcome":"refused","blocker":e.to_string()}),
+            json!({"schema_version":1,"command":command,"outcome":if e.exit_code()==1 {"failed"}else{"refused"},"blocker":e.to_string()}),
             e.exit_code(),
         ),
     };

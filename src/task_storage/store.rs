@@ -206,8 +206,12 @@ pub(crate) fn add_task(plan: impl Fn(Id, &Registration) -> Result<Entry>) -> Res
         }
         std::thread::sleep(std::time::Duration::from_millis(2 + attempt));
     }
+    let lock = repo.common_dir().join(format!("{STATE}.lock"));
+    if lock.exists() {
+        return Err(Error::repository(format!("metadata lock at {}. Only if no stw or git process is running, remove this lock and retry",lock.display())));
+    }
     Err(Error::repository(
-        "another writer is active; repeat the command",
+        "another writer updated the metadata; retry the command",
     ))
 }
 

@@ -346,7 +346,21 @@ fn a_held_state_lock_is_bounded_and_actionable() {
     std::fs::write(&lock, b"other").unwrap();
     let out = r.create(&["example"]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("repeat"));
+    let message = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        message.contains("refs/stw/v2/state.lock")
+            && message.contains("no stw or git process")
+            && message.contains("remove"),
+        "{message}"
+    );
+    let out = r.create(&["example", "--json"]);
+    assert_eq!(out.status.code(), Some(1));
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["outcome"], "failed");
+    assert!(doc["blocker"]
+        .as_str()
+        .unwrap()
+        .contains("refs/stw/v2/state.lock"));
     assert_eq!(std::fs::read(&lock).unwrap(), b"other");
     assert_eq!(r.git(&["rev-parse", STATE]), old);
 }
