@@ -48,7 +48,7 @@ fn declare(out: &mut String, name: &str, schema: &Value) {
     writeln!(out, "}}").unwrap();
 }
 
-/// `npm run build` writes the list; this holds the committed build to the committed sources.
+/// `npm run build` writes the list; this holds the committed sources and build to it.
 #[test]
 fn the_committed_page_is_built_from_these_sources() {
     let web = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
@@ -59,6 +59,10 @@ fn the_committed_page_is_built_from_these_sources() {
         let found = stw::sha256::hex(&std::fs::read(web.join(path)).unwrap());
         assert_eq!(found, hash, "{path} changed: run npm run build in web/");
         listed.insert(path.to_owned());
+    }
+    for name in ["index.html", "app.js", "app.css", "LICENSE-svelte-MIT"] {
+        let path = format!("dist/{name}");
+        assert!(listed.contains(&path), "{path} is not held: run npm run build");
     }
     for entry in std::fs::read_dir(web.join("src")).unwrap() {
         let path = format!("src/{}", entry.unwrap().file_name().to_string_lossy());
