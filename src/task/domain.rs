@@ -33,3 +33,24 @@ pub fn choose<T: Copy + Eq>(
         "choose a unique Stream with --into (registered: {names})"
     ))
 }
+
+/// Only a planned Task can acquire its initial claim. Resolve exactly one target.
+pub fn start<T: Eq, S: Copy>(
+    open: bool,
+    has_base: bool,
+    claimed: bool,
+    target: T,
+    streams: &[(T, S)],
+) -> Result<S, &'static str> {
+    if claimed {
+        return Err("Task already claimed");
+    }
+    if !open || has_base {
+        return Err("expected a planned Task");
+    }
+    let mut found = streams.iter().filter(|(id, _)| *id == target);
+    match (found.next(), found.next()) {
+        (Some((_, stream)), None) => Ok(*stream),
+        _ => Err("expected one registered target Stream"),
+    }
+}

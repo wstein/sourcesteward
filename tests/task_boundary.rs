@@ -19,3 +19,17 @@ fn explicit_default_or_sole_stream_and_no_guessing() {
         assert!(domain::title(bad).is_err());
     }
 }
+
+#[test]
+fn start_requires_open_unbased_unclaimed_work_and_one_matching_stream() {
+    let streams = [(1, "main"), (2, "topic")];
+    assert_eq!(
+        domain::start(true, false, false, 2, &streams).unwrap(),
+        "topic"
+    );
+    assert!(domain::start(false, false, false, 1, &streams).is_err());
+    assert!(domain::start(true, true, false, 1, &streams).is_err());
+    assert!(domain::start(true, false, true, 1, &streams).is_err());
+    assert!(domain::start(true, false, false, 3, &streams).is_err());
+    assert!(domain::start(true, false, false, 1, &[(1, "a"), (1, "b")]).is_err());
+}
