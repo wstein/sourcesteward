@@ -1,9 +1,7 @@
-//! Test the V2 wire boundary without coupling the active CLI to it.
-#[path = "../src/task_storage/mod.rs"]
-mod storage;
-
+//! Independent vectors for native repository metadata.
 use std::collections::BTreeMap;
 use storage::{Document, Entry, Id, Oid, WorkItemRef};
+use stw::task_storage as storage;
 
 fn unhex(s: &str) -> Vec<u8> {
     assert_eq!(s.len() % 2, 0);
