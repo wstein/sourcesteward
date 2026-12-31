@@ -347,7 +347,18 @@ pub fn fast_forward_with(
             .worktree_file_to_object(path, &index)
             .map_err(|e| FfError::Other(format!("{name}: {e}")))?;
         if !actual.is_some_and(|(id, kind, _)| {
-            id == entry.id && entry.mode.to_tree_entry_mode() == Some(kind.into())
+            let same_mode = entry.mode.to_tree_entry_mode() == Some(kind.into());
+            let regular_files = matches!(
+                entry.mode,
+                gix::index::entry::Mode::FILE | gix::index::entry::Mode::FILE_EXECUTABLE
+            ) && matches!(
+                kind,
+                gix::object::tree::EntryKind::Blob | gix::object::tree::EntryKind::BlobExecutable
+            );
+            id == entry.id
+                && (same_mode
+                    || (regular_files
+                        && repo.config_snapshot().boolean("core.filemode") == Some(false)))
         }) {
             overlap.push(name);
         }

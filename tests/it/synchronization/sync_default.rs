@@ -646,3 +646,35 @@ fn offline_sync_reports_overlapping_edits_without_fetching() {
         "local edit\n"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn sync_respects_disabled_filemode_for_flagged_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = World::new();
+    let seed = w.p("seed");
+    std::fs::create_dir(&seed).unwrap();
+    w.git(&seed, &["init", "-q"]);
+    w.commit(&seed, "a.txt", "a\n");
+    w.git(&seed, &["update-index", "--chmod=+x", "a.txt"]);
+    w.git(&seed, &["commit", "-qm", "executable"]);
+    w.git(&w.base, &["clone", "-q", "--bare", "seed", "origin.git"]);
+    w.git(&w.base, &["clone", "-q", "origin.git", "ws"]);
+    let ws = w.p("ws");
+    w.git(&ws, &["config", "core.filemode", "false"]);
+    w.git(&ws, &["update-index", "--assume-unchanged", "a.txt"]);
+    std::fs::set_permissions(ws.join("a.txt"), std::fs::Permissions::from_mode(0o644)).unwrap();
+    w.commit(&seed, "a.txt", "upstream\n");
+    w.git(
+        &seed,
+        &[
+            "push",
+            "-q",
+            w.p("origin.git").to_str().unwrap(),
+            "HEAD:main",
+        ],
+    );
+    let (code, v, err) = w.stw(&ws, &[]);
+    assert_eq!(code, 0, "{v} {err}");
+    assert_eq!(entry(&v, "ws")["result"], "fast-forwarded", "{v}");
+}
