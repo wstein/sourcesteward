@@ -369,3 +369,277 @@ fn copying_an_object_owned_by_another_task_refuses_before_changing_files() {
     assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), state);
     assert!(!r.0.join("foreign").exists());
 }
+
+fn copy_source(kind: &str) -> (Repo, String, String, std::path::PathBuf) {
+    let mut r = Repo::new();
+    r.file("base", "original");
+    r.git(&["add", "base"]);
+    r.git(&["commit", "-m", "base"]);
+    let main = r.0.clone();
+    let task = r.run(&["task", "create", "test"]);
+    let doc: serde_json::Value =
+        serde_json::from_str(&r.run(&["task", "start", &task, "--json"])).unwrap();
+    if kind == "edit" {
+        r.file("base", "remote");
+        r.git(&["add", "base"]);
+    } else if kind == "delete" {
+        r.git(&["rm", "base"]);
+    } else {
+        r.file("source", "remote");
+        r.git(&["add", "source"]);
+    }
+    r.git(&["commit", "-m", "source"]);
+    let src = r.git(&["rev-parse", "HEAD"]);
+    r.0 = doc["worktree"].as_str().unwrap().into();
+    r.file("own", "my own parent");
+    r.run(&["add", "own"]);
+    r.run(&["commit", "-m", "own"]);
+    (r, src, task, main)
+}
+
+#[test]
+fn locked_state_refuses_before_copy_and_retry_keeps_origin() {
+    let (r, src, task, main) = copy_source("add");
+    let old = r.git(&["rev-parse", "HEAD"]);
+    let state = r.git(&["rev-parse", "refs/stw/v2/state"]);
+    let lock = main.join(".git/refs/stw/v2/state.lock");
+    std::fs::write(&lock, "held").unwrap();
+    let out = r.cmd(&["record", "copy", &src, "--json"]).output().unwrap();
+    assert!(!out.status.success());
+
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), old);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["writes"], serde_json::json!([]));
+    assert!(!r.0.join("source").exists());
+    assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    std::fs::remove_file(lock).unwrap();
+    r.run(&["record", "copy", &src]);
+    let head = r.git(&["rev-parse", "HEAD"]);
+    let edge = format!("refs/stw/v2/state:origins/{task}/{head}.json");
+    assert!(r.git(&["show", &edge]).contains(&src));
+}
+#[test]
+fn locked_head_refuses_before_read_tree() {
+    let (r, src, _, _) = copy_source("add");
+    let admin = std::path::PathBuf::from(r.git(&["rev-parse", "--absolute-git-dir"]));
+    let old = r.git(&["rev-parse", "HEAD"]);
+    let index = std::fs::read(admin.join("index")).unwrap();
+    std::fs::write(admin.join("HEAD.lock"), "busy").unwrap();
+    let out = r.cmd(&["record", "copy", &src, "--json"]).output().unwrap();
+    assert!(!out.status.success());
+    let same = index == std::fs::read(admin.join("index")).unwrap();
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), old);
+    assert!(same && !r.0.join("source").exists());
+}
+
+#[test]
+fn editable_copy_refuses_an_ignored_new_path() {
+    let (r, src, _, main) = copy_source("add");
+    std::fs::write(main.join(".git/info/exclude"), "source\n").unwrap();
+    let out = r
+        .cmd(&["record", "copy", &src, "--no-commit", "--json"])
+        .output()
+        .unwrap();
+    let file = r.0.join("source").exists();
+    let index = !r.git(&["ls-files", "source"]).is_empty();
+    assert!(!out.status.success() && !file && !index);
+}
+
+#[test]
+fn hidden_local_edits_survive_copy() {
+    for kind in ["edit", "delete"] {
+        for flag in ["--skip-worktree", "--assume-unchanged"] {
+            let (r, src, _, _) = copy_source(kind);
+            r.git(&["update-index", flag, "base"]);
+            r.file("base", "local edit");
+            let out = r.cmd(&["record", "copy", &src, "--json"]).output().unwrap();
+            assert!(!out.status.success());
+            let data = std::fs::read_to_string(r.0.join("base")).unwrap_or_default();
+            assert_eq!(data, "local edit");
+        }
+    }
+}
+
+#[test]
+fn locked_index_survives_copy() {
+    let (r, src, _, _) = copy_source("add");
+    let admin = std::path::PathBuf::from(r.git(&["rev-parse", "--absolute-git-dir"]));
+    std::fs::write(admin.join("index.lock"), "held").unwrap();
+    let out = r.cmd(&["record", "copy", &src, "--json"]).output().unwrap();
+    assert!(!out.status.success());
+    assert!(!r.0.join("source").exists());
+    assert_eq!(std::fs::read(admin.join("index.lock")).unwrap(), b"held");
+}
+
+#[test]
+fn ignored_parent_file_survives_nested_record_additions() {
+    for editable in [true, false] {
+        let (r, _, _, main) = copy_source("add");
+        std::fs::create_dir_all(main.join("p/q")).unwrap();
+        std::fs::write(main.join("p/q/n"), "incoming").unwrap();
+        for args in [vec!["add", "p/q/n"], vec!["commit", "-m", "nested"]] {
+            assert!(Command::new("git")
+                .current_dir(&main)
+                .args(args)
+                .status()
+                .unwrap()
+                .success());
+        }
+        let source = r.git(&["rev-parse", "main"]);
+        std::fs::write(main.join(".git/info/exclude"), "p/q\n").unwrap();
+        std::fs::create_dir(r.0.join("p")).unwrap();
+        r.file("p/q", "private");
+        let mut args = vec!["record", "copy", &source];
+        if editable {
+            args.push("--no-commit");
+        }
+        r.reject(&args);
+        assert_eq!(std::fs::read(r.0.join("p/q")).unwrap(), b"private");
+    }
+}
+
+#[test]
+fn refused_replays_explain_the_specific_reason() {
+    let (r, source, _, _) = copy_source("edit");
+    let root = r.git(&["rev-list", "--max-parents=0", "HEAD"]);
+    let reject = |oid: &str| {
+        let out = r.cmd(&["record", "copy", oid, "--json"]).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(doc["outcome"], "refused");
+        assert_eq!(doc["writes"], serde_json::json!([]));
+        doc["error"]["message"].as_str().unwrap().to_string()
+    };
+    assert!(reject(&root).contains("root"));
+    let parent = r.git(&["rev-parse", "HEAD"]);
+    let merge = r.git(&[
+        "commit-tree",
+        "HEAD^{tree}",
+        "-p",
+        &parent,
+        "-p",
+        &source,
+        "-m",
+        "merge",
+    ]);
+    assert!(reject(&merge).contains("merge"));
+    r.file("base", "mine");
+    r.run(&["commit", "-m", "own edit"]);
+    let conflict = reject(&source);
+    assert!(conflict.contains("base") && conflict.contains(&format!("git cherry-pick {source}")));
+    let empty = reject(&r.git(&["rev-parse", "HEAD"]));
+    assert!(empty.contains("already") && !empty.contains("conflict"));
+}
+
+#[test]
+fn file_preview_checks_the_task_owner_without_repairing_the_index() {
+    let r = Repo::active();
+    r.file("own", "my file");
+    r.run(&["add", "own"]);
+    r.run(&["commit", "-m", "own"]);
+    r.file("new", "new");
+    for args in [
+        vec!["rename", "own", "next"],
+        vec!["copy", "own", "next"],
+        vec!["add", "new"],
+        vec!["forget", "own"],
+        vec!["remove", "own"],
+    ] {
+        let out = r
+            .cmd(&args)
+            .arg("--dry-run")
+            .env("STW_ACTOR", "other")
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{args:?}");
+    }
+}
+
+#[test]
+fn editable_copy_allows_later_edits_to_existing_files_and_keeps_removals() {
+    let mut r = Repo::new();
+    r.file("edit", "old");
+    r.file("gone", "old");
+    r.git(&["add", "edit", "gone"]);
+    r.git(&["commit", "-m", "base"]);
+    let id = r.run(&["task", "create", "apply"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&r.run(&["task", "start", &id, "--json"])).unwrap();
+    r.file("edit", "new");
+    r.file("added", "fresh");
+    r.git(&["rm", "gone"]);
+    r.git(&["add", "edit", "added"]);
+    r.git(&["commit", "-m", "source"]);
+    let src = r.git(&["rev-parse", "HEAD"]);
+    r.0 = started["worktree"].as_str().unwrap().into();
+    r.run(&["record", "copy", &src, "--no-commit"]);
+    assert_eq!(r.git(&["diff", "--cached", "--name-only"]), "gone");
+    r.file("edit", "further edit");
+    r.run(&["commit", "-m", "independent"]);
+    assert_eq!(r.git(&["show", "HEAD:edit"]), "further edit");
+    assert_eq!(r.git(&["show", "HEAD:added"]), "fresh");
+    assert!(r.git(&["ls-tree", "HEAD", "gone"]).is_empty());
+}
+
+fn pause_copy(r: &Repo, src: &str, point: &str) -> (std::process::Child, std::path::PathBuf) {
+    let gate = r.1.path().join("release");
+    let mut child = r
+        .cmd(&["record", "copy", src, "--json"])
+        .env("STW_UNDO_PAUSE_AT", point)
+        .env("STW_UNDO_PAUSE_FILE", &gate)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    while !gate.with_extension("reached").exists() {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "copy exited before {point}"
+        );
+        if start.elapsed() > std::time::Duration::from_secs(20) {
+            let _ = child.kill();
+            panic!("missing {point}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    (child, gate)
+}
+
+#[test]
+fn interrupted_copy_keeps_its_origin_on_the_next_commit() {
+    let (r, src, task, _) = copy_source("add");
+    let (mut child, _) = pause_copy(&r, &src, "copy-after-head");
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let copied = r.git(&["rev-parse", "HEAD"]);
+    r.file("own", "later changes");
+    r.run(&["commit", "-m", "later"]);
+    assert_eq!(r.git(&["rev-parse", "HEAD^"]), copied);
+    let path = format!("refs/stw/v2/state:origins/{task}/{copied}.json");
+    assert!(r.git(&["show", &path]).contains(&src));
+}
+
+#[test]
+fn late_state_failure_reports_the_files_tip_and_operation() {
+    let (r, src, task, main) = copy_source("add");
+    let (child, gate) = pause_copy(&r, &src, "copy-after-head");
+    let lock = main.join(".git/refs/stw/v2/state.lock");
+    std::fs::write(&lock, "held").unwrap();
+    std::fs::write(gate, "resume").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(!out.status.success());
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(doc["operation"].is_string(), "{doc}");
+    assert_eq!(
+        doc["writes"],
+        serde_json::json!(["worktree", "index", "HEAD"])
+    );
+    let copied = r.git(&["rev-parse", "HEAD"]);
+    std::fs::remove_file(lock).unwrap();
+    r.file("own", "unrelated work");
+    r.run(&["commit", "-m", "next"]);
+    let path = format!("refs/stw/v2/state:origins/{task}/{copied}.json");
+    assert!(r.git(&["show", &path]).contains(&src));
+    assert_eq!(r.git(&["show", "HEAD:own"]), "unrelated work");
+}
