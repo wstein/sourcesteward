@@ -105,12 +105,22 @@ pub(crate) fn active(
     };
     let recorded = previous.last().copied().unwrap_or(base);
     validate_replay_target(repo, head, recorded, &targets)?;
-    let (new_base, records) = if !previous.is_empty() && oid(head)? == recorded {
-        (base, previous.clone())
+    let (new_base, records, stream_proof) = if !previous.is_empty() && oid(head)? == recorded {
+        (base, previous.clone(), false)
     } else {
         sequence(repo, &tree, &path, head, base, recorded, &targets, previous)?
     };
-    reconcile(repo, top, id, previous, &records, base, new_base, &targets)?;
+    reconcile(
+        repo,
+        top,
+        id,
+        previous,
+        &records,
+        base,
+        new_base,
+        &targets,
+        stream_proof,
+    )?;
     task.base = Some(new_base);
     task.records = Some(records);
     Ok(Active {
@@ -234,19 +244,51 @@ fn replayed_base(
                 return Ok(None);
             }
             let mut keys = std::collections::BTreeSet::new();
+            let mut messages = std::collections::BTreeSet::new();
             for (old, new) in previous.iter().rev().zip(&picks) {
-                let Some(old_key) = crate::patch_id::commit_patch_key(repo, object(*old)?)? else {
+                let old_commit = repo.find_commit(object(*old)?)?;
+                let new_commit = repo.find_commit(*new)?;
+                let old_message = old_commit.message_raw()?;
+                if !messages.insert(old_message.to_vec()) {
                     return Ok(None);
+                }
+                let old_key = crate::patch_id::commit_patch_key(repo, object(*old)?)?;
+                let same_patch = if let Some(key) = old_key {
+                    keys.insert(key) && crate::patch_id::commit_patch_key(repo, *new)? == Some(key)
+                } else {
+                    false
                 };
-                if !keys.insert(old_key)
-                    || crate::patch_id::commit_patch_key(repo, *new)? != Some(old_key)
-                {
+                let old_author = old_commit.author()?;
+                let new_author = new_commit.author()?;
+                let same_replayed_record = old_message == new_commit.message_raw()?
+                    && old_author.name == new_author.name
+                    && old_author.email == new_author.email;
+                if !same_patch && !same_replayed_record {
                     return Ok(None);
                 }
             }
             return Ok(Some(oid(cursor)?));
         }
-        let pick = replay_step(&line.message).is_some_and(|step| step.starts_with(b"pick):"));
+        if !seen_replay && line.message.starts_with(b"commit (amend):") {
+            let before = repo.find_commit(line.previous_oid)?;
+            let after = repo.find_commit(cursor)?;
+            if !before
+                .parent_ids()
+                .map(gix::Id::detach)
+                .eq(after.parent_ids().map(gix::Id::detach))
+            {
+                return Ok(None);
+            }
+            cursor = line.previous_oid;
+            continue;
+        }
+        if replay_step(&line.message).is_some_and(|step| step.starts_with(b"finish):"))
+            && line.previous_oid == cursor
+        {
+            continue;
+        }
+        let pick = replay_step(&line.message)
+            .is_some_and(|step| step.starts_with(b"pick):") || step.starts_with(b"continue):"));
         if pick {
             seen_replay = true;
             picks.push(cursor);
@@ -269,8 +311,8 @@ fn foreign_records(
     repo: &gix::Repository,
     tree: &gix::Tree<'_>,
     path: &str,
-) -> Result<std::collections::BTreeSet<Oid>> {
-    let mut foreign = std::collections::BTreeSet::new();
+) -> Result<std::collections::BTreeMap<Oid, String>> {
+    let mut foreign = std::collections::BTreeMap::new();
     for file in tree.traverse().breadthfirst.files()? {
         if file.mode.is_tree()
             || !file.filepath.starts_with(b"tasks/")
@@ -285,9 +327,67 @@ fn foreign_records(
                 "cannot prove ownership against unsupported Task",
             ));
         };
-        foreign.extend(other.records.into_iter().flatten());
+        let owner = key(other.id);
+        for record in other.records.into_iter().flatten() {
+            foreign.insert(record, owner.clone());
+        }
     }
     Ok(foreign)
+}
+
+/// A contiguous, uniquely matching Stream suffix can represent the saved Records.
+fn stream_equivalent_base(
+    repo: &gix::Repository,
+    stop: ObjectId,
+    base: ObjectId,
+    previous: &[Oid],
+) -> Result<Option<ObjectId>> {
+    let mut keys = Vec::new();
+    let mut unique = std::collections::BTreeSet::new();
+    for old in previous {
+        let Some(key) = crate::patch_id::commit_patch_key(repo, object(*old)?)? else {
+            return Ok(None);
+        };
+        if !unique.insert(key) {
+            return Ok(None);
+        }
+        keys.push(key);
+    }
+    let mut cursor = stop;
+    let mut history = Vec::new();
+    while cursor != base {
+        if history.len() == 10000 {
+            return Ok(None);
+        }
+        let commit = repo.find_commit(cursor)?;
+        let mut parents = commit.parent_ids();
+        let Some(parent) = parents.next() else {
+            return Ok(None);
+        };
+        if parents.next().is_some() {
+            return Ok(None);
+        }
+        let parent = parent.detach();
+        history.push((crate::patch_id::commit_patch_key(repo, cursor)?, parent));
+        cursor = parent;
+    }
+    if history.len() < keys.len() {
+        return Ok(None);
+    }
+    for (index, key) in keys.iter().rev().enumerate() {
+        if history[index].0 != Some(*key)
+            || history
+                .iter()
+                .filter(|(candidate, _)| *candidate == Some(*key))
+                .count()
+                != 1
+        {
+            return Ok(None);
+        }
+    }
+    Ok(history
+        .get(keys.len().saturating_sub(1))
+        .map(|(_, parent)| *parent))
 }
 
 /// Walk only the linear work above the point shared with the target Stream.
@@ -300,12 +400,19 @@ fn sequence(
     recorded: Oid,
     tips: &StreamTips,
     previous: &[Oid],
-) -> Result<(Oid, Vec<Oid>)> {
+) -> Result<(Oid, Vec<Oid>, bool)> {
     let empty_task = previous.is_empty();
-    let replay_anchor = replayed_base(repo, head, previous, tips)?;
+    let local_anchor = if empty_task && local_commits_from_base(repo, head, object(base)?)? {
+        Some(base)
+    } else if empty_task {
+        local_replay_base(repo, head, object(base)?, tips)?
+    } else {
+        None
+    };
+    let replay_anchor = replayed_base(repo, head, previous, tips)?.or(local_anchor);
     let foreign = foreign_records(repo, tree, path)?;
     let mut records = Vec::new();
-    let stop = above_stream(
+    let mut stop = above_stream(
         repo,
         head,
         object(base)?,
@@ -313,46 +420,117 @@ fn sequence(
         replay_anchor.map(object).transpose()?,
         |cursor| {
             let current = oid(cursor)?;
-            if foreign.contains(&current) {
+            if let Some(owner) = foreign.get(&current) {
                 return Err(Error::preflight(format!(
-                    "Record {cursor} belongs to another Task"
+                    "Record {cursor} belongs to another Task {owner}"
                 )));
             }
             records.push(current);
             Ok(())
         },
     )?;
+    let equivalent = if !empty_task && replay_anchor.is_none() && oid(stop)? != recorded {
+        stream_equivalent_base(repo, stop, object(base)?, previous)?
+    } else {
+        None
+    };
+    let stream_proof = equivalent.is_some();
+    let anchor = if !empty_task && oid(stop)? == recorded && oid(stop)? != base {
+        Some(object(base)?)
+    } else {
+        equivalent
+    };
+    if let Some(anchor) = anchor {
+        records.clear();
+        stop = above_stream(repo, head, object(base)?, tips, Some(anchor), |cursor| {
+            let current = oid(cursor)?;
+            if let Some(owner) = foreign.get(&current) {
+                return Err(Error::preflight(format!(
+                    "Record {cursor} belongs to another Task {owner}"
+                )));
+            }
+            records.push(current);
+            Ok(())
+        })?;
+    }
     records.reverse();
     let current = oid(stop)?;
-    if current == base {
-        return Ok((base, records));
+    if empty_task && records.is_empty() && oid(head)? == base {
+        return Ok((base, records, stream_proof));
     }
-    if empty_task && records.is_empty() && local_unassigned(repo, head, object(base)?)? {
+    if empty_task
+        && replay_anchor.is_none()
+        && (records.is_empty() || current != base)
+        && local_unassigned(repo, head, stop, object(base)?, tips)?
+    {
         return Err(Error::preflight(
             "this worktree made an unassigned Record now on the Stream; inspect git reflog show HEAD before continuing",
         ));
     }
-    if !records.is_empty()
-        && records.len() < previous.len()
-        && crate::repo::is_ancestor(repo, object(previous[0])?, stop)?
-    {
+    if current == base {
+        return Ok((base, records, stream_proof));
+    }
+    if records.is_empty() && !empty_task {
         return Err(Error::preflight(format!(
-            "Record {} is partially integrated; the saved Record sequence is retained. The Stream contains intervening work. Inspect git status and preserve current work with git branch backup-task HEAD; from a clean checkout run git checkout --detach {} then stw task finish",
-            previous[0].hex(), recorded.hex()
+            "Record {} is not represented in the Task sequence; cannot establish Task ownership. Saved Task tip: {}. Preserve HEAD with git branch NAME HEAD, then use git checkout --detach {} to return to the saved Task tip. Inspect git reflog show HEAD before continuing.",
+            previous[0].hex(), recorded.hex(), recorded.hex()
         )));
     }
-    if (records.is_empty() && !empty_task) || !crate::repo::is_ancestor(repo, object(base)?, stop)?
-    {
+    if !crate::repo::is_ancestor(repo, object(base)?, stop)? {
         return Err(Error::preflight(format!(
             "cannot establish Task ownership at {stop}; saved Task tip is {}. Preserve HEAD with git branch NAME HEAD, then use git checkout --detach {} to return to the saved Task tip. Inspect git status and git reflog show HEAD before continuing.",
             recorded.hex(), recorded.hex()
         )));
     }
-    Ok((current, records))
+    Ok((current, records, stream_proof))
 }
 
-/// A contiguous chain of local Git writes is evidence of unassigned work, not a Stream update.
-fn local_unassigned(repo: &gix::Repository, head: ObjectId, base: ObjectId) -> Result<bool> {
+/// A local rebase can establish the original unassigned commits one by one.
+fn local_replay_base(
+    repo: &gix::Repository,
+    head: ObjectId,
+    base: ObjectId,
+    tips: &StreamTips,
+) -> Result<Option<Oid>> {
+    let reference = repo.find_reference("HEAD")?;
+    let mut log = reference.log_iter();
+    let Some(lines) = log.rev()? else {
+        return Ok(None);
+    };
+    let mut cursor = head;
+    for line in lines {
+        let line = line.map_err(refusal)?;
+        if line.new_oid != cursor {
+            return Ok(None);
+        }
+        if replay_step(&line.message).is_some_and(|step| step.starts_with(b"start): checkout ")) {
+            let mut original = line.previous_oid;
+            let mut records = Vec::new();
+            while original != base {
+                if records.len() == 1000 {
+                    return Ok(None);
+                }
+                records.push(oid(original)?);
+                let commit = repo.find_commit(original)?;
+                let mut parents = commit.parent_ids();
+                let Some(parent) = parents.next() else {
+                    return Ok(None);
+                };
+                if parents.next().is_some() {
+                    return Ok(None);
+                }
+                original = parent.detach();
+            }
+            records.reverse();
+            return replayed_base(repo, head, &records, tips);
+        }
+        cursor = line.previous_oid;
+    }
+    Ok(None)
+}
+
+/// A direct sequence of local commits proves their origin even if the Stream caught up.
+fn local_commits_from_base(repo: &gix::Repository, head: ObjectId, base: ObjectId) -> Result<bool> {
     let reference = repo.find_reference("HEAD")?;
     let mut log = reference.log_iter();
     let Some(lines) = log.rev()? else {
@@ -377,6 +555,61 @@ fn local_unassigned(repo: &gix::Repository, head: ObjectId, base: ObjectId) -> R
         cursor = line.previous_oid;
     }
     Ok(false)
+}
+
+/// A no-change finish requires a complete local reflog with no work-producing step.
+fn local_unassigned(
+    repo: &gix::Repository,
+    head: ObjectId,
+    stop: ObjectId,
+    base: ObjectId,
+    tips: &StreamTips,
+) -> Result<bool> {
+    let reference = repo.find_reference("HEAD")?;
+    let mut log = reference.log_iter();
+    let Some(lines) = log.rev()? else {
+        return Err(Error::preflight(
+            "cannot establish Task worktree history; inspect git reflog show HEAD",
+        ));
+    };
+    let mut cursor = head;
+    let mut at_stop = cursor == stop;
+    for line in lines {
+        let line = line.map_err(refusal)?;
+        if line.new_oid != cursor {
+            return Err(Error::preflight(
+                "cannot establish Task worktree history; inspect git reflog show HEAD",
+            ));
+        }
+        if !at_stop {
+            cursor = line.previous_oid;
+            at_stop = cursor == stop;
+            continue;
+        }
+        let empty_rebase = replay_step(&line.message)
+            .is_some_and(|step| step.starts_with(b"start):") || step.starts_with(b"finish):"));
+        if produces(&line.message) && !empty_rebase {
+            return Ok(true);
+        }
+        if line.previous_oid.as_slice().iter().all(|byte| *byte == 0) {
+            return if cursor == base {
+                Ok(false)
+            } else {
+                Err(Error::preflight(
+                    "cannot establish Task worktree base; inspect git reflog show HEAD",
+                ))
+            };
+        }
+        if cursor != base && !on_stream(repo, cursor, tips)? {
+            return Err(Error::preflight(
+                "cannot establish a pure Stream advance; inspect git reflog show HEAD",
+            ));
+        }
+        cursor = line.previous_oid;
+    }
+    Err(Error::preflight(
+        "incomplete Task worktree history; inspect git reflog show HEAD",
+    ))
 }
 
 /// The one rule for where a Task's work starts below `head`: at its base, or at the first commit that is already on
@@ -574,6 +807,118 @@ fn kept_work(repo: &gix::Repository, parent: Oid, old: Oid, new: Oid) -> Result<
     }))
 }
 
+/// Every saved Record must survive by identity or one unambiguous equivalent patch.
+fn verify_saved_records(
+    repo: &gix::Repository,
+    previous: &[Oid],
+    records: &[Oid],
+    base: Oid,
+    stop: Oid,
+    recorded: Oid,
+    tips: &StreamTips,
+) -> Result<()> {
+    if let Some(last) = records.last() {
+        if replayed_base(repo, object(*last)?, previous, tips)?.is_some() {
+            return Ok(());
+        }
+    }
+    if let Some(last) = records.last() {
+        let target_tree = repo.find_commit(object(recorded)?)?.tree_id()?;
+        for candidate in records {
+            if (repo.find_commit(object(*candidate)?)?.tree_id()? == target_tree
+                || kept_work(repo, base, recorded, *candidate)?)
+                && reflog_amended_or_reset(repo, object(*last)?, object(recorded)?, true)?
+            {
+                return Ok(());
+            }
+        }
+    }
+    let key = |id: Oid| crate::patch_id::commit_patch_key(repo, object(id)?);
+    let old_keys = previous
+        .iter()
+        .copied()
+        .map(key)
+        .collect::<Result<Vec<_>>>()?;
+    let new_keys = records
+        .iter()
+        .copied()
+        .map(key)
+        .collect::<Result<Vec<_>>>()?;
+    for (old, old_key) in previous.iter().zip(&old_keys) {
+        if records.contains(old) {
+            continue;
+        }
+        if let Some(head) = records.last() {
+            if reflog_amended_or_reset(repo, object(*head)?, object(*old)?, false)? {
+                continue;
+            }
+        }
+        if let Some(old_key) = old_key {
+            if old_keys
+                .iter()
+                .filter(|key| key.as_ref() == Some(old_key))
+                .count()
+                == 1
+                && new_keys
+                    .iter()
+                    .filter(|key| key.as_ref() == Some(old_key))
+                    .count()
+                    == 1
+            {
+                continue;
+            }
+        }
+        let reason = if crate::repo::is_ancestor(repo, object(*old)?, object(stop)?)? {
+            "is partially integrated and cannot be represented with intervening Stream work"
+        } else {
+            "is missing or its replacement is ambiguous (the saved history was shortened)"
+        };
+        return Err(Error::preflight(format!(
+            "Record {} {reason}; the saved Record sequence is retained. Inspect git status and preserve current work with git branch backup-task HEAD; from a clean checkout run git checkout --detach {} then stw task finish",
+            old.hex(), recorded.hex()
+        )));
+    }
+    Ok(())
+}
+
+fn reflog_amended_or_reset(
+    repo: &gix::Repository,
+    head: ObjectId,
+    old: ObjectId,
+    allow_reset: bool,
+) -> Result<bool> {
+    let reference = repo.find_reference("HEAD")?;
+    let mut log = reference.log_iter();
+    let Some(lines) = log.rev()? else {
+        return Ok(false);
+    };
+    let mut cursor = head;
+    for line in lines {
+        let line = line.map_err(refusal)?;
+        if line.new_oid != cursor {
+            return Ok(false);
+        }
+        let amend = line.message.starts_with(b"commit (amend):");
+        let reset = line.message.starts_with(b"reset:");
+        if line.previous_oid == old && (amend || (allow_reset && reset)) {
+            if reset {
+                return Ok(true);
+            }
+            let before = repo.find_commit(old)?;
+            let after = repo.find_commit(cursor)?;
+            return Ok(before
+                .parent_ids()
+                .map(gix::Id::detach)
+                .eq(after.parent_ids().map(gix::Id::detach)));
+        }
+        if !produces(&line.message) && !reset {
+            return Ok(false);
+        }
+        cursor = line.previous_oid;
+    }
+    Ok(false)
+}
+
 fn reconcile(
     repo: &gix::Repository,
     top: &Path,
@@ -583,6 +928,7 @@ fn reconcile(
     base: Oid,
     new_base: Oid,
     tips: &StreamTips,
+    stream_proof: bool,
 ) -> Result<()> {
     let head = records.last().copied().unwrap_or(new_base);
     let was_empty = previous.is_empty();
@@ -596,15 +942,14 @@ fn reconcile(
     }
     let previous = after_undo(repo, top, id, previous, base)?;
     let old_head = previous.last().copied().unwrap_or(base);
+    verify_saved_records(repo, previous, records, base, new_base, old_head, tips)?;
+    if stream_proof {
+        return Ok(());
+    }
     let proof_base = if was_empty { new_base } else { old_head };
     if head == old_head {
         return Ok(());
     }
-    let shortened = records.len() < previous.len();
-    let equivalent_squash = shortened
-        && !records.is_empty()
-        && repo.find_commit(object(old_head)?)?.tree_id()?
-            == repo.find_commit(object(head)?)?.tree_id()?;
     // Read HEAD in this linked worktree. A linear history alone does not prove that
     // this checkout made the commits: a plain checkout of a foreign tip is linear too.
     let reference = repo.find_reference("HEAD")?;
@@ -647,21 +992,14 @@ fn reconcile(
             {
                 return Ok(());
             }
-            if prior == proof_base
-                && !(was_empty && replay.is_some())
-                && (!shortened || equivalent_squash || squash_reset)
-            {
+            if prior == proof_base && !(was_empty && replay.is_some()) {
                 return Ok(());
             }
             cursor = prior;
         }
     }
     let recorded = old_head.hex();
-    let why = if shortened {
-        "Git history shortened this Task"
-    } else {
-        "the worktree HEAD reflog cannot confirm this Git history"
-    };
+    let why = "the worktree HEAD reflog cannot confirm this Git history";
     Err(Error::preflight(format!(
         "{why}. Saved Task tip: {recorded}. No work was changed. Preserve the current HEAD with git branch backup-task HEAD; inspect git status and git reflog show HEAD before continuing."
     )))
@@ -686,16 +1024,17 @@ impl Active {
         }
         let tree = repo.find_commit(current)?.tree()?;
         let foreign = foreign_records(repo, &tree, &self.path)?;
-        if self
+        if let Some((id, owner)) = self
             .task
             .records
             .iter()
             .flatten()
-            .any(|id| foreign.contains(id))
+            .find_map(|id| foreign.get(id).map(|owner| (id, owner)))
         {
-            return Err(Error::preflight(
-                "a Record belongs to another Task; no Task state was changed",
-            ));
+            return Err(Error::preflight(format!(
+                "Record {} belongs to another Task {owner}; no Task state was changed",
+                id.hex()
+            )));
         }
         Ok(current)
     }
@@ -729,10 +1068,13 @@ impl Active {
                 "no Records to finish; use stw task finish --no-change",
             ));
         }
-        if !records.is_empty() && no_change {
-            return Err(Error::preflight(
-                "Task has Records; finish without --no-change",
-            ));
+        if no_change {
+            let tree = repo.find_commit(self.old)?.tree()?;
+            if !super::save::unchanged(&tree, &self.id, &self.task)? {
+                return Err(Error::preflight(
+                    "Task has new Records; finish without --no-change",
+                ));
+            }
         }
         let actor = self.claim["actor"]
             .as_str()
@@ -753,6 +1095,9 @@ impl Active {
         for attempt in 0..32 {
             let current = self.latest(repo, top)?;
             let tree = repo.find_commit(current)?.tree()?;
+            if no_change && !super::save::unchanged(&tree, &self.id, &self.task)? {
+                return Err(Error::preflight("saved revision changed while finishing"));
+            }
             let original = repo.find_commit(self.old)?.tree()?;
             let pointer = format!("finished/{}/current.json", self.id);
             let before = original

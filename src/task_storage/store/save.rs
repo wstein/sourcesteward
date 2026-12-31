@@ -1,7 +1,7 @@
 //! Save a finished Task without changing the saved Git records.
 use super::*;
 use crate::task::revision::{self, Choice, Saved};
-use crate::task_storage::{Actor, Manifest, Number, Occurrence, Origin, Provenance};
+use crate::task_storage::{Actor, Manifest, Number, Occurrence, Origin, Provenance, Task};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -186,6 +186,37 @@ fn last_saved(tree: &gix::Tree<'_>, id: &str, task: Id) -> Result<Option<Saved>>
         occurrence: occurrence.id,
         digest,
     }))
+}
+
+/// A reopened Task can finish unchanged only if its current manifest is the saved one.
+pub(super) fn unchanged(tree: &gix::Tree<'_>, id: &str, task: &Task) -> Result<bool> {
+    let base = task
+        .base
+        .ok_or_else(|| Error::preflight("missing Task base"))?;
+    let records = task
+        .records
+        .clone()
+        .ok_or_else(|| Error::preflight("missing Task Records"))?;
+    let saved = last_saved(tree, id, task.id)?;
+    if records.is_empty() {
+        return Ok(saved.is_none());
+    }
+    let Some(saved) = saved else {
+        return Ok(false);
+    };
+    let head = records.last().copied().unwrap_or(base);
+    let manifest = Manifest {
+        repository: registered(tree).map_err(refusal)?.repository,
+        task: task.id,
+        base,
+        head,
+        records,
+        dependencies: vec![],
+        target: task.target,
+        authorship: vec![],
+        origin: Origin::Native,
+    };
+    Ok(manifest.revision().map_err(refusal)?.digest == saved.digest)
 }
 
 struct FinishedEvidence {

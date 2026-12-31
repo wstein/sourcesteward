@@ -391,18 +391,16 @@ fn an_unassigned_record_on_the_stream_is_not_a_no_change_finish() {
     repo.git(&["merge", "--ff-only", &head]);
     repo.0 = worktree;
     let state = repo.git(&["rev-parse", "refs/stw/v2/state"]);
-    for args in [
-        vec!["task", "finish"],
-        vec!["task", "finish", "--no-change"],
-    ] {
-        let out = repo.cmd(&args).output().unwrap();
-        assert!(!out.status.success(), "{out:?}");
-        let text = String::from_utf8_lossy(&out.stderr);
-        assert!(text.contains("unassigned Record"), "{text}");
-        assert!(!text.contains("--no-change"), "{text}");
-        assert_eq!(repo.git(&["rev-parse", "HEAD"]), head);
-        assert_eq!(repo.git(&["rev-parse", "refs/stw/v2/state"]), state);
-    }
+    let out = repo
+        .cmd(&["task", "finish", "--no-change"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Task has new Records"));
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(repo.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    repo.run(&["task", "finish"]);
+    assert_eq!(stored_records(&repo, &task), [head]);
 }
 
 #[test]
@@ -1400,4 +1398,592 @@ fn a_killed_save_after_publication_returns_the_same_revision_on_retry() {
             .count(),
         1
     );
+}
+
+#[test]
+fn partial_followed_by_unassigned_record_stays_refused() {
+    let mut repo = Repo::new();
+    let main = repo.0.clone();
+    let task = repo.run(&["task", "create", "partial"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+    repo.0 = started["worktree"].as_str().unwrap().into();
+    for name in ["own-a", "own-b", "own-c"] {
+        std::fs::write(repo.0.join(name), name).unwrap();
+        repo.git(&["add", name]);
+        repo.run(&["commit", "-m", name]);
+    }
+    let first = repo.git(&["rev-parse", "HEAD~2"]);
+    let worktree = repo.0.clone();
+    repo.0 = main;
+    repo.git(&["merge", "--ff-only", &first]);
+    std::fs::write(repo.0.join("foreign"), "foreign").unwrap();
+    repo.git(&["add", "foreign"]);
+    repo.git(&["commit", "-m", "foreign"]);
+    repo.0 = worktree;
+    repo.git(&["rebase", "main"]);
+    repo.git(&["commit", "--allow-empty", "-m", "next"]);
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    let state = repo.git(&["rev-parse", "refs/stw/v2/state"]);
+    let before = stored_records(&repo, &task);
+    for args in [vec!["task", "finish"], vec!["commit", "-m", "next"]] {
+        let out = repo.cmd(&args).output().unwrap();
+        assert!(!out.status.success());
+        let text = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            text.contains(&first) && text.contains("partially integrated"),
+            "{text}"
+        );
+        assert!(text.contains(before.last().unwrap()), "{text}");
+        assert!(
+            text.contains("git branch backup-task HEAD")
+                && text.contains("from a clean checkout")
+                && text.contains("stw task finish"),
+            "{text}"
+        );
+        assert_eq!(repo.git(&["rev-parse", "HEAD"]), head);
+        assert_eq!(repo.git(&["rev-parse", "refs/stw/v2/state"]), state);
+        assert_eq!(stored_records(&repo, &task), before);
+    }
+    repo.git(&["branch", "backup-task", "HEAD"]);
+    repo.git(&["checkout", "--detach", before.last().unwrap()]);
+    repo.run(&["task", "finish"]);
+    assert_eq!(stored_records(&repo, &task), before);
+    assert_eq!(repo.git(&["rev-parse", "backup-task"]), head);
+}
+
+#[test]
+fn amended_unassigned_record_stays_refused() {
+    let mut repo = Repo::new();
+    let main = repo.0.clone();
+    let task = repo.run(&["task", "create", "unassigned"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+    repo.0 = started["worktree"].as_str().unwrap().into();
+    std::fs::write(repo.0.join("file"), "work").unwrap();
+    repo.git(&["add", "file"]);
+    repo.git(&["commit", "-m", "work"]);
+    repo.git(&["commit", "--amend", "--allow-empty", "-m", "amend"]);
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    let worktree = repo.0.clone();
+    repo.0 = main;
+    repo.git(&["merge", "--ff-only", &head]);
+    repo.0 = worktree;
+    let state = repo.git(&["rev-parse", "refs/stw/v2/state"]);
+    for args in [
+        vec!["task", "finish"],
+        vec!["task", "finish", "--no-change"],
+    ] {
+        let out = repo.cmd(&args).output().unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        let text = String::from_utf8_lossy(&out.stderr);
+        assert!(text.contains("unassigned Record"), "{text}");
+        assert!(!text.contains("--no-change"), "{text}");
+        assert_eq!(repo.git(&["rev-parse", "HEAD"]), head);
+        assert_eq!(repo.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    }
+}
+
+#[test]
+fn reverted_unassigned_record_stays_refused() {
+    let mut repo = Repo::new();
+    let main = repo.0.clone();
+    let task = repo.run(&["task", "create", "unassigned"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+    repo.0 = started["worktree"].as_str().unwrap().into();
+    std::fs::write(repo.0.join("file"), "work").unwrap();
+    repo.git(&["add", "file"]);
+    repo.git(&["commit", "-m", "work"]);
+    repo.git(&["revert", "--no-edit", "HEAD"]);
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    let worktree = repo.0.clone();
+    repo.0 = main;
+    repo.git(&["merge", "--ff-only", &head]);
+    repo.0 = worktree;
+    let state = repo.git(&["rev-parse", "refs/stw/v2/state"]);
+    for args in [
+        vec!["task", "finish"],
+        vec!["task", "finish", "--no-change"],
+    ] {
+        let out = repo.cmd(&args).output().unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        let text = String::from_utf8_lossy(&out.stderr);
+        assert!(text.contains("unassigned Record"), "{text}");
+        assert!(!text.contains("--no-change"), "{text}");
+        assert_eq!(repo.git(&["rev-parse", "HEAD"]), head);
+        assert_eq!(repo.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    }
+}
+
+#[test]
+fn replayed_unassigned_work_cannot_finish_without_change() {
+    for replay in ["cherry-pick", "rebase"] {
+        let mut repo = Repo::new();
+        let main = repo.0.clone();
+        let task = repo.run(&["task", "create", "unassigned replay"]);
+        let started: serde_json::Value =
+            serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+        repo.0 = started["worktree"].as_str().unwrap().into();
+        let base = repo.git(&["rev-parse", "HEAD"]);
+        std::fs::write(repo.0.join("work"), "own work").unwrap();
+        repo.git(&["add", "work"]);
+        repo.git(&["commit", "-m", "work"]);
+        let own = repo.git(&["rev-parse", "HEAD"]);
+        let worktree = repo.0.clone();
+        repo.0 = main.clone();
+        std::fs::write(repo.0.join("upstream"), "upstream work").unwrap();
+        repo.git(&["add", "upstream"]);
+        repo.git(&["commit", "-m", "upstream"]);
+        repo.0 = worktree.clone();
+        if replay == "cherry-pick" {
+            repo.git(&["reset", "--hard", "main"]);
+            repo.git(&["cherry-pick", &own]);
+        } else {
+            repo.git(&["rebase", "main"]);
+        }
+        let head = repo.git(&["rev-parse", "HEAD"]);
+        assert_ne!(head, base);
+        repo.0 = main;
+        repo.git(&["merge", "--ff-only", &head]);
+        repo.0 = worktree;
+        let state = repo.git(&["rev-parse", "refs/stw/v2/state"]);
+        let out = repo
+            .cmd(&["task", "finish", "--no-change"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{replay}: {out:?}");
+        let text = String::from_utf8_lossy(&out.stderr);
+        let expected = if replay == "rebase" {
+            "new Records"
+        } else {
+            "unassigned Record"
+        };
+        assert!(text.contains(expected), "{replay}: {text}");
+        assert_eq!(repo.git(&["rev-parse", "HEAD"]), head);
+        assert_eq!(repo.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    }
+}
+
+#[test]
+fn missing_saved_record_is_rejected_even_when_new_count_matches() {
+    let mut repo = Repo::new();
+    let main = repo.0.clone();
+    let task = repo.run(&["task", "create", "drop"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+    repo.0 = started["worktree"].as_str().unwrap().into();
+    for name in ["own-a", "own-b", "own-c"] {
+        std::fs::write(repo.0.join(name), name).unwrap();
+        repo.git(&["add", name]);
+        repo.run(&["commit", "-m", name]);
+    }
+    let first = repo.git(&["rev-parse", "HEAD~2"]);
+    let worktree = repo.0.clone();
+    repo.0 = main;
+    std::fs::write(repo.0.join("foreign"), "foreign").unwrap();
+    repo.git(&["add", "foreign"]);
+    repo.git(&["commit", "-m", "foreign"]);
+    repo.0 = worktree;
+    repo.git(&["rebase", "--onto", "main", &first]);
+    std::fs::write(repo.0.join("own-d"), "own-d").unwrap();
+    repo.git(&["add", "own-d"]);
+    repo.git(&["commit", "-m", "own-d"]);
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    let state = repo.git(&["rev-parse", "refs/stw/v2/state"]);
+    let before = stored_records(&repo, &task);
+    let out = repo.cmd(&["task", "finish"]).output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains(&first));
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(repo.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    assert_eq!(stored_records(&repo, &task), before);
+}
+
+#[test]
+fn no_change_accepts_only_a_pure_stream_advance() {
+    let mut repo = Repo::new();
+    let main = repo.0.clone();
+    let task = repo.run(&["task", "create", "stream advance"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+    let worktree = std::path::PathBuf::from(started["worktree"].as_str().unwrap());
+    std::fs::write(main.join("stream"), "stream").unwrap();
+    repo.git(&["add", "stream"]);
+    repo.git(&["commit", "-m", "stream"]);
+    repo.0 = worktree;
+    repo.git(&["merge", "--ff-only", "main"]);
+    repo.run(&["task", "finish", "--no-change"]);
+}
+
+#[test]
+fn no_change_accepts_return_to_the_saved_base_after_local_work() {
+    let mut repo = Repo::new();
+    let task = repo.run(&["task", "create", "reset local work"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+    repo.0 = started["worktree"].as_str().unwrap().into();
+    let base = repo.git(&["rev-parse", "HEAD"]);
+    repo.git(&["commit", "--allow-empty", "-m", "local"]);
+    repo.git(&["reset", "--hard", &base]);
+    repo.run(&["task", "finish", "--no-change"]);
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]), base);
+}
+
+#[test]
+fn unassigned_local_record_on_stream_is_not_lost_before_next_commit() {
+    let mut repo = Repo::new();
+    let main = repo.0.clone();
+    let task = repo.run(&["task", "create", "local then stream"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+    let worktree = std::path::PathBuf::from(started["worktree"].as_str().unwrap());
+    repo.0 = worktree.clone();
+    std::fs::write(repo.0.join("first"), "first").unwrap();
+    repo.git(&["add", "first"]);
+    repo.git(&["commit", "-m", "first"]);
+    let first = repo.git(&["rev-parse", "HEAD"]);
+    repo.0 = main;
+    repo.git(&["merge", "--ff-only", &first]);
+    repo.0 = worktree;
+    std::fs::write(repo.0.join("second"), "second").unwrap();
+    repo.git(&["add", "second"]);
+    repo.run(&["commit", "-m", "second"]);
+    let second = repo.git(&["rev-parse", "HEAD"]);
+    repo.run(&["task", "finish"]);
+    assert_eq!(stored_records(&repo, &task), [first, second]);
+}
+
+#[test]
+fn unassigned_local_record_before_a_foreign_stream_gap_is_not_lost() {
+    let mut repo = Repo::new();
+    let main = repo.0.clone();
+    let task = repo.run(&["task", "create", "local before stream gap"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+    let worktree = std::path::PathBuf::from(started["worktree"].as_str().unwrap());
+    repo.0 = worktree.clone();
+    std::fs::write(repo.0.join("first"), "first").unwrap();
+    repo.git(&["add", "first"]);
+    repo.git(&["commit", "-m", "first"]);
+    let first = repo.git(&["rev-parse", "HEAD"]);
+    repo.0 = main;
+    repo.git(&["merge", "--ff-only", &first]);
+    std::fs::write(repo.0.join("foreign"), "foreign").unwrap();
+    repo.git(&["add", "foreign"]);
+    repo.git(&["commit", "-m", "foreign"]);
+    repo.0 = worktree;
+    repo.git(&["rebase", "main"]);
+    std::fs::write(repo.0.join("second"), "second").unwrap();
+    repo.git(&["add", "second"]);
+    repo.git(&["commit", "-m", "second"]);
+    let state = repo.git(&["rev-parse", "refs/stw/v2/state"]);
+    let out = repo.cmd(&["task", "finish"]).output().unwrap();
+    assert!(!out.status.success());
+    assert_eq!(repo.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    assert!(stored_records(&repo, &task).is_empty());
+}
+
+#[test]
+fn saved_records_on_stream_are_kept_with_a_direct_local_suffix() {
+    let mut repo = Repo::new();
+    let main = repo.0.clone();
+    let task = repo.run(&["task", "create", "stream catches saved records"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+    let worktree = std::path::PathBuf::from(started["worktree"].as_str().unwrap());
+    repo.0 = worktree.clone();
+    for name in ["first", "second"] {
+        std::fs::write(repo.0.join(name), name).unwrap();
+        repo.git(&["add", name]);
+        repo.run(&["commit", "-m", name]);
+    }
+    let mut expected = stored_records(&repo, &task);
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    repo.0 = main;
+    repo.git(&["merge", "--ff-only", &head]);
+    repo.0 = worktree;
+    std::fs::write(repo.0.join("third"), "third").unwrap();
+    repo.git(&["add", "third"]);
+    repo.git(&["commit", "-m", "third"]);
+    expected.push(repo.git(&["rev-parse", "HEAD"]));
+    repo.run(&["task", "finish"]);
+    assert_eq!(stored_records(&repo, &task), expected);
+}
+
+#[test]
+fn no_change_accepts_existing_saved_records_in_a_reopened_fixture() {
+    let mut repo = Repo::new();
+    let task = repo.run(&["task", "create", "reopened fixture"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+    repo.0 = started["worktree"].as_str().unwrap().into();
+    std::fs::write(repo.0.join("work"), "work").unwrap();
+    repo.git(&["add", "work"]);
+    repo.run(&["commit", "-m", "work"]);
+    let admin = std::path::PathBuf::from(repo.git(&["rev-parse", "--absolute-git-dir"]));
+    let marker = admin.join("stw-task-binding");
+    let binding = std::fs::read(&marker).unwrap();
+    let old = repo.git(&["rev-parse", "refs/stw/v2/state"]);
+    let claim_path = format!("claims/{task}.json");
+    let claim = repo.git(&["rev-parse", &format!("{old}:{claim_path}")]);
+    repo.run(&["task", "finish", "--save"]);
+    let current = repo.git(&["rev-parse", "refs/stw/v2/state"]);
+    let index = repo.1.path().join("reopened-fixture-index");
+    let git_index = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&repo.0)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git_index(&["read-tree", &current]);
+    git_index(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{claim},{claim_path}"),
+    ]);
+    let tree = git_index(&["write-tree"]);
+    let reopened = repo.git(&[
+        "commit-tree",
+        &tree,
+        "-p",
+        &current,
+        "-m",
+        "synthetic reopened task",
+    ]);
+    repo.git(&["update-ref", "refs/stw/v2/state", &reopened, &current]);
+    std::fs::write(marker, binding).unwrap();
+    repo.run(&["task", "finish", "--no-change"]);
+    assert_eq!(repo.run(&["task", "save", &task]), format!("{task}/1"));
+}
+
+#[test]
+fn no_change_accepts_each_pure_stream_update() {
+    for mode in ["merge", "rebase", "checkout", "reset", "pull"] {
+        let mut repo = Repo::new();
+        let main = repo.0.clone();
+        let task = repo.run(&["task", "create", "pure stream update"]);
+        let started: serde_json::Value =
+            serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+        let worktree = std::path::PathBuf::from(started["worktree"].as_str().unwrap());
+        std::fs::write(main.join("stream"), "stream").unwrap();
+        repo.git(&["add", "stream"]);
+        repo.git(&["commit", "-m", "stream"]);
+        repo.0 = worktree;
+        match mode {
+            "merge" => {
+                repo.git(&["merge", "--ff-only", "main"]);
+            }
+            "rebase" => {
+                repo.git(&["rebase", "main"]);
+            }
+            "checkout" => {
+                repo.git(&["checkout", "--detach", "main"]);
+            }
+            "reset" => {
+                repo.git(&["reset", "--hard", "main"]);
+            }
+            "pull" => {
+                repo.git(&["pull", "--ff-only", main.to_str().unwrap(), "main"]);
+            }
+            _ => unreachable!(),
+        }
+        let output = repo
+            .cmd(&["task", "finish", "--no-change"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{mode}: {output:?}");
+    }
+}
+
+#[test]
+fn unassigned_local_record_on_stream_is_not_lost_by_finish() {
+    let mut repo = Repo::new();
+    let main = repo.0.clone();
+    let task = repo.run(&["task", "create", "local then finish"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+    let worktree = std::path::PathBuf::from(started["worktree"].as_str().unwrap());
+    repo.0 = worktree.clone();
+    std::fs::write(repo.0.join("work"), "work").unwrap();
+    repo.git(&["add", "work"]);
+    repo.git(&["commit", "-m", "work"]);
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    repo.0 = main;
+    repo.git(&["merge", "--ff-only", &head]);
+    repo.0 = worktree;
+    repo.run(&["task", "finish"]);
+    assert_eq!(stored_records(&repo, &task), [head]);
+}
+
+#[test]
+fn saved_record_matching_one_stream_cherry_pick_is_kept() {
+    let mut repo = Repo::new();
+    let main = repo.0.clone();
+    let task = repo.run(&["task", "create", "stream cherry pick"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+    let worktree = std::path::PathBuf::from(started["worktree"].as_str().unwrap());
+    repo.0 = worktree.clone();
+    std::fs::write(repo.0.join("own"), "own").unwrap();
+    repo.git(&["add", "own"]);
+    repo.run(&["commit", "-m", "own"]);
+    let own = repo.git(&["rev-parse", "HEAD"]);
+    repo.0 = main;
+    std::fs::write(repo.0.join("foreign"), "foreign").unwrap();
+    repo.git(&["add", "foreign"]);
+    repo.git(&["commit", "-m", "foreign"]);
+    let base = repo.git(&["rev-parse", "HEAD"]);
+    repo.git(&["cherry-pick", &own]);
+    let picked = repo.git(&["rev-parse", "HEAD"]);
+    assert_ne!(own, picked);
+    repo.0 = worktree;
+    repo.git(&["checkout", "--detach", &picked]);
+    repo.run(&["task", "finish", "--save"]);
+    assert_eq!(repo.git(&["rev-parse", &format!("{picked}^")]), base);
+    assert_eq!(stored_records(&repo, &task), [picked]);
+}
+
+#[test]
+fn duplicate_matching_stream_patches_are_not_assigned_ambiguously() {
+    let mut repo = Repo::new();
+    let main = repo.0.clone();
+    let task = repo.run(&["task", "create", "ambiguous stream picks"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+    let worktree = std::path::PathBuf::from(started["worktree"].as_str().unwrap());
+    repo.0 = worktree.clone();
+    std::fs::write(repo.0.join("own"), "own").unwrap();
+    repo.git(&["add", "own"]);
+    repo.run(&["commit", "-m", "own"]);
+    let own = repo.git(&["rev-parse", "HEAD"]);
+    repo.0 = main;
+    std::fs::write(repo.0.join("foreign"), "foreign").unwrap();
+    repo.git(&["add", "foreign"]);
+    repo.git(&["commit", "-m", "foreign"]);
+    repo.git(&["cherry-pick", &own]);
+    repo.git(&["revert", "--no-edit", "HEAD"]);
+    repo.git(&["cherry-pick", &own]);
+    let picked = repo.git(&["rev-parse", "HEAD"]);
+    repo.0 = worktree;
+    repo.git(&["checkout", "--detach", &picked]);
+    let state = repo.git(&["rev-parse", "refs/stw/v2/state"]);
+    let out = repo.cmd(&["task", "finish"]).output().unwrap();
+    assert!(!out.status.success());
+    assert_eq!(repo.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    assert_eq!(stored_records(&repo, &task), [own]);
+}
+
+#[test]
+fn no_change_refuses_new_records_already_assigned_to_the_task() {
+    let mut repo = Repo::new();
+    let task = repo.run(&["task", "create", "new assigned record"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+    repo.0 = started["worktree"].as_str().unwrap().into();
+    std::fs::write(repo.0.join("work"), "work").unwrap();
+    repo.git(&["add", "work"]);
+    repo.run(&["commit", "-m", "assigned"]);
+    let state = repo.git(&["rev-parse", "refs/stw/v2/state"]);
+    let out = repo
+        .cmd(&["task", "finish", "--no-change"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Task has new Records"));
+    assert_eq!(repo.git(&["rev-parse", "refs/stw/v2/state"]), state);
+}
+
+#[test]
+fn saved_record_rebased_then_amended_remains_assigned() {
+    let mut repo = Repo::new();
+    let main = repo.0.clone();
+    let task = repo.run(&["task", "create", "rebase then amend"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+    let worktree = std::path::PathBuf::from(started["worktree"].as_str().unwrap());
+    repo.0 = worktree.clone();
+    std::fs::write(repo.0.join("own"), "first").unwrap();
+    repo.git(&["add", "own"]);
+    repo.run(&["commit", "-m", "own"]);
+    repo.0 = main;
+    std::fs::write(repo.0.join("stream"), "stream").unwrap();
+    repo.git(&["add", "stream"]);
+    repo.git(&["commit", "-m", "stream"]);
+    let stream = repo.git(&["rev-parse", "HEAD"]);
+    repo.0 = worktree;
+    repo.git(&["rebase", "main"]);
+    std::fs::write(repo.0.join("own"), "amended").unwrap();
+    repo.git(&["add", "own"]);
+    repo.git(&["commit", "--amend", "--no-edit"]);
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    repo.run(&["task", "finish", "--save"]);
+    assert_eq!(stored_records(&repo, &task), [head.clone()]);
+    assert_eq!(repo.git(&["rev-parse", &format!("{head}^")]), stream);
+}
+
+#[test]
+fn saved_empty_record_survives_rebase_only_with_local_reflog() {
+    let mut repo = Repo::new();
+    let main = repo.0.clone();
+    let task = repo.run(&["task", "create", "empty record replay"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+    let worktree = std::path::PathBuf::from(started["worktree"].as_str().unwrap());
+    repo.0 = worktree.clone();
+    repo.git(&["commit", "--allow-empty", "-m", "empty"]);
+    std::fs::write(repo.0.join("own"), "own").unwrap();
+    repo.git(&["add", "own"]);
+    repo.run(&["commit", "-m", "own"]);
+    let original = stored_records(&repo, &task);
+    assert_eq!(original.len(), 2);
+    repo.0 = main;
+    std::fs::write(repo.0.join("stream"), "stream").unwrap();
+    repo.git(&["add", "stream"]);
+    repo.git(&["commit", "-m", "stream"]);
+    repo.0 = worktree;
+    repo.git(&["rebase", "main"]);
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    let first = repo.git(&["rev-parse", "HEAD^"]);
+    assert_ne!(first, original[0]);
+    repo.run(&["task", "finish"]);
+    assert_eq!(stored_records(&repo, &task), [first, head]);
+}
+
+#[test]
+fn saved_empty_record_replay_without_reflog_is_refused() {
+    let mut repo = Repo::new();
+    let main = repo.0.clone();
+    let task = repo.run(&["task", "create", "empty record replay"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+    let worktree = std::path::PathBuf::from(started["worktree"].as_str().unwrap());
+    repo.0 = worktree.clone();
+    repo.git(&["commit", "--allow-empty", "-m", "empty"]);
+    std::fs::write(repo.0.join("own"), "own").unwrap();
+    repo.git(&["add", "own"]);
+    repo.run(&["commit", "-m", "own"]);
+    let original = stored_records(&repo, &task);
+    assert_eq!(original.len(), 2);
+    repo.0 = main;
+    std::fs::write(repo.0.join("stream"), "stream").unwrap();
+    repo.git(&["add", "stream"]);
+    repo.git(&["commit", "-m", "stream"]);
+    repo.0 = worktree;
+    repo.git(&["rebase", "main"]);
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    let first = repo.git(&["rev-parse", "HEAD^"]);
+    assert_ne!(first, original[0]);
+    repo.git(&["reflog", "expire", "--expire=now", "HEAD"]);
+    let state = repo.git(&["rev-parse", "refs/stw/v2/state"]);
+    let out = repo.cmd(&["task", "finish"]).output().unwrap();
+    assert!(!out.status.success());
+    assert_eq!(repo.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    assert_eq!(stored_records(&repo, &task), original);
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]), head);
 }
