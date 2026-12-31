@@ -108,16 +108,7 @@ pub(crate) fn active(
     let (new_base, records) = if !previous.is_empty() && oid(head)? == recorded {
         (base, previous.clone())
     } else {
-        sequence(
-            repo,
-            &tree,
-            &path,
-            head,
-            base,
-            recorded,
-            &targets,
-            previous.is_empty(),
-        )?
+        sequence(repo, &tree, &path, head, base, recorded, &targets, previous)?
     };
     reconcile(repo, top, id, previous, &records, base, new_base, &targets)?;
     task.base = Some(new_base);
@@ -211,6 +202,69 @@ fn validate_replay_target(
     Ok(())
 }
 
+/// A contiguous replay of every saved Record proves the old Stream tip even if
+/// the Stream has since advanced to include the replayed work.
+fn replayed_base(
+    repo: &gix::Repository,
+    head: ObjectId,
+    previous: &[Oid],
+    tips: &StreamTips,
+) -> Result<Option<Oid>> {
+    if previous.is_empty() {
+        return Ok(None);
+    }
+    let reference = repo.find_reference("HEAD")?;
+    let mut log = reference.log_iter();
+    let Some(lines) = log.rev()? else {
+        return Ok(None);
+    };
+    let mut cursor = head;
+    let mut picks = Vec::new();
+    let mut seen_replay = false;
+    for line in lines {
+        let line = line.map_err(refusal)?;
+        if line.new_oid != cursor {
+            return Ok(None);
+        }
+        if replay_step(&line.message).is_some_and(|step| step.starts_with(b"start): checkout ")) {
+            if oid(line.previous_oid)? != *previous.last().expect("nonempty")
+                || picks.len() != previous.len()
+                || !on_stream(repo, cursor, tips)?
+            {
+                return Ok(None);
+            }
+            let mut keys = std::collections::BTreeSet::new();
+            for (old, new) in previous.iter().rev().zip(&picks) {
+                let Some(old_key) = crate::patch_id::commit_patch_key(repo, object(*old)?)? else {
+                    return Ok(None);
+                };
+                if !keys.insert(old_key)
+                    || crate::patch_id::commit_patch_key(repo, *new)? != Some(old_key)
+                {
+                    return Ok(None);
+                }
+            }
+            return Ok(Some(oid(cursor)?));
+        }
+        let pick = replay_step(&line.message).is_some_and(|step| step.starts_with(b"pick):"));
+        if pick {
+            seen_replay = true;
+            picks.push(cursor);
+        } else if seen_replay || !line.message.starts_with(b"commit:") {
+            return Ok(None);
+        }
+        let commit = repo.find_commit(cursor)?;
+        let mut parents = commit.parent_ids();
+        if parents.next().map(|id| id.detach()) != Some(line.previous_oid)
+            || parents.next().is_some()
+        {
+            return Ok(None);
+        }
+        cursor = line.previous_oid;
+    }
+    Ok(None)
+}
+
 /// Walk only the linear work above the point shared with the target Stream.
 fn sequence(
     repo: &gix::Repository,
@@ -220,8 +274,10 @@ fn sequence(
     base: Oid,
     recorded: Oid,
     tips: &StreamTips,
-    empty_task: bool,
+    previous: &[Oid],
 ) -> Result<(Oid, Vec<Oid>)> {
+    let empty_task = previous.is_empty();
+    let replayed = replayed_base(repo, head, previous, tips)?;
     let mut foreign = std::collections::BTreeSet::new();
     for file in tree.traverse().breadthfirst.files()? {
         if file.mode.is_tree()
@@ -240,7 +296,7 @@ fn sequence(
         foreign.extend(other.records.into_iter().flatten());
     }
     let mut records = Vec::new();
-    let stop = above_stream(repo, head, object(base)?, tips, |cursor| {
+    let stop = above_stream(repo, head, object(base)?, tips, replayed.map(object).transpose()?, |cursor| {
         let current = oid(cursor)?;
         if foreign.contains(&current) {
             return Err(Error::preflight(format!(
@@ -272,11 +328,12 @@ fn above_stream(
     head: ObjectId,
     base: ObjectId,
     tips: &StreamTips,
+    replayed: Option<ObjectId>,
     mut each: impl FnMut(ObjectId) -> Result<()>,
 ) -> Result<ObjectId> {
     let mut cursor = head;
     loop {
-        if cursor == base || on_stream(repo, cursor, tips)? {
+        if cursor == base || replayed == Some(cursor) || (replayed.is_none() && on_stream(repo, cursor, tips)?) {
             return Ok(cursor);
         }
         each(cursor)?;
@@ -338,8 +395,16 @@ pub(crate) fn own(
         local,
         tracking: tracking_tip(repo, stream),
     };
+    let previous: Vec<Oid> = match records.iter().copied().map(oid).collect() {
+        Ok(records) => records,
+        Err(_) => return unknown(false),
+    };
+    let replayed = match replayed_base(repo, head, &previous, &tips).and_then(|base| base.map(object).transpose()) {
+        Ok(base) => base,
+        Err(_) => return unknown(false),
+    };
     let mut above = Vec::new();
-    let Ok(stop) = above_stream(repo, head, base, &tips, |cursor| {
+    let Ok(stop) = above_stream(repo, head, base, &tips, replayed, |cursor| {
         if above.len() == OWN {
             return Err(Error::preflight("too many commits"));
         }
@@ -372,7 +437,7 @@ pub(crate) fn own(
     Own {
         base: Some(from),
         unassigned: Some(above),
-        on_stream: false,
+        on_stream: replayed.is_some() && on_stream(repo, head, &tips).unwrap_or(false),
     }
 }
 

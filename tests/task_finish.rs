@@ -38,6 +38,201 @@ impl Repo {
     }
 }
 
+fn replay_then_stream_catches_up(r: &mut Repo) -> (String, Vec<String>) {
+    let main = r.0.clone();
+    let id = r.run(&["task", "create", "replayed work"]);
+    let start: serde_json::Value =
+        serde_json::from_str(&r.run(&["task", "start", &id, "--json"])).unwrap();
+    let worktree: std::path::PathBuf = start["worktree"].as_str().unwrap().into();
+    r.0 = worktree.clone();
+    for n in 0..3 {
+        let name = format!("own-{n}");
+        std::fs::write(r.0.join(&name), &name).unwrap();
+        r.git(&["add", &name]);
+        r.run(&["commit", "-m", &name]);
+    }
+    r.0 = main.clone();
+    for n in 0..5 {
+        let name = format!("other-{n}");
+        std::fs::write(r.0.join(&name), &name).unwrap();
+        r.git(&["add", &name]);
+        r.git(&["commit", "-m", &name]);
+    }
+    let stream = r.git(&["rev-parse", "HEAD"]);
+    r.0 = worktree;
+    r.git(&["rebase", "main"]);
+    std::fs::write(r.0.join("own-3"), "own-3").unwrap();
+    r.git(&["add", "own-3"]);
+    r.git(&["commit", "-m", "own-3"]);
+    let head = r.git(&["rev-parse", "HEAD"]);
+    let own = r.git(&["rev-list", "--reverse", &format!("{stream}..{head}")]);
+    let own = own.lines().map(str::to_owned).collect::<Vec<_>>();
+    assert_eq!(own.len(), 4);
+    r.0 = main;
+    r.git(&["merge", "--ff-only", &head]);
+    r.0 = start["worktree"].as_str().unwrap().into();
+    (id, own)
+}
+
+fn stored_records(r: &Repo, id: &str) -> Vec<String> {
+    let path = format!("refs/stw/v2/state:tasks/{}/{id}.cbor", &id[..2]);
+    let output = Command::new("git")
+        .current_dir(&r.0)
+        .args(["show", &path])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let document = stw::task_storage::Document::read(&output.stdout).unwrap();
+    let stw::task_storage::Entry::Task(task) = document.entry().unwrap() else {
+        panic!("expected a Task");
+    };
+    task.records
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|oid| oid.hex())
+        .collect()
+}
+
+#[test]
+fn finish_keeps_replayed_records_after_the_stream_catches_up() {
+    let mut r = Repo::new();
+    let (id, own) = replay_then_stream_catches_up(&mut r);
+    r.run(&["task", "finish"]);
+    assert_eq!(stored_records(&r, &id), own);
+}
+
+#[test]
+fn commit_keeps_replayed_records_after_the_stream_catches_up() {
+    let mut r = Repo::new();
+    let (id, mut own) = replay_then_stream_catches_up(&mut r);
+    std::fs::write(r.0.join("own-4"), "own-4").unwrap();
+    r.git(&["add", "own-4"]);
+    r.run(&["commit", "-m", "own-4"]);
+    own.push(r.git(&["rev-parse", "HEAD"]));
+    assert_eq!(stored_records(&r, &id), own);
+}
+
+#[test]
+fn finish_refuses_replayed_records_without_the_worktree_reflog() {
+    let mut r = Repo::new();
+    let (id, _) = replay_then_stream_catches_up(&mut r);
+    r.git(&["reflog", "expire", "--expire=now", "HEAD"]);
+    let head = r.git(&["rev-parse", "HEAD"]);
+    let state = r.git(&["rev-parse", "refs/stw/v2/state"]);
+    let before = stored_records(&r, &id);
+    let output = r.cmd(&["task", "finish"]).output().unwrap();
+    assert!(!output.status.success());
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    assert_eq!(stored_records(&r, &id), before);
+}
+
+#[test]
+fn commit_refuses_replayed_records_without_the_worktree_reflog() {
+    let mut r = Repo::new();
+    let (id, _) = replay_then_stream_catches_up(&mut r);
+    r.git(&["reflog", "expire", "--expire=now", "HEAD"]);
+    std::fs::write(r.0.join("own-4"), "own-4").unwrap();
+    r.git(&["add", "own-4"]);
+    let head = r.git(&["rev-parse", "HEAD"]);
+    let state = r.git(&["rev-parse", "refs/stw/v2/state"]);
+    let status = r.git(&["status", "--porcelain"]);
+    let before = stored_records(&r, &id);
+    let output = r.cmd(&["commit", "-m", "own-4"]).output().unwrap();
+    assert!(!output.status.success());
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    assert_eq!(r.git(&["status", "--porcelain"]), status);
+    assert_eq!(stored_records(&r, &id), before);
+}
+
+#[test]
+fn finish_refuses_replay_when_saved_patches_do_not_match() {
+    use stw::task_storage::{Document, Entry};
+    let mut r = Repo::new();
+    let (id, _) = replay_then_stream_catches_up(&mut r);
+    let path = format!("tasks/{}/{id}.cbor", &id[..2]);
+    let output = Command::new("git")
+        .current_dir(&r.0)
+        .args(["show", &format!("refs/stw/v2/state:{path}")])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let Entry::Task(mut task) = Document::read(&output.stdout)
+        .unwrap()
+        .entry()
+        .unwrap()
+        .clone()
+    else {
+        panic!("expected a Task");
+    };
+    task.records.as_mut().unwrap().swap(0, 1);
+    let file = r.1.path().join("altered-task");
+    std::fs::write(&file, Entry::Task(task).bytes().unwrap()).unwrap();
+    let oid = r.git(&["hash-object", "-w", file.to_str().unwrap()]);
+    let index = r.1.path().join("altered-index");
+    let git_index = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(&r.0)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    git_index(&["read-tree", "refs/stw/v2/state"]);
+    git_index(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{oid},{path}"),
+    ]);
+    let tree = git_index(&["write-tree"]);
+    let original = r.git(&["rev-parse", "refs/stw/v2/state"]);
+    let altered = r.git(&["commit-tree", &tree, "-p", &original, "-m", "test state"]);
+    r.git(&["update-ref", "refs/stw/v2/state", &altered, &original]);
+    let head = r.git(&["rev-parse", "HEAD"]);
+    let output = r.cmd(&["task", "finish"]).output().unwrap();
+    assert!(!output.status.success());
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), altered);
+}
+
+#[test]
+fn finish_refuses_replay_onto_an_unrelated_stream_history() {
+    let mut r = Repo::new();
+    let main = r.0.clone();
+    let base = r.git(&["rev-parse", "HEAD"]);
+    let id = r.run(&["task", "create", "replayed work"]);
+    let start: serde_json::Value =
+        serde_json::from_str(&r.run(&["task", "start", &id, "--json"])).unwrap();
+    r.0 = start["worktree"].as_str().unwrap().into();
+    for n in 0..3 {
+        let name = format!("own-{n}");
+        std::fs::write(r.0.join(&name), &name).unwrap();
+        r.git(&["add", &name]);
+        r.run(&["commit", "-m", &name]);
+    }
+    let worktree = r.0.clone();
+    r.0 = main;
+    r.git(&["checkout", "--orphan", "unrelated"]);
+    r.git(&["commit", "--allow-empty", "-m", "unrelated"]);
+    r.git(&["branch", "-f", "main", "HEAD"]);
+    r.0 = worktree;
+    r.git(&["rebase", "--onto", "main", &base]);
+    let head = r.git(&["rev-parse", "HEAD"]);
+    r.git(&["branch", "-f", "main", &head]);
+    let state = r.git(&["rev-parse", "refs/stw/v2/state"]);
+    let before = stored_records(&r, &id);
+    let output = r.cmd(&["task", "finish"]).output().unwrap();
+    assert!(!output.status.success());
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    assert_eq!(stored_records(&r, &id), before);
+}
+
 #[test]
 fn finish_preserves_external_git_work_and_save_is_idempotent() {
     let mut repo = Repo::new();
