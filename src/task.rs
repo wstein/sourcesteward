@@ -6,8 +6,17 @@ use serde_json::json;
 
 #[derive(clap::Subcommand)]
 pub(crate) enum Action {
-    /// Create a planned Task and print its ID. Leave the worktree and author claim for start.
+    /// Claim a planned Task and check out its current Stream tip in a new detached worktree.
+    Start {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Plan a Task and print its ID.
     Create {
+        /// Check out the Task immediately and claim it as the caller.
+        #[arg(long)]
+        start: bool,
         title: String,
         /// Print a machine-readable result.
         #[arg(long)]
@@ -19,13 +28,44 @@ pub(crate) enum Action {
 }
 
 pub(crate) fn run(action: Action) -> Result<u8> {
-    let Action::Create { title, into, json } = action;
-    let result = create(&title, into.as_deref());
+    let (command, json, result) = match action {
+        Action::Start { id, json } => ("task start", json, store::start::start(&id)),
+        Action::Create {
+            title,
+            into,
+            json,
+            start,
+        } => {
+            let planned = create(&title, into.as_deref());
+            if !start {
+                if !json {
+                    println!("{}", planned?);
+                    return Ok(0);
+                }
+                return report("task create", planned.map(|id| json!({"id":id})));
+            }
+            (
+                "task create",
+                json,
+                planned.and_then(|id| {
+                    store::start::start(&id).map_err(|e| {
+                        Error::preflight(format!(
+                            "Task {id} planned; retry stw task start {id}: {e}"
+                        ))
+                    })
+                }),
+            )
+        }
+    };
     if !json {
-        println!("{}", result?);
+        let started = result?;
+        println!("{}  {}", started.id, started.worktree);
         return Ok(0);
     }
-    report("task create", result.map(|id| json!({"id":id})))
+    report(
+        command,
+        result.map(|s| json!({"id":s.id,"worktree":s.worktree,"base":s.base})),
+    )
 }
 
 pub(crate) fn init(stream: Option<&str>, json: bool) -> Result<u8> {
