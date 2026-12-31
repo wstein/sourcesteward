@@ -56,7 +56,7 @@ pub fn topmost_superproject(top: &Path) -> PathBuf {
 /// `GIT_CEILING_DIRECTORIES` and the owner check, as git does), provided its index has a gitlink at that path. Only
 /// the nearest repository counts, as for `git rev-parse --show-superproject-working-tree`: a repository between the
 /// checkout and an outer one that names it ends the search.
-fn superproject_of(top: &Path) -> Option<PathBuf> {
+pub(crate) fn superproject_of(top: &Path) -> Option<PathBuf> {
     let above = discover::discover(top.parent()?)?;
     let dir = above.workdir()?.to_path_buf();
     let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());

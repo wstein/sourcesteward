@@ -131,6 +131,31 @@ fn snapshot(repo: &gix::Repository) -> StoreResult<Option<gix::ObjectId>> {
     Ok(Some(old))
 }
 
+/// Before registration, the checked-out Git branch is the integration line.
+/// Once registered, require the exact ref of a Stream in this snapshot.
+pub(crate) fn require_stream(repo: &gix::Repository, branch: &str) -> Result<()> {
+    let Some(tip) = snapshot(repo).map_err(refusal)? else {
+        return Ok(());
+    };
+    let tree = repo
+        .find_commit(tip)
+        .map_err(refusal)?
+        .tree()
+        .map_err(refusal)?;
+    if registered(&tree)
+        .map_err(refusal)?
+        .streams
+        .iter()
+        .any(|s| s.branch == branch)
+    {
+        Ok(())
+    } else {
+        Err(Error::preflight(format!(
+            "Git branch {branch} is not a registered Stream"
+        )))
+    }
+}
+
 pub(crate) struct Identity {
     pub id: String,
     pub stream: String,

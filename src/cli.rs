@@ -143,6 +143,16 @@ enum Command {
     /// Fast-forward every repository to its upstream (--plan or --dry-run only shows what it would do)
     #[command(after_help = EXIT_CODES)]
     Sync(SyncArgs),
+    /// Fast-forward the current Stream from its remote, leaving Task checkouts alone
+    #[command(after_help = EXIT_CODES)]
+    Pull {
+        /// Visit checked-out submodules, including nested ones.
+        #[arg(long)]
+        recursive: bool,
+        /// Inspect the remote tips without changing refs, the index or files.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Changes the index: track new files, their contents are read at commit
     #[command(after_help = EXIT_CODES)]
     Add(files_cmd::FileArgs),
@@ -352,6 +362,7 @@ fn git_command_label(command: &Command) -> &'static str {
         }) => "sync restore",
         Command::Sync(a) if a.submodules => "sync --submodules",
         Command::Sync(_) => "sync",
+        Command::Pull { .. } => "pull",
         Command::Review {
             command: ReviewCommand::CarryOver(_),
         } => "review carry-over",
@@ -517,6 +528,7 @@ fn run(command: Command) -> Result<u8> {
             Ok(failed(!report.complete()))
         }
         Command::Watch(a) => run_watch(a),
+        Command::Pull { recursive, dry_run } => sync::stream::run(recursive, dry_run),
         Command::Sync(SyncArgs {
             sub: Some(SyncCommand::Restore(r)),
             common,

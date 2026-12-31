@@ -25,6 +25,7 @@ pub mod journal;
 pub mod pull;
 pub mod restore;
 pub mod rules;
+pub(crate) mod stream;
 pub mod submodules;
 
 use crate::error::Result;

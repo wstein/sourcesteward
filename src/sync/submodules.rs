@@ -89,7 +89,7 @@ fn symlinked_path(root: &Path, rel: &str) -> bool {
 }
 
 /// The commit the superproject's index records for the submodule at `rel` (stage 0 only).
-fn recorded_commit(root: &gix::Repository, rel: &str) -> Option<gix::ObjectId> {
+pub(super) fn recorded_commit(root: &gix::Repository, rel: &str) -> Option<gix::ObjectId> {
     let index = root.index_or_empty().ok()?;
     let e = index.entry_by_path_and_stage(
         gix::bstr::BStr::new(rel.as_bytes()),
