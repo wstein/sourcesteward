@@ -548,3 +548,21 @@ fn a_drop_with_missing_work_points_to_the_recorded_tip() {
     std::fs::write(r.0.join("two"), "next").unwrap();
     r.refuse_tip(&format!("git reset --hard {old}"));
 }
+
+#[test]
+fn replacing_a_record_with_unrelated_files_is_not_a_squash() {
+    let mut r = Repo::new();
+    let (_, dir) = r.start();
+    r.0 = dir;
+    std::fs::write(r.0.join("file"), "original").unwrap();
+    r.git(&["add", "file"]);
+    r.run(&["commit", "-m", "original"]);
+    let old = r.git(&["rev-parse", "HEAD"]);
+    r.git(&["reset", "--soft", "HEAD^"]);
+    r.git(&["restore", "--staged", "file"]);
+    std::fs::write(r.0.join("extra"), "extra").unwrap();
+    r.git(&["add", "extra"]);
+    r.git(&["commit", "-m", "replacement"]);
+    r.git(&["add", "file"]);
+    r.refuse_tip(&format!("git reset --hard {old}"));
+}

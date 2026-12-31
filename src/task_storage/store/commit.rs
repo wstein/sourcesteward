@@ -192,6 +192,18 @@ fn after_undo<'a>(
     Ok(previous)
 }
 
+/// A replacement may add unrelated files, but every change made by the
+/// collapsed range must survive, including deletions, modes and symlinks.
+fn kept_work(repo: &gix::Repository, parent: Oid, old: Oid, new: Oid) -> Result<bool> {
+    let files = |id| crate::record::git::files_of(&repo.find_commit(object(id)?)?.tree()?);
+    let before = files(parent)?;
+    let previous = files(old)?;
+    let replacement = files(new)?;
+    Ok(before.keys().chain(previous.keys()).all(|path| {
+        before.get(path) == previous.get(path) || previous.get(path) == replacement.get(path)
+    }))
+}
+
 fn reconcile(
     repo: &gix::Repository,
     top: &Path,
@@ -210,16 +222,11 @@ fn reconcile(
     if head == old_head {
         return Ok(());
     }
-    let squash = records.len() < previous.len()
+    let shortened = records.len() < previous.len();
+    let equivalent_squash = shortened
         && !records.is_empty()
         && repo.find_commit(object(old_head)?)?.tree_id()?
             == repo.find_commit(object(head)?)?.tree_id()?;
-    if records.len() < previous.len() && !squash {
-        let lost = old_head.hex();
-        return Err(Error::preflight(format!(
-            "Git reset shortened this Task. Previous HEAD: {lost}. Restore it with git reset --soft {lost}. To finish a squash, recover the original tree with git restore --source={lost} --staged -- :/ and run git commit -m squash. Back up staged work first."
-        )));
-    }
     // Read HEAD in this linked worktree. A linear history alone does not prove that
     // this checkout made the commits: a plain checkout of a foreign tip is linear too.
     let reference = repo.find_reference("HEAD")?;
@@ -234,20 +241,36 @@ fn reconcile(
             let prior = oid(line.previous_oid)?;
             let produced = line.message.starts_with(b"commit:")
                 || line.message.starts_with(b"commit (amend):")
-                || line.message.starts_with(b"rebase (");
-            let squash_reset = squash
-                && line.message.starts_with(b"reset:")
-                && (prior == old_head && (cursor == base || previous.contains(&cursor)));
+                || line.message.starts_with(b"rebase (")
+                || line.message.starts_with(b"pull --rebase ")
+                || line.message.starts_with(b"cherry-pick:")
+                || line.message.starts_with(b"revert:");
+            // A reset alone proves nothing. Its immediate replacement must
+            // be a local commit retaining all work above the reset target.
+            let squash_reset = line.message.starts_with(b"reset:")
+                && prior == old_head
+                && (cursor == base || previous.contains(&cursor))
+                && (cursor == new_base || records.contains(&cursor))
+                && cursor != head
+                && kept_work(repo, cursor, old_head, head)?;
             if !produced && !squash_reset {
                 break;
             }
-            if prior == old_head {
+            if prior == old_head && (!shortened || equivalent_squash || squash_reset) {
                 return Ok(());
             }
             cursor = prior;
         }
     }
-    Err(Error::preflight(format!("the worktree HEAD reflog cannot confirm this Git history. Check git reflog show HEAD and ask the Task owner before continuing. Last Task HEAD: {}",old_head.hex())))
+    let recorded = old_head.hex();
+    let why = if shortened {
+        "Git history shortened this Task"
+    } else {
+        "the worktree HEAD reflog cannot confirm this Git history"
+    };
+    Err(Error::preflight(format!(
+        "{why}. Inspect git reflog show HEAD. Preserve the current sequence with git branch backup-task HEAD and back up local edits. To restore the Task, run git reset --hard {recorded}. To keep working on the saved sequence, run git worktree add ../backup-task backup-task."
+    )))
 }
 
 impl Active {

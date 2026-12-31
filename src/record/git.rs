@@ -130,7 +130,7 @@ fn tree_files(tree: &gix::Tree<'_>, prefix: &[u8], found: &mut Files) -> Result<
 }
 
 /// Mode and object of every file of `tree`.
-pub(super) fn files_of(tree: &gix::Tree<'_>) -> Result<Files> {
+pub(crate) fn files_of(tree: &gix::Tree<'_>) -> Result<Files> {
     let mut found = Files::new();
     tree_files(tree, b"", &mut found)?;
     Ok(found)
