@@ -35,6 +35,7 @@ Commands:
   redo         Changes the repository: puts back an operation that `stw undo` took back (journal)
   serve        A read-only page with the Tasks of repositories, at 127.0.0.1
   init         Create a new repository identity in the first clone only. Repeat to show the ID and default Stream. In another clone, fetch the existing state with git fetch origin refs/stw/v2/state:refs/stw/v2/state
+  save         Save a finished Task (short for `stw task save`)
   task         Plan work in a repository with registered Streams
   change       Reads the open changes: a change is the unit of work instead of a branch
   edits        Inspect, restore or drop edits kept aside by autostash
@@ -2540,6 +2541,27 @@ Options:
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
 
+## `stw save`
+
+```text
+Save a finished Task (short for `stw task save`)
+
+Usage: stw save [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+
+Options:
+      --json
+          Print a machine-readable result
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
 ## `stw task`
 
 ```text
@@ -2548,11 +2570,57 @@ Plan work in a repository with registered Streams
 Usage: stw task <COMMAND>
 
 Commands:
+  finish  Finish the Task in this worktree without landing it
+  save    Save a finished Task as a reviewable Revision
   start   Claim a planned Task and check out its current Stream tip in a new detached worktree
   create  Plan a Task and print its ID
   help    Print this message or the help of the given subcommand(s)
 
 Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw task finish`
+
+```text
+Finish the Task in this worktree without landing it
+
+Usage: stw task finish [OPTIONS]
+
+Options:
+      --no-change
+          Finish intentionally without new Records
+
+      --save
+          Save the finished state as a Revision
+
+      --json
+          Print a machine-readable result
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw task save`
+
+```text
+Save a finished Task as a reviewable Revision
+
+Usage: stw task save [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+
+Options:
+      --json
+          Print a machine-readable result
+
   -h, --help
           Print help (see a summary with '-h')
 
