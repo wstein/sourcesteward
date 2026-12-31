@@ -2,7 +2,7 @@
 import type { Overview, TaskState, WebEnds, WebTask } from "./api.gen.ts";
 import { SHOWN, type Entry } from "./model.ts";
 
-export const LOG_STATES = [["open", "Open"], ["on-stream", "On Stream"], ["landed", "Landed"], ["abandoned", "Abandoned"]] as const;
+export const LOG_STATES = [["open", "Open"], ["on-stream", "On Stream"], ["finished", "Finished"], ["landed", "Landed"], ["abandoned", "Abandoned"]] as const;
 export type LogState = (typeof LOG_STATES)[number][0];
 export interface Filter { q: string; state: LogState | "" }
 
@@ -25,6 +25,7 @@ export const LOGGED: Record<TaskState, Logged> = {
     planned: active("planned"),
     elsewhere: active("elsewhere"),
     unreadable: active("unreadable"),
+    finished: { group: "history", state: "finished", badge: "Finished", label: "Finished", tone: "neutral" },
     landed: { group: "history", state: "landed", badge: "Landed", label: "Landed", tone: "ready" },
     abandoned: { group: "abandoned", state: "abandoned", badge: "Abandoned", label: "Abandoned", tone: "neutral" },
 };

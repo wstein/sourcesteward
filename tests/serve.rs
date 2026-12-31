@@ -223,6 +223,10 @@ fn finished_tasks_are_shown_and_stream_takes_precedence() {
             .clone()
     };
     assert_eq!(task(&server.overview())["state"], "finished");
+    // The Tasks page shows the day it was finished.
+    let ends = server.get("/api/v1/ends").1;
+    assert_eq!(ends["ends"][0]["task"], finished, "{ends}");
+    assert!(ends["ends"][0]["at"].as_i64().is_some(), "{ends}");
     let counted = counted(&server);
     let finished_task = task(&counted);
     assert!(finished_task["holder"].is_null(), "{finished_task}");

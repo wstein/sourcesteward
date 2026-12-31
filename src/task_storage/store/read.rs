@@ -107,6 +107,12 @@ pub fn tasks(dir: &Path) -> Result<Option<Overview>> {
             }
         }
     }
+    // A finished Task says itself when it was finished.
+    for task in tasks.values_mut() {
+        if task.state == State::Finished {
+            task.ended_at = task.since;
+        }
+    }
     for (id, time) in history.created {
         if let Some(task) = tasks.get_mut(&id) {
             task.created_at = Some(time);

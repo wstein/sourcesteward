@@ -68,3 +68,11 @@ test("the address holds the filter; a foreign state is none", () => {
     assert.equal(parseLog("#tasksX"), null);
     assert.equal(parseLog("#task=a/b"), null);
 });
+
+test("a finished Task stands in History under the day it was finished; on the Stream it stays open", () => {
+    const done: Overview = { ...overview, repositories: [repo("a", [task("F1", "finished", { record_at: 2, ended_at: 9 }), task("F2", "on-stream", { record_at: 3 })])] };
+    assert.deepEqual(log(done, { q: "", state: "" }).map(g => [g.key, g.entries.map(e => e.task.id).join(" ")]), [["open", "F2"], ["history", "F1"]]);
+    assert.equal(dayTime(done.repositories[0]!.tasks[0]!), 9);
+    assert.equal(rows(log(done, { q: "", state: "finished" })), 1);
+    assert.deepEqual(parseLog("#tasks&state=finished"), { q: "", state: "finished" });
+});

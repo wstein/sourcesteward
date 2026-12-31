@@ -28,6 +28,7 @@
             "in-work",
             "planned",
             "elsewhere",
+            "finished",
             "landed",
             "abandoned",
             "unreadable"
@@ -252,6 +253,12 @@
             "null"
           ]
         },
+        "finished_by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "holder": {
           "type": [
             "string",
@@ -345,6 +352,7 @@
         "author",
         "claimed_at",
         "created_at",
+        "finished_by",
         "holder",
         "id",
         "record",
