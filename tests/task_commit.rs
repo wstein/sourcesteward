@@ -468,3 +468,83 @@ fn missing_reflog_and_foreign_reset_are_not_ownership_evidence() {
     r.git(&["reflog", "expire", "--expire=now", "HEAD"]);
     r.refuse_tip("HEAD reflog");
 }
+
+#[test]
+fn pull_rebase_keeps_the_stream_outside_own_records() {
+    let mut r = Repo::new();
+    let (id, dir) = r.start();
+    let old = r.git(&["rev-parse", "HEAD"]);
+    let main = r.0.clone();
+    std::fs::write(r.0.join("upstream"), "from stream").unwrap();
+    r.git(&["add", "upstream"]);
+    r.git(&["commit", "-m", "external"]);
+    let upstream = r.git(&["rev-parse", "HEAD"]);
+    r.0 = dir;
+    std::fs::write(r.0.join("file"), "first").unwrap();
+    r.git(&["add", "file"]);
+    r.run(&["commit", "-m", "own"]);
+    r.git(&["pull", "--rebase", main.to_str().unwrap(), "main"]);
+    let replayed = r.git(&["rev-parse", "HEAD"]);
+    std::fs::write(r.0.join("file"), "next").unwrap();
+    r.run(&["commit", "-m", "native"]);
+    assert!(!r.contains(&id, &old));
+    assert!(r.contains(&id, &upstream));
+    assert!(r.contains(&id, &replayed));
+}
+
+#[test]
+fn cherry_pick_and_revert_are_local_git_work() {
+    let mut r = Repo::new();
+    let (id, dir) = r.start();
+    std::fs::write(r.0.join("external"), "work").unwrap();
+    r.git(&["add", "external"]);
+    r.git(&["commit", "-m", "picked"]);
+    let source = r.git(&["rev-parse", "HEAD"]);
+    r.0 = dir;
+    r.git(&["commit", "--allow-empty", "-m", "local"]);
+    r.git(&["cherry-pick", &source]);
+    let picked = r.git(&["rev-parse", "HEAD"]);
+    r.git(&["revert", "--no-edit", &picked]);
+    let reverted = r.git(&["rev-parse", "HEAD"]);
+    std::fs::write(r.0.join("file"), "next").unwrap();
+    r.git(&["add", "file"]);
+    r.run(&["commit", "-m", "next"]);
+    assert!(r.contains(&id, &picked));
+    assert!(r.contains(&id, &reverted));
+}
+
+#[test]
+fn soft_reset_with_extra_files_preserves_the_original_change() {
+    let mut r = Repo::new();
+    let (id, dir) = r.start();
+    r.0 = dir;
+    std::fs::write(r.0.join("file"), "first").unwrap();
+    r.git(&["add", "file"]);
+    r.run(&["commit", "-m", "first"]);
+    let old = r.git(&["rev-parse", "HEAD"]);
+    r.git(&["reset", "--soft", "HEAD^"]);
+    std::fs::write(r.0.join("extra"), "extra").unwrap();
+    r.git(&["add", "extra"]);
+    r.git(&["commit", "-m", "squash and add"]);
+    let replaced = r.git(&["rev-parse", "HEAD"]);
+    std::fs::write(r.0.join("file"), "next").unwrap();
+    r.run(&["commit", "-m", "next"]);
+    assert!(r.contains(&id, &replaced));
+    assert!(!r.contains(&id, &old));
+}
+
+#[test]
+fn a_drop_with_missing_work_points_to_the_recorded_tip() {
+    let mut r = Repo::new();
+    let (_, dir) = r.start();
+    r.0 = dir;
+    for name in ["one", "two"] {
+        std::fs::write(r.0.join(name), name).unwrap();
+        r.git(&["add", name]);
+        r.run(&["commit", "-m", name]);
+    }
+    let old = r.git(&["rev-parse", "HEAD"]);
+    r.git(&["rebase", "--onto", "HEAD~2", "HEAD~1"]);
+    std::fs::write(r.0.join("two"), "next").unwrap();
+    r.refuse_tip(&format!("git reset --hard {old}"));
+}
