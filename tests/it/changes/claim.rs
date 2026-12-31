@@ -324,7 +324,7 @@ fn claim_outwaits_a_transient_ref_lock() {
     let lock = fx.path.join(".git/refs/stw/claim/branches/main.lock");
     fs::write(&lock, "").unwrap();
     std::thread::scope(|scope| {
-        const ARGS: &[&str] = & ["--as", "human", "--steal", "--task", "renewed", "main"];
+        const ARGS: &[&str] = &["--as", "human", "--steal", "--task", "renewed", "main"];
         let writer = scope.spawn(|| claim(&fx.path, ARGS));
         std::thread::sleep(std::time::Duration::from_millis(950));
         fs::remove_file(lock).unwrap();
@@ -339,4 +339,43 @@ fn claim_outwaits_a_transient_ref_lock() {
         serde_json::from_str::<Value>(&record).unwrap()["task"],
         "renewed"
     );
+}
+
+#[test]
+fn release_survives_a_packed_lock_without_a_pack() {
+    let fx = fixture();
+    run(&fx.path, &["--as", "human"], 0);
+    assert!(!fx.path.join(".git/packed-refs").exists());
+    let lock = fx.path.join(".git/packed-refs.lock");
+    fs::write(&lock, "").unwrap();
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(|| claim(&fx.path, &["--as", "human", "--release", "main"]));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        fs::remove_file(lock).unwrap();
+        let result = writer.join().unwrap();
+        assert!(result.status.success(), "{result:?}");
+    });
+    assert!(!fx.path.join(".git/refs/stw/claim/branches/main").exists());
+}
+
+#[test]
+fn release_keeps_a_replacement_claim_while_waiting() {
+    let fx = fixture();
+    run(&fx.path, &["--as", "human"], 0);
+    let path = fx.path.join(".git/refs/stw/claim/branches/main");
+    let original = fs::read(&path).unwrap();
+    run(&fx.path, &["--as", "other", "--steal", "main"], 0);
+    let replacement = fs::read(&path).unwrap();
+    fs::write(&path, original).unwrap();
+    let lock = path.with_extension("lock");
+    fs::write(&lock, &replacement).unwrap();
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(|| claim(&fx.path, &["--as", "human", "--release", "main"]));
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        fs::rename(lock, &path).unwrap();
+        let result = writer.join().unwrap();
+        let doc = serde_json::from_slice::<Value>(&result.stdout).unwrap();
+        assert_eq!(doc["error"]["code"], "moved-since", "{result:?}");
+    });
+    assert_eq!(fs::read(path).unwrap(), replacement);
 }
