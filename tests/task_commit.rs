@@ -569,7 +569,7 @@ fn replacing_a_record_with_unrelated_files_is_not_a_squash() {
 
 #[test]
 fn remote_replay_excludes_fetched_work_while_the_stream_lags() {
-    for mode in ["rebase", "configured", "quiet"] {
+    for mode in ["rebase", "configured", "quiet", "explicit"] {
         let mut r = Repo::new();
         let (id, dir) = r.start();
         let old = r.git(&["rev-parse", "HEAD"]);
@@ -597,6 +597,9 @@ fn remote_replay_excludes_fetched_work_while_the_stream_lags() {
                 r.git(&["config", "pull.rebase", "true"]);
                 r.git(&["pull", "origin", "upstream"]);
             }
+            "explicit" => {
+                r.git(&["pull", "--rebase", "origin", "upstream"]);
+            }
             "quiet" => {
                 r.git(&["pull", "-q", "--rebase", "origin", "upstream"]);
             }
@@ -620,7 +623,7 @@ fn remote_replay_excludes_fetched_work_while_the_stream_lags() {
 
 #[test]
 fn unrecorded_rebase_target_and_fast_forward_cherry_pick_are_refused() {
-    for rebase in [true, false] {
+    for mode in ["task", "branch", "ff"] {
         let mut r = Repo::new();
         let (owner, first) = r.start();
         let (other, second) = r.start();
@@ -631,15 +634,20 @@ fn unrecorded_rebase_target_and_fast_forward_cherry_pick_are_refused() {
         let foreign = r.git(&["rev-parse", "HEAD"]);
         let checkout = r.0.clone();
         r.0 = second;
-        if rebase {
+        if mode != "ff" {
             r.git(&["commit", "--allow-empty", "-m", "local"]);
-            r.git(&["rebase", &foreign]);
+            if mode == "branch" {
+                r.git(&["branch", "foreign", &foreign]);
+                r.git(&["rebase", "foreign"]);
+            } else {
+                r.git(&["rebase", &foreign]);
+            }
         } else {
             r.git(&["cherry-pick", "--ff", &foreign]);
         }
         std::fs::write(r.0.join("file"), "next").unwrap();
         r.git(&["add", "file"]);
-        r.refuse_tip(if rebase {
+        r.refuse_tip(if mode != "ff" {
             "rebase target"
         } else {
             "fast-forward"

@@ -79,11 +79,13 @@ pub(crate) fn active(
         .find_reference(stream.branch.as_str())?
         .peel_to_commit()?
         .id;
-    let (new_base, records) = sequence(repo, &tree, &path, head, base, tip)?;
     let previous = task
         .records
         .as_ref()
         .ok_or_else(|| Error::preflight("missing Task records"))?;
+    let recorded = previous.last().copied().unwrap_or(base);
+    let anchor = replay_anchor(repo, head, recorded, tip, &stream.name)?;
+    let (new_base, records) = sequence(repo, &tree, &path, head, base, anchor)?;
     reconcile(repo, top, id, previous, &records, base, new_base)?;
     task.base = Some(new_base);
     task.records = Some(records);
@@ -99,6 +101,66 @@ pub(crate) fn active(
 
 fn object(id: Oid) -> Result<ObjectId> {
     ObjectId::from_hex(id.hex().as_bytes()).map_err(refusal)
+}
+
+/// Git records the invocation, including options, before the pull step.
+fn replay_step(message: &[u8]) -> Option<&[u8]> {
+    if let Some(action) = message.strip_prefix(b"rebase (") {
+        return Some(action);
+    }
+    if !message.starts_with(b"pull ") {
+        return None;
+    }
+    let at = message.windows(2).rposition(|window| window == b" (")?;
+    let step = &message[at + 2..];
+    [b"start):".as_slice(), b"pick):", b"continue):", b"finish):"]
+        .iter()
+        .any(|prefix| step.starts_with(prefix))
+        .then_some(step)
+}
+
+/// A replay starts by checking out its target. The target and all its ancestors
+/// belong below the Task even when the local Stream branch is still behind.
+fn replay_anchor(
+    repo: &gix::Repository,
+    head: ObjectId,
+    recorded: Oid,
+    tip: ObjectId,
+    stream: &str,
+) -> Result<ObjectId> {
+    let reference = repo.find_reference("HEAD")?;
+    let mut log = reference.log_iter();
+    let mut cursor = head;
+    if let Some(lines) = log.rev()? {
+        for line in lines {
+            if oid(cursor)? == recorded {
+                break;
+            }
+            let line = line.map_err(refusal)?;
+            if line.new_oid != cursor {
+                break;
+            }
+            if replay_step(&line.message).is_some_and(|step| step.starts_with(b"start): checkout "))
+            {
+                if crate::repo::is_ancestor(repo, cursor, tip)? {
+                    return Ok(tip);
+                }
+                let tracking = crate::repo::upstream_of(repo, stream);
+                let remote = match tracking.full {
+                    Some(_) => tracking.tip,
+                    None => crate::repo::resolve(repo, &format!("refs/remotes/origin/{stream}")),
+                };
+                if let Some(remote) = remote {
+                    if crate::repo::is_ancestor(repo, cursor, remote)? {
+                        return Ok(remote);
+                    }
+                }
+                return Err(Error::preflight(format!("rebase target {cursor} is outside the Stream and its tracking branch. Inspect git reflog show HEAD and restore the Task tip {}",recorded.hex())));
+            }
+            cursor = line.previous_oid;
+        }
+    }
+    Ok(tip)
 }
 
 /// Walk only the linear work above the point shared with the target Stream.
@@ -239,10 +301,12 @@ fn reconcile(
                 break;
             }
             let prior = oid(line.previous_oid)?;
+            if line.message.starts_with(b"cherry-pick: fast-forward") {
+                return Err(Error::preflight("a cherry-pick fast-forward does not establish Task ownership; check git reflog show HEAD"));
+            }
             let produced = line.message.starts_with(b"commit:")
                 || line.message.starts_with(b"commit (amend):")
-                || line.message.starts_with(b"rebase (")
-                || line.message.starts_with(b"pull --rebase ")
+                || replay_step(&line.message).is_some()
                 || line.message.starts_with(b"cherry-pick:")
                 || line.message.starts_with(b"revert:");
             // A reset alone proves nothing. Its immediate replacement must
