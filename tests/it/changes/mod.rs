@@ -45,6 +45,7 @@ mod conflict_replay;
 pub(crate) mod data_store;
 pub(crate) mod data_sync;
 mod edits;
+pub(crate) mod files;
 pub(crate) mod local_review;
 pub(crate) mod local_review_autocarry;
 pub(crate) mod local_review_post_id;
