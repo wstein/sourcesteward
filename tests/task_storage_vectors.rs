@@ -159,10 +159,18 @@ fn lifecycle_codes_use_the_command_vocabulary() {
 
 #[test]
 fn unsupported_types_are_preserved_without_registering_their_payloads() {
-    for kind in [2, 6, 7, 18, 19] {
+    for kind in [2, 18] {
         let mut bytes = valid()["repo"].clone();
         bytes[4] = kind;
         assert_eq!(Document::read(&bytes).unwrap(), Document::Opaque(&bytes));
+    }
+    for kind in [6, 7, 19] {
+        let mut bytes = valid()["repo"].clone();
+        bytes[4] = kind;
+        assert!(
+            Document::read(&bytes).is_err(),
+            "malformed known type {kind}"
+        );
     }
 }
 
