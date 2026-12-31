@@ -98,7 +98,9 @@ fn commit(ctx: &Ctx, ask: Ask) -> Result<Report> {
         .is_some()
     {
         if ask.amend {
-            return Err(task_error("native amend is unavailable"));
+            return Err(task_error(
+                "to amend this Task commit run git commit --amend",
+            ));
         }
         let cid = native::binding(&ctx.repo).map_err(task_error)?;
         let _lock = ctx.lock(&cid)?;
@@ -308,9 +310,9 @@ impl Ledger for RecordLedger<'_> {
             failure.message = format!("git commit wrote {head}: {}", failure.message);
             if native {
                 failure = Refusal::failed(failure.message);
-                if let Some(record) = &self.journal {
-                    failure.next = format!("stw undo {}", record.journal.id());
-                }
+                failure.next =
+                    "Keep the commit. The next stw commit will include it after contention clears."
+                        .into();
             }
             failure.writes = writes;
             return Err(failure);
