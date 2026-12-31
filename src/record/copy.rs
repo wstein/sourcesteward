@@ -15,7 +15,110 @@ pub(crate) struct Applied {
     pub operation: Option<String>,
 }
 
-pub(crate) fn apply(mut checkout: Checkout, source: ObjectId, no_commit: bool) -> Result<Applied> {
+/// Writes that succeeded before a later step failed. Refusals during planning
+/// have neither a checkout effect nor an operation identifier.
+#[derive(Default)]
+pub(crate) struct Progress {
+    pub writes: Vec<String>,
+    pub operation: Option<String>,
+}
+
+pub(super) const PENDING: &str = "stw-copy-pending";
+
+/// Recovery runs under the same Task lease as commit, finish and file edits.
+/// The worktree-local pointer names a prepared journal entry, not a source
+/// inferred from commit text, which a user may have edited or duplicated.
+pub(super) fn recover(top: &std::path::Path, admin: &std::path::Path) -> Result<()> {
+    use crate::task_storage::store::commit;
+    let marker = admin.join(PENDING);
+    if !marker.try_exists()? {
+        return Ok(());
+    }
+    let repo = crate::repo::open(top)?;
+    let blocked = || {
+        Error::preflight(
+            "incomplete Record copy; preserve HEAD and inspect git status before continuing",
+        )
+    };
+    let mut lease = crate::git_runner::open_owner_marker(&marker)?;
+    lease.try_lock().map_err(failed)?;
+    use std::os::unix::fs::MetadataExt;
+    let meta = lease.metadata()?;
+    if !meta.is_file() || meta.uid() != crate::git_runner::effective_user_id() || meta.len() > 256 {
+        return Err(blocked());
+    }
+    let mut id = String::new();
+    std::io::Read::read_to_string(&mut lease, &mut id)?;
+    let record = crate::journal::load(&repo, &id)
+        .map_err(failed)?
+        .ok_or_else(blocked)?;
+    let [edge] = record.refs.as_slice() else {
+        return Err(blocked());
+    };
+    let task = commit::binding(&repo)?;
+    if record.change != task
+        || record.worktree != crate::output::p2s(top)
+        || edge.name != "HEAD"
+        || !repo.head()?.is_detached()
+    {
+        return Err(blocked());
+    }
+    let before = ObjectId::from_hex(edge.before.as_deref().ok_or_else(blocked)?.as_bytes())?;
+    if edge.state == crate::journal::STATE_FAILED && repo.head_id()?.detach() == before {
+        let mut journal = crate::journal::Journal::from_record(&repo, record);
+        journal.finish().map_err(failed)?;
+        std::fs::remove_file(marker)?;
+        return Ok(());
+    }
+    let after = ObjectId::from_hex(edge.after.as_deref().ok_or_else(blocked)?.as_bytes())?;
+    let prefix = format!("Record {after} copied from ");
+    let source = record
+        .notes
+        .iter()
+        .find_map(|s| s.strip_prefix(&prefix))
+        .ok_or_else(blocked)?;
+    let source = ObjectId::from_hex(source.as_bytes())?;
+    let actual = repo.head_id()?.detach();
+    if actual != after && actual != before {
+        return Err(blocked());
+    }
+    let mut journal = crate::journal::Journal::from_record(&repo, record);
+    if actual == after {
+        // A crash after the State CAS needs only journal completion.
+        let path = format!("origins/{task}/{after}.json");
+        let state = repo
+            .find_reference(crate::task_storage::store::STATE)?
+            .peel_to_commit()?
+            .tree()?;
+        if state.lookup_entry_by_path(path.as_str())?.is_none() {
+            let active = commit::active(&repo, top, &task, before)?;
+            active.advance_from(&repo, top, before, after, Some(source))?;
+        } else {
+            let active = commit::active(&repo, top, &task, after)?;
+            active.check_copy(&repo, top, after, source)?;
+        }
+    }
+    if journal.rec.refs[0].state == crate::journal::STATE_PREPARED {
+        let state = if actual == after {
+            crate::journal::STATE_COMPLETED
+        } else {
+            crate::journal::STATE_FAILED
+        };
+        journal
+            .finish_ref(&repo, 0, state, (actual == after).then_some(after))
+            .map_err(failed)?;
+    }
+    journal.finish().map_err(failed)?;
+    std::fs::remove_file(marker)?;
+    Ok(())
+}
+
+pub(crate) fn apply(
+    mut checkout: Checkout,
+    source: ObjectId,
+    no_commit: bool,
+    progress: &mut Progress,
+) -> Result<Applied> {
     let repo = &checkout.repo;
     let top = &checkout.top;
     let head = repo.head_id()?.detach();
@@ -28,6 +131,21 @@ pub(crate) fn apply(mut checkout: Checkout, source: ObjectId, no_commit: bool) -
             "the worktree has local edits; keep them before copying",
         ));
     }
+    if repo.git_dir().join("HEAD.lock").try_exists()? {
+        return Err(Error::preflight(
+            "HEAD is locked; wait for the other Git operation before copying",
+        ));
+    }
+    if !no_commit
+        && repo
+            .common_dir()
+            .join(format!("{}.lock", crate::task_storage::store::STATE))
+            .try_exists()?
+    {
+        return Err(Error::preflight(
+            "Task state is locked; wait for the other writer before copying",
+        ));
+    }
     let mut memory = crate::replay::sandbox(repo).map_err(failed)?;
     let author = if no_commit {
         repo.find_commit(source)?.author()?.to_owned()?
@@ -35,18 +153,47 @@ pub(crate) fn apply(mut checkout: Checkout, source: ObjectId, no_commit: bool) -
         crate::replay::configured_committer(repo, gix::date::Time::now_local_or_utc())
             .map_err(failed)?
     };
-    let step = crate::replay::replay_commit(&memory, source, head, &author).map_err(failed)?;
+    let step = crate::replay::replay_commit(&memory, source, head, &author).map_err(|error| {
+        use crate::replay::ReplayError;
+        match error {
+            ReplayError::RootCommit(_) | ReplayError::MergeCommit(_) => {
+                Error::preflight(error.to_string())
+            }
+            _ => failed(error),
+        }
+    })?;
     let result = step.new.ok_or_else(|| {
-        Error::preflight("the Record conflicts with the Task or adds no changes; run git status")
+        if step.conflicts.is_empty() {
+            return Error::preflight("the Task already contains this change");
+        }
+        let paths = crate::replay::conflict_paths(&step).join(", ");
+        Error::preflight(format!("conflict in {paths}. Nothing changed. To resolve it here, run git cherry-pick {source} and resolve the conflicting paths in this Task"))
     })?;
     let tree = memory.find_commit(result)?.tree_id()?.detach();
     let before = repo.find_commit(head)?.tree_id()?.detach();
     if tree == before {
-        return Err(Error::preflight("the Record adds no changes"));
+        return Err(Error::preflight("the Task already contains this change"));
     }
     // read-tree protects ordinary untracked files. Check ignored paths as well.
     let tracked = git::recorded(repo)?;
     let after = git::files_of(&memory.find_tree(tree)?)?;
+    let index = repo.index_or_empty()?;
+    let mut ignores = repo.excludes(
+        &index,
+        None,
+        gix::worktree::stack::state::ignore::Source::WorktreeThenIdMappingIfNotSkipped,
+    )?;
+    for entry in index.entries() {
+        use gix::index::entry::Flags;
+        if entry
+            .flags
+            .intersects(Flags::SKIP_WORKTREE | Flags::ASSUME_VALID)
+        {
+            return Err(Error::preflight(
+                "the index hides local edits; inspect git ls-files -v before copying",
+            ));
+        }
+    }
     let mut added = Vec::new();
     let mut changed = Vec::new();
     for (name, (mode, _)) in &after {
@@ -58,6 +205,23 @@ pub(crate) fn apply(mut checkout: Checkout, source: ObjectId, no_commit: bool) -
         if tracked.contains_key(name) {
             changed.push(path);
         } else {
+            if no_commit && ignores.at_path(&path, None)?.is_excluded() {
+                return Err(Error::preflight(format!(
+                    "ignored copy destination {path}; inspect git check-ignore"
+                )));
+            }
+            // ENOTDIR for the leaf can conceal a private file higher up.
+            for parent in std::path::Path::new(&path).ancestors().skip(1) {
+                match top.join(parent).symlink_metadata() {
+                    Ok(meta) if !meta.is_dir() => {
+                        return Err(Error::preflight(format!(
+                            "cannot replace the parent of {path}"
+                        )));
+                    }
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                    _ => {}
+                }
+            }
             added.push(path);
         }
 
@@ -85,13 +249,6 @@ pub(crate) fn apply(mut checkout: Checkout, source: ObjectId, no_commit: bool) -
     } else {
         result
     };
-    if let Some(mut objects) = memory.objects.take_object_memory() {
-        for (_, (kind, data)) in objects.drain() {
-            if !no_commit || kind != gix::objs::Kind::Commit {
-                repo.objects.write_buf(kind, &data).map_err(failed)?;
-            }
-        }
-    }
     if no_commit {
         task.check(repo, top)?;
     } else {
@@ -100,10 +257,18 @@ pub(crate) fn apply(mut checkout: Checkout, source: ObjectId, no_commit: bool) -
     if !repo.head()?.is_detached() || repo.head_id()?.detach() != head {
         return Err(Error::preflight("Task HEAD moved during copy"));
     }
+    if let Some(mut objects) = memory.objects.take_object_memory() {
+        for (_, (kind, data)) in objects.drain() {
+            if !no_commit || kind != gix::objs::Kind::Commit {
+                repo.objects.write_buf(kind, &data).map_err(failed)?;
+            }
+        }
+    }
     let hex = |id: ObjectId| {
         Hex40::parse(&id.to_string()).ok_or_else(|| Error::preflight("expected a SHA-1 object"))
     };
-    let mut op = if no_commit {
+    let marker = repo.git_dir().join(PENDING);
+    let op = if no_commit {
         None
     } else {
         let id = crate::journal::new_id("commit");
@@ -122,8 +287,15 @@ pub(crate) fn apply(mut checkout: Checkout, source: ObjectId, no_commit: bool) -
                 &crate::output::p2s(top),
             )
             .map_err(failed)?;
+        progress.operation = Some(log.id().to_owned());
+        let mut pending = tempfile::NamedTempFile::new_in(repo.git_dir())?;
+        std::io::Write::write_all(&mut pending, log.id().as_bytes())?;
+        crate::journal::sync_file(pending.as_file())?;
+        pending.persist_noclobber(&marker).map_err(failed)?;
+        crate::journal::sync_file(&std::fs::File::open(repo.git_dir())?)?;
         Some((log, entry))
     };
+    crate::journal::pause_point("copy-before-checkout");
     let checkout_result = git_runner::shared()
         .run(
             top,
@@ -133,31 +305,50 @@ pub(crate) fn apply(mut checkout: Checkout, source: ObjectId, no_commit: bool) -
             },
         )
         .map_err(failed);
-    if let Some((mut journal, entry)) = op.take() {
-        let result = checkout_result.and_then(|_| move_tip(repo, head, replacement, source));
-        let (state, after) = if result.is_ok() {
-            (crate::journal::STATE_COMPLETED, Some(replacement))
-        } else {
-            (crate::journal::STATE_FAILED, None)
-        };
+    if let Err(error) = checkout_result {
+        // read-tree may have applied only part of the checkout. Never reset
+        // over a concurrent edit. Report only effects that can be observed.
+        if GitFiles::new(top.clone())
+            .changes(&[])
+            .is_ok_and(|paths| !paths.is_empty())
+        {
+            progress.writes.push("worktree".into());
+        }
+        if repo
+            .index_or_empty()
+            .is_ok_and(|current| current.entries() != index.entries())
+        {
+            progress.writes.push("index".into());
+        }
+        return Err(error);
+    }
+    progress.writes.extend(["worktree".into(), "index".into()]);
+    if let Some((mut journal, entry)) = op {
+        crate::journal::pause_point("copy-before-head");
+        move_tip(repo, head, replacement, source)?;
+        progress.writes.push("HEAD".into());
+        crate::journal::pause_point("copy-after-head");
+        task.advance_from(repo, top, head, replacement, Some(source))
+            .map_err(|e| Error::repository(format!(
+                "HEAD moved to {replacement}; keep it. After fixing the metadata error, stw commit will recover the copy: {e}"
+            )))?;
+        progress.writes.push("Task".into());
         journal
-            .finish_ref(repo, entry, state, after)
+            .finish_ref(
+                repo,
+                entry,
+                crate::journal::STATE_COMPLETED,
+                Some(replacement),
+            )
             .and_then(|_| journal.finish())
             .map_err(failed)?;
-        result?;
-        task.advance_from(repo, top, head, replacement, Some(source))
-            .map_err(|e| {
-                Error::repository(format!(
-                    "HEAD moved to {replacement}; keep it and check git status: {e}"
-                ))
-            })?;
+        std::fs::remove_file(marker)?;
         return Ok(Applied {
             tree,
             head: Some(replacement),
             operation: Some(journal.id().to_owned()),
         });
     }
-    checkout_result?;
     // Keep removals registered, but do not freeze editable contents in the index.
     let mut store = GitFiles::new(top.clone());
     if !changed.is_empty() {

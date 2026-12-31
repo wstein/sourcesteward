@@ -311,9 +311,9 @@ author (`null`): a claim says who works now, not who started, so nothing is deri
 `start` would refuse is left out. The `claim` object carries `previous` (`{actor, agent, since}`), the holder
 before this one, when there was one.
 
-## Track, forget and remove files
+## Track, move, copy and inspect files
 
-These commands work in any worktree. `FILE` is relative to the current directory and is taken literally; a
+In a repository with Task storage, edit tracking in your active Task worktree. In plain Git repositories the file commands work in any worktree. `FILE` is relative to the current directory and is taken literally; a
 directory or a submodule is refused. Every file is checked before the first one is written, and `--dry-run` shows
 the steps. Plain Git sees the same index.
 
@@ -326,6 +326,11 @@ the steps. Plain Git sees the same index.
 - `stw remove FILE...` (`stw rm`) deletes tracked files and registers the removal. It refuses edits and staged
   contents that no commit holds, and a file that was only added (`stw forget` keeps it). `--after` registers the
   removal of files that are already missing.
+- `stw rename OLD NEW` moves a tracked file to a new name. `stw copy OLD NEW` keeps the source and tracks the
+  new file. Both accept `--dry-run` and refuse an existing destination.
+- `stw status --files` shows local file changes. In a Task worktree, `stw status` shows these by default.
+- `stw record copy OID` applies a Record to a clean active Task and records its immediate source separately.
+  Use `stw record copy OID --no-commit` to edit the changes before running `stw commit`.
 
 A `stw commit` that was killed between moving HEAD and writing the index is repaired by these commands
 first.

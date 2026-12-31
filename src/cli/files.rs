@@ -1,4 +1,4 @@
-//! `stw add`, `forget` and `remove`.
+//! Track, forget, remove, rename and copy files and show worktree status.
 
 use std::path::PathBuf;
 
@@ -266,7 +266,12 @@ pub(super) struct Pair {
 
 pub(super) fn pair(args: Pair, moving: bool) -> crate::error::Result<u8> {
     let command = if moving { "rename" } else { "copy" };
-    report_failure(command, args.json, transfer(args, moving, command))
+    report_failure(
+        command,
+        args.json,
+        transfer(args, moving, command),
+        Default::default(),
+    )
 }
 
 fn transfer(args: Pair, moving: bool, command: &str) -> crate::error::Result<u8> {
@@ -343,6 +348,7 @@ pub(super) fn report_failure(
     command: &str,
     json: bool,
     result: crate::error::Result<u8>,
+    progress: crate::record::copy::Progress,
 ) -> crate::error::Result<u8> {
     match result {
         Err(err) if json => {
@@ -357,8 +363,8 @@ pub(super) fn report_failure(
                     Outcome::Failed
                 },
                 data: None,
-                writes: vec![],
-                operation: None,
+                writes: progress.writes,
+                operation: progress.operation.map(stw_model::OperationId),
                 next: vec![],
                 notices: vec![],
                 error: Some(stw_model::Error {

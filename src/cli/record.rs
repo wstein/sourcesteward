@@ -202,14 +202,17 @@ pub(super) struct CopyArgs {
 }
 
 pub(super) fn copy(args: CopyArgs) -> Result<u8> {
-    super::files_cmd::report_failure("record copy", args.json, apply(args))
+    let mut progress = crate::record::copy::Progress::default();
+    let json = args.json;
+    let result = apply(args, &mut progress);
+    super::files_cmd::report_failure("record copy", json, result, progress)
 }
 
-fn apply(args: CopyArgs) -> Result<u8> {
+fn apply(args: CopyArgs, progress: &mut crate::record::copy::Progress) -> Result<u8> {
     let source = crate::record::show::read(&args.oid)?;
     let source = gix::ObjectId::from_hex(source.oid.as_bytes())?;
     let checkout = git::Checkout::open(&std::env::current_dir()?, true, true)?;
-    let done = crate::record::copy::apply(checkout, source, args.no_commit)?;
+    let done = crate::record::copy::apply(checkout, source, args.no_commit, progress)?;
     if args.json {
         use stw_model::{Envelope, Outcome};
         crate::output::print_report(&Envelope {

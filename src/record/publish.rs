@@ -151,7 +151,7 @@ fn waiting(admin: &Path) -> bool {
 
 /// Refuse, where nothing may be written, while a commit waits to be repaired.
 pub(crate) fn require_none_waiting(admin: &Path) -> Result<()> {
-    if waiting(admin) {
+    if waiting(admin) || admin.join(super::copy::PENDING).exists() {
         return Err(Refusal::new(
             "commit-interrupted",
             "An interrupted commit waits to be repaired; run the command without --dry-run.",
@@ -163,6 +163,7 @@ pub(crate) fn require_none_waiting(admin: &Path) -> Result<()> {
 
 /// Finish or drop what a killed commit left, when HEAD and both indexes prove which.
 pub(crate) fn recover(top: &Path, admin: &Path) -> Result<()> {
+    super::copy::recover(top, admin).map_err(|error| Refusal::failed(error.to_string()))?;
     let marker = admin.join(MARKER);
     if !marker.try_exists().map_err(|e| path_failed(&marker, e))? {
         return Ok(());

@@ -322,7 +322,7 @@ impl Checkout {
         }
         let mut lock = None;
         let mut task = None;
-        if native && (repair || require_task) {
+        if native {
             let id = commit::binding(&repo)?;
             if repair {
                 lock = Some(

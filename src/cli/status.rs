@@ -193,6 +193,7 @@ pub(super) fn run_status(a: StatusArgs) -> Result<u8> {
             "status",
             a.common.json,
             files_cmd::status(a.common.json),
+            Default::default(),
         );
     }
     let json = a.common.json;
