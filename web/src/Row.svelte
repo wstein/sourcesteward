@@ -27,13 +27,11 @@
             <span class="change-id" data-series>{task.short}</span>
             <span class="side-person">
                 <span class="side-signs">
-                    <span class={["side-face", task.holder ? "side-works" : "side-nobody"]} title={held}>
-                        {#if tool}
-                            <span class="side-author claim-tool" data-tool={tool[0]}></span>
-                        {:else if task.holder}
-                            <span class="side-author" data-unknown>?</span>
-                        {/if}
-                    </span>
+                    {#if tool}
+                        <span class="side-face side-works" title={held}><span class="side-author claim-tool" data-tool={tool[0]}></span></span>
+                    {:else if !task.holder}
+                        <span class="side-face side-nobody" title={held}></span>
+                    {/if}
                 </span>
                 <span class="side-agent">{task.holder ?? ""}</span>
             </span>
