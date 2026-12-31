@@ -478,6 +478,16 @@ pub enum Op {
     OriginRefs,
     /// Check for a native metadata tip before creating a new repository identity.
     RemoteState(RemoteName),
+    /// Read one advertised branch without fetching or writing a ref.
+    StreamTip {
+        remote: RemoteName,
+        branch: BranchRef,
+    },
+    /// Fetch precisely the advertised object without any configured refmap or submodule recursion.
+    StreamObject {
+        remote: RemoteName,
+        tip: Hex40,
+    },
     /// Effective destinations after Git configuration and URL rewrites.
     OriginUrls {
         push: bool,
@@ -955,6 +965,8 @@ impl Op {
             | Op::UpdateBranchCas { .. }
             | Op::OriginUrls { .. }
             | Op::RemoteState(_)
+            | Op::StreamTip { .. }
+            | Op::StreamObject { .. }
             | Op::OriginRefs
             | Op::DataPush { .. }
             | Op::Clone { .. }
@@ -992,6 +1004,7 @@ impl Op {
                 | Op::FetchOriginNoPruneTags
                 | Op::FetchPullHead { .. }
                 | Op::DataFetch { .. }
+                | Op::StreamObject { .. }
                 | Op::Clone { .. }
                 | Op::PublishBranch { .. }
                 | Op::PushFastForward { .. }
@@ -1134,6 +1147,27 @@ impl Op {
             }
             Op::OriginUrls { push: true } => v(&["remote", "get-url", "--all", "--push", "origin"]),
             Op::OriginUrls { push: false } => v(&["remote", "get-url", "--all", "origin"]),
+            Op::StreamTip { remote, branch } => v(&[
+                "ls-remote",
+                "--refs",
+                "--upload-pack=git-upload-pack",
+                "--",
+                remote.as_str(),
+                branch.as_str(),
+            ]),
+            Op::StreamObject { remote, tip } => v(&[
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--no-prune",
+                "--no-recurse-submodules",
+                "--upload-pack=git-upload-pack",
+                "--no-write-fetch-head",
+                "--refmap=",
+                "--",
+                remote.as_str(),
+                tip.as_str(),
+            ]),
             Op::RemoteState(remote) => v(&[
                 "ls-remote",
                 "--refs",
@@ -1396,6 +1430,8 @@ impl Op {
             | Op::Clone { .. }
             | Op::OriginUrls { .. }
             | Op::RemoteState(_)
+            | Op::StreamTip { .. }
+            | Op::StreamObject { .. }
             | Op::OriginRefs
             | Op::DataPush { .. } => &[],
             Op::Worktree(WorktreeOp::DiffWorktreeU0(_)) => HUNK_DIFF_LEADING,
@@ -1500,6 +1536,8 @@ impl Op {
             | Op::Clone { .. }
             | Op::OriginUrls { .. }
             | Op::RemoteState(_)
+            | Op::StreamTip { .. }
+            | Op::StreamObject { .. }
             | Op::OriginRefs
             | Op::DataPush { .. } => "file:ssh:git:http:https",
             // ssh and local only: a `url.<base>.insteadOf` of the user's config cannot turn the remote into http(s)
@@ -2472,6 +2510,8 @@ impl Runner {
             | Op::Clone { .. }
             | Op::OriginUrls { .. }
             | Op::RemoteState(_)
+            | Op::StreamTip { .. }
+            | Op::StreamObject { .. }
             | Op::OriginRefs
             | Op::DataPush { .. }
             | Op::PushFastForward { .. }
@@ -2898,6 +2938,8 @@ fn refuse_local_command_config(repo: &Path, op: &Op) -> std::result::Result<(), 
         Op::PublishBranch { .. }
             | Op::OriginUrls { .. }
             | Op::RemoteState(_)
+            | Op::StreamTip { .. }
+            | Op::StreamObject { .. }
             | Op::OriginRefs
             | Op::DataPush { .. }
             | Op::PushFastForward { .. }

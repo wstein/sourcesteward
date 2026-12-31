@@ -341,6 +341,20 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         (Op::OriginUrls { push: true }, Version(2, 30, 0)),
         (Op::OriginRefs, Version(2, 30, 0)),
         (
+            Op::StreamTip {
+                remote: stw::git_runner::RemoteName::parse("team").unwrap(),
+                branch: stw::git_runner::BranchRef::parse("refs/heads/topic").unwrap(),
+            },
+            Version(2, 30, 0),
+        ),
+        (
+            Op::StreamObject {
+                remote: stw::git_runner::RemoteName::parse("team").unwrap(),
+                tip: h('a'),
+            },
+            Version(2, 30, 0),
+        ),
+        (
             Op::RemoteState(stw::git_runner::RemoteName::parse("origin").unwrap()),
             Version(2, 30, 0),
         ),
@@ -454,6 +468,8 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         | Op::OriginUrls { .. }
         | Op::OriginRefs
         | Op::RemoteState(_)
+        | Op::StreamTip { .. }
+        | Op::StreamObject { .. }
         | Op::DataPush { .. }
         | Op::UpdateBranchCas { .. }
         | Op::RangeDiff { .. }
@@ -1034,6 +1050,47 @@ fn topic_ops_have_fixed_argument_vectors_without_force() {
             "-d".into(),
             "refs/heads/x".into(),
             "b".repeat(40)
+        ]
+    );
+}
+
+#[test]
+fn stream_vector_ignores_configured_destinations_and_never_fetches_children() {
+    let remote = stw::git_runner::RemoteName::parse("team").unwrap();
+    let branch = stw::git_runner::BranchRef::parse("refs/heads/topic").unwrap();
+    let inspect = argv(Op::StreamTip {
+        remote: remote.clone(),
+        branch,
+    });
+    assert_eq!(
+        after_common(&inspect),
+        [
+            "ls-remote",
+            "--refs",
+            "--upload-pack=git-upload-pack",
+            "--",
+            "team",
+            "refs/heads/topic"
+        ]
+    );
+    let fetch = argv(Op::StreamObject {
+        remote,
+        tip: h('a'),
+    });
+    assert_eq!(
+        after_common(&fetch),
+        [
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-prune",
+            "--no-recurse-submodules",
+            "--upload-pack=git-upload-pack",
+            "--no-write-fetch-head",
+            "--refmap=",
+            "--",
+            "team",
+            &"a".repeat(40)
         ]
     );
 }
