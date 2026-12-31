@@ -120,3 +120,14 @@ pub fn operation_clock(started: &str, started_us: u64) -> Option<(Time, i64)> {
         instant.unix_timestamp(),
     ))
 }
+
+#[cfg(test)]
+mod operation_time_tests {
+    use super::operation_time;
+
+    #[test]
+    fn mismatched_microseconds_do_not_override_the_recorded_instant() {
+        let at = operation_time("2024-01-01T00:00:00Z", 1_704_067_201_123_456).unwrap();
+        assert_eq!(at.0, "2024-01-01T00:00:00Z");
+    }
+}
