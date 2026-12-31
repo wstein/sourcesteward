@@ -316,3 +316,27 @@ fn model_is_optional_display_metadata_with_explicit_precedence() {
         recorded
     );
 }
+
+#[test]
+fn claim_outwaits_a_transient_ref_lock() {
+    let fx = fixture();
+    run(&fx.path, &["--as", "human"], 0);
+    let lock = fx.path.join(".git/refs/stw/claim/branches/main.lock");
+    fs::write(&lock, "").unwrap();
+    std::thread::scope(|scope| {
+        const ARGS: &[&str] = & ["--as", "human", "--steal", "--task", "renewed", "main"];
+        let writer = scope.spawn(|| claim(&fx.path, ARGS));
+        std::thread::sleep(std::time::Duration::from_millis(950));
+        fs::remove_file(lock).unwrap();
+        let result = writer.join().unwrap();
+        assert!(result.status.success(), "{result:?}");
+    });
+    let record = git(
+        &fx.path,
+        &["cat-file", "blob", "refs/stw/claim/branches/main"],
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&record).unwrap()["task"],
+        "renewed"
+    );
+}
