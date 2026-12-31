@@ -68,14 +68,32 @@ impl Checkout {
             .to_owned();
         let base = Hex40::parse(base).ok_or_else(|| Error::preflight("expected SHA-1"))?;
         std::fs::create_dir(&target)?;
-        if let Err(e) = git_runner::shared().run(
-            &root,
-            Op::Worktree(WorktreeOp::AddWorktree {
-                path: path.clone(),
-                base,
-                checkout: true,
-            }),
-        ) {
+        // Git inspects every worktree while adding one, including directories another add is still creating.
+        // Keep this file: removing it after unlocking would allow waiters to lock different inodes.
+        let add = (|| -> Result<_> {
+            let lock = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(git_dir.join("stw-task-worktree.flock"))?;
+            lock.lock()?;
+            Ok(git_runner::shared().run(
+                &root,
+                Op::Worktree(WorktreeOp::AddWorktree {
+                    path: path.clone(),
+                    base,
+                    checkout: true,
+                }),
+            ))
+        })();
+        let add = match add {
+            Ok(result) => result,
+            Err(error) => {
+                let _ = std::fs::remove_dir(&target);
+                return Err(error);
+            }
+        };
+        if let Err(e) = add {
             let _ = std::fs::remove_dir(&target);
             return Err(Error::repository(format!("git worktree add: {e}")));
         }

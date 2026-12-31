@@ -134,6 +134,56 @@ fn parallel_starts_keep_all_eight_claims() {
     }
 }
 
+#[test]
+fn parallel_starts_do_not_overlap_git_worktree_add() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let r = Repo::new();
+    let ids: Vec<_> = (0..8)
+        .map(|i| r.run(&["task", "create", &format!("job {i}")]))
+        .collect();
+    let root = r.0.parent().unwrap();
+    let bin = root.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("git"))
+        .find(|path| path.is_file())
+        .unwrap()
+        .canonicalize()
+        .unwrap();
+    let quote =
+        |path: &std::path::Path| format!("'{}'", path.display().to_string().replace('\'', "'\\''"));
+    let wrapper = format!(
+        "#!/bin/sh\ncase \" $* \" in *\" worktree add \"*)\n  if ! mkdir {gate}; then echo 'overlapping worktree add' >&2; exit 1; fi\n  trap 'rmdir {gate}' EXIT\n  sleep 0.3\n  {git} \"$@\"\n  exit $?\n  ;;\nesac\nexec {git} \"$@\"\n",
+        gate = quote(&root.join("git-add-active")),
+        git = quote(&git),
+    );
+    let wrapper_path = bin.join("git");
+    std::fs::write(&wrapper_path, wrapper).unwrap();
+    std::fs::set_permissions(&wrapper_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut paths = vec![bin];
+    paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+    let path = std::env::join_paths(paths).unwrap();
+    let children: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            r.cmd(&["task", "start", id, "--json"])
+                .env("PATH", &path)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let results: Vec<_> = children
+        .into_iter()
+        .map(|child| child.wait_with_output().unwrap())
+        .collect();
+    for (out, id) in results.into_iter().zip(&ids) {
+        check(out, &r, id);
+    }
+}
+
 fn rejected(mut cmd: Command) -> String {
     let out = cmd.output().unwrap();
     assert_eq!(out.status.code(), Some(2), "{out:?}");
