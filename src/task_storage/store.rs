@@ -4,8 +4,7 @@ use crate::error::{Error, Result};
 use gix::objs::tree::EntryKind;
 use gix::refs::transaction::PreviousValue;
 use std::io::Read;
-const PARALLEL: &str = "refs/stw-v2/state";
-const STATE: &str = "refs/stw/v2/state";
+pub(crate) const STATE: &str = "refs/stw/v2/state";
 const LAYOUT: &[u8] = &[0xa4, 0, 1, 1, 12, 2, 1, 3, 1];
 
 type StoreResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -104,44 +103,102 @@ fn open() -> Result<gix::Repository> {
     })
 }
 
-fn snapshot(repo: &gix::Repository) -> StoreResult<Option<(&'static str, gix::ObjectId)>> {
-    let (reference, state) = match (
-        repo.try_find_reference(STATE)?,
-        repo.try_find_reference(PARALLEL)?,
-    ) {
-        (Some(state), None) => (STATE, state),
-        (None, Some(state)) => (PARALLEL, state),
-        (None, None) => return Ok(None),
-        _ => return Err("ambiguous V2 repository stores".into()),
+fn snapshot(repo: &gix::Repository) -> StoreResult<Option<gix::ObjectId>> {
+    let Some(state) = repo.try_find_reference(STATE)? else {
+        return Ok(None);
     };
     let old = state
         .try_id()
         .ok_or("symbolic metadata reference")?
         .detach();
-    Ok(Some((reference, old)))
+    Ok(Some(old))
 }
 
-pub(crate) fn init() -> Result<String> {
-    let repo = open()?;
-    let (reference, old) = snapshot(&repo)
+pub(crate) struct Identity {
+    pub id: String,
+    pub stream: String,
+}
+
+fn existing(repo: &gix::Repository, old: gix::ObjectId) -> Result<Identity> {
+    let tree = repo
+        .find_commit(old)
         .map_err(refusal)?
-        .map_or((STATE, None), |(r, id)| (r, Some(id)));
-    if let Some(old) = old {
-        let tree = repo
-            .find_commit(old)
-            .map_err(refusal)?
-            .tree()
+        .tree()
+        .map_err(refusal)?;
+    let state = registered(&tree).map_err(refusal)?;
+    let target = state
+        .streams
+        .iter()
+        .find(|s| Some(s.id) == state.default_stream)
+        .ok_or_else(|| Error::preflight("missing default Stream registration"))?;
+    Ok(Identity {
+        id: key(state.repository),
+        stream: target.name.clone(),
+    })
+}
+
+fn check_remotes(repo: &gix::Repository) -> Result<()> {
+    use crate::git_runner::{self, Op, RemoteName};
+    for remote in repo.remote_names().iter() {
+        let name = RemoteName::parse(std::str::from_utf8(remote.as_slice()).map_err(refusal)?)
+            .ok_or_else(|| Error::preflight("cannot verify remote name"))?;
+        let root = repo
+            .workdir()
+            .unwrap_or(repo.path())
+            .canonicalize()
             .map_err(refusal)?;
-        return Ok(key(registered(&tree).map_err(refusal)?.repository));
+        let out=git_runner::shared()
+        .run(&root,Op::RemoteState(name))
+        .map_err(|_|Error::preflight(format!("cannot verify V2 metadata on {remote}; reconnect before creating a new repository identity")))?;
+        if !out.stdout.is_empty() {
+            return Err(Error::preflight(format!("remote {remote} has a repository identity; fetch it with git fetch {remote} {STATE}:{STATE}")));
+        }
     }
-    let head = repo
-        .head_name()
-        .map_err(refusal)?
-        .ok_or_else(|| Error::preflight("check out a branch before registration"))?;
-    let branch = std::str::from_utf8(head.as_bstr()).map_err(refusal)?;
-    let name = branch
-        .strip_prefix("refs/heads/")
-        .ok_or_else(|| Error::preflight("expected a local branch"))?;
+    Ok(())
+}
+
+fn stream_name(repo: &gix::Repository, stream: Option<&str>) -> Result<String> {
+    let head = repo.head_name().map_err(refusal)?;
+    let local = head
+        .as_ref()
+        .and_then(|head| std::str::from_utf8(head.as_bstr()).ok())
+        .and_then(|s| s.strip_prefix("refs/heads/"));
+    let remote = crate::repo::base_ref(repo);
+    let configured = repo
+        .config_snapshot()
+        .string("init.defaultbranch")
+        .map(|s| s.to_string());
+    let default = remote
+        .as_deref()
+        .and_then(|s| s.strip_prefix("refs/remotes/origin/"))
+        .or(configured.as_deref())
+        .or_else(|| local.filter(|s| matches!(*s, "main" | "master")));
+    let name = stream
+        .or(default)
+        .ok_or_else(|| Error::preflight("cannot determine a default branch; use --stream NAME"))?;
+    let branch = format!("refs/heads/{name}");
+    if gix::refs::FullName::try_from(branch.as_str()).is_err()
+        || (Some(name) != local
+            && repo
+                .try_find_reference(branch.as_str())
+                .map_err(refusal)?
+                .is_none())
+    {
+        return Err(Error::preflight(
+            "choose an existing local branch with --stream NAME",
+        ));
+    }
+    Ok(name.into())
+}
+
+pub(crate) fn init(requested: Option<&str>) -> Result<Identity> {
+    let repo = open()?;
+    if let Some(old) = snapshot(&repo).map_err(refusal)? {
+        return existing(&repo, old);
+    }
+    check_remotes(&repo)?;
+    let name = stream_name(&repo, requested)?;
+    let branch = format!("refs/heads/{name}");
     let id = random_id().map_err(refusal)?;
     let stream = random_id().map_err(refusal)?;
     let label = key(stream);
@@ -153,8 +210,8 @@ pub(crate) fn init() -> Result<String> {
     .map_err(refusal)?;
     let target = Entry::Stream(Stream {
         id: stream,
-        name: name.into(),
-        branch: branch.into(),
+        name: name.clone(),
+        branch,
     })
     .bytes()
     .map_err(refusal)?;
@@ -164,8 +221,19 @@ pub(crate) fn init() -> Result<String> {
         ("repository.cbor".to_owned(), data),
         (format!("streams/{}/{label}.cbor", &label[..2]), target),
     ];
-    publish(&repo, reference, None, &tree, writes, "Register repository")?;
-    Ok(key(id))
+    for attempt in 0..32 {
+        if let Some(old) = snapshot(&repo).map_err(failure)? {
+            return existing(&repo, old);
+        }
+        if publish(&repo, None, &tree, writes.clone(), "Register repository")? {
+            return Ok(Identity {
+                id: key(id),
+                stream: name,
+            });
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2 + attempt));
+    }
+    Err(contention(&repo))
 }
 
 fn refusal(e: impl std::fmt::Display) -> Error {
@@ -181,9 +249,9 @@ pub(crate) fn add_task(plan: impl Fn(Id, &Registration) -> Result<Entry>) -> Res
     let label = key(id);
     let path = format!("tasks/{}/{label}.cbor", &label[..2]);
     for attempt in 0..32 {
-        let (reference, old) = snapshot(&repo)
+        let old = snapshot(&repo)
             .map_err(refusal)?
-            .ok_or_else(|| Error::preflight("no registered repository here; run stw init first"))?;
+            .ok_or_else(|| Error::preflight("no registered repository here; run stw init only in the first clone to create a new identity; in another clone fetch the metadata with git fetch origin refs/stw/v2/state:refs/stw/v2/state"))?;
         let tree = repo
             .find_commit(old)
             .map_err(refusal)?
@@ -196,7 +264,6 @@ pub(crate) fn add_task(plan: impl Fn(Id, &Registration) -> Result<Entry>) -> Res
         let data = plan(id, &state)?.bytes().map_err(refusal)?;
         if publish(
             &repo,
-            reference,
             Some(old),
             &tree,
             [(path.clone(), data)],
@@ -206,18 +273,19 @@ pub(crate) fn add_task(plan: impl Fn(Id, &Registration) -> Result<Entry>) -> Res
         }
         std::thread::sleep(std::time::Duration::from_millis(2 + attempt));
     }
+    Err(contention(&repo))
+}
+
+fn contention(repo: &gix::Repository) -> Error {
     let lock = repo.common_dir().join(format!("{STATE}.lock"));
     if lock.exists() {
-        return Err(Error::repository(format!("metadata lock at {}. Only if no stw or git process is running, remove this lock and retry",lock.display())));
+        return Error::repository(format!("metadata lock at {}. Only if no stw or git process is running, remove this lock and retry",lock.display()));
     }
-    Err(Error::repository(
-        "another writer updated the metadata; retry the command",
-    ))
+    Error::repository("another writer updated the metadata; retry the command")
 }
 
 fn publish<const N: usize>(
     repo: &gix::Repository,
-    reference: &str,
     old: Option<gix::ObjectId>,
     tree: &gix::Tree<'_>,
     writes: [(String, Vec<u8>); N],
@@ -247,12 +315,11 @@ fn publish<const N: usize>(
     let previous = old.map_or(PreviousValue::MustNotExist, |id| {
         PreviousValue::MustExistAndMatch(id.into())
     });
-    match repo.reference(reference, updated.id, previous, message) {
+    match repo.reference(STATE, updated.id, previous, message) {
         Ok(_) => Ok(true),
         Err(_)
-            if old.is_some()
-                && (snapshot(repo).map_err(failure)?.map(|(_, id)| id) != old
-                    || repo.common_dir().join(format!("{reference}.lock")).exists()) =>
+            if snapshot(repo).map_err(failure)? != old
+                || repo.common_dir().join(format!("{STATE}.lock")).exists() =>
         {
             Ok(false)
         }

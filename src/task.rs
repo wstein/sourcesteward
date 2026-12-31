@@ -20,16 +20,34 @@ pub(crate) enum Action {
 
 pub(crate) fn run(action: Action) -> Result<u8> {
     let Action::Create { title, into, json } = action;
-    report("task create", json, create(&title, into.as_deref()))
-}
-
-pub(crate) fn report(command: &str, json: bool, result: Result<String>) -> Result<u8> {
+    let result = create(&title, into.as_deref());
     if !json {
         println!("{}", result?);
         return Ok(0);
     }
+    report("task create", result.map(|id| json!({"id":id})))
+}
+
+pub(crate) fn init(stream: Option<&str>, json: bool) -> Result<u8> {
+    let registration = store::init(stream);
+    if !json {
+        let r = registration?;
+        println!("{}  default Stream: {}", r.id, r.stream);
+        return Ok(0);
+    }
+    report(
+        "init",
+        registration.map(|r| json!({"id":r.id,"stream":r.stream})),
+    )
+}
+
+fn report(command: &str, result: Result<serde_json::Value>) -> Result<u8> {
     let (doc, code) = match result {
-        Ok(id) => (json!({"schema_version":1,"command":command,"id":id}), 0),
+        Ok(mut doc) => {
+            doc["schema_version"] = json!(1);
+            doc["command"] = json!(command);
+            (doc, 0)
+        }
         Err(e) => (
             json!({"schema_version":1,"command":command,"outcome":if e.exit_code()==1 {"failed"}else{"refused"},"blocker":e.to_string()}),
             e.exit_code(),

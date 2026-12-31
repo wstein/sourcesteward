@@ -528,6 +528,9 @@ impl<'a> Scanner<'a> {
     }
     fn check(&mut self, name: &str, oid: ObjectId) -> Check {
         let rest = name.strip_prefix(REF_PREFIX).ok_or(Problem::Unsupported)?;
+        if name == crate::task_storage::store::STATE {
+            return self.commit(oid).map(|_| ());
+        }
         if rest == "backup-counter" {
             let blob = self.blob(oid, 4096)?;
             let text = std::str::from_utf8(&blob.data).map_err(|_| Problem::Invalid)?;

@@ -476,6 +476,8 @@ pub enum Op {
     },
     /// Read the symbolic HEAD, branch tips and record tips without fetching.
     OriginRefs,
+    /// Check for a native metadata tip before creating a new repository identity.
+    RemoteState(RemoteName),
     /// Effective destinations after Git configuration and URL rewrites.
     OriginUrls {
         push: bool,
@@ -949,6 +951,7 @@ impl Op {
             | Op::FetchPullHead { .. }
             | Op::UpdateBranchCas { .. }
             | Op::OriginUrls { .. }
+            | Op::RemoteState(_)
             | Op::OriginRefs
             | Op::DataPush { .. }
             | Op::Clone { .. }
@@ -1128,6 +1131,14 @@ impl Op {
             }
             Op::OriginUrls { push: true } => v(&["remote", "get-url", "--all", "--push", "origin"]),
             Op::OriginUrls { push: false } => v(&["remote", "get-url", "--all", "origin"]),
+            Op::RemoteState(remote) => v(&[
+                "ls-remote",
+                "--refs",
+                "--upload-pack=git-upload-pack",
+                "--",
+                remote.as_str(),
+                "refs/stw/v2/state",
+            ]),
             Op::OriginRefs => v(&[
                 "ls-remote",
                 "--symref",
@@ -1381,6 +1392,7 @@ impl Op {
             | Op::DataFetch { .. }
             | Op::Clone { .. }
             | Op::OriginUrls { .. }
+            | Op::RemoteState(_)
             | Op::OriginRefs
             | Op::DataPush { .. } => &[],
             Op::Worktree(WorktreeOp::DiffWorktreeU0(_)) => HUNK_DIFF_LEADING,
@@ -1484,6 +1496,7 @@ impl Op {
             | Op::DataFetch { .. }
             | Op::Clone { .. }
             | Op::OriginUrls { .. }
+            | Op::RemoteState(_)
             | Op::OriginRefs
             | Op::DataPush { .. } => "file:ssh:git:http:https",
             // ssh and local only: a `url.<base>.insteadOf` of the user's config cannot turn the remote into http(s)
@@ -2448,6 +2461,7 @@ impl Runner {
             | Op::DataFetch { .. }
             | Op::Clone { .. }
             | Op::OriginUrls { .. }
+            | Op::RemoteState(_)
             | Op::OriginRefs
             | Op::DataPush { .. }
             | Op::PushFastForward { .. }
@@ -2873,6 +2887,7 @@ fn refuse_local_command_config(repo: &Path, op: &Op) -> std::result::Result<(), 
         op,
         Op::PublishBranch { .. }
             | Op::OriginUrls { .. }
+            | Op::RemoteState(_)
             | Op::OriginRefs
             | Op::DataPush { .. }
             | Op::PushFastForward { .. }

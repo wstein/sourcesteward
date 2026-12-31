@@ -176,24 +176,10 @@ fn refuse_unknown_layout_unknown_target_and_control_characters() {
 }
 
 #[test]
-fn parallel_store_accepts_a_named_stream_and_rejects_two_stores() {
+fn a_named_stream_works_without_a_default() {
     let r = Repo::new();
     r.register(1, false);
-    let old = r.git(&["rev-parse", STATE]);
-    let parallel = "refs/stw-v2/state";
-    r.git(&["update-ref", parallel, &old]);
-    assert!(!r.create(&["example", "--into", "main"]).status.success());
-    assert_eq!(r.git(&["rev-parse", parallel]), old);
-    assert_eq!(r.git(&["rev-parse", STATE]), old);
-    r.git(&["update-ref", "-d", STATE, &old]);
-    let out = r.create(&["example", "--into", "main"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_ne!(r.git(&["rev-parse", parallel]), old);
-    assert_eq!(r.git(&["for-each-ref", "--format=%(refname)"]), parallel);
+    assert!(r.create(&["example", "--into", "main"]).status.success());
 }
 
 #[test]
@@ -242,13 +228,24 @@ fn init_registers_the_current_branch_once_and_create_returns_json() {
     let r = Repo::new();
     r.git(&["symbolic-ref", "HEAD", "refs/heads/trunk"]);
     let out = r.init();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--stream"));
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(r.0.path())
+        .args(["init", "--stream", "trunk", "--json"])
+        .output()
+        .unwrap();
     assert!(
         out.status.success(),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    let docs: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(docs["stream"], "trunk");
     let old = r.git(&["rev-parse", STATE]);
-    assert!(r.init().status.success());
+    let again = r.init();
+    assert!(again.status.success());
+    assert!(String::from_utf8_lossy(&again.stdout).contains("trunk"));
     assert_eq!(r.git(&["rev-parse", STATE]), old);
     assert_eq!(
         r.git(&["ls-tree", "-r", "--name-only", STATE])
@@ -363,4 +360,76 @@ fn a_held_state_lock_is_bounded_and_actionable() {
         .contains("refs/stw/v2/state.lock"));
     assert_eq!(std::fs::read(&lock).unwrap(), b"other");
     assert_eq!(r.git(&["rev-parse", STATE]), old);
+}
+
+#[test]
+fn init_races_return_one_repository_and_doctor_accepts_the_state() {
+    let r = Repo::new();
+    let barrier = std::sync::Barrier::new(8);
+    let ids = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..8)
+            .map(|_| {
+                s.spawn(|| {
+                    barrier.wait();
+                    let out = r.init();
+                    assert!(
+                        out.status.success(),
+                        "{}",
+                        String::from_utf8_lossy(&out.stderr)
+                    );
+                    String::from_utf8(out.stdout).unwrap()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|w| w.join().unwrap())
+            .collect::<std::collections::BTreeSet<_>>()
+    });
+    assert_eq!(ids.len(), 1);
+    assert_eq!(r.git(&["rev-list", "--count", STATE]), "1");
+    let doctor = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(r.0.path())
+        .args(["doctor", "records"])
+        .output()
+        .unwrap();
+    assert!(
+        doctor.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&doctor.stdout),
+        String::from_utf8_lossy(&doctor.stderr)
+    );
+}
+
+#[test]
+fn remote_state_is_fetched_instead_of_forking_the_identity() {
+    let upstream = Repo::new();
+    upstream.register(1, true);
+    let r = Repo::new();
+    r.git(&[
+        "remote",
+        "add",
+        "origin",
+        upstream.0.path().to_str().unwrap(),
+    ]);
+    let out = r.init();
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stderr)
+        .contains("git fetch origin refs/stw/v2/state:refs/stw/v2/state"));
+    assert!(r.git(&["for-each-ref"]).is_empty());
+}
+
+#[test]
+fn offline_origin_does_not_create_a_second_identity() {
+    let r = Repo::new();
+    r.git(&["remote", "add", "origin", "../absent.git"]);
+    let out = r.init();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("cannot verify"));
+    assert!(r.git(&["for-each-ref"]).is_empty());
 }
