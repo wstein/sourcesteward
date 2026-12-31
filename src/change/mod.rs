@@ -349,6 +349,18 @@ fn execute(
             };
             absorb::run(&ctx, request)
         }
+        Some(ChangeCommand::Rewrite { .. })
+            if ctx
+                .repo
+                .try_find_reference(crate::task_storage::store::STATE)?
+                .is_some() =>
+        {
+            Err(Refusal::new(
+                "task-reword",
+                "for the current Task tip use git commit --amend",
+                "git commit --amend",
+            ))
+        }
         Some(ChangeCommand::Rewrite {
             op:
                 args::RewriteCommand::Reword {
@@ -563,6 +575,14 @@ fn execute(
         report.field("data", data);
     }
     Ok(report)
+}
+
+pub(crate) fn open_change_ids(path: &std::path::Path) -> crate::error::Result<Vec<String>> {
+    let ctx = Ctx::open(path).map_err(|e| crate::error::Error::preflight(e.message))?;
+    let ids = ctx
+        .ids(LIVE)
+        .map_err(|e| crate::error::Error::preflight(e.message))?;
+    Ok(ids.into_iter().collect())
 }
 
 /// The change that the records name for each commit, for `stw topic`; `None`: the `Stw-Id` line decides.

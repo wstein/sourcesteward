@@ -231,6 +231,15 @@ pub(crate) fn init(requested: Option<&str>) -> Result<Identity> {
     if let Some(old) = snapshot(&repo).map_err(refusal)? {
         return existing(&repo, old, requested);
     }
+    if let Some(top) = repo.workdir() {
+        let open = crate::change::open_change_ids(top)?;
+        if !open.is_empty() {
+            return Err(Error::preflight(format!(
+                "finish open Changes before stw init: {}",
+                open.join(", ")
+            )));
+        }
+    }
     let warnings = check_remotes(&repo)?;
     let name = stream_name(&repo, requested)?;
     let branch = format!("refs/heads/{name}");
