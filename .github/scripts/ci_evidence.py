@@ -61,9 +61,16 @@ def main():
     try:
         found = evidence(a.repo, a.sha)
     except subprocess.CalledProcessError as exc:
-        print(f'Cannot verify CI evidence: {exc.stderr or exc}', file=sys.stderr); return 1
-    except (ValueError, KeyError, TypeError, json.JSONDecodeError, subprocess.SubprocessError, OSError) as exc:
-        print(f'Cannot verify CI evidence: {exc}', file=sys.stderr); return 1
+        detail = exc.stderr.lower() if isinstance(exc.stderr, str) else ''
+        if 'rate limit' in detail or re.search(r'\b429\b', detail):
+            message = 'Cannot verify CI evidence: GitHub API rate limit.'
+        elif 'permission' in detail or 'forbidden' in detail or re.search(r'\b(?:401|403)\b', detail):
+            message = 'Cannot verify CI evidence: GitHub API permission denied.'
+        else:
+            message = 'Cannot verify CI evidence: API request failed.'
+        print(message, file=sys.stderr); return 1
+    except (ValueError, KeyError, TypeError, json.JSONDecodeError, subprocess.SubprocessError, OSError):
+        print('Cannot verify CI evidence: API request failed.', file=sys.stderr); return 1
     if a.nightly:
         print('run=' + ('false' if 'macos' in found else 'true')); return 0
     missing = {'linux', 'macos'} - found

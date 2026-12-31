@@ -52,11 +52,21 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(ci.platforms([job(2,'success'),job(1,'failure')],sha),{'macos'})
         self.assertEqual(ci.platforms([job(1,'success'),job(2,'skipped')],sha),{'macos'})
 
-    def test_api_error_reports_gh_stderr(self):
-        failure=subprocess.CalledProcessError(1,['gh'],stderr='rate limit reached')
-        with patch.object(ci.subprocess,'run',side_effect=failure), patch('sys.argv',['ci_evidence','--repo','owner/repo','--sha','a'*40]), contextlib.redirect_stderr(io.StringIO()) as err:
-            self.assertEqual(ci.main(),1)
-            self.assertIn('rate limit reached',err.getvalue())
+    def test_api_errors_use_fixed_diagnostics_in_both_modes(self):
+        cases=[('HTTP 429 secret-token','rate limit'), ('HTTP 403 rate limit secret-token','rate limit'),
+               ('HTTP 403 secret-token','permission'), ('HTTP 401 secret-token','permission'), ('failure secret-token','API request failed')]
+        for nightly in (False,True):
+            for detail, expected in cases:
+                with self.subTest(nightly=nightly, expected=expected):
+                    failure=subprocess.CalledProcessError(1,['gh','secret-command'],stderr=detail)
+                    args=['ci_evidence','--repo','owner/repo','--sha','a'*40]+(['--nightly'] if nightly else [])
+                    with patch.object(ci.subprocess,'run',side_effect=failure), patch('sys.argv',args), contextlib.redirect_stderr(io.StringIO()) as err:
+                        self.assertEqual(ci.main(),1)
+                        self.assertIn(expected,err.getvalue())
+                        self.assertNotIn('secret',err.getvalue())
+            with patch.object(ci,'evidence',side_effect=ValueError('secret-exception')), patch('sys.argv',args), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(ci.main(),1)
+                self.assertNotIn('secret',err.getvalue())
 
     def test_malformed_responses_and_invalid_inputs_fail_closed(self):
         with self.assertRaises(ValueError): ci.evidence('owner/repo','not-a-sha')
