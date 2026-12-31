@@ -554,7 +554,7 @@ impl Manifest {
         let mut previous = self.base;
         for &oid in &self.records {
             if parent(oid) != Some(previous) {
-                return Err("record parent does not match");
+                return Err("Record parent does not match");
             }
             previous = oid;
         }

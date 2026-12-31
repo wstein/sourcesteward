@@ -236,7 +236,7 @@ fn read_finished(
     let records = task
         .records
         .as_ref()
-        .ok_or_else(|| Error::preflight("missing Task records"))?;
+        .ok_or_else(|| Error::preflight("missing Task Records"))?;
     let head = records.last().copied().unwrap_or(base);
     if finish.version != 1
         || finish.task != id

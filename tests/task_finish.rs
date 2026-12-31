@@ -312,12 +312,9 @@ fn finish_without_records_requires_explicit_no_change() {
         serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
     repo.0 = started["worktree"].as_str().unwrap().into();
     let before = repo.git(&["rev-parse", "HEAD"]);
-    assert!(!repo
-        .cmd(&["task", "finish"])
-        .output()
-        .unwrap()
-        .status
-        .success());
+    let refused = repo.cmd(&["task", "finish"]).output().unwrap();
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("no Records to finish"));
     repo.run(&["task", "finish", "--no-change"]);
     assert_eq!(before, repo.git(&["rev-parse", "HEAD"]));
 }
@@ -385,12 +382,13 @@ fn finish_refuses_dirty_work_without_changing_the_task() {
     repo.git(&["commit", "--allow-empty", "-m", "work"]);
     std::fs::write(repo.0.join("untracked"), "keep this").unwrap();
     let before = repo.git(&["rev-parse", "refs/stw/v2/state"]);
-    assert!(!repo
-        .cmd(&["task", "finish"])
-        .output()
-        .unwrap()
-        .status
-        .success());
+    let refused = repo.cmd(&["task", "finish"]).output().unwrap();
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("stw commit"));
+    let help = repo.cmd(&["task", "finish", "--help"]).output().unwrap();
+    assert!(
+        String::from_utf8_lossy(&help.stdout).contains("Finish intentionally without new Records")
+    );
     assert_eq!(before, repo.git(&["rev-parse", "refs/stw/v2/state"]));
     assert_eq!(
         std::fs::read_to_string(repo.0.join("untracked")).unwrap(),

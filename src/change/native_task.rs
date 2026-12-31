@@ -48,7 +48,7 @@ pub(crate) fn finish(cwd: &Path, no_change: bool) -> Result<String> {
     let changes = crate::status::changes(&ctx.repo, true)?;
     if changes.staged + changes.unstaged + changes.untracked + changes.conflicts != 0 {
         return Err(Error::preflight(
-            "local changes remain; record them or leave the Task active",
+            "local changes remain; use stw commit or leave the Task active",
         ));
     }
     let active = native::active(&ctx.repo, &ctx.top, &id, head)?;

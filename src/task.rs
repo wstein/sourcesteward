@@ -12,7 +12,7 @@ use serde_json::json;
 pub(crate) enum Action {
     /// Finish the Task in this worktree without landing it.
     Finish {
-        /// Record an intentional finish without new records.
+        /// Finish intentionally without new Records.
         #[arg(long)]
         no_change: bool,
         /// Save the finished state as a revision.

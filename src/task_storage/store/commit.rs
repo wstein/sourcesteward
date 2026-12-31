@@ -644,18 +644,18 @@ impl Active {
             .task
             .records
             .as_ref()
-            .ok_or_else(|| Error::preflight("missing Task records"))?;
+            .ok_or_else(|| Error::preflight("missing Task Records"))?;
         if records.last().copied().unwrap_or(base) != oid(head)? {
             return Err(Error::preflight("Task head changed while finishing"));
         }
         if records.is_empty() && !no_change {
             return Err(Error::preflight(
-                "no records to finish; use stw task finish --no-change",
+                "no Records to finish; use stw task finish --no-change",
             ));
         }
         if !records.is_empty() && no_change {
             return Err(Error::preflight(
-                "Task has records; finish without --no-change",
+                "Task has Records; finish without --no-change",
             ));
         }
         let actor = self.claim["actor"]
