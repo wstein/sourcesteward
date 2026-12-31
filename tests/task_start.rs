@@ -2,11 +2,11 @@
 mod isolate;
 use std::process::{Command, Output};
 
-struct Repo(tempfile::TempDir);
+struct Repo(std::path::PathBuf, #[allow(dead_code)] tempfile::TempDir);
 impl Repo {
     fn git(&self, args: &[&str]) -> String {
         let out = Command::new("git")
-            .current_dir(self.0.path())
+            .current_dir(self.0.as_path())
             .args(args)
             .output()
             .unwrap();
@@ -15,7 +15,7 @@ impl Repo {
     }
     fn cmd(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_stw"));
-        cmd.current_dir(self.0.path())
+        cmd.current_dir(self.0.as_path())
             .env("STW_ACTOR", "starter")
             .args(args);
         cmd
@@ -26,7 +26,9 @@ impl Repo {
         String::from_utf8(out.stdout).unwrap().trim().into()
     }
     fn new() -> Self {
-        let r = Self(tempfile::tempdir().unwrap());
+        let temp = tempfile::tempdir().unwrap();
+        let r = Self(temp.path().join("repo"), temp);
+        std::fs::create_dir(&r.0).unwrap();
         r.git(&["init", "-b", "main"]);
         r.git(&["config", "user.name", "Example"]);
         r.git(&["config", "user.email", "example@example.test"]);
@@ -57,7 +59,7 @@ fn one_starter_gets_a_fresh_detached_checkout_at_start_time() {
     let r = Repo::new();
     let id = r.run(&["task", "create", "planned"]);
     r.git(&["commit", "--allow-empty", "-m", "second"]);
-    std::fs::write(r.0.path().join("artifact"), "old").unwrap();
+    std::fs::write(r.0.as_path().join("artifact"), "old").unwrap();
     let args = ["task", "start", &id, "--json"];
     let a = r
         .cmd(&args)
@@ -97,4 +99,200 @@ fn legacy_guard() {
         .unwrap();
     assert!(!refused.status.success());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("task create"));
+}
+
+#[test]
+fn parallel_starts_keep_all_eight_claims() {
+    let r = Repo::new();
+    let ids: Vec<_> = (0..8)
+        .map(|i| r.run(&["task", "create", &format!("job {i}")]))
+        .collect();
+    let children: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            r.cmd(&["task", "start", id, "--json"])
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let results: Vec<_> = children
+        .into_iter()
+        .map(|child| child.wait_with_output().unwrap())
+        .collect();
+    assert_eq!(
+        results.iter().filter(|o| o.status.success()).count(),
+        8,
+        "{results:?}"
+    );
+    for (out, id) in results.into_iter().zip(&ids) {
+        check(out, &r, id);
+        assert!(r
+            .git(&["show", &format!("refs/stw/v2/state:claims/{id}.json")])
+            .contains("starter"));
+    }
+}
+
+fn rejected(mut cmd: Command) -> String {
+    let out = cmd.output().unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    String::from_utf8(out.stderr).unwrap()
+}
+
+#[test]
+fn shared_claim_has_no_local_path_and_another_clone_can_explain_it() {
+    let r = Repo::new();
+    let id = r.run(&["task", "create", "local"]);
+    let doc: serde_json::Value =
+        serde_json::from_str(&r.run(&["task", "start", &id, "--json"])).unwrap();
+    let path = doc["worktree"].as_str().unwrap();
+    let raw = r.git(&["show", &format!("refs/stw/v2/state:claims/{id}.json")]);
+    assert!(!raw.contains(path), "{raw}");
+    let claim: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert!(claim["started_at"].as_u64().unwrap() > 0);
+    let args = ["task", "start", &id];
+    let own = rejected(r.cmd(&args));
+    assert!(own.contains(path) && own.contains("starter"), "{own}");
+    let other = Repo::new();
+    other.git(&[
+        "fetch",
+        r.0.as_path().to_str().unwrap(),
+        "+refs/stw/v2/state:refs/stw/v2/state",
+    ]);
+    let mut foreign = other.cmd(&args);
+    foreign.env("STW_ACTOR", "visitor");
+    let reason = rejected(foreign);
+    assert!(
+        reason.contains("starter")
+            && reason.contains("started elsewhere or interrupted")
+            && !reason.contains(path),
+        "{reason}"
+    );
+}
+
+#[test]
+fn absent_task_and_unborn_stream_explain_the_blocker() {
+    let r = Repo::new();
+    assert!(rejected(r.cmd(&["task", "start", "G00000000000000000000"])).contains("no Task"));
+    let id = r.run(&["task", "create", "planned"]);
+    r.git(&["update-ref", "-d", "refs/heads/main"]);
+    assert!(rejected(r.cmd(&["task", "start", &id])).contains("Stream main has no commit here"));
+}
+
+#[test]
+fn sibling_by_default_and_a_configurable_directory() {
+    let r = Repo::new();
+    let out = r.run(&["task", "create", "one", "--start", "--json"]);
+    let doc: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let path = std::path::Path::new(doc["worktree"].as_str().unwrap());
+    assert_eq!(
+        path.parent(),
+        r.0.as_path().canonicalize().unwrap().parent()
+    );
+    assert_eq!(r.git(&["status", "--porcelain"]), "");
+    let custom = r.0.as_path().join(".worktrees");
+    let out = r
+        .cmd(&["task", "create", "two", "--start", "--json"])
+        .env("STW_TASK_WORKTREES", &custom)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        std::path::Path::new(doc["worktree"].as_str().unwrap()).parent(),
+        Some(custom.canonicalize().unwrap().as_path())
+    );
+    assert_eq!(r.git(&["status", "--porcelain"]), "");
+}
+
+#[test]
+fn starts_in_a_bare_repo_and_an_absorbed_submodule() {
+    let r = Repo::new();
+    for (kind, name) in [("bare", "bare.git"), ("module", "module")] {
+        if kind == "bare" {
+            r.git(&["clone", "--bare", ".", name]);
+        } else {
+            r.git(&[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "./",
+                name,
+            ]);
+        }
+        let dir = r.0.as_path().join(name);
+        r.git(&["-C", name, "config", "user.name", "Example"]);
+        r.git(&["-C", name, "config", "user.email", "example@example.test"]);
+        let invoke = |args: &[&str]| {
+            let out = r.cmd(args).current_dir(&dir).output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        r.git(&[
+            "-C",
+            name,
+            "fetch",
+            "origin",
+            "refs/stw/v2/state:refs/stw/v2/state",
+        ]);
+        let doc: serde_json::Value =
+            serde_json::from_str(&invoke(&["task", "create", kind, "--start", "--json"])).unwrap();
+        assert_eq!(
+            r.git(&["-C", doc["worktree"].as_str().unwrap(), "rev-parse", "HEAD"]),
+            r.git(&["rev-parse", "main"])
+        );
+        assert!(!r.0.as_path().join(".git/modules/.worktrees").exists());
+    }
+}
+
+#[test]
+fn metadata_lock_leaves_no_temporary_checkout_or_admin_entry() {
+    let r = Repo::new();
+    let id = r.run(&["task", "create", "locked"]);
+    let state = r.git(&["rev-parse", "refs/stw/v2/state"]);
+    let list = r.git(&["worktree", "list", "--porcelain"]);
+    let lock = r.0.join(".git/refs/stw/v2/state.lock");
+    std::fs::write(&lock, "held").unwrap();
+    let out = r.cmd(&["task", "start", &id]).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("metadata lock"));
+    assert_eq!(r.git(&["worktree", "list", "--porcelain"]), list);
+    assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    assert_eq!(std::fs::read_to_string(lock).unwrap(), "held");
+    assert_eq!(std::fs::read_dir(r.0.parent().unwrap()).unwrap().count(), 1);
+}
+
+#[test]
+fn start_and_twelve_planners_share_one_history() {
+    let r = Repo::new();
+    let id = r.run(&["task", "create", "starter"]);
+    let children: Vec<_> = (0..12)
+        .map(|i| {
+            r.cmd(&["task", "create", &format!("new {i}")])
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let out = r.cmd(&["task", "start", &id, "--json"]).output().unwrap();
+    let planned: Vec<_> = children
+        .into_iter()
+        .map(|child| child.wait_with_output().unwrap())
+        .collect();
+    check(out, &r, &id);
+    for o in planned {
+        assert!(o.status.success(), "{o:?}");
+        let other = std::str::from_utf8(&o.stdout).unwrap().trim();
+        assert_eq!(
+            r.git(&[
+                "cat-file",
+                "-t",
+                &format!("refs/stw/v2/state:tasks/{}/{other}.cbor", &other[..2])
+            ]),
+            "blob"
+        );
+    }
 }
