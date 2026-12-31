@@ -332,10 +332,14 @@ an empty name is read and shown as before. The name is stored without surroundin
 refused with `bad-name`.
 
 Run these commands in the detached worktree created by `stw change start`.
-Run `stw change commit` directly on the files in the worktree. Without paths, it commits all tracked
-changes, including deletions and new files marked with `git add -N`. It lists other untracked files left
-out of the commit. After `--`, name only the files to commit, relative to the worktree root. New files
-can be named directly. Git still applies attributes, runs the commit hooks and signs as configured.
+Run `stw change commit` directly on the files in the worktree. Without paths, it commits changes to
+tracked files and new files marked with `git add -N` (intent to add). After `--`, name only the files
+to commit, relative to the worktree root. Git applies attributes, runs the commit hooks and signs as configured.
+
+Each new, non-ignored file needs a choice before the commit can proceed. Name it after `--` to include it,
+use `git add -N -- path/to/file` to register it for a later commit, or pass `--tracked` to leave unknown
+new files out this time. The next commit checks again. Confirm each missing tracked file by naming it
+after `--` to record its removal, even with `--tracked`. Restore an accidentally removed file first.
 
 If any path has staged changes, the command lists the paths and refuses the commit. Check
 `git diff --cached` first. Use `git restore --staged -- path/to/file` to keep the worktree version and

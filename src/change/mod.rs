@@ -322,8 +322,9 @@ fn execute(
             id,
             message,
             amend,
+            tracked,
             paths,
-        }) => trailer::commit(&ctx, id.as_deref(), &message, amend, paths),
+        }) => trailer::commit(&ctx, id.as_deref(), &message, amend, tracked, paths),
         Some(ChangeCommand::Absorb {
             apply,
             plan_sum,

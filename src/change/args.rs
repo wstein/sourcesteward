@@ -138,7 +138,10 @@ pub(super) enum ChangeCommand {
         /// Replace the current commit; it must carry this Change's trailer or none (a missing one is added)
         #[arg(long)]
         amend: bool,
-        /// Commit only these paths from the worktree root, including named new files. First unstage any staged changes.
+        /// Leave unknown new files out this time. Name missing files explicitly to confirm their removal.
+        #[arg(long)]
+        tracked: bool,
+        /// Commit only these files relative to the worktree root. Name new files or mark them with git add -N. Unstage staged edits first.
         #[arg(last = true, value_name = "PATH")]
         paths: Vec<String>,
     },

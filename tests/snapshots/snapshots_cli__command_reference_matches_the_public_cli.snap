@@ -2528,7 +2528,7 @@ Arguments:
           Change id or unique prefix [default: that of the current worktree]
 
   [PATH]...
-          Commit only these paths from the worktree root, including named new files. First unstage any staged changes
+          Commit only these files relative to the worktree root. Name new files or mark them with git add -N. Unstage staged edits first
 
 Options:
   -m, --message <TEXT>
@@ -2536,6 +2536,9 @@ Options:
 
       --amend
           Replace the current commit; it must carry this Change's trailer or none (a missing one is added)
+
+      --tracked
+          Leave unknown new files out this time. Name missing files explicitly to confirm their removal
 
       --json
           Print one JSON object instead of text

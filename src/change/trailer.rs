@@ -678,6 +678,7 @@ pub(super) fn commit(
     typed: Option<&str>,
     message: &str,
     amend: bool,
+    tracked: bool,
     paths: Vec<String>,
 ) -> Result<Report> {
     super::require_readable_refs(ctx, &[])?;
@@ -714,7 +715,7 @@ pub(super) fn commit(
     let signer = crate::repo::open_for_commit(&ctx.top)
         .map_err(|e| Refusal::failed(e.to_string()))
         .and_then(|repo| Ok(crate::commit_write::Signer::load(&repo)?))?;
-    let mut index = CommitIndex::capture(ctx, &admin, before, paths)?;
+    let mut index = CommitIndex::capture(ctx, &admin, before, tracked, paths)?;
     require_same_head(ctx, &admin, before)?;
     let mut record = CommitRecord::prepare(ctx, &cid, before)?;
     let result = git_runner::shared().run_with_stdin(
@@ -745,12 +746,6 @@ pub(super) fn commit(
             failure.message = format!("HEAD moved to {after}: {}", failure.message);
             failure.writes = writes;
         }
-        if !index.others.is_empty() {
-            failure.message.push_str(&format!(
-                " Untracked files left out: {}",
-                index.others.join(", ")
-            ));
-        }
         return Err(failure);
     }
     let head = after.filter(|_| branch.is_none()).ok_or_else(|| {
@@ -770,13 +765,6 @@ pub(super) fn commit(
     report.field("id", json!(cid));
     report.field("head", json!(head.to_string()));
     report.text = format!("{head}\n");
-    if !index.others.is_empty() {
-        report.text.push_str(&format!(
-            "Untracked files left out: {}\n",
-            index.others.join(", ")
-        ));
-        report.field("untracked", json!(index.others));
-    }
     let undo = format!("stw undo {}", record.journal.id());
     report.field("operation", json!(record.journal.id()));
     report.field("undo", json!(undo));

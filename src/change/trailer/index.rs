@@ -9,7 +9,6 @@ pub(super) struct CommitIndex {
     index: PathBuf,
     pub(super) lock: PathBuf,
     marker: PathBuf,
-    pub(super) others: Vec<String>,
     pub(super) keep: bool,
     owns_marker: bool,
     original: String,
@@ -20,6 +19,7 @@ impl CommitIndex {
         ctx: &Ctx,
         admin: &Path,
         before: ObjectId,
+        tracked: bool,
         paths: Vec<String>,
     ) -> Result<Self> {
         let marker = admin.join("stw-commit-pending");
@@ -63,6 +63,45 @@ impl CommitIndex {
                 "git restore --staged -- :/",
             ));
         }
+        let selected: std::collections::BTreeSet<_> =
+            paths.iter().map(|name| name.as_bytes()).collect();
+        let omitted = |operation| -> Result<Vec<String>> {
+            let out = git.run(&ctx.top, Op::Worktree(operation))?;
+            Ok(out
+                .stdout
+                .split(|byte| *byte == 0)
+                .filter(|name| !name.is_empty() && !selected.contains(name))
+                .map(|name| String::from_utf8_lossy(name).into_owned())
+                .collect())
+        };
+        let command = |files: &[String]| {
+            let quoted = files
+                .iter()
+                .map(|name| super::super::absorb::quoted(name))
+                .collect::<Vec<_>>();
+            format!("stw change commit -m '<message>' -- {}", quoted.join(" "))
+        };
+        if !tracked {
+            let unknown = omitted(WorktreeOp::Untracked { ignored: false })?;
+            if !unknown.is_empty() {
+                return Err(Refusal::new(
+                    "untracked-files",
+                    format!("Untracked files: {}. Include them by path after -- or mark intent-to-add with git add -N. Use --tracked to leave them out this time.", unknown.join(", ")),
+                    command(&unknown),
+                ));
+            }
+        }
+        let missing = omitted(WorktreeOp::MissingForCommit)?;
+        if !missing.is_empty() {
+            return Err(Refusal::new(
+                "missing-paths",
+                format!(
+                    "Missing files: {}. Name each removal explicitly after --.",
+                    missing.join(", ")
+                ),
+                command(&missing),
+            ));
+        }
         let mut file = fs::File::create_new(&lock).map_err(|e| {
             Refusal::new(
                 "index-locked",
@@ -74,7 +113,6 @@ impl CommitIndex {
             index,
             lock,
             marker,
-            others: vec![],
             keep: false,
             owns_marker: false,
             original: crate::sha256::hex(&original),
@@ -95,11 +133,6 @@ impl CommitIndex {
                 ignored_too: false,
             },
         )?;
-        let other = git.run(
-            &ctx.top,
-            Op::Worktree(WorktreeOp::Untracked { ignored: false }),
-        )?;
-        guard.others = names(&other.stdout);
         guard.check_index()?;
         Ok(guard)
     }

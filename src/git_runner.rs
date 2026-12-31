@@ -543,6 +543,7 @@ pub enum WorktreeOp {
         sign: bool,
     },
     ResolveCommit(String),
+    MissingForCommit,
     StagedForCommit(Hex40),
     IndexChanges(Hex40),
     WorktreeChanges(PathBuf),
@@ -736,6 +737,7 @@ impl WorktreeOp {
                 "--end-of-options",
                 &format!("{revision}^{{commit}}"),
             ]),
+            Self::MissingForCommit => v(&["ls-files", "--deleted", "-z"]),
             Self::StagedForCommit(head) => v(&[
                 "diff",
                 "--cached",
