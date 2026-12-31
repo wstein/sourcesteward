@@ -28,8 +28,8 @@ pub(crate) fn unready(why: Unready, paths: &[String], amend: bool) -> Refusal {
         ),
         Unready::Staged => Refusal::new(
             "staged-changes",
-            format!("Staged changes differ from the worktree in {files}. Save separate staged edits before unstaging."),
-            "git restore --staged -- :/",
+            format!("Staged changes differ from the worktree in {files}. Preserve the staged content before changing the index."),
+            "git status",
         ),
         Unready::NotTracked => Refusal::new(
             "not-tracked",
