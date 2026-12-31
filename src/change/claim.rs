@@ -664,7 +664,7 @@ fn execute(
     if args.release {
         let mut report = Report::new("done");
         if expected.is_some() {
-            update_claim(&ctx, (target.key, expected, None))?;
+            ctx.update_refs_for(&[(target.key, expected, None)], "claim")?;
             report.writes = vec!["local-refs"];
         }
         report.field("released", json!(expected.is_some()));
@@ -725,7 +725,9 @@ fn execute(
     claim.task = input_field(args.task.as_deref().unwrap_or_default())?;
     claim.reference = input_field(args.reference.as_deref().unwrap_or_default())?;
     let oid = ctx.write_record(&serde_json::to_value(&claim)?)?;
-    if let Err(mut refusal) = update_claim(&ctx, (target.key.clone(), expected, Some(oid))) {
+    if let Err(mut refusal) =
+        ctx.update_refs_for(&[(target.key.clone(), expected, Some(oid))], "claim")
+    {
         if let Some((_, winner)) =
             read_claim(&ctx.repo, &target.key).map_err(|err| incomplete(err.to_string()))?
         {
@@ -762,38 +764,4 @@ fn claim_report(claim: &Claim, writes: Vec<&'static str>) -> Result<Report> {
     report.writes = writes;
     report.text = format!("{} claimed by {}.\n", claim.subject, claim.owner.agent);
     Ok(report)
-}
-
-/// A concurrent packed-refs.lock can make gix try to delete an absent
-/// packed-refs file before it removes the loose claim. Retry that single
-/// deletion only while the original lease holds. Never replay a publication
-/// that could have written a new claim or appended its reflog.
-fn update_claim(ctx: &Ctx, update: super::store::RefUpdate) -> Result<()> {
-    use std::time::{Duration, Instant};
-
-    let started = Instant::now();
-    loop {
-        let refusal = match ctx.prepare_updates(std::slice::from_ref(&update), "claim", None) {
-            Ok(publish) => match publish() {
-                Err(err)
-                    if update.2.is_none()
-                        && err
-                            .message
-                            .ends_with("Could not commit packed-ref transaction")
-                        && matches!(ctx.common.join("packed-refs").try_exists(), Ok(false)) =>
-                {
-                    err
-                }
-                result => return result,
-            },
-            Err(err) => err,
-        };
-        if refusal.code != "moved-since"
-            || started.elapsed() >= Duration::from_secs(3)
-            || ctx.reference(&update.0)? != update.1
-        {
-            return Err(refusal);
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
 }

@@ -140,7 +140,7 @@ pub(crate) fn take(ctx: &Ctx, cid: &str, who: &Who, head: ObjectId) -> Result<Ta
     }
     let new = ctx.write_record(&serde_json::to_value(&claim)?)?;
     let old = held.as_ref().map(|(oid, _)| *oid);
-    super::update_claim(ctx, (key.clone(), old, Some(new)))?;
+    ctx.update_refs_for(&[(key.clone(), old, Some(new))], "claim")?;
     Ok(Taken {
         key,
         new,
@@ -153,7 +153,7 @@ pub(crate) fn take(ctx: &Ctx, cid: &str, who: &Who, head: ObjectId) -> Result<Ta
 /// Put the replaced claim back (or remove the new one) after a step failed. Best effort: a claim that
 /// changed meanwhile stays as it is.
 pub(crate) fn restore(ctx: &Ctx, taken: &Taken) {
-    let _ = super::update_claim(ctx, (taken.key.clone(), Some(taken.new), taken.old));
+    let _ = ctx.update_refs_for(&[(taken.key.clone(), Some(taken.new), taken.old)], "claim");
 }
 
 /// Release the claim of a Change, whoever holds it. Returns the claim that was released.
@@ -187,7 +187,7 @@ fn release_where(
     if !wanted(&claim) {
         return Ok(None);
     }
-    super::update_claim(ctx, (key, Some(oid), None))?;
+    ctx.update_refs_for(&[(key, Some(oid), None)], "claim")?;
     Ok(Some(claim.view()))
 }
 
@@ -276,7 +276,7 @@ pub(super) fn prune(ctx: &Ctx, dry_run: bool) -> Result<Report> {
             .map(|change| change.status().to_owned())
             .unwrap_or_else(|_| "closed".into());
         if !dry_run {
-            super::update_claim(ctx, (key, Some(oid), None))?;
+            ctx.update_refs_for(&[(key, Some(oid), None)], "claim")?;
         }
         let _ = writeln!(
             report.text,

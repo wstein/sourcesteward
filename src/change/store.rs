@@ -443,7 +443,10 @@ impl Ctx {
                 deref,
             });
         }
-        let wait = gix::lock::acquire::Fail::AfterDurationWithBackoff(Duration::from_millis(500));
+        let loose_wait = if operation == "claim" { 1500 } else { 500 };
+        let loose =
+            gix::lock::acquire::Fail::AfterDurationWithBackoff(Duration::from_millis(loose_wait));
+        let packed = gix::lock::acquire::Fail::AfterDurationWithBackoff(Duration::from_millis(500));
         let committer = self.repo.committer().transpose()?;
         let failure = move |detail: String| {
             let mut error = Refusal::new(
@@ -467,12 +470,31 @@ impl Ctx {
             error.exit = crate::error::exit::FAILED;
             error
         };
-        let locked = self
-            .repo
-            .refs
-            .transaction()
-            .prepare(edits, wait, wait)
-            .map_err(|e| failure(e.to_string()))?;
+        let deletes = updates.iter().any(|(_, _, new)| new.is_none());
+        let started = Instant::now();
+        let locked = loop {
+            let prepared = self
+                .repo
+                .refs
+                .transaction()
+                .prepare(edits.clone(), loose, packed)
+                .map_err(|e| failure(e.to_string()))?;
+            // With a concurrent packed-refs.lock but no pack, gix prepares a
+            // deletion that will try to unlink a missing pack at commit.
+            // Release every lock and compare the original leases again before
+            // the caller can run its callback or publish any ref.
+            if !deletes
+                || !self.common.join("packed-refs.lock").try_exists()?
+                || self.common.join("packed-refs").try_exists()?
+            {
+                break prepared;
+            }
+            drop(prepared);
+            if started.elapsed() >= Duration::from_secs(3) {
+                return Err(failure("packed-refs remained locked".into()));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
         Ok(move || {
             locked
                 .commit(committer)

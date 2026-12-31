@@ -379,3 +379,28 @@ fn release_keeps_a_replacement_claim_while_waiting() {
     });
     assert_eq!(fs::read(path).unwrap(), replacement);
 }
+
+#[test]
+fn abandon_survives_a_packed_lock_without_a_pack() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    assert!(!fx.path.join(".git/packed-refs").exists());
+    let lock = fx.path.join(".git/packed-refs.lock");
+    fs::write(&lock, "").unwrap();
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(|| super::change::json(&fx.path, &["abandon", &id], 0));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        fs::remove_file(lock).unwrap();
+        writer.join().unwrap();
+    });
+    assert!(!ws.exists());
+    assert!(!fx
+        .path
+        .join(format!(".git/refs/stw/changes/{id}/head"))
+        .exists());
+    assert!(!git(
+        &fx.path,
+        &["for-each-ref", &format!("refs/stw/recovery/{id}")]
+    )
+    .is_empty());
+}
