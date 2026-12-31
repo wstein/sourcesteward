@@ -62,51 +62,51 @@ fn typed(from: &std::path::Path, path: &str) -> String {
 
 fn blocked(why: Blocked, path: &str, shown: &str) -> Refused {
     let mut r = match why {
-        Blocked::Absent => refuse("not-tracked", "there is no such file", "git status"),
+        Blocked::Absent => refuse("not-tracked", "there is no such file", "git status -- {}"),
         Blocked::Unresolved => refuse(
             "unresolved-path",
             "has an unresolved conflict",
-            "git status",
+            "git status -- {}",
         ),
         Blocked::Folder => refuse(
             "file-required",
             "is a directory or submodule; name files",
-            "git status",
+            "git status -- {}",
         ),
         Blocked::Missing => refuse(
             "missing-paths",
             "is missing; stw rm --after registers its removal",
-            "stw rm --after",
+            "stw rm --after -- {}",
         ),
         Blocked::Present => refuse(
             "file-present",
             "still exists; leave out --after to delete it",
-            "stw rm",
+            "stw rm -- {}",
         ),
         Blocked::Ignored => refuse(
             "ignored-path",
             "is ignored; change the ignore rule to track it",
-            "git check-ignore -v",
+            "git check-ignore -v -- {}",
         ),
-        Blocked::NotTracked => refuse("not-tracked", "is not tracked", "git status"),
+        Blocked::NotTracked => refuse("not-tracked", "is not tracked", "git status -- {}"),
         Blocked::Staged => refuse(
             "staged-changes",
             "has staged contents that would be lost",
-            "git diff --cached",
+            "git diff --cached -- {}",
         ),
         Blocked::Edited => refuse(
             "uncommitted-work",
             "has edits that no commit holds; stw forget keeps the file",
-            "git diff",
+            "git diff -- {}",
         ),
         Blocked::OnlyAdded => refuse(
             "only-added",
             "was never committed; stw forget stops tracking it and keeps the file",
-            "stw forget",
+            "stw forget -- {}",
         ),
     };
     r.message = format!("{path} {}", r.message);
-    r.next = format!("{} -- {shown}", r.next);
+    r.next = r.next.replace("{}", shown);
     r
 }
 
