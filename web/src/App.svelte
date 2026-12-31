@@ -95,8 +95,6 @@
 
 <div id="shell" data-task={route ? "open" : "none"} data-side={folded ? "folded" : "shown"} data-drawer={drawer ? "open" : "closed"}>
 <nav id="side" aria-label="Overview">
-<button type="button" class="side-fold" title="Hide the overview" aria-label="Hide the overview" onclick={() => fold(true)}>«</button>
-<button type="button" class="drawer-close" title="Close the overview" aria-label="Close the overview" onclick={() => { drawer = false; }}>×</button>
 {#if trouble}
     <p class="side-note wait-warning" role="status">stw serve does not answer ({trouble}){overview ? "; this is what it said before" : ""}.</p>
 {/if}
@@ -106,6 +104,10 @@
 {:else}
     <Waits repos={overview.repositories} />
     <Fold id="work" title="Active Work · {work.length}">
+        {#snippet end()}
+            <button type="button" class="side-fold" title="Hide the overview" aria-label="Hide the overview" onclick={() => fold(true)}>«</button>
+            <button type="button" class="drawer-close" title="Close the overview" aria-label="Close the overview" onclick={() => { drawer = false; }}>×</button>
+        {/snippet}
         {#snippet extra()}
             <div class="side-order" role="group" aria-label="Order of the active work">
                 {#each ORDERS as [key, label]}
@@ -148,7 +150,7 @@
 </nav>
 <div class="side-buttons">
     <button type="button" class="side-unfold" title="Show the overview" aria-label="Show the overview" onclick={() => fold(false)}>»</button>
-    <button type="button" class="side-open" title="Show the overview" aria-label="Show the overview" aria-expanded={drawer} onclick={() => { drawer = !drawer; }}>☰</button>
+    <button type="button" class="side-open" title="Show the overview" aria-label="Show the overview" aria-expanded={drawer} onclick={() => { drawer = !drawer; }}>☰ Work</button>
 </div>
 <main id="task">
     {#if route}

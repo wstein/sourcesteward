@@ -1,5 +1,5 @@
 // What the page of one Task says, in words and pieces.
-import type { FileKind, FileStatus, WebFile, WebTaskPage } from "./api.gen.ts";
+import type { FileKind, FileStatus, WebFile, WebLine, WebTaskPage } from "./api.gen.ts";
 
 export const STATUS: Record<FileStatus, string> = {
     added: "Added", modified: "Modified", deleted: "Deleted", renamed: "Renamed",
@@ -40,11 +40,6 @@ export function note(page: WebTaskPage): string {
     }
 }
 
-/** The label of a tab: its number, "+n" for what is not saved, "?" never as 0. */
-export function counted(label: string, count: number | null, extra = 0): string {
-    return label + " · " + (count ?? "?") + (extra ? " +" + extra : "");
-}
-
 export const when = (seconds: number | null) => seconds === null ? "unknown" : new Date(seconds * 1000).toLocaleString();
 
 const list = (value: unknown) => value === null || Array.isArray(value);
@@ -53,5 +48,80 @@ const list = (value: unknown) => value === null || Array.isArray(value);
 export function usable(answer: unknown, task: string): answer is WebTaskPage {
     const page = answer as Partial<WebTaskPage> | null;
     return page?.api === "v1" && page.task?.id === task && list(page.records) && list(page.unrecorded)
-        && (page.files === null || Array.isArray(page.files?.files));
+        && Array.isArray(page.branches) && (page.files === null || Array.isArray(page.files?.files));
+}
+
+/** How long ago, as the present viewer says it. */
+export function ago(seconds: number, now: number): string {
+    const span = Math.max(0, Math.floor(now / 1000 - seconds));
+    return span < 3600 ? Math.floor(span / 60) + " min" : span < 86400 ? Math.floor(span / 3600) + " h" : Math.floor(span / 86400) + " d";
+}
+
+const two = (n: number) => String(n).padStart(2, "0");
+export const clock = (seconds: number) => {
+    const at = new Date(seconds * 1000);
+    return two(at.getHours()) + ":" + two(at.getMinutes());
+};
+/** The day of a time, here. */
+export const day = (seconds: number) => {
+    const at = new Date(seconds * 1000);
+    return at.getFullYear() + "-" + two(at.getMonth() + 1) + "-" + two(at.getDate());
+};
+export const dayTitle = (found: string) => found + " · "
+    + new Date(found + "T00:00:00Z").toLocaleDateString("en", { weekday: "long", timeZone: "UTC" });
+
+export interface Words { head: string; word: string; tail: string }
+export type Row = WebLine & { words?: Words };
+export interface Pair { single?: Row; left?: Row | null; right?: Row | null }
+
+/** The part of two lines that differs: what is left after the common start and end. */
+function words(before: string, after: string): [Words, Words] | null {
+    const [x, y] = [Array.from(before), Array.from(after)];
+    if (x.length > 400 || y.length > 400) return null;
+    let head = 0;
+    while (head < x.length && head < y.length && x[head] === y[head]) head++;
+    let tail = 0;
+    while (tail < x.length - head && tail < y.length - head && x[x.length - 1 - tail] === y[y.length - 1 - tail]) tail++;
+    const cut = (letters: string[]) => ({
+        head: letters.slice(0, head).join(""), word: letters.slice(head, letters.length - tail).join(""),
+        tail: letters.slice(letters.length - tail).join(""),
+    });
+    return [cut(x), cut(y)];
+}
+
+/** Removed lines and the added ones right after them belong together: side by side they share a row. */
+export function pairs(lines: WebLine[]): Pair[] {
+    const out: Pair[] = [];
+    for (let at = 0; at < lines.length;) {
+        if (lines[at].kind !== "removed") {
+            out.push(lines[at].kind === "added" ? { left: null, right: lines[at] } : { single: lines[at] });
+            at++;
+            continue;
+        }
+        const removed: WebLine[] = [], added: WebLine[] = [];
+        while (at < lines.length && lines[at].kind === "removed") removed.push(lines[at++]);
+        while (at < lines.length && lines[at].kind === "added") added.push(lines[at++]);
+        for (let n = 0; n < Math.max(removed.length, added.length); n++) {
+            const left: Row | null = removed[n] ? { ...removed[n] } : null;
+            const right: Row | null = added[n] ? { ...added[n] } : null;
+            const found = left && right ? words(left.text, right.text) : null;
+            if (found) { left!.words = found[0]; right!.words = found[1]; }
+            out.push({ left, right });
+        }
+    }
+    return out;
+}
+
+/** The rows of the unified view, in the order of the diff. */
+export function unified(found: Pair[]): Row[] {
+    const out: Row[] = [];
+    let removed: Row[] = [], added: Row[] = [];
+    const flush = () => { out.push(...removed, ...added); removed = []; added = []; };
+    for (const { single, left, right } of found) {
+        if (single) { flush(); out.push(single); continue; }
+        if (left) removed.push(left);
+        if (right) added.push(right);
+    }
+    flush();
+    return out;
 }

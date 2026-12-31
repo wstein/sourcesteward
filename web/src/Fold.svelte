@@ -3,8 +3,8 @@
     import type { Snippet } from "svelte";
     import { folds } from "./folds.svelte.ts";
 
-    let { id, title, count, extra, children }: {
-        id: string; title: string; count?: number; extra?: Snippet; children: Snippet;
+    let { id, title, count, extra, end, children }: {
+        id: string; title: string; count?: number; extra?: Snippet; end?: Snippet; children: Snippet;
     } = $props();
     const open = $derived(folds.open(id));
 </script>
@@ -15,5 +15,6 @@
         {#if count !== undefined}<span class="side-count">{count}</span>{/if}
     </button>
     {#if open && extra}{@render extra()}{/if}
+    {#if end}{@render end()}{/if}
 </header>
 {#if open}{@render children()}{/if}

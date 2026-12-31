@@ -1,20 +1,23 @@
-<!-- One Task beside the overview: head, Records and files. Every word of it comes from the server's answer. -->
+<!-- One Task beside the overview, laid out as the opened Change of the present viewer. -->
 <script lang="ts">
     import type { WebTaskPage } from "./api.gen.ts";
     import Commit from "./Commit.svelte";
     import Commits from "./Commits.svelte";
     import Copy from "./Copy.svelte";
     import Files from "./Files.svelte";
-    import { number, numbers, people, SHOWN, partial } from "./model.ts";
+    import Markdown from "./Markdown.svelte";
+    import { number, numbers, partial, people, series, SHOWN } from "./model.ts";
     import { address, format, type Route, type Tab } from "./route.ts";
+    import Sheet from "./Sheet.svelte";
     import Signs from "./Signs.svelte";
-    import { counted, note, usable, when } from "./task.ts";
+    import { ago, note, usable, when } from "./task.ts";
 
     let { route, version }: { route: Route; version: number } = $props();
 
     let page = $state<WebTaskPage | null>(null);
     let trouble = $state("");
     let uncommitted = $state(false);
+    let now = $state(Date.now());
     const source = $derived(address(route));
 
     $effect(() => {
@@ -24,17 +27,29 @@
             if (!answer.ok) throw new Error(answer.status === 404 ? "This Task is not here." : "stw serve could not read this Task.");
             const found: unknown = await answer.json();
             if (!usable(found, route.task)) throw new Error("stw serve answered in another form; reload the page.");
-            if (!stale) { page = found; trouble = ""; }
+            if (!stale) { page = found; trouble = ""; now = Date.now(); }
         }).catch(error => { if (!stale) trouble = error.message; });
         return () => { stale = true; };
+    });
+    $effect(() => {
+        const timer = setInterval(() => { now = Date.now(); }, 30000);
+        return () => clearInterval(timer);
     });
 
     const task = $derived(page?.task);
     const badge = $derived(task ? SHOWN[task.state] : null);
     const word = $derived(badge?.label ?? (task?.state === "landed" ? "Landed" : "Abandoned"));
+    const colour = $derived(series(route.task));
     const unsaved = $derived(page?.files?.files.filter(file => file.unsaved) ?? []);
     const TABS: Tab[] = ["records", "files"];
-    const records = $derived(task?.records ?? (task?.state === "planned" ? 0 : null));
+    const planned = $derived(task?.state === "planned");
+    const records = $derived(task?.records ?? (planned ? 0 : null));
+    // One short time for the line; the others stand in its tooltip.
+    const time = $derived(task && task.since !== null ? ["In this state for", task.since] as const
+        : task && task.claimed_at !== null ? ["Claimed", task.claimed_at] as const
+            : task && task.created_at !== null ? ["Created", task.created_at] as const : null);
+    const times = $derived(task ? "Created " + when(task.created_at) + "\nClaimed " + when(task.claimed_at)
+        + "\nIn this state since " + when(task.since) : "");
 
     function keys(event: KeyboardEvent) {
         const at = TABS.indexOf(route.tab);
@@ -51,69 +66,84 @@
 {#if !page || !task}
     {#if !trouble}<p class="side-note" role="status">Reading Task…</p>{/if}
 {:else}
-    <header class="task-head">
-        <h1>{task.title ?? "Not readable"}</h1>
+    <header class="task-head" style:--series-hue={colour.hue} style:--series-lightness="{colour.lightness}%">
+        <h1><span class="change-id" data-series title={task.id}>{task.short}</span><Copy value={task.id} label="Copy Task ID" />{task.title ?? "Not readable"}</h1>
         <p class="task-facts">
-            <span class="change-id" title={task.id}>{task.short}</span><Copy value={task.id} label="Copy Task ID" />
             <span class="change-review-badge" data-status-tone={badge?.tone ?? "neutral"} title={word}>{word}</span>
+            {#if task.work}
+                {const said = $derived(numbers(task))}
+                <span class="task-count" title={said.join(", ")}>
+                    <span class="sheets"><Sheet />{number(task.work.files)}{#if task.work.unsaved}<span class="change-unsaved">+{task.work.unsaved}</span>{/if}</span>
+                    <span><span class="add">+{number(task.work.added)}</span>/<span class="del">−{number(task.work.removed)}</span>{partial(task.work) ? "+?" : ""}</span>
+                </span>
+            {/if}
+            {#if time}<span title={times}>{time[0]} {ago(time[1], now)}{time[0] === "In this state for" ? "" : " ago"}</span>{/if}
             <span class="side-person" title={people(task)}><Signs {task} words={people(task)} /><span>{task.holder ?? "nobody"}</span></span>
         </p>
-        {#if task.work}
-            {const said = $derived(numbers(task))}
-            <p class="task-facts" title={said.join(", ")}>
-                <span>{said[0]}</span><span>{said[1]}</span>
-                <span><span class="add">+{number(task.work.added)}</span>/<span class="del">−{number(task.work.removed)}</span>{partial(task.work) ? "+?" : ""}</span>
+        <p class="task-place">
+            Stream <code>{task.stream ?? "unknown"}</code> · Base
+            {#if page.base}
+                <a href={format({ ...route, tab: "records", commit: page.base.id })}><code>{page.base.id.slice(0, 7)}</code></a> {page.base.subject}
+            {:else}{planned ? "none yet" : "unknown"}{/if}
+            {#if page.predecessor}
+                · Follows <a href={format({ ...route, task: page.predecessor, tab: "records", commit: null })}><code>{page.predecessor.slice(0, 4)}</code></a>
+            {/if}
+        </p>
+        {#if page.checkout}
+            <p class="task-place">Worktree <code>{page.checkout}</code> <Copy value={page.checkout} label="Copy path {page.checkout}" /></p>
+        {/if}
+        {#if page.sync || page.branches.length}
+            <p class="change-sync">
+                {#if page.sync}
+                    {#if page.sync.pushed !== null}<span class="push-badge" data-pushed={page.sync.pushed}>{page.sync.pushed ? "Pushed" : "Unpushed"}</span>{/if}
+                    <span>{page.sync.ahead} ahead, {page.sync.behind} behind {task.stream}</span>
+                {/if}
+                {#each page.branches as name (name)}<span class="branch-chip">{name}</span>{/each}
             </p>
         {/if}
-        <dl class="task-times">
-            <dt>Stream</dt><dd>{task.stream ?? "unknown"}</dd>
-            <dt>Base</dt>
-            <dd>
-                {#if page.base}
-                    <a href={format({ ...route, tab: "records", commit: page.base.id })}><code>{page.base.id.slice(0, 8)}</code></a> {page.base.subject}
-                {:else}{task.state === "planned" ? "none yet" : "unknown"}{/if}
-            </dd>
-            <dt>Created</dt><dd>{when(task.created_at)}</dd>
-            {#if task.claimed_at !== null}<dt>Claimed</dt><dd>{when(task.claimed_at)}</dd>{/if}
-            {#if task.since !== null}<dt>In this state since</dt><dd>{when(task.since)}</dd>{/if}
-            {#if page.predecessor}
-                <dt>Follows</dt><dd><a href={format({ ...route, task: page.predecessor, tab: "records", commit: null })}>{page.predecessor}</a></dd>
-            {/if}
-            {#if page.checkout}
-                <dt>Worktree</dt><dd><code>{page.checkout}</code> <Copy value={page.checkout} label="Copy path {page.checkout}" /></dd>
-            {/if}
-        </dl>
+        {#if page.release}
+            <p class="change-sync">{!page.release.known ? "Release unknown" : page.release.tag === null ? "Not released yet" : "Release " + page.release.tag}</p>
+        {/if}
         {#if note(page)}<p class="task-note">{note(page)}</p>{/if}
-        {#if page.description}<pre class="task-description" aria-label="Description of the youngest Record">{page.description}</pre>{/if}
+        {#if page.description}<Markdown text={page.description} />{/if}
     </header>
     <div class="tabs" role="tablist" aria-label="Task details">
         {#each TABS as tab}
+            {const count = $derived(tab === "records" ? records : task!.work?.files ?? (planned ? 0 : null))}
+            {const extra = $derived(tab === "records" ? page!.unrecorded?.length ?? 0 : task!.work?.unsaved ?? 0)}
             <button type="button" id="tab-{tab}" role="tab" aria-selected={route.tab === tab} aria-controls="task-tab"
                 tabindex={route.tab === tab ? 0 : -1} onkeydown={keys}
                 onclick={() => { location.hash = format({ ...route, tab, commit: null }); }}>
-                {tab === "records" ? counted("Records", records, page.unrecorded?.length ?? 0)
-                    : counted("Files changed", task.work?.files ?? (task.state === "planned" ? 0 : null), task.work?.unsaved ?? 0)}
+                {tab === "records" ? "Records" : "Files changed"} · {count ?? "?"}{#if extra}{" "}<span class="change-unsaved">+{extra}</span>{/if}
             </button>
         {/each}
     </div>
     <div id="task-tab" role="tabpanel" aria-labelledby="tab-{route.tab}" tabindex="0">
         {#if route.tab === "records"}
             {#if unsaved.length}
-                <button type="button" class="fold" aria-expanded={uncommitted} onclick={() => { uncommitted = !uncommitted; }}>
-                    {uncommitted ? "▾" : "▸"} Uncommitted · {unsaved.length} file{unsaved.length === 1 ? "" : "s"}
-                </button>
-                {#if uncommitted}
-                    <ul class="uncommitted-list">
-                        {#each unsaved as file}
-                            <li><span class="file-status">{file.untracked ? "Untracked" : file.status}</span> <code>{file.path}</code></li>
-                        {/each}
-                    </ul>
-                {/if}
+                <div class="uncommitted">
+                    <button type="button" class="uncommitted-head" aria-expanded={uncommitted} onclick={() => { uncommitted = !uncommitted; }}>
+                        Uncommitted · {unsaved.length} file{unsaved.length === 1 ? "" : "s"}
+                    </button>
+                    {#if uncommitted}
+                        <ul class="uncommitted-list">
+                            {#each unsaved as file}
+                                <li><span class="file-status">{file.untracked ? "Untracked" : file.status}</span> {file.path}</li>
+                            {/each}
+                        </ul>
+                    {/if}
+                </div>
             {/if}
             {#if page.unrecorded?.length}
-                <h2>Not saved ({page.unrecorded.length}{page.unrecorded.length === 50 ? "+" : ""})</h2>
-                <p class="side-note">Commits of the worktree that are no Record yet.</p>
-                <Commits commits={page.unrecorded} {route} {version} />
+                <div class="not-saved">
+                    <h2>Not saved ({page.unrecorded.length}{page.unrecorded.length === 50 ? "+" : ""})</h2>
+                    <Commits commits={page.unrecorded} {route} {version} />
+                    <p class="side-note">Commits of the worktree that are no Record yet.</p>
+                </div>
+            {/if}
+            {#if page.base}
+                <p class="base-line">Base <a href={format({ ...route, commit: route.commit === page.base.id ? null : page.base.id })}><code>{page.base.id.slice(0, 7)}</code></a></p>
+                {#if route.commit === page.base.id}<Commit source="{source}/commits/{route.commit}" {route} {version} />{/if}
             {/if}
             {#if page.records}
                 <h2>Records ({records ?? "?"})</h2>
@@ -124,17 +154,13 @@
                     <p class="side-note">No Record yet.</p>
                 {/if}
             {:else}
-                <p class="side-note">{task.state === "planned" ? "No Record yet." : "The Records are unknown."}</p>
-            {/if}
-            {#if route.commit && route.commit === page.base?.id}
-                <h2>Base</h2>
-                <Commit source="{source}/commits/{route.commit}" {version} />
+                <p class="side-note">{planned ? "No Record yet." : "The Records are unknown."}</p>
             {/if}
         {:else if page.files}
-            <h2>{page.checkout ? "Files from base to worktree" : "Files of the Records"} ({page.files.total})</h2>
-            <Files files={page.files} {source} {version} />
+            <h2>{page.checkout ? "Files from base to worktree" : "Files in the Records"} ({page.files.total})</h2>
+            <Files files={page.files} {source} {route} {version} />
         {:else}
-            <p class="side-note">{task.state === "planned" ? "No file is changed yet." : "The changed files are not known."}</p>
+            <p class="side-note">{planned ? "No file is changed yet." : "The changed files are not known."}</p>
         {/if}
     </div>
 {/if}
