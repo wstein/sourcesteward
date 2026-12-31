@@ -1,6 +1,7 @@
 //! `stw serve`: the overview page and the part of `/api/v1` it needs. Reads only; loopback only.
 mod http;
 mod numbers;
+mod shown;
 mod snapshot;
 mod task_page;
 mod waits;

@@ -1,5 +1,6 @@
 //! The HTTP surface: GET only, for this machine's own browser only.
 use super::numbers::Numbers;
+use super::shown;
 use super::snapshot;
 use super::task_page;
 use crate::error::{Error, Result};
@@ -137,7 +138,7 @@ fn refusal(port: u16, request: &Request) -> Option<StatusCode> {
 
 async fn read(app: &Arc<App>) -> Option<String> {
     let app = app.clone();
-    let read = move || serde_json::to_string(&snapshot::overview(&app.roots, &app.numbers));
+    let read = move || shown::json(&snapshot::overview(&app.roots, &app.numbers));
     tokio::task::spawn_blocking(read).await.ok()?.ok()
 }
 
@@ -154,8 +155,7 @@ where
     T: serde::Serialize + Send + 'static,
     F: FnOnce(&App) -> Option<T> + Send + 'static,
 {
-    let body =
-        tokio::task::spawn_blocking(move || read(&app).map(|found| serde_json::to_string(&found)));
+    let body = tokio::task::spawn_blocking(move || read(&app).map(|found| shown::json(&found)));
     match body.await {
         Ok(Some(Ok(body))) => ([(header::CONTENT_TYPE, "application/json")], body).into_response(),
         Ok(None) => StatusCode::NOT_FOUND.into_response(),
