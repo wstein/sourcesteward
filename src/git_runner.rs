@@ -309,8 +309,8 @@ pub const PULL_HEAD_NAMESPACE: &str = "refs/stw/carry-over/";
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 /// The operations that run through `git`. Each has a fixed argument vector and its own minimum version.
-/// The operations of `stw repo attach` carry validated values (`add::CanonicalUrl`, `add::SubPath`,
-/// `add::RepoName`), never free text.
+/// The operations of `stw repo attach` carry validated values (`attach::CanonicalUrl`, `attach::SubPath`,
+/// `attach::RepoName`), never free text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Op {
     Worktree(WorktreeOp),

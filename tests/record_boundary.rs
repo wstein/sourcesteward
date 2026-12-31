@@ -53,10 +53,12 @@ fn the_core_names_no_outer_layer() {
     let core = include_str!("../src/record/domain.rs");
     for outer in [
         "crate::",
+        "super::",
+        "std::",
         "clap",
         "gix",
-        "std::fs",
-        "std::process",
+        "serde",
+        "stw_model",
         "print!",
         "println!",
         "refs/",
