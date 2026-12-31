@@ -264,12 +264,7 @@ fn fast_forward_and_foreign_tip_are_refused() {
     r.git(&["merge", "--ff-only", "main"]);
     std::fs::write(r.0.join("file"), "test").unwrap();
     r.git(&["add", "file"]);
-    assert!(!r
-        .cmd(&["commit", "-m", "native"])
-        .output()
-        .unwrap()
-        .status
-        .success());
+    r.refuse_tip("Stream checkout or fast-forward");
     r.git(&["reset", "--hard", "HEAD^"]);
     std::fs::write(r.0.join("file"), "foreign").unwrap();
     r.git(&["add", "file"]);
@@ -279,12 +274,7 @@ fn fast_forward_and_foreign_tip_are_refused() {
     r.0 = second;
     r.git(&["checkout", "--detach", &foreign]);
     std::fs::write(r.0.join("file"), "test").unwrap();
-    assert!(!r
-        .cmd(&["commit", "-m", "native"])
-        .output()
-        .unwrap()
-        .status
-        .success());
+    r.refuse_tip("belongs to another Task");
 }
 
 #[test]
@@ -397,4 +387,84 @@ fn resolved_rebase_moves_the_base_and_excludes_the_stream() {
     assert!(!r.contains(&id, &old));
     assert!(r.contains(&id, &tip));
     assert!(r.contains(&id, &replayed));
+}
+
+impl Repo {
+    fn refuse_tip(&self, expected: &str) {
+        let head = self.git(&["rev-parse", "HEAD"]);
+        let state = self.git(&["rev-parse", "refs/stw/v2/state"]);
+        let out = self.cmd(&["commit", "-m", "native"]).output().unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(expected),
+            "{out:?}"
+        );
+        assert_eq!(self.git(&["rev-parse", "HEAD"]), head);
+        assert_eq!(self.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    }
+}
+
+#[test]
+fn foreign_git_tip_and_interrupted_publication_are_not_local_work() {
+    for interrupt in [false, true] {
+        let mut r = Repo::new();
+        let (_, first) = r.start();
+        let (id, second) = r.start();
+        r.0 = first;
+        if interrupt {
+            std::fs::write(r.0.join("file"), "first").unwrap();
+            r.git(&["add", "file"]);
+            let out = r
+                .cmd(&["commit", "-m", "own"])
+                .env("STW_UNDO_KILL_AT", "before-task-record")
+                .output()
+                .unwrap();
+            assert!(out.status.code().is_none(), "{out:?}");
+        } else {
+            r.git(&["commit", "--allow-empty", "-m", "external owner"]);
+        }
+        let foreign = r.git(&["rev-parse", "HEAD"]);
+        r.0 = second;
+        r.git(&["checkout", "--detach", &foreign]);
+        std::fs::write(r.0.join("file"), "second").unwrap();
+        r.git(&["add", "file"]);
+        r.refuse_tip("HEAD reflog");
+        assert!(!r.contains(&id, &foreign));
+    }
+}
+
+#[test]
+fn undo_then_external_commit_is_a_local_replacement() {
+    let mut r = Repo::new();
+    let (id, dir) = r.start();
+    r.0 = dir;
+    std::fs::write(r.0.join("file"), "first").unwrap();
+    r.git(&["add", "file"]);
+    r.run(&["commit", "-m", "own"]);
+    let old = r.git(&["rev-parse", "HEAD"]);
+    r.run(&["undo"]);
+    r.git(&["add", "file"]);
+    r.git(&["commit", "-m", "external replacement"]);
+    let replacement = r.git(&["rev-parse", "HEAD"]);
+    std::fs::write(r.0.join("file"), "next").unwrap();
+    r.run(&["commit", "-m", "next"]);
+    assert!(!r.contains(&id, &old));
+    assert!(r.contains(&id, &replacement));
+}
+
+#[test]
+fn missing_reflog_and_foreign_reset_are_not_ownership_evidence() {
+    let mut r = Repo::new();
+    let (_, one) = r.start();
+    let (_, two) = r.start();
+    r.0 = one;
+    r.git(&["commit", "--allow-empty", "-m", "external"]);
+    let tip = r.git(&["rev-parse", "HEAD"]);
+    r.0 = two;
+    r.git(&["reset", "--hard", &tip]);
+    std::fs::write(r.0.join("file"), "new").unwrap();
+    r.git(&["add", "file"]);
+    r.refuse_tip("HEAD reflog");
+    r.git(&["reflog", "expire", "--expire=now", "HEAD"]);
+    r.refuse_tip("HEAD reflog");
 }
