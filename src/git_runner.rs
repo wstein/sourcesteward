@@ -760,6 +760,8 @@ impl WorktreeOp {
                 "--no-ext-diff",
                 "--no-textconv",
                 "--no-renames",
+                // a submodule counts by its commit, which is all a record takes of it
+                "--ignore-submodules=dirty",
                 "--name-only",
                 "-z",
                 "--",

@@ -219,15 +219,12 @@ impl<L: Ledger> RecordStore for GitRecord<L> {
         if index.changed()?.iter().any(|name| !names.contains(name)) || !index.complete(paths)? {
             return Ok(false);
         }
-        // parts of files are exactly the chosen patches; a submodule may hold uncommitted files
+        // parts of files are exactly the chosen patches
         if !self.chosen.is_empty() {
             return Ok(true);
         }
         let edited = self.files.edited(&index.committed).map_err(store_failed)?;
-        Ok(!edited.iter().any(|name| {
-            names.contains(name)
-                && !super::git::place(&self.top, &super::git::key(name.clone())).is_dir()
-        }))
+        Ok(!edited.iter().any(|name| names.contains(name)))
     }
 
     fn write(&mut self, (signer, mut index): Self::Prepared) -> Result<L::Receipt> {

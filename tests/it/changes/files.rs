@@ -695,3 +695,30 @@ fn an_execute_bit_that_the_repository_ignores_does_not_stop_a_commit() {
     let doc = record(&ws, &["commit", "-m", "m"], 2);
     assert_eq!(doc["error"]["code"], "nothing-to-commit", "{doc}");
 }
+
+#[test]
+fn a_submodule_counts_by_its_commit_and_can_give_way_to_a_file() {
+    let (_fx, ws) = replaceable();
+    let module = ws.join("m");
+    fs::create_dir(&module).unwrap();
+    git(&module, &["init", "-q"]);
+    let step = |text: &str| {
+        fs::write(module.join("f"), text).unwrap();
+        git(&module, &["add", "f"]);
+        git(&module, &["commit", "-qm", text]);
+    };
+    step("one");
+    git(&ws, &["add", "m"]);
+    git(&ws, &["commit", "-qm", "module"]);
+    fs::write(module.join("f"), "uncommitted\n").unwrap();
+    let doc = record(&ws, &["commit", "--dry-run"], 2);
+    assert_eq!(doc["error"]["code"], "nothing-to-commit", "{doc}");
+    step("two");
+    record(&ws, &["commit", "-m", "m"], 0);
+    assert_eq!(changed(&ws), "M\tm");
+    fs::remove_dir_all(&module).unwrap();
+    fs::write(&module, "a file\n").unwrap();
+    record(&ws, &["commit", "-m", "m"], 0);
+    assert_eq!(changed(&ws), "T\tm");
+    assert_eq!(status(&ws), "");
+}

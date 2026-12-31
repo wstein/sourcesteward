@@ -329,7 +329,10 @@ impl CommitIndex {
                     match tracked.get(&name) {
                         Some(entry) if on_disk(&self.top, path, entry) => {
                             // `git update-index` cannot read a submodule that is not checked out
-                            if entry.mode == MODULE && !place.join(".git").exists() {
+                            if entry.mode == MODULE
+                                && place.is_dir()
+                                && !place.join(".git").exists()
+                            {
                                 lines.extend(line(entry, &name));
                             } else {
                                 present.extend(name);
