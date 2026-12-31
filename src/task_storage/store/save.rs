@@ -254,6 +254,13 @@ fn read_finished(
             "finished Task evidence does not match the caller or Task",
         ));
     }
+    for record in records {
+        let name = record.hex();
+        let object = gix::ObjectId::from_hex(name.as_bytes()).map_err(refusal)?;
+        repo.find_commit(object).map_err(|error| {
+            Error::preflight(format!("Record {name} is missing or unreadable: {error}"))
+        })?;
+    }
     let protected = gix::ObjectId::from_hex(head.hex().as_bytes()).map_err(refusal)?;
     if !crate::repo::is_ancestor(repo, protected, state).map_err(refusal)? {
         return Err(Error::preflight(
@@ -320,8 +327,10 @@ pub(super) fn verified_finished(
     tree: &gix::Tree<'_>,
     state: gix::ObjectId,
     id: &str,
-) -> bool {
-    read_finished(repo, tree, state, id, None).is_ok()
+) -> Option<Finish> {
+    read_finished(repo, tree, state, id, None)
+        .ok()
+        .map(|value| value.finish)
 }
 
 pub(crate) fn finished_for(
@@ -365,7 +374,7 @@ pub(crate) fn save(id: &str) -> Result<String> {
             .map_err(refusal)?
             .tree()
             .map_err(refusal)?;
-        let evidence = read_finished(&repo, &tree, old, id, Some(&actor))?;
+        let evidence = read_finished(&repo, &tree, old, id, None)?;
         let task = &evidence.task;
         let finish = &evidence.finish;
         crate::change::native_task::recover_finished(&repo, id, &finish.generation)?;
@@ -390,6 +399,8 @@ pub(crate) fn save(id: &str) -> Result<String> {
                 )),
             };
         }
+        #[cfg(debug_assertions)]
+        crate::change::native_task::test_gate("STW_TEST_SAVE_GATE", id)?;
         match revision::choose(current, revision.digest).map_err(refusal)? {
             Choice::Existing(last) => return Ok(format!("{id}/{}", last.number)),
             Choice::New { number, previous } => {

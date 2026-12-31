@@ -466,6 +466,43 @@ fn finish_without_records_requires_explicit_no_change() {
 }
 
 #[test]
+fn finish_and_save_help_and_wrong_checkout_are_actionable() {
+    let mut repo = Repo::new();
+    let task = repo.run(&["task", "create", "finish"]);
+    let main = repo.0.clone();
+    let outside = repo.cmd(&["task", "finish"]).output().unwrap();
+    let text = String::from_utf8_lossy(&outside.stderr);
+    assert!(!outside.status.success());
+    assert!(text.contains("Task worktree"), "{text}");
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+    repo.0 = started["worktree"].as_str().unwrap().into();
+    repo.git(&["switch", "-c", "local-branch"]);
+    let branch = repo.cmd(&["task", "finish"]).output().unwrap();
+    let text = String::from_utf8_lossy(&branch.stderr);
+    assert!(!branch.status.success());
+    assert!(text.contains("detached Task worktree"), "{text}");
+    repo.git(&["checkout", "--detach"]);
+    repo.run(&["task", "finish", "--no-change"]);
+    let again = repo.cmd(&["task", "finish"]).output().unwrap();
+    let text = String::from_utf8_lossy(&again.stderr);
+    assert!(!again.status.success());
+    assert!(
+        text.contains("Task worktree") && text.contains("stw task save"),
+        "{text}"
+    );
+    repo.0 = main;
+    for action in ["finish", "save"] {
+        let help = repo.cmd(&["task", action, "--help"]).output().unwrap();
+        let text = String::from_utf8_lossy(&help.stdout);
+        assert!(text.contains("Print a machine-readable result"), "{text}");
+        if action == "save" {
+            assert!(text.contains("Revision"), "{text}");
+        }
+    }
+}
+
+#[test]
 fn finish_and_save_can_be_combined() {
     let mut repo = Repo::new();
     let task = repo.run(&["task", "create", "combined"]);
@@ -478,7 +515,8 @@ fn finish_and_save_can_be_combined() {
 }
 
 #[test]
-fn save_requires_a_finished_task_owned_by_the_caller() {
+fn a_declared_coordinator_can_save_a_finished_task() {
+    use stw::task_storage::{Actor, Document, Entry};
     let mut repo = Repo::new();
     let main = repo.0.clone();
     let task = repo.run(&["task", "create", "owned"]);
@@ -496,12 +534,52 @@ fn save_requires_a_finished_task_owned_by_the_caller() {
     repo.0 = main;
     assert!(!repo
         .cmd(&["task", "save", &task])
-        .env("STW_ACTOR", "other")
+        .env_remove("STW_ACTOR")
+        .env_remove("STW_AGENT")
         .output()
         .unwrap()
         .status
         .success());
-    repo.run(&["task", "save", &task]);
+    let saved = repo
+        .cmd(&["task", "save", &task])
+        .env("STW_ACTOR", "coordinator")
+        .output()
+        .unwrap();
+    assert!(saved.status.success(), "{saved:?}");
+    let paths = repo.git(&["ls-tree", "-r", "--name-only", "refs/stw/v2/state"]);
+    let event = paths
+        .lines()
+        .find(|p| p.starts_with(&format!("finished/{task}/events/")))
+        .unwrap();
+    let event: serde_json::Value = serde_json::from_slice(
+        &Command::new("git")
+            .current_dir(&repo.0)
+            .args(["show", &format!("refs/stw/v2/state:{event}")])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    assert_eq!(event["actor"], "starter");
+    let occurrence = paths
+        .lines()
+        .find(|p| p.starts_with(&format!("revisions/{task}/occurrences/")))
+        .unwrap();
+    let bytes = Command::new("git")
+        .current_dir(&repo.0)
+        .args(["show", &format!("refs/stw/v2/state:{occurrence}")])
+        .output()
+        .unwrap()
+        .stdout;
+    let doc = Document::read(&bytes).unwrap();
+    let Entry::Occurrence(occurrence) = doc.entry().unwrap() else {
+        panic!("expected occurrence")
+    };
+    assert_eq!(
+        occurrence.saved_by,
+        Some(Actor::Declared("coordinator".into()))
+    );
+    assert!(repo.run(&["task", "save", &task]).ends_with("/1"));
 }
 
 #[test]
@@ -720,6 +798,116 @@ fn forge_finished(
     forged
 }
 
+fn put_state_file(repo: &Repo, path: &str, data: &[u8]) -> String {
+    let file = repo.1.path().join("injected-state-object");
+    let index = repo.1.path().join("injected-state-index");
+    std::fs::write(&file, data).unwrap();
+    let oid = repo.git(&["hash-object", "-w", file.to_str().unwrap()]);
+    let git_index = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(&repo.0)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    git_index(&["read-tree", "refs/stw/v2/state"]);
+    git_index(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{oid},{path}"),
+    ]);
+    let tree = git_index(&["write-tree"]);
+    let old = repo.git(&["rev-parse", "refs/stw/v2/state"]);
+    let new = repo.git(&["commit-tree", &tree, "-p", &old, "-m", "test state"]);
+    repo.git(&["update-ref", "refs/stw/v2/state", &new, &old]);
+    new
+}
+
+#[cfg(debug_assertions)]
+fn wait_for_gate(path: &std::path::Path, task: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !path.join(format!("{task}.ready")).exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "operation did not reach test gate"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn finish_refuses_changed_finish_pointer_before_publication() {
+    let mut repo = Repo::new();
+    let task = repo.run(&["task", "create", "changing finish"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+    repo.0 = started["worktree"].as_str().unwrap().into();
+    repo.git(&["commit", "--allow-empty", "-m", "work"]);
+    let gate = repo.1.path().join("finish-pointer-gate");
+    std::fs::create_dir(&gate).unwrap();
+    let child = repo
+        .cmd(&["task", "finish"])
+        .env("STW_TEST_FINISH_GATE", &gate)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_for_gate(&gate, &task);
+    let changed = put_state_file(
+        &repo,
+        &format!("finished/{task}/current.json"),
+        br#"{"version":1,"evidence":[0,0,0,0,0,0,0,0,0,0,0,0,0]}"#,
+    );
+    std::fs::write(gate.join("release"), "").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("finish evidence changed"),
+        "{out:?}"
+    );
+    assert_eq!(repo.git(&["rev-parse", "refs/stw/v2/state"]), changed);
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn save_refuses_changed_finish_evidence_after_a_retry() {
+    let mut repo = Repo::new();
+    let main = repo.0.clone();
+    let task = repo.run(&["task", "create", "changing save"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+    repo.0 = started["worktree"].as_str().unwrap().into();
+    repo.git(&["commit", "--allow-empty", "-m", "work"]);
+    repo.run(&["task", "finish"]);
+    repo.0 = main;
+    let gate = repo.1.path().join("save-gate");
+    std::fs::create_dir(&gate).unwrap();
+    let child = repo
+        .cmd(&["task", "save", &task])
+        .env("STW_TEST_SAVE_GATE", &gate)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_for_gate(&gate, &task);
+    let changed = forge_finished(&repo, &task, |_, event| {
+        event["at"] = (event["at"].as_i64().unwrap() + 1).into()
+    });
+    std::fs::write(gate.join("release"), "").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("Task or finish changed while saving"),
+        "{out:?}"
+    );
+    assert_eq!(repo.git(&["rev-parse", "refs/stw/v2/state"]), changed);
+}
+
 #[test]
 fn save_refuses_a_finished_record_list_with_wrong_git_parents() {
     let mut repo = Repo::new();
@@ -747,6 +935,31 @@ fn save_refuses_a_finished_record_list_with_wrong_git_parents() {
     let out = repo.cmd(&["task", "save", &task]).output().unwrap();
     assert!(!out.status.success(), "{out:?}");
     assert_eq!(repo.git(&["rev-parse", "refs/stw/v2/state"]), forged);
+}
+
+#[test]
+fn save_names_a_missing_record_object() {
+    let mut repo = Repo::new();
+    let main = repo.0.clone();
+    let task = repo.run(&["task", "create", "missing Record"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+    repo.0 = started["worktree"].as_str().unwrap().into();
+    repo.git(&["commit", "--allow-empty", "-m", "one"]);
+    let missing = repo.git(&["rev-parse", "HEAD"]);
+    repo.git(&["commit", "--allow-empty", "-m", "two"]);
+    repo.run(&["task", "finish"]);
+    repo.0 = main;
+    let path = repo
+        .0
+        .join(".git/objects")
+        .join(&missing[..2])
+        .join(&missing[2..]);
+    std::fs::remove_file(path).unwrap();
+    let out = repo.cmd(&["task", "save", &task]).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(text.contains(&missing) && text.contains("Record"), "{text}");
 }
 
 #[test]
@@ -807,7 +1020,10 @@ fn recovery_refuses_inconsistent_finish_evidence() {
     assert_eq!(killed.status.code(), None);
     let admin = std::path::PathBuf::from(repo.git(&["rev-parse", "--absolute-git-dir"]));
     let forged = forge_finished(&repo, &task, |_, event| event["no_change"] = true.into());
-    let retry = repo.cmd(&["task", "finish"]).output().unwrap();
+    let retry = repo
+        .cmd(&["task", "finish", "--no-change"])
+        .output()
+        .unwrap();
     assert!(!retry.status.success());
     assert!(admin.join("HEAD.lock").exists());
     assert!(admin.join("index.lock").exists());
@@ -907,6 +1123,35 @@ fn a_killed_finish_before_publication_can_be_retried() {
     let admin = std::path::PathBuf::from(repo.git(&["rev-parse", "--absolute-git-dir"]));
     assert!(!admin.join("HEAD.lock").exists());
     assert!(!admin.join("index.lock").exists());
+}
+
+#[test]
+fn commit_after_an_interrupted_finish_names_the_retry() {
+    for point in ["before-task-finish", "after-task-finish"] {
+        let mut repo = Repo::new();
+        let task = repo.run(&["task", "create", "interrupted"]);
+        let started: serde_json::Value =
+            serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+        repo.0 = started["worktree"].as_str().unwrap().into();
+        repo.git(&["commit", "--allow-empty", "-m", "work"]);
+        let killed = repo
+            .cmd(&["task", "finish"])
+            .env("STW_UNDO_KILL_AT", point)
+            .output()
+            .unwrap();
+        assert_eq!(killed.status.code(), None);
+        let out = repo.cmd(&["commit", "-m", "next"]).output().unwrap();
+        assert!(!out.status.success());
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            text.contains("stw task finish") && text.contains(&format!("stw task save {task}")),
+            "{point}: {text}"
+        );
+    }
 }
 
 #[test]

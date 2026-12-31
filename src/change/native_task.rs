@@ -9,8 +9,33 @@ fn refusal(error: impl std::fmt::Display) -> Error {
     Error::preflight(error.to_string())
 }
 
+pub(crate) fn finish_pending(admin: &Path) -> Result<bool> {
+    locks::pending(admin)
+}
+
+fn head(ctx: &Ctx, admin: &Path) -> Result<gix::ObjectId> {
+    trailer::detached_head(ctx, admin).map_err(|error| {
+        if error.message == "the Change worktree must have a detached commit at HEAD" {
+            Error::preflight("finish requires a detached Task worktree HEAD")
+        } else {
+            Error::preflight(error.message)
+        }
+    })
+}
+
 pub(crate) fn finish(cwd: &Path, no_change: bool) -> Result<String> {
     let ctx = Ctx::open(cwd).map_err(|e| Error::preflight(e.message))?;
+    if !ctx
+        .repo
+        .git_dir()
+        .join("stw-task-binding")
+        .try_exists()
+        .map_err(refusal)?
+    {
+        return Err(Error::preflight(
+            "run stw task finish in the Task worktree; an already finished Task can be saved with stw task save ID",
+        ));
+    }
     let id = native::binding(&ctx.repo)?;
     let _task_lock = ctx.lock(&id).map_err(|e| Error::preflight(e.message))?;
     let admin = ctx.repo.git_dir().canonicalize().map_err(refusal)?;
@@ -20,8 +45,7 @@ pub(crate) fn finish(cwd: &Path, no_change: bool) -> Result<String> {
         let (_, generation) = binding
             .split_once(' ')
             .ok_or_else(|| Error::preflight("invalid Task binding"))?;
-        let current =
-            trailer::detached_head(&ctx, &admin).map_err(|e| Error::preflight(e.message))?;
+        let current = head(&ctx, &admin)?;
         if let Err(active_error) = native::active(&ctx.repo, &ctx.top, &id, current) {
             let Some(finish) =
                 crate::task_storage::store::save::finished_for(&ctx.repo, &id, generation)?
@@ -44,7 +68,7 @@ pub(crate) fn finish(cwd: &Path, no_change: bool) -> Result<String> {
     }
     crate::record::publish::recover(&ctx.top, &admin).map_err(|e| Error::preflight(e.message))?;
     let locks = locks::Locks::acquire(&admin, &binding)?;
-    let head = trailer::detached_head(&ctx, &admin).map_err(|e| Error::preflight(e.message))?;
+    let head = head(&ctx, &admin)?;
     let changes = crate::status::changes(&ctx.repo, true)?;
     if changes.staged + changes.unstaged + changes.untracked + changes.conflicts != 0 {
         return Err(Error::preflight(
@@ -53,7 +77,7 @@ pub(crate) fn finish(cwd: &Path, no_change: bool) -> Result<String> {
     }
     let active = native::active(&ctx.repo, &ctx.top, &id, head)?;
     #[cfg(debug_assertions)]
-    test_finish_gate(&id)?;
+    test_gate("STW_TEST_FINISH_GATE", &id)?;
     crate::journal::kill_point("before-task-finish");
     let generation = active.finish(&ctx.repo, &ctx.top, head, no_change)?;
     crate::journal::kill_point("after-task-finish");
@@ -68,8 +92,8 @@ pub(crate) fn finish(cwd: &Path, no_change: bool) -> Result<String> {
 }
 
 #[cfg(debug_assertions)]
-fn test_finish_gate(id: &str) -> Result<()> {
-    let Some(path) = std::env::var_os("STW_TEST_FINISH_GATE") else {
+pub(crate) fn test_gate(variable: &str, id: &str) -> Result<()> {
+    let Some(path) = std::env::var_os(variable) else {
         return Ok(());
     };
     let path = Path::new(&path);

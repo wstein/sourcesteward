@@ -122,6 +122,11 @@ fn commit(ctx: &Ctx, ask: Ask) -> Result<Report> {
         let _lock = ctx.lock(&cid)?;
         crate::signals::arm_stop().map_err(Refusal::failed)?;
         let admin = ctx.repo.git_dir().canonicalize().map_err(task_error)?;
+        if super::native_task::finish_pending(&admin).map_err(task_error)? {
+            return Err(task_error(format!(
+                "an interrupted finish needs recovery; run stw task finish again or stw task save {cid}"
+            )));
+        }
         if ask.dry_run {
             publish::require_none_waiting(&admin)?;
         } else {

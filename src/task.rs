@@ -15,15 +15,17 @@ pub(crate) enum Action {
         /// Finish intentionally without new Records.
         #[arg(long)]
         no_change: bool,
-        /// Save the finished state as a revision.
+        /// Save the finished state as a Revision.
         #[arg(long)]
         save: bool,
+        /// Print a machine-readable result.
         #[arg(long)]
         json: bool,
     },
-    /// Save a finished Task as a reviewable revision.
+    /// Save a finished Task as a reviewable Revision.
     Save {
         id: String,
+        /// Print a machine-readable result.
         #[arg(long)]
         json: bool,
     },
