@@ -200,7 +200,7 @@ fn read_finished(
     tree: &gix::Tree<'_>,
     state: gix::ObjectId,
     id: &str,
-    actor: &str,
+    actor: Option<&str>,
 ) -> Result<FinishedEvidence> {
     let task_path = format!("tasks/{}/{id}.cbor", &id[..2]);
     let task_data = blob(tree, &task_path).map_err(refusal)?;
@@ -240,7 +240,8 @@ fn read_finished(
     let head = records.last().copied().unwrap_or(base);
     if finish.version != 1
         || finish.task != id
-        || finish.actor != actor
+        || finish.actor.is_empty()
+        || actor.is_some_and(|actor| finish.actor != actor)
         || finish.generation.is_empty()
         || finish.evidence != pointer.evidence
         || finish.base != base.hex()
@@ -264,6 +265,16 @@ fn read_finished(
     })
 }
 
+/// A state reader does not need to be the author, but it must verify the same Finish evidence.
+pub(super) fn verified_finished(
+    repo: &gix::Repository,
+    tree: &gix::Tree<'_>,
+    state: gix::ObjectId,
+    id: &str,
+) -> bool {
+    read_finished(repo, tree, state, id, None).is_ok()
+}
+
 pub(crate) fn finished_for(
     repo: &gix::Repository,
     id: &str,
@@ -282,7 +293,7 @@ pub(crate) fn finished_for(
         .map_err(refusal)?
         .tree()
         .map_err(refusal)?;
-    Ok(read_finished(repo, &tree, state, id, &actor)
+    Ok(read_finished(repo, &tree, state, id, Some(&actor))
         .ok()
         .filter(|evidence| evidence.finish.generation == generation)
         .map(|evidence| evidence.finish))
@@ -306,7 +317,7 @@ pub(crate) fn save(id: &str) -> Result<String> {
             .tree()
             .map_err(refusal)?;
         let registration = registered(&tree).map_err(refusal)?;
-        let evidence = read_finished(&repo, &tree, old, id, &actor)?;
+        let evidence = read_finished(&repo, &tree, old, id, Some(&actor))?;
         let task = &evidence.task;
         let finish = &evidence.finish;
         let base = task.base.expect("validated finished Task");

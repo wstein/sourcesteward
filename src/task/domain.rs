@@ -70,6 +70,8 @@ pub enum State {
     Active,
     /// Claimed, but this clone has no checkout for the claim: started elsewhere or interrupted.
     Elsewhere,
+    /// A verified Finish exists and the Task no longer has a claim.
+    Finished,
     Landed,
     Abandoned,
     /// Stored facts that no command of this version writes, or that cannot be read.
@@ -97,6 +99,7 @@ pub enum Phase {
     Planned,
     /// Claimed, and this clone has no checkout for the claim.
     Elsewhere,
+    Finished,
     Landed,
     Abandoned,
     Unreadable,
@@ -118,6 +121,8 @@ pub fn phase(state: State, records: usize, on_stream: bool, checkout: Checkout) 
         State::Abandoned => Phase::Abandoned,
         State::Unknown => Phase::Unreadable,
         State::Created => Phase::Planned,
+        State::Finished if on_stream => Phase::OnStream,
+        State::Finished => Phase::Finished,
         State::Active | State::Elsewhere if on_stream => Phase::OnStream,
         State::Elsewhere => Phase::Elsewhere,
         State::Active if unrecorded => Phase::Unsaved,
@@ -213,6 +218,8 @@ mod phase_tests {
             (State::Active, 1, true, ahead, Phase::OnStream),
             (State::Elsewhere, 1, true, unread, Phase::OnStream),
             (State::Elsewhere, 1, false, unread, Phase::Elsewhere),
+            (State::Finished, 1, true, unread, Phase::OnStream),
+            (State::Finished, 1, false, ahead, Phase::Finished),
             (State::Created, 0, false, unread, Phase::Planned),
             (State::Landed, 1, true, unread, Phase::Landed),
             (State::Abandoned, 1, true, unread, Phase::Abandoned),

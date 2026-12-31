@@ -79,7 +79,7 @@ pub fn tasks(dir: &Path) -> Result<Option<Overview>> {
         .canonicalize()?;
     let mut tasks = BTreeMap::new();
     for (id, path) in files(&tree).map_err(refusal)? {
-        let row = read(&repo, &tree, &state, &id, &path);
+        let row = read(&repo, &tree, tip, &state, &id, &path);
         tasks.insert(id, row);
     }
     let now = gix::date::Time::now_local_or_utc().seconds;
@@ -147,6 +147,7 @@ fn claim_of(tree: &gix::Tree<'_>, id: &str) -> StoreResult<Option<Claim>> {
 fn read(
     repo: &gix::Repository,
     tree: &gix::Tree<'_>,
+    tip: gix::ObjectId,
     registration: &Registration,
     id: &str,
     path: &str,
@@ -217,6 +218,13 @@ fn read(
     }
     let local = row.holder.is_some().then_some(row.worktree.is_some());
     row.state = domain::state(life, has_base, local);
+    if row.state == State::Unknown
+        && life == Life::Open
+        && local.is_none()
+        && super::save::verified_finished(repo, tree, tip, id)
+    {
+        row.state = State::Finished;
+    }
     if row.state == State::Active {
         row.since = row.claimed_at;
     }

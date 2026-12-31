@@ -234,6 +234,32 @@ fn finish_refuses_replay_onto_an_unrelated_stream_history() {
 }
 
 #[test]
+fn overview_recognizes_only_a_verified_finished_task() {
+    let mut repo = Repo::new();
+    let main = repo.0.clone();
+    let id = repo.run(&["task", "create", "finish"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &id, "--json"])).unwrap();
+    repo.0 = started["worktree"].as_str().unwrap().into();
+    repo.git(&["commit", "--allow-empty", "-m", "work"]);
+    repo.run(&["task", "finish", "--save"]);
+    repo.0 = main;
+    let state = |repo: &Repo| {
+        stw::overview::tasks(&repo.0)
+            .unwrap()
+            .unwrap()
+            .tasks
+            .into_iter()
+            .find(|row| row.id == id)
+            .unwrap()
+            .state
+    };
+    assert_eq!(state(&repo), stw::overview::State::Finished);
+    forge_finished(&repo, &id, |_, event| event["version"] = 0.into());
+    assert_eq!(state(&repo), stw::overview::State::Unknown);
+}
+
+#[test]
 fn finish_preserves_external_git_work_and_save_is_idempotent() {
     let mut repo = Repo::new();
     let main = repo.0.clone();
