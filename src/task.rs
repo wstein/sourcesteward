@@ -2,6 +2,7 @@
 pub(crate) mod changes;
 pub(crate) mod checkout;
 pub(crate) mod domain;
+pub(crate) mod revision;
 pub(crate) mod work;
 use crate::error::{Error, Result};
 use crate::task_storage::{store, Entry, Lifecycle, Task};
