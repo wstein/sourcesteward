@@ -37,15 +37,12 @@ fn object(name: &str) -> Entry {
 #[test]
 fn independent_bytes_round_trip_without_changing_their_meaning() {
     let v = valid();
+    assert_eq!(v.len(), 18);
     for (name, data) in &v {
         let bytes = match name.as_str() {
             "wi-ref" => WorkItemRef::read(data).unwrap().bytes(),
             "revision-ref" => RevisionRef::read(data).unwrap().bytes(),
             "actor-name" | "actor-unknown" => Actor::read(data).unwrap().bytes(),
-            "actor-id-later" => {
-                assert!(Actor::read(data).is_err());
-                continue;
-            }
             "base" | "head" | "oid256" => Oid::read(data).unwrap().bytes(),
             _ => object(name).bytes().unwrap(),
         };
@@ -75,7 +72,7 @@ fn malformed_bytes_and_invalid_bindings_are_refused() {
         Err("duplicate or unordered map key")
     ));
     let cases = examples(include_str!("fixtures/task_storage/invalid.json"));
-    assert_eq!(cases.len(), 19);
+    assert_eq!(cases.len(), 14);
     for (name, raw) in cases {
         let rejected = match name.as_str() {
             "wi-wrong-scope-for-dayboard" => WorkItemRef::read(&raw)
@@ -85,15 +82,6 @@ fn malformed_bytes_and_invalid_bindings_are_refused() {
             "wi-text" | "wi-too-short" => WorkItemRef::read(&raw).is_err(),
             "digest-algorithm" => RevisionRef::read(&raw).is_err(),
             "short-oid" => Oid::read(&raw).is_err(),
-            "number-collision" => {
-                let Entry::Number(old) = object("number") else {
-                    panic!()
-                };
-                let Document::Known(Entry::Number(other)) = Document::read(&raw).unwrap() else {
-                    panic!()
-                };
-                old.check_replay(&other).is_err()
-            }
             "digest-mismatch" => {
                 let Document::Known(Entry::Occurrence(occ)) = Document::read(&raw).unwrap() else {
                     panic!()
@@ -120,7 +108,7 @@ fn a_repeat_save_is_a_new_occurrence_of_the_same_revision() {
     assert_eq!(first.revision, second.revision);
     for occ in [&first, &second] {
         occ.check_manifest(&v["manifest"]).unwrap();
-        assert!(occ.check_manifest(&v["manifest-import"]).is_err());
+        assert!(occ.check_manifest(&v["manifest-unknown"]).is_err());
     }
     let raw: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/task_storage/git.json")).unwrap();
@@ -136,11 +124,6 @@ fn a_repeat_save_is_a_new_occurrence_of_the_same_revision() {
         .as_str()
         .unwrap()
         .contains(&format!("parent {}\n", manifest.base.hex())));
-    let Entry::Number(binding) = object("number") else {
-        panic!()
-    };
-    binding.check_replay(&binding).unwrap();
-    assert_eq!(binding.occurrence, first.id);
 }
 
 #[test]
@@ -166,18 +149,17 @@ fn unknown_versions_remain_opaque_and_known_bytes_are_strict() {
 }
 
 #[test]
-fn native_saves_need_declared_names_and_imports_preserve_absence() {
+fn native_saves_need_declared_names_and_a_timestamp() {
     let Entry::Occurrence(mut row) = object("occurrence") else {
         panic!()
     };
-    let Entry::Occurrence(imported) = object("occurrence-import") else {
-        panic!()
-    };
-    assert_eq!(imported.saved_by, None);
-    assert_eq!(imported.saved_at, None);
-    imported
-        .check_manifest(&valid()["manifest-import"])
-        .unwrap();
+    let mut tagged = valid()["manifest"].clone();
+    assert_eq!(tagged.pop(), Some(1));
+    tagged.push(2);
+    assert!(Document::read(&tagged).is_err());
+    row.provenance.kind = 2;
+    assert!(Entry::Occurrence(row.clone()).bytes().is_err());
+    row.provenance.kind = 1;
     row.saved_by = Some(Actor::Declared("  ".into()));
     assert!(Entry::Occurrence(row.clone()).bytes().is_err());
     row.saved_by = Some(Actor::Unknown);
@@ -206,12 +188,28 @@ fn sets_are_sorted_on_write_but_record_order_is_never_repaired() {
     let middle = Oid::Sha1([77; 20]);
     m.records.insert(0, middle);
     let links = [(middle, m.base), (m.head, middle)];
-    let parent = |oid| links.iter().find(|(id, _)| *id == oid).map(|p| p.1);
-    m.check_parents(parent).unwrap();
+    let parents = |oid| links.iter().find(|(id, _)| *id == oid).map(|p| vec![p.1]);
+    m.check_parents(parents).unwrap();
+    assert!(m.check_parents(|_| None).is_err());
+    assert!(m.check_parents(|_| Some(vec![])).is_err());
+    let other = Oid::Sha1([78; 20]);
+    for merge in [middle, m.head] {
+        assert!(
+            m.check_parents(|oid| {
+                let mut list = parents(oid)?;
+                if oid == merge {
+                    list.push(other);
+                }
+                Some(list)
+            })
+            .is_err(),
+            "accepted merge {merge:?}"
+        );
+    }
     m.records.reverse();
-    assert!(m.check_parents(parent).is_err());
+    assert!(m.check_parents(parents).is_err());
     m.records = vec![m.head];
-    assert!(m.check_parents(parent).is_err());
+    assert!(m.check_parents(parents).is_err());
     let entry = Entry::Manifest(m);
     let bytes = entry.bytes().unwrap();
     assert!(Document::read(&bytes).is_ok());
@@ -260,6 +258,7 @@ fn payloads_have_one_unambiguous_spelling_in_closed_schemas() {
     extra[0] += 1;
     extra.extend([8, 1]);
     assert!(Document::read(&extra).is_err());
+    assert!(Actor::read(&unhex("a20002014d000102030405060708090a0b0c")).is_err());
     let mut malformed = v["actor-name"].clone();
     *malformed.last_mut().unwrap() = 255;
     assert!(Actor::read(&malformed).is_err());
@@ -270,12 +269,33 @@ fn payloads_have_one_unambiguous_spelling_in_closed_schemas() {
     ] {
         assert!(Actor::read(bytes).is_err());
     }
-    let Entry::Integration(mut landing) = object("integration") else {
+}
+
+#[test]
+fn lifecycle_codes_use_the_command_vocabulary() {
+    use storage::Lifecycle::*;
+    let Entry::Task(mut task) = object("task") else {
         panic!()
     };
-    landing.actor = Actor::Unknown;
-    assert!(Entry::Integration(landing.clone()).bytes().is_err());
-    landing.actor = Actor::Declared("ana".into());
-    landing.members.push(landing.members[0].clone());
-    assert!(Entry::Integration(landing).bytes().is_err());
+    for (i, state) in [Planned, Active, Finished, Landed, Abandoned, Suspended]
+        .into_iter()
+        .enumerate()
+    {
+        task.lifecycle = state;
+        let bytes = Entry::Task(task.clone()).bytes().unwrap();
+        assert!(bytes.windows(2).any(|s| s == [5, (i + 1) as u8]));
+        assert_eq!(
+            Document::read(&bytes).unwrap(),
+            Document::Known(Entry::Task(task.clone()))
+        );
+    }
+}
+
+#[test]
+fn unsupported_types_are_preserved_without_registering_their_payloads() {
+    for kind in [2, 18, 19] {
+        let mut bytes = valid()["repo"].clone();
+        bytes[4] = kind;
+        assert_eq!(Document::read(&bytes).unwrap(), Document::Opaque(&bytes));
+    }
 }
