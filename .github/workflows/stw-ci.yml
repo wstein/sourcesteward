@@ -5,19 +5,21 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    - cron: '17 3 * * *'
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  test:
-    name: Rust tests (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15]
-    runs-on: ${{ matrix.os }}
+  linux:
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    name: Rust tests (ubuntu-24.04)
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       RUST_TEST_THREADS: '4'
@@ -32,7 +34,52 @@ jobs:
           git --version
           rustc --version
       - name: Check formatting
-        if: runner.os == 'Linux'
         run: cargo fmt --all -- --check
+      - name: Run locked tests
+        run: cargo test --locked
+
+  macos-plan:
+    if: github.event_name == 'schedule' || github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != schedule ]; then
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          elif result=$(python3 .github/scripts/ci_evidence.py --nightly --repo "$REPO" --sha "$SHA"); then
+            echo "$result" >> "$GITHUB_OUTPUT"
+          else
+            echo '::warning::Could not verify previous macOS CI; running the test.'
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          fi
+
+  macos:
+    needs: macos-plan
+    if: needs.macos-plan.outputs.run == 'true'
+    name: Rust tests (macos-15)
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      RUST_TEST_THREADS: '4'
+      INSTA_UPDATE: 'no'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Report tool versions
+        run: |
+          git log -1 --format="Tested commit %H"
+          git --version
+          rustc --version
       - name: Run locked tests
         run: cargo test --locked
