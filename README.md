@@ -210,6 +210,18 @@ still applies after a rewrite, and `stw lint pr` checks the PR against the
 working rules. Use `stw watch --stream --all` for a live stream of GitHub
 activity.
 
+### Read the Tasks over HTTP
+
+```sh
+stw serve path/to/repo another/repo
+```
+
+`stw serve` answers with the Tasks of the named repositories (default: the
+current one). `http://127.0.0.1:8780/api/v1/overview` holds the data, and
+`/api/v1/events` says when to read it again. It only reads: it answers GET
+requests on this machine, under the names `127.0.0.1` and `localhost`.
+Answers carry no local paths.
+
 ## Guides
 
 | Guide | Covers |

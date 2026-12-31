@@ -35,6 +35,11 @@ libc = "0.2"
 # Columns a name takes on a terminal (`stw status PATH..`): no dependency gives this, a table of our own would go
 # stale with Unicode, and the crate brings no dependency of its own.
 unicode-width = "0.2"
+# `stw serve` (owner decision D-20261226-26): HTTP/1 and the async runtime it needs, loopback only. tokio, hyper and
+# futures-util are already in the lock file through reqwest.
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "sync"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
 [target.'cfg(unix)'.dependencies]
 # Descriptor-relative worktree reads without following symlinks.

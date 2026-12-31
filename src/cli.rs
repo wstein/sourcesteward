@@ -195,6 +195,9 @@ enum Command {
     /// Changes the repository: puts back an operation that `stw undo` took back (journal)
     #[command(long_about = crate::undo::REDO_HELP)]
     Redo(crate::undo::RedoArgs),
+    /// Read-only HTTP API with the Tasks of repositories, at 127.0.0.1
+    #[command(long_about = crate::serve::HELP)]
+    Serve(crate::serve::ServeArgs),
     /// Create a new repository identity in the first clone only. Repeat to show the ID and default Stream.
     /// In another clone, fetch the existing state with git fetch origin refs/stw/v2/state:refs/stw/v2/state.
     Init {
@@ -327,6 +330,7 @@ fn git_command_label(command: &Command) -> &'static str {
         Command::Worktree { .. } => "worktree",
         Command::Init { .. } => "init",
         Command::Task { .. } => "task",
+        Command::Serve(_) => "serve",
         Command::Change(_) => "change",
         Command::Edits(_) => "edits",
         Command::Add(_) => "add",
@@ -489,6 +493,7 @@ fn run(command: Command) -> Result<u8> {
         })),
         Command::Init { json, stream } => crate::task::init(stream.as_deref(), json),
         Command::Task { command } => crate::task::run(command),
+        Command::Serve(args) => crate::serve::run(args),
         Command::Change(args) => run_change(args),
         Command::Edits(args) => Ok(crate::change::edits::run(args, |root, name| {
             Ok(selected_repo(root, Some(name))?.path)

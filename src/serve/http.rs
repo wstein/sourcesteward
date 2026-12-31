@@ -1,0 +1,145 @@
+//! The HTTP surface: GET only, for this machine's own browser only.
+use super::snapshot;
+use crate::error::{Error, Result};
+use axum::extract::{Request, State};
+use axum::http::{header, HeaderValue, Method, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::Router;
+use std::convert::Infallible;
+use std::net::Ipv4Addr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::watch;
+
+/// How often the repositories are read while a page listens.
+const POLL: Duration = Duration::from_secs(5);
+
+const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; \
+                   img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+struct App {
+    roots: Vec<PathBuf>,
+    changed: watch::Sender<u64>,
+}
+
+pub(super) fn serve(port: u16, roots: Vec<PathBuf>) -> Result<u8> {
+    let io = |e: std::io::Error| Error::repository(format!("serve on 127.0.0.1:{port}: {e}"));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(io)?;
+    runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+            .await
+            .map_err(io)?;
+        let port = listener.local_addr().map_err(io)?.port();
+        let app = Arc::new(App {
+            roots,
+            changed: watch::Sender::new(0),
+        });
+        tokio::spawn(poll(app.clone()));
+        let router = Router::new()
+            .route("/api/v1/overview", get(overview))
+            .route("/api/v1/events", get(events))
+            .layer(middleware::from_fn(move |request: Request, next: Next| {
+                guard(port, request, next)
+            }))
+            .with_state(app);
+        println!("http://127.0.0.1:{port}/");
+        axum::serve(listener, router).await.map_err(io)?;
+        Ok(0)
+    })
+}
+
+/// Another site must not read the answers: not by a name that resolves here (Host), nor from its own page (Origin).
+async fn guard(port: u16, request: Request, next: Next) -> Response {
+    let mut response = match refusal(port, &request) {
+        Some(status) => status.into_response(),
+        None => next.run(request).await,
+    };
+    let headers = response.headers_mut();
+    for (name, value) in [
+        (header::CONTENT_SECURITY_POLICY, CSP),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::CACHE_CONTROL, "no-store"),
+        (header::REFERRER_POLICY, "no-referrer"),
+    ] {
+        headers.insert(name, HeaderValue::from_static(value));
+    }
+    response
+}
+
+fn refusal(port: u16, request: &Request) -> Option<StatusCode> {
+    let ours = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
+    // `Err` for a repeated or unreadable header: it is not ours.
+    let one = |name: header::HeaderName| {
+        let mut values = request.headers().get_all(name).iter();
+        let first = values.next().map(|value| value.to_str().unwrap_or(""));
+        match values.next() {
+            Some(_) => Err(()),
+            None => Ok(first),
+        }
+    };
+    let our_host = one(header::HOST)
+        .is_ok_and(|host| host.is_some_and(|host| ours.iter().any(|name| name == host)));
+    let our_origin = one(header::ORIGIN).is_ok_and(|origin| {
+        origin.is_none_or(|origin| ours.iter().any(|h| origin == format!("http://{h}")))
+    });
+    if !our_host || !our_origin {
+        Some(StatusCode::FORBIDDEN)
+    } else if request.method() != Method::GET {
+        Some(StatusCode::METHOD_NOT_ALLOWED)
+    } else {
+        None
+    }
+}
+
+async fn read(app: &Arc<App>) -> Option<String> {
+    let app = app.clone();
+    let read = move || serde_json::to_string(&snapshot::overview(&app.roots));
+    tokio::task::spawn_blocking(read).await.ok()?.ok()
+}
+
+async fn overview(State(app): State<Arc<App>>) -> Response {
+    match read(&app).await {
+        Some(body) => ([(header::CONTENT_TYPE, "application/json")], body).into_response(),
+        None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// Tells the pages that something changed, never what: they ask again.
+async fn poll(app: Arc<App>) {
+    let mut last = None;
+    loop {
+        if app.changed.receiver_count() > 0 {
+            let now = read(&app).await;
+            if now != last {
+                last = now;
+                app.changed.send_modify(|n| *n += 1);
+            }
+        } else {
+            last = None;
+        }
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+async fn events(
+    State(app): State<Arc<App>>,
+) -> Sse<impl futures_util::Stream<Item = std::result::Result<Event, Infallible>>> {
+    // The first event makes a page that reconnects ask again.
+    let start = (app.changed.subscribe(), true);
+    let stream = futures_util::stream::unfold(start, |(mut changed, first)| async move {
+        if !first {
+            changed.changed().await.ok()?;
+        }
+        // A browser drops an event without data.
+        let event = Event::default().event("changed").data("{}");
+        Some((Ok(event), (changed, false)))
+    });
+    Sse::new(stream).keep_alive(KeepAlive::default())
+}
