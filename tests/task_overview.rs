@@ -195,6 +195,25 @@ fn what_cannot_be_read_is_listed_as_unknown() {
 }
 
 #[test]
+fn a_claim_or_a_file_of_another_task_is_not_believed() {
+    let r = Repo::new();
+    let claimed = r.run(&["task", "create", "claimed"]);
+    let other = r.run(&["task", "create", "other"]);
+    let claim =
+        format!(r#"{{"task":"{other}","actor":"a","generation":"g","base":"b","started_at":1}}"#);
+    r.put(&format!("claims/{claimed}.json"), claim.as_bytes());
+    let spec = format!("refs/stw/v2/state:{}", Repo::path(&other));
+    let raw = r.git_in(&["cat-file", "blob", &spec], &[], None);
+    let foreign = "ZZZZZZZZZZZZZZZZZZZZZ";
+    r.put(&Repo::path(foreign), &raw);
+
+    let c = row(&r, &claimed);
+    assert_eq!((c.state, c.holder), (State::Unknown, None));
+    let f = row(&r, foreign);
+    assert_eq!((f.state, f.title), (State::Unknown, None));
+}
+
+#[test]
 fn missing_older_metadata_commits_cost_only_the_creation_times() {
     let r = Repo::new();
     let older = r.run(&["task", "create", "older"]);
