@@ -1,3 +1,4 @@
+pub(crate) mod stream_pull;
 pub(crate) mod sync;
 pub(crate) mod sync_data;
 pub(crate) mod sync_default;
