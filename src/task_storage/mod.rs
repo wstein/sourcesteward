@@ -1,6 +1,5 @@
 //! Native, storage-free Task objects. Profile 1 (DATA-07) and WI-0366 M5–M7.
-//! No Git checkout, refs, CLI, legacy state or journal access. The caller supplies
-//! the evidence for repository-specific checks such as the exact single-parent chain.
+//! Validation covers the stored fields. Checking Git parents requires the repository.
 mod cbor;
 use cbor::{Fields, Value};
 use std::collections::BTreeSet;
