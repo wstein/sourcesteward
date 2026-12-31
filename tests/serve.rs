@@ -225,6 +225,18 @@ fn only_get_under_its_own_names_and_from_its_own_page() {
 }
 
 #[test]
+fn a_registered_repository_with_unreadable_state_stays_registered() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    // Stored state that is no metadata tree.
+    git(&one, &["update-ref", "refs/stw/v2/state", "HEAD"]);
+    let server = Server::start(&[&one]);
+    let repo = &server.overview()["repositories"][0];
+    assert_eq!(repo["registered"], true, "{repo}");
+    assert_eq!(repo["problem"], "cannot read the Tasks");
+}
+
+#[test]
 fn the_page_comes_from_the_binary_under_the_same_guard() {
     let temp = tempfile::tempdir().unwrap();
     let server = Server::start(&[&repository(&temp, "one")]);

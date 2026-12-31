@@ -1,5 +1,6 @@
 //! What the page shows, read anew for each answer.
 use crate::overview::{self, State};
+use crate::task_storage::store::STATE;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use stw_model::web::{Overview, TaskState, WebRepository, WebTask};
@@ -49,19 +50,26 @@ fn repository(root: &Path) -> WebRepository {
         problem: None,
         tasks: Vec::new(),
     };
+    out.registered = registered(root);
     if let Err(why) = checkout(root, &mut out) {
         unread(&mut out, root, "cannot read the checkout", why);
     }
     match overview::tasks(root) {
         Ok(Some(found)) => {
             out.id = found.repository;
-            out.registered = true;
             out.tasks = tasks(found.tasks);
         }
         Ok(None) => {}
         Err(why) => unread(&mut out, root, "cannot read the Tasks", why),
     }
     out
+}
+
+/// Whether there is state of `stw init`, readable or not: only a repository without any may be offered it.
+fn registered(root: &Path) -> bool {
+    crate::repo::open_isolated(root).map_or(true, |repo| {
+        !matches!(repo.try_find_reference(STATE), Ok(None))
+    })
 }
 
 /// The cause may name local paths: it goes to the terminal of `stw serve`, not into the answer.
