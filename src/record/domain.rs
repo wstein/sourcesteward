@@ -368,3 +368,20 @@ pub(crate) fn commit<S: RecordStore>(
         .map(Recorded::Written)
         .map_err(NoRecord::Store)
 }
+
+/// Explain how the next record treats a path, using the same classification as selection.
+pub(crate) fn status(file: &File) -> &'static str {
+    if file.tracked == Tracked::Unresolved {
+        return "conflict";
+    }
+    match change(file) {
+        Change::Take if file.tracked == Tracked::No => "removed",
+        Change::Take if !file.recorded => "added",
+        Change::Take => "modified",
+        Change::Same => "unchanged",
+        Change::Missing => "missing",
+        Change::Untracked => "untracked",
+        Change::Staged => "staged-and-edited",
+        Change::Unknown => "ignored",
+    }
+}

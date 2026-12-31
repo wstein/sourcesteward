@@ -1,5 +1,4 @@
-#[path = "common/isolate.rs"]
-mod isolate;
+//! File intent and editable Record copies in native detached Task worktrees.
 use std::process::Command;
 
 struct Repo(std::path::PathBuf, #[allow(dead_code)] tempfile::TempDir);
@@ -31,7 +30,7 @@ impl Repo {
         r
     }
     fn uninitialized() -> Self {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = crate::common::tempdir();
         let r = Self(temp.path().join("repo"), temp);
         std::fs::create_dir(&r.0).unwrap();
         r.git(&["init", "-b", "main"]);
@@ -246,4 +245,20 @@ fn edited_source_cannot_be_moved_past_an_ignored_destination_in_preview() {
     r.file("tracked", "changed");
     r.reject(&["mv", "--dry-run", "tracked", "hidden"]);
     assert_eq!(std::fs::read(r.0.join("tracked")).unwrap(), b"changed");
+}
+
+#[test]
+fn refused_pairs_and_record_copies_return_one_document_with_json() {
+    let r = Repo::active();
+    for args in [
+        &["mv", "unknown", "dest", "--json"][..],
+        &["copy", "unknown", "dest", "--json"][..],
+        &["record", "copy", "bad", "--no-commit", "--json"][..],
+    ] {
+        let out = r.cmd(args).output().unwrap();
+        assert!(!out.status.success());
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(doc["error"]["message"].is_string(), "{doc:?}");
+        assert_eq!(doc["writes"], serde_json::json!([]));
+    }
 }

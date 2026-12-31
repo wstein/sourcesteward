@@ -277,3 +277,159 @@ impl FileStore for GitFiles {
         Ok(())
     }
 }
+
+/// Keep the workspace status outside a native linked checkout.
+pub(crate) fn in_task() -> bool {
+    std::env::current_dir()
+        .ok()
+        .and_then(|cwd| crate::repo::discover::discover(&cwd))
+        .is_some_and(|repo| {
+            repo.git_dir().join("stw-task-binding").is_file()
+                && repo
+                    .try_find_reference(crate::task_storage::store::STATE)
+                    .ok()
+                    .flatten()
+                    .is_some()
+        })
+}
+
+/// Shared worktree access for file commands. Keep the Task lease through the write.
+/// Plain Git worktrees still support tracking without a Task.
+pub(crate) struct Checkout {
+    pub top: PathBuf,
+    pub repo: gix::Repository,
+    pub task: Option<crate::task_storage::store::commit::Active>,
+    _lock: Option<crate::change::ChangeLock>,
+}
+
+impl Checkout {
+    pub(crate) fn open(cwd: &Path, repair: bool, require_task: bool) -> Result<Self> {
+        use crate::task_storage::store::{commit, STATE};
+        let top = crate::repo::discover::discover(cwd)
+            .and_then(|repo| repo.workdir().map(Path::to_owned))
+            .ok_or_else(|| Error::usage("expected a Git worktree"))?
+            .canonicalize()?;
+        let repo = crate::repo::open(&top)?;
+        let admin = repo.git_dir().canonicalize()?;
+        let native = repo.try_find_reference(STATE)?.is_some();
+        if !native && admin.join("stw-task-binding").try_exists()? {
+            return Err(Error::preflight(
+                "Task metadata is missing; restore the Task state before editing file tracking",
+            ));
+        }
+        if require_task && !native {
+            return Err(Error::preflight("run inside an active Task worktree"));
+        }
+        let mut lock = None;
+        let mut task = None;
+        if native && (repair || require_task) {
+            let id = commit::binding(&repo)?;
+            if repair {
+                lock = Some(
+                    crate::change::lock_change(&top, &id)
+                        .map_err(|(_, message, _)| Error::preflight(message))?,
+                );
+            }
+            if repo.state().is_some() {
+                return Err(Error::preflight(
+                    "finish the Git operation in this Task before editing tracking",
+                ));
+            }
+            if !repo.head()?.is_detached() {
+                return Err(Error::preflight("expected a detached Task worktree"));
+            }
+            task = Some(commit::active(&repo, &top, &id, repo.head_id()?.detach())?);
+        }
+        if repair {
+            super::publish::recover(&top, &admin).map_err(|e| Error::preflight(e.message))?;
+            if admin.join("index.lock").try_exists()? {
+                return Err(Error::preflight(
+                    "the worktree index is locked by another Git process",
+                ));
+            }
+        } else {
+            super::publish::require_none_waiting(&admin)
+                .map_err(|e| Error::preflight(e.message))?;
+        }
+        Ok(Self {
+            top,
+            repo,
+            task,
+            _lock: lock,
+        })
+    }
+}
+
+/// Never overwrite a destination, or discard content held only in the index.
+pub(crate) fn transfer(
+    top: &Path,
+    from: &str,
+    to: &str,
+    moving: bool,
+    preview: bool,
+) -> Result<()> {
+    let source = place(top, from);
+    let destination = place(top, to);
+    let mut store = GitFiles::new(top.to_owned());
+    let paths = [from.to_owned(), to.to_owned()];
+    let files = store.inspect(&paths)?;
+    let (old, new) = (&files[0], &files[1]);
+    if old.disk != Disk::File || !source.symlink_metadata()?.is_file() || linked(top, from) {
+        return Err(Error::preflight(
+            "expected a regular source file inside this worktree",
+        ));
+    }
+    if !matches!(old.tracked, Tracked::Clean | Tracked::Intent) {
+        return Err(Error::preflight(
+            "expected a tracked source without a staged snapshot",
+        ));
+    }
+    if new.disk != Disk::Missing || new.tracked != Tracked::No || new.recorded || linked(top, to) {
+        return Err(Error::preflight(
+            "the destination must be a new path in this worktree",
+        ));
+    }
+    let repo = crate::repo::open(top)?;
+    let index = repo.index_or_empty()?;
+    let mut ignores = repo.excludes(
+        &index,
+        None,
+        gix::worktree::stack::state::ignore::Source::WorktreeThenIdMappingIfNotSkipped,
+    )?;
+    if ignores.at_path(to, None)?.is_excluded() {
+        return Err(Error::preflight(
+            "the destination is ignored; check git check-ignore",
+        ));
+    }
+    if preview {
+        return Ok(());
+    }
+    if moving {
+        fs::hard_link(&source, &destination)?;
+    } else {
+        let mut input = fs::File::open(&source)?;
+        let mut output = fs::File::create_new(&destination)?;
+        if let Err(e) = std::io::copy(&mut input, &mut output)
+            .and_then(|_| output.set_permissions(input.metadata()?.permissions()))
+        {
+            let _ = fs::remove_file(&destination);
+            return Err(e.into());
+        }
+    }
+    if let Err(error) =
+        super::domain::run(&mut store, super::domain::Action::Add, &paths[1..], false)
+    {
+        fs::remove_file(&destination)?;
+        return Err(match error {
+            super::domain::Failure::Store(e) => e,
+            super::domain::Failure::Blocked(_, _) => {
+                Error::preflight("the destination cannot be tracked; check git check-ignore")
+            }
+        });
+    }
+    if moving {
+        store.apply(Step::Untrack, &paths[..1])?;
+        fs::remove_file(source)?;
+    }
+    Ok(())
+}

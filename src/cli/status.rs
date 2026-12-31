@@ -5,6 +5,9 @@ use super::*;
 pub(super) struct StatusArgs {
     #[command(flatten)]
     pub(super) common: Common,
+    /// List local file changes without contacting a remote (the default in a Task worktree)
+    #[arg(long, conflicts_with_all = ["paths","fetch","worktrees","long","review","stats","verbose","rules_path","icons","root","repos","depth","limit"])]
+    files: bool,
     /// agent-rules checkout [default: <workspace>/.agents]
     #[arg(long, value_name = "PATH")]
     pub(super) rules_path: Option<PathBuf>,
@@ -172,6 +175,26 @@ pub(super) fn path_workspace(
 }
 
 pub(super) fn run_status(a: StatusArgs) -> Result<u8> {
+    let local = a.paths.is_empty()
+        && a.common.root.is_none()
+        && a.common.repos.is_empty()
+        && !a.fetch
+        && !a.worktrees
+        && !a.long
+        && !a.review
+        && !a.stats
+        && !a.verbose
+        && a.rules_path.is_none()
+        && a.icons.is_none()
+        && a.depth.is_none()
+        && a.limit.is_none();
+    if a.files || (local && crate::record::git::in_task()) {
+        return files_cmd::report_failure(
+            "status",
+            a.common.json,
+            files_cmd::status(a.common.json),
+        );
+    }
     let json = a.common.json;
     match execute(a) {
         Err(err) if json => {

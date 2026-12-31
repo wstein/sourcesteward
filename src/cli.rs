@@ -132,7 +132,7 @@ enum Command {
     #[command(subcommand)]
     Repo(repo_cmd::Action),
     /// Where am I in every repository (read-only)
-    #[command(after_help = EXIT_CODES)]
+    #[command(visible_alias = "st", after_help = EXIT_CODES)]
     Status(StatusArgs),
     /// Branch cleanup: `plan` shows it, `apply` carries it out, `restore` undoes it
     #[command(subcommand_required = true, arg_required_else_help = true, after_help = EXIT_CODES)]
@@ -162,6 +162,12 @@ enum Command {
     /// Changes the worktree and index: delete tracked files whose contents a commit holds
     #[command(visible_alias = "rm", after_help = EXIT_CODES)]
     Remove(files_cmd::RemoveArgs),
+    /// Move a tracked file without taking a snapshot of its contents
+    #[command(visible_aliases = ["mv","move"], after_help = EXIT_CODES)]
+    Rename(files_cmd::Pair),
+    /// Copy a file and start tracking the new path
+    #[command(visible_alias = "cp", after_help = EXIT_CODES)]
+    Copy(files_cmd::Pair),
     /// Show a Record by its OID or edit the current Task’s Records
     #[command(subcommand)]
     Record(record_cmd::RecordAction),
@@ -354,6 +360,8 @@ fn git_command_label(command: &Command) -> &'static str {
         Command::Add(_) => "add",
         Command::Forget(_) => "forget",
         Command::Remove(_) => "remove",
+        Command::Rename(_) => "rename",
+        Command::Copy(_) => "copy",
         Command::Record(record_cmd::RecordAction::Show(_)) => "record show",
         Command::Record(record_cmd::RecordAction::Commit(_)) | Command::Commit(_) => {
             "record commit"
@@ -427,6 +435,8 @@ fn run(command: Command) -> Result<u8> {
         Command::Add(args) => files_cmd::add(args),
         Command::Forget(args) => files_cmd::forget(args),
         Command::Remove(args) => files_cmd::remove(args),
+        Command::Rename(args) => files_cmd::pair(args, true),
+        Command::Copy(args) => files_cmd::pair(args, false),
         Command::Record(record_cmd::RecordAction::Show(args)) => record_cmd::show(args),
         Command::Record(record_cmd::RecordAction::Commit(args)) | Command::Commit(args) => {
             record_cmd::commit(args, false)

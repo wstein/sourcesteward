@@ -1,4 +1,5 @@
 //! `stw add`, `forget` and `remove`.
+
 use std::path::PathBuf;
 
 use stw_model::{Envelope, Outcome};
@@ -114,13 +115,9 @@ fn execute(action: Action, args: &FileArgs) -> Result<Plan, Refused> {
     let cwd = std::env::current_dir()
         .and_then(|cwd| cwd.canonicalize())
         .map_err(|e| refuse("file-required", e.to_string(), "stw --help"))?;
-    let (top, admin): (PathBuf, PathBuf) = crate::change::record_store::open(&cwd, !args.dry_run)
-        .map_err(|refusal| Refused {
-        code: refusal.code.into(),
-        message: refusal.message,
-        next: refusal.next,
-        exit: exit::USAGE,
-    })?;
+    let checkout = git::Checkout::open(&cwd, !args.dry_run, false)
+        .map_err(|err| refuse("file-required", err.to_string(), "git status"))?;
+    let top = checkout.top.clone();
     let paths = args
         .paths
         .iter()
@@ -134,13 +131,6 @@ fn execute(action: Action, args: &FileArgs) -> Result<Plan, Refused> {
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    if !args.dry_run && admin.join("index.lock").exists() {
-        return Err(refuse(
-            "index-locked",
-            "the index of the worktree is locked by another Git process",
-            "git status",
-        ));
-    }
     let top_of_worktree = top.clone();
     let mut store = GitFiles::new(top);
     domain::run(&mut store, action, &paths, args.dry_run).map_err(|failure| match failure {
@@ -258,4 +248,128 @@ fn report(command: &str, action: Action, args: FileArgs) -> u8 {
         crate::output::print_report(&doc);
     }
     status
+}
+
+#[derive(clap::Args)]
+pub(super) struct Pair {
+    /// Source file, relative to the current directory
+    source: String,
+    /// New file, relative to the current directory
+    destination: String,
+    /// List the paths and write nothing
+    #[arg(long)]
+    dry_run: bool,
+    /// Print one JSON object instead of text
+    #[arg(long)]
+    json: bool,
+}
+
+pub(super) fn pair(args: Pair, moving: bool) -> crate::error::Result<u8> {
+    let command = if moving { "rename" } else { "copy" };
+    report_failure(command, args.json, transfer(args, moving, command))
+}
+
+fn transfer(args: Pair, moving: bool, command: &str) -> crate::error::Result<u8> {
+    let cwd = std::env::current_dir()?.canonicalize()?;
+    let checkout = git::Checkout::open(&cwd, !args.dry_run, false)?;
+    let inside = |name: &str| {
+        git::inside(&checkout.top, &cwd, name).ok_or_else(|| {
+            crate::error::Error::usage(format!("{name} is not a file inside this worktree"))
+        })
+    };
+    let from = inside(&args.source)?;
+    let to = inside(&args.destination)?;
+    git::transfer(&checkout.top, &from, &to, moving, args.dry_run)?;
+    let data = serde_json::json!({"source":from,"destination":to});
+    let writes = if args.dry_run {
+        vec![]
+    } else {
+        vec!["index".to_owned(), "worktree".to_owned()]
+    };
+    if args.json {
+        crate::output::print_report(&Envelope {
+            schema_version: 5,
+            command: command.into(),
+            outcome: if args.dry_run {
+                Outcome::Planned
+            } else {
+                Outcome::Done
+            },
+            data: Some(data),
+            writes,
+            operation: None,
+            next: vec![],
+            notices: vec![],
+            error: None,
+        });
+    } else {
+        let prefix = if args.dry_run { "would " } else { "" };
+        println!("{prefix}{command} {} -> {}", args.source, args.destination);
+    }
+    Ok(exit::OK)
+}
+
+pub(super) fn status(json: bool) -> crate::error::Result<u8> {
+    use crate::record::domain::FileStore;
+    let checkout = git::Checkout::open(&std::env::current_dir()?, false, false)?;
+    let files = GitFiles::new(checkout.top).changes(&[])?;
+    let mut items = Vec::new();
+    for file in files {
+        let kind = domain::status(&file);
+        let path = git::shown(&file.path);
+        if !json {
+            println!("{kind} {path}");
+        }
+        items.push(serde_json::json!({"path":path,"status":kind}));
+    }
+    if json {
+        crate::output::print_report(&Envelope {
+            schema_version: 5,
+            command: "status".into(),
+            outcome: Outcome::Shown,
+            data: Some(serde_json::json!({"files":items})),
+            writes: vec![],
+            operation: None,
+            next: vec![],
+            notices: vec![],
+            error: None,
+        });
+    }
+    Ok(exit::OK)
+}
+
+/// Even an early refusal has one machine-readable response.
+pub(super) fn report_failure(
+    command: &str,
+    json: bool,
+    result: crate::error::Result<u8>,
+) -> crate::error::Result<u8> {
+    match result {
+        Err(err) if json => {
+            let code = err.exit_code();
+            let refused = code == exit::USAGE;
+            crate::output::print_report(&Envelope::<serde_json::Value> {
+                schema_version: 5,
+                command: command.into(),
+                outcome: if refused {
+                    Outcome::Refused
+                } else {
+                    Outcome::Failed
+                },
+                data: None,
+                writes: vec![],
+                operation: None,
+                next: vec![],
+                notices: vec![],
+                error: Some(stw_model::Error {
+                    code: if refused { "usage" } else { "failed" }.into(),
+                    message: err.to_string(),
+                    repo: None,
+                    next: vec![],
+                }),
+            });
+            Ok(code)
+        }
+        result => result,
+    }
 }
