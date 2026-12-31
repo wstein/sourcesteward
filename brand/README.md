@@ -1,9 +1,25 @@
-# SourceSteward brand
+# Source Steward brand
 
 The user-approved wide tie replaces the original guide-rail mark. A separated orange knot
 (#f05032), broad navy tie (#0b2545) and white three-node branch define the identity. All
 production vectors use flat geometry: no gradients, filters, raster inserts or external resources.
 Circular nodes stay circular; the compact favicon uses a broader body and thicker branch.
+
+## Message
+
+- **Slogan:** Explainable version control for humans and AI agents. Used in the
+  banner, social preview and GitHub short description.
+- **Git-native:** Source Steward builds on Git repositories and their history.
+- **AI-first:** The workflow includes AI agents alongside human contributors.
+- **Review-driven:** Reviews provide evidence for changes before integration.
+- **Trunk-first:** Integration advances a shared main line.
+
+The pillars appear in the social preview. The architecture principle is
+“Distributed development. Centralized integration.” The collaboration principle
+is “Repository-centric storage. Workspace-centric collaboration.” These guide
+product explanations and documentation. The product promise is “Flexible
+development. Strict integration. Explainable history.” Use it in longer product
+introductions. The logo is written SourceSteward; the command line is `stw`.
 
 ## Asset set
 
@@ -43,7 +59,7 @@ raster concept studies and selected by the user on 2026-10-15. Production SVG ge
 independently drawn from that approved concept; generated pixels are not embedded or traced.
 No Git downloadable artwork is copied. Original geometry, generator, CSS and layout are
 EUPL-1.2. Font licenses are separate and preserved. Navy and font choices retain the
-BundleDock/WorkHarbor family connection; orange is SourceSteward's selected accent.
+BundleDock/WorkHarbor family connection; orange is Source Steward's selected accent.
 WorkHarbor's asset inventory/dimensions informed the set, not its repository policies.
 
 ## Regenerate

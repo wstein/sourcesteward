@@ -35,7 +35,7 @@ def tile(optical=False, full_bleed=False):
 
 def svg(name, width, height, content, description, view=None):
     text = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {view or f'{width} {height}'}" width="{width}" height="{height}" role="img" aria-labelledby="title description">
-<title id="title">SourceSteward</title><desc id="description">{description}</desc>
+<title id="title">Source Steward</title><desc id="description">{description}</desc>
 {content}
 </svg>\n'''
     (OUT / (name + '.svg')).write_text(text)
@@ -72,16 +72,19 @@ for theme, fg, accent in [('light',NAVY,ORANGE),('dark',WHITE,ACCENT)]:
     letters,end = wordmark(0,46,40,fg,accent)
     svg('wordmark-'+theme,ceil(end+2),64,letters,'Outlined SourceSteward wordmark for '+theme+' backgrounds.')
 
+slogan = 'Explainable version control for humans and AI agents.'
+pillars = 'Git-native · AI-first · Review-driven · Trunk-first'
 letters,_ = wordmark(182,81,64,WHITE,ACCENT)
-tagline,_ = textpath('Explainable version control.',body_font,25,184,119,WHITE)
-svg('banner',1000,150,f'<rect width="1000" height="150" rx="18" fill="{NAVY}"/>\n<g transform="translate(42 27) scale(1.5)">{tile()}</g>\n'+letters+tagline,'SourceSteward. Explainable version control. Wide tie logo and outlined wordmark.')
-size=88
-block_width = 256+48+width('SourceSteward',word,size)
+tagline,_ = textpath(slogan,body_font,25,184,119,WHITE)
+svg('banner',1000,150,f'<rect width="1000" height="150" rx="18" fill="{NAVY}"/>\n<g transform="translate(42 27) scale(1.5)">{tile()}</g>\n'+letters+tagline,'Source Steward. '+slogan+' Wide tie logo and outlined wordmark.')
+size=78
+block_width = 154+38+width('SourceSteward',word,size)
 x = (1280-block_width)/2
-letters,_ = wordmark(x+304,304,size,WHITE,ACCENT)
-tagline,_ = textpath('Explainable version control.',body_font,32,x+307,365,WHITE)
-subline,_ = textpath('Early foundation · stw',body_font,25,x+307,412,ACCENT)
-svg('social-preview',1280,640,f'<rect width="1280" height="640" fill="{NAVY}"/>\n<g transform="translate({x} 192) scale(4)">{tile()}</g>\n'+letters+tagline+subline,'SourceSteward. Explainable version control. Early foundation, stw CLI.')
+letters,_ = wordmark(x+192,309,size,WHITE,ACCENT)
+tagline,_ = textpath(slogan,body_font,32,(1280-width(slogan,body_font,32))/2,394,WHITE)
+subline,_ = textpath(pillars,body_font,25,(1280-width(pillars,body_font,25))/2,444,ACCENT)
+svg('social-preview',1280,640,f'<rect width="1280" height="640" fill="{NAVY}"/>\n<g transform="translate({x} 201) scale(2.4)">{tile()}</g>\n'+letters+tagline+subline,'Source Steward. '+slogan+' '+pillars+'.')
+
 
 
 def render(name, size=None):
@@ -90,15 +93,39 @@ def render(name, size=None):
     return resvg_py.svg_to_bytes(**options)
 
 
+def write_raster(path, data):
+    # Keep the existing encoding when its decoded pixels are unchanged. Pillow and
+    # resvg versions can choose different PNG compression for identical artwork.
+    if path.exists():
+        previous = Image.open(path)
+        current = Image.open(BytesIO(data))
+        if previous.format == current.format == 'ICO':
+            sizes = previous.ico.sizes()
+            same = sizes == current.ico.sizes() and all(
+                previous.ico.getimage(size).convert('RGBA').tobytes() ==
+                current.ico.getimage(size).convert('RGBA').tobytes() for size in sizes
+            )
+        else:
+            same = (previous.size == current.size and
+                    previous.convert('RGBA').tobytes() == current.convert('RGBA').tobytes())
+        if same:
+            return
+    path.write_bytes(data)
+
+
 for name in ('logo','logo-mark','logo-light','logo-dark','banner','social-preview'):
-    (OUT / (name+'.png')).write_bytes(render(name))
+    write_raster(OUT / (name+'.png'), render(name))
 for size in (16,24,32,48,64):
-    (OUT / f'favicon-{size}.png').write_bytes(render('favicon',size))
-Image.open(BytesIO(render('favicon',64))).save(OUT / 'favicon.ico',sizes=[(16,16),(32,32),(48,48),(64,64)])
+    write_raster(OUT / f'favicon-{size}.png', render('favicon',size))
+ico = BytesIO()
+Image.open(BytesIO(render('favicon',64))).save(ico,format='ICO',sizes=[(16,16),(32,32),(48,48),(64,64)])
+write_raster(OUT / 'favicon.ico', ico.getvalue())
 # iOS applies its own mask: opaque square background, no pre-rounded transparent corners.
 for name,size in [('apple-touch-icon',180),('android-chrome-192',192),('android-chrome-512',512)]:
     raw = resvg_py.svg_to_bytes(svg_string=f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">{tile(full_bleed=True)}</svg>',width=size,height=size)
-    Image.open(BytesIO(raw)).convert('RGB').save(OUT / (name+'.png'))
+    encoded = BytesIO()
+    Image.open(BytesIO(raw)).convert('RGB').save(encoded,format='PNG')
+    write_raster(OUT / (name+'.png'), encoded.getvalue())
 assets = sorted(p for p in OUT.iterdir() if p.suffix in ('.svg','.png','.ico'))
 (ROOT / 'brand/SHA256SUMS').write_text(''.join(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(ROOT)}\n' for p in assets))
 print(f'Generated {len(assets)} flat brand assets and SHA256SUMS.')
@@ -116,4 +143,6 @@ for row,(name,dark) in enumerate([('logo',False),('favicon',False),('logo',True)
         image=Image.open(BytesIO(render(name,size))).convert('RGBA')
         sheet.paste(image,(x,y+12),image)
         pen.text((x,y+76),f'{size}px',fill=WHITE if dark else NAVY)
-sheet.save(ROOT/'brand/small-sizes.png')
+encoded = BytesIO()
+sheet.save(encoded,format='PNG')
+write_raster(ROOT/'brand/small-sizes.png', encoded.getvalue())

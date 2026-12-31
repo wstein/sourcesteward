@@ -41,3 +41,21 @@ will pass through the same exact-revision CI/Pages gate.
 
 Browser acceptance used Chromium, not Safari/Firefox or a physical launcher. App icon
 exports are provided; no installable web app or CLI release is introduced.
+
+## Message and assets — 2026-12-31
+
+- Updated the banner and social-preview wording while keeping the tie, colours
+  and fonts. The changed PNGs are `banner.png` and `social-preview.png`.
+  Other raster assets retain their bytes; SVG titles use “Source Steward”.
+- Compared old and new artwork at 1200, 600 and 300 pixels, including banner
+  versions with and without the pillars. The proposed banner leaves the pillars
+  out for legibility; the social preview includes them. Visual approval remains
+  with the owner.
+- Generated assets twice with the exact versions in `brand/requirements.txt`;
+  the second run reproduced all checked SVG, PNG, ICO and checksum bytes.
+  `sha256sum -c brand/SHA256SUMS` passed. Three focused asset checks passed;
+  two wording mutations were detected. Two raster checks confirmed preservation
+  of identical pixels and replacement when pixels change.
+- Built the site with Hugo 0.167.0 using the installed `stw` binary. The three
+  local links in this brand README resolve. No external SVG links were found.
+  No matching old slogan or “Early foundation” was found under `site/`.
