@@ -12,7 +12,7 @@ pub(super) const AMEND_HELP: &str =
 
 #[derive(clap::Subcommand)]
 pub(super) enum RecordAction {
-    /// Read one Git commit by its object ID or unique prefix
+    /// Show a Record by its OID
     #[command(after_help = super::EXIT_CODES)]
     Show(ShowArgs),
     /// Changes the Task: commit the current contents of its tracked files
@@ -25,7 +25,7 @@ pub(super) enum RecordAction {
 
 #[derive(clap::Args)]
 pub(super) struct ShowArgs {
-    /// Commit object ID or unique prefix
+    /// Record OID, full or a unique prefix
     oid: String,
     /// Print one JSON object instead of text
     #[arg(long)]

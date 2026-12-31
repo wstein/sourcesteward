@@ -1,4 +1,4 @@
-//! Read a single Git commit, including commits made outside stw.
+//! Show a Record by its OID, including Records made outside stw.
 use crate::error::{Error, Result};
 use gix::bstr::ByteSlice;
 

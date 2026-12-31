@@ -152,7 +152,7 @@ enum Command {
     /// Changes the worktree and index: delete tracked files whose contents a commit holds
     #[command(visible_alias = "rm", after_help = EXIT_CODES)]
     Remove(files_cmd::RemoveArgs),
-    /// Read a commit by OID or edit the current Task’s commits
+    /// Show a Record by its OID or edit the current Task’s Records
     #[command(subcommand)]
     Record(record_cmd::RecordAction),
     /// Changes the Task: exact alias of `record commit`
