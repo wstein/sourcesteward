@@ -643,3 +643,45 @@ fn late_state_failure_reports_the_files_tip_and_operation() {
     assert!(r.git(&["show", &path]).contains(&src));
     assert_eq!(r.git(&["show", "HEAD:own"]), "unrelated work");
 }
+
+#[test]
+fn replacing_an_ignored_directory_never_deletes_its_children() {
+    for editable in [false, true] {
+        let (r, src, _, main) = copy_source("add");
+        std::fs::write(main.join(".git/info/exclude"), "source/\n").unwrap();
+        std::fs::create_dir(r.0.join("source")).unwrap();
+        r.file("source/private", "only here");
+        let mut args = vec!["record", "copy", &src];
+        if editable {
+            args.push("--no-commit");
+        }
+        r.reject(&args);
+        assert_eq!(
+            std::fs::read(r.0.join("source/private")).unwrap(),
+            b"only here"
+        );
+    }
+}
+
+#[test]
+fn a_late_head_lock_keeps_the_staged_copy_and_identifies_the_write() {
+    let (r, src, _, _) = copy_source("add");
+    let admin = std::path::PathBuf::from(r.git(&["rev-parse", "--absolute-git-dir"]));
+    let before = r.git(&["rev-parse", "HEAD"]);
+    let (child, gate) = pause_copy(&r, &src, "copy-before-head");
+    std::fs::write(admin.join("HEAD.lock"), "busy").unwrap();
+    std::fs::write(gate, "resume").unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(!result.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(json["writes"], serde_json::json!(["worktree", "index"]));
+    assert!(json["operation"].is_string());
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), before);
+    assert_eq!(r.git(&["show", ":source"]), "remote");
+    assert_eq!(std::fs::read(admin.join("HEAD.lock")).unwrap(), b"busy");
+    std::fs::remove_file(admin.join("HEAD.lock")).unwrap();
+    r.file("own", "later edit");
+    r.run(&["commit", "-m", "keep both"]);
+    assert_eq!(r.git(&["show", "HEAD:own"]), "later edit");
+    assert_eq!(r.git(&["show", "HEAD:source"]), "remote");
+}
