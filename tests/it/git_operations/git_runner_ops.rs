@@ -340,6 +340,10 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         (data_fetch(), Version(2, 31, 0)),
         (Op::OriginUrls { push: true }, Version(2, 30, 0)),
         (Op::OriginRefs, Version(2, 30, 0)),
+        (
+            Op::RemoteState(stw::git_runner::RemoteName::parse("origin").unwrap()),
+            Version(2, 30, 0),
+        ),
         (data_push(), Version(2, 30, 0)),
         (
             Op::UpdateBranchCas {
@@ -449,6 +453,7 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         | Op::Clone { .. }
         | Op::OriginUrls { .. }
         | Op::OriginRefs
+        | Op::RemoteState(_)
         | Op::DataPush { .. }
         | Op::UpdateBranchCas { .. }
         | Op::RangeDiff { .. }
