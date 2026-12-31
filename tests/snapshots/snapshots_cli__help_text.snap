@@ -8,13 +8,15 @@ Usage: stw <COMMAND>
 
 Commands:
   repo         Attach and update workspace submodules
-  status       Where am I in every repository (read-only)
+  status       Where am I in every repository (read-only) [alias: st]
   tidy         Branch cleanup: `plan` shows it, `apply` carries it out, `restore` undoes it
   sync         Fast-forward every repository to its upstream (--plan or --dry-run only shows what it would do)
   pull         Fast-forward the current Stream from its remote, leaving Task checkouts alone
   add          Changes the index: track new files, their contents are read at commit
   forget       Changes the index: stop tracking files and keep them
   remove       Changes the worktree and index: delete tracked files whose contents a commit holds [alias: rm]
+  rename       Move a tracked file without taking a snapshot of its contents [aliases: mv, move]
+  copy         Copy a file and start tracking the new path [alias: cp]
   record       Show a Record by its OID or edit the current Task’s Records
   commit       Changes the Task: exact alias of `record commit`
   amend        Changes the Task: exact alias of `record amend`

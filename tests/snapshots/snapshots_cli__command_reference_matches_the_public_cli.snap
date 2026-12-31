@@ -15,13 +15,15 @@ Usage: stw <COMMAND>
 
 Commands:
   repo         Attach and update workspace submodules
-  status       Where am I in every repository (read-only)
+  status       Where am I in every repository (read-only) [alias: st]
   tidy         Branch cleanup: `plan` shows it, `apply` carries it out, `restore` undoes it
   sync         Fast-forward every repository to its upstream (--plan or --dry-run only shows what it would do)
   pull         Fast-forward the current Stream from its remote, leaving Task checkouts alone
   add          Changes the index: track new files, their contents are read at commit
   forget       Changes the index: stop tracking files and keep them
   remove       Changes the worktree and index: delete tracked files whose contents a commit holds [alias: rm]
+  rename       Move a tracked file without taking a snapshot of its contents [aliases: mv, move]
+  copy         Copy a file and start tracking the new path [alias: cp]
   record       Show a Record by its OID or edit the current Task’s Records
   commit       Changes the Task: exact alias of `record commit`
   amend        Changes the Task: exact alias of `record amend`
@@ -182,6 +184,9 @@ Options:
 
       --repo <NAME>
           Only this repository of the workspace (name as printed by stw); repeatable
+
+      --files
+          List local file changes without contacting a remote (the default in a Task worktree)
 
       --rules-path <PATH>
           agent-rules checkout [default: <workspace>/.agents]
@@ -685,6 +690,78 @@ Exit codes:
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
 
+## `stw rename`
+
+```text
+Move a tracked file without taking a snapshot of its contents
+
+Usage: stw rename [OPTIONS] <SOURCE> <DESTINATION>
+
+Arguments:
+  <SOURCE>
+          Source file, relative to the current directory
+
+  <DESTINATION>
+          New file, relative to the current directory
+
+Options:
+      --dry-run
+          List the paths and write nothing
+
+      --json
+          Print one JSON object instead of text
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Exit codes:
+  0  everything asked for worked
+  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
+     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
+
+--json prints one JSON object with "schema_version" (see README.md).
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw copy`
+
+```text
+Copy a file and start tracking the new path
+
+Usage: stw copy [OPTIONS] <SOURCE> <DESTINATION>
+
+Arguments:
+  <SOURCE>
+          Source file, relative to the current directory
+
+  <DESTINATION>
+          New file, relative to the current directory
+
+Options:
+      --dry-run
+          List the paths and write nothing
+
+      --json
+          Print one JSON object instead of text
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Exit codes:
+  0  everything asked for worked
+  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
+     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
+
+--json prints one JSON object with "schema_version" (see README.md).
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
 ## `stw record`
 
 ```text
@@ -693,6 +770,7 @@ Show a Record by its OID or edit the current Task’s Records
 Usage: stw record <COMMAND>
 
 Commands:
+  copy    Apply a Record to the active Task for further editing
   show    Show a Record by its OID
   commit  Changes the Task: commit the current contents of its tracked files
   amend   Changes the Task: replace your own head commit; without -m or -F its message stays
@@ -701,6 +779,39 @@ Commands:
 Options:
   -h, --help
           Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw record copy`
+
+```text
+Apply a Record to the active Task for further editing
+
+Usage: stw record copy [OPTIONS] --no-commit <OID>
+
+Arguments:
+  <OID>
+          Record OID, full or a unique prefix
+
+Options:
+      --no-commit
+          Apply to files without creating a Record or a Revision
+
+      --json
+          Print one JSON object instead of text
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Exit codes:
+  0  everything asked for worked
+  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
+     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
+
+--json prints one JSON object with "schema_version" (see README.md).
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
