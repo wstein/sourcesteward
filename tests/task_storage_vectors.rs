@@ -159,13 +159,13 @@ fn lifecycle_codes_use_the_command_vocabulary() {
     let Entry::Task(mut task) = object("task") else {
         panic!()
     };
-    for code in [2, 6] {
+    for code in [2, 3, 6] {
         let mut bytes = valid()["task"].clone();
         let field = bytes.windows(3).position(|w| w == [5, 1, 6]).unwrap();
         bytes[field + 1] = code;
         assert!(Document::read(&bytes).is_err());
     }
-    for (code, state) in [(1, Open), (3, Finished), (4, Landed), (5, Abandoned)] {
+    for (code, state) in [(1, Open), (4, Landed), (5, Abandoned)] {
         task.lifecycle = state;
         let bytes = Entry::Task(task.clone()).bytes().unwrap();
         assert!(bytes.windows(2).any(|s| s == [5, code]));

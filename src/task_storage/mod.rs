@@ -221,9 +221,7 @@ embedded!(WorkItemRef, Oid);
 #[repr(u64)]
 pub enum Lifecycle {
     Open = 1,
-    // A save may happen during active work. Only finish records the author's handoff.
-    Finished = 3,
-    Landed,
+    Landed = 4,
     Abandoned,
 }
 impl Wire for Lifecycle {
@@ -234,7 +232,6 @@ impl Wire for Lifecycle {
         use Lifecycle::*;
         match u64::parse(value)? {
             1 => Ok(Open),
-            3 => Ok(Finished),
             4 => Ok(Landed),
             5 => Ok(Abandoned),
             _ => Err("unknown lifecycle"),
