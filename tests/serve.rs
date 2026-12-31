@@ -44,10 +44,14 @@ impl Drop for Server {
 }
 impl Server {
     fn start(dirs: &[&PathBuf]) -> Self {
+        Self::start_with(dirs, Stdio::inherit())
+    }
+    fn start_with(dirs: &[&PathBuf], stderr: Stdio) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_stw"))
             .args(["serve", "--port", "0"])
             .args(dirs)
             .stdout(Stdio::piped())
+            .stderr(stderr)
             .spawn()
             .unwrap();
         let mut line = String::new();
@@ -230,10 +234,17 @@ fn a_registered_repository_with_unreadable_state_stays_registered() {
     let one = repository(&temp, "one");
     // Stored state that is no metadata tree.
     git(&one, &["update-ref", "refs/stw/v2/state", "HEAD"]);
-    let server = Server::start(&[&one]);
+    let mut server = Server::start_with(&[&one], Stdio::piped());
     let repo = &server.overview()["repositories"][0];
     assert_eq!(repo["registered"], true, "{repo}");
     assert_eq!(repo["problem"], "cannot read the Tasks");
+    server.overview();
+    // The cause is said on the terminal, once.
+    let mut said = String::new();
+    let mut terminal = server.0.stderr.take().unwrap();
+    server.0.kill().unwrap();
+    terminal.read_to_string(&mut said).unwrap();
+    assert_eq!(said.matches("cannot read the Tasks").count(), 1, "{said}");
 }
 
 #[test]

@@ -3,6 +3,7 @@ use crate::overview::{self, State};
 use crate::task_storage::store::STATE;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use stw_model::web::{Overview, TaskState, WebRepository, WebTask};
 
 /// What the present viewer shows and no command records yet: identifiers, the page has the words.
@@ -74,7 +75,15 @@ fn registered(root: &Path) -> bool {
 
 /// The cause may name local paths: it goes to the terminal of `stw serve`, not into the answer.
 fn unread(out: &mut WebRepository, root: &Path, what: &str, why: crate::error::Error) {
-    eprintln!("warning: {}: {what}: {why}", root.display());
+    // The page reads again and again: each cause is said once.
+    static SAID: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    let warning = format!("warning: {}: {what}: {why}", root.display());
+    if SAID
+        .lock()
+        .is_ok_and(|mut said| said.insert(warning.clone()))
+    {
+        eprintln!("{warning}");
+    }
     out.problem = Some(what.to_owned());
 }
 
