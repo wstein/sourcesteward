@@ -39,6 +39,21 @@ fn read_local(bytes: &[u8]) -> serde_json::Result<Map<String, Value>> {
     Ok(doc)
 }
 
+pub(super) fn ids_in(repo: &gix::Repository, namespace: &str) -> Result<BTreeSet<String>> {
+    let mut out = BTreeSet::new();
+    for found in repo.references()?.prefixed(namespace)? {
+        let found = found.map_err(|e| Refusal::failed(e.to_string()))?;
+        let name = found.name().as_bstr().to_string();
+        let cid = name
+            .strip_prefix(namespace)
+            .and_then(|rest| rest.strip_suffix("/meta"));
+        if let Some(cid) = cid.filter(|c| id::is_canonical(c)) {
+            out.insert(cid.to_string());
+        }
+    }
+    Ok(out)
+}
+
 /// One repository: `repo` is opened at the current worktree, `main` is the main work tree.
 pub struct Ctx {
     pub repo: gix::Repository,
@@ -139,18 +154,7 @@ impl Ctx {
 
     /// The ids that have a record below `namespace`.
     pub fn ids(&self, namespace: &str) -> Result<BTreeSet<String>> {
-        let mut out = BTreeSet::new();
-        for found in self.repo.references()?.prefixed(namespace)? {
-            let found = found.map_err(|e| Refusal::failed(e.to_string()))?;
-            let name = found.name().as_bstr().to_string();
-            let cid = name
-                .strip_prefix(namespace)
-                .and_then(|rest| rest.strip_suffix("/meta"));
-            if let Some(cid) = cid.filter(|c| id::is_canonical(c)) {
-                out.insert(cid.to_string());
-            }
-        }
-        Ok(out)
+        ids_in(&self.repo, namespace)
     }
 
     /// The full id that typed text (a full id or a unique prefix) names, live or closed, for a command that reads.

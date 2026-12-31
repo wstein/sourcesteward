@@ -577,11 +577,8 @@ fn execute(
     Ok(report)
 }
 
-pub(crate) fn open_change_ids(path: &std::path::Path) -> crate::error::Result<Vec<String>> {
-    let ctx = Ctx::open(path).map_err(|e| crate::error::Error::preflight(e.message))?;
-    let ids = ctx
-        .ids(LIVE)
-        .map_err(|e| crate::error::Error::preflight(e.message))?;
+pub(crate) fn open_change_ids(repo: &gix::Repository) -> crate::error::Result<Vec<String>> {
+    let ids = store::ids_in(repo, LIVE).map_err(|e| crate::error::Error::preflight(e.message))?;
     Ok(ids.into_iter().collect())
 }
 

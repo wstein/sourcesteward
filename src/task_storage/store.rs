@@ -112,12 +112,13 @@ mod entropy_tests {
 }
 
 fn open() -> Result<gix::Repository> {
-    let repo = crate::repo::discover::discover(std::path::Path::new(".")).ok_or_else(|| {
+    let cwd = std::env::current_dir().map_err(refusal)?;
+    let repo = crate::repo::discover::discover(&cwd).ok_or_else(|| {
         Error::preflight(
             "open a trusted Git repository or run git init first; this build does not support SHA-256 repositories",
         )
     })?;
-    crate::repo::open_for_commit(repo.workdir().unwrap_or(repo.git_dir())).map_err(refusal)
+    crate::repo::open_for_commit(repo.git_dir()).map_err(refusal)
 }
 
 fn snapshot(repo: &gix::Repository) -> StoreResult<Option<gix::ObjectId>> {
@@ -275,8 +276,8 @@ pub(crate) fn init(requested: Option<&str>) -> Result<Identity> {
     if let Some(old) = snapshot(&repo).map_err(refusal)? {
         return existing(&repo, old, requested);
     }
-    if let Some(top) = repo.workdir() {
-        let open = crate::change::open_change_ids(top)?;
+    if repo.workdir().is_some() {
+        let open = crate::change::open_change_ids(&repo)?;
         if !open.is_empty() {
             return Err(Error::preflight(format!(
                 "finish open Changes before stw init: {}",
