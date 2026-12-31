@@ -4,3 +4,4 @@ pub(crate) mod domain;
 pub(crate) mod git;
 pub(crate) mod publish;
 pub(crate) mod refusals;
+pub(crate) mod show;

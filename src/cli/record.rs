@@ -1,4 +1,4 @@
-//! `stw record commit` and `amend`, with their aliases `stw commit` and `stw amend`.
+//! Commands under `stw record`.
 use std::io::Read;
 use std::path::PathBuf;
 
@@ -12,12 +12,73 @@ pub(super) const AMEND_HELP: &str =
 
 #[derive(clap::Subcommand)]
 pub(super) enum RecordAction {
+    /// Read one Git commit by its full object ID
+    #[command(after_help = super::EXIT_CODES)]
+    Show(ShowArgs),
     /// Changes the Task: commit the current contents of its tracked files
     #[command(after_help = super::EXIT_CODES)]
     Commit(CommitArgs),
     /// Changes the Task: replace your own head commit; without -m or -F its message stays
     #[command(before_help = AMEND_HELP, after_help = super::EXIT_CODES)]
     Amend(CommitArgs),
+}
+
+#[derive(clap::Args)]
+pub(super) struct ShowArgs {
+    /// Full commit object ID
+    oid: String,
+    /// Print one JSON object instead of text
+    #[arg(long)]
+    json: bool,
+}
+
+pub(super) fn show(args: ShowArgs) -> Result<u8> {
+    let result = crate::record::show::read(&args.oid);
+    if args.json {
+        use stw_model::{Envelope, Outcome};
+        let (status, outcome, error) = match &result {
+            Ok(_) => (0, Outcome::Shown, None),
+            Err(e) => {
+                let status = e.exit_code();
+                let (outcome, code) = if status == crate::error::exit::USAGE {
+                    (Outcome::Refused, "usage")
+                } else {
+                    (Outcome::Failed, "read-failed")
+                };
+                let error = stw_model::Error {
+                    code: code.into(),
+                    message: e.to_string(),
+                    repo: None,
+                    next: vec![],
+                };
+                (status, outcome, Some(error))
+            }
+        };
+        crate::output::print_report(&Envelope {
+            schema_version: 5,
+            command: "record show".into(),
+            outcome,
+            data: result.ok(),
+            error,
+            writes: vec![],
+            operation: None,
+            next: vec![],
+            notices: vec![],
+        });
+        return Ok(status);
+    }
+    let record = result?;
+    let escape = |s: &str| crate::github::reads::escape_untrusted(s, s.len()).0;
+    println!("record {}", record.oid);
+    println!("tree {}", record.tree);
+    for parent in record.parents {
+        println!("parent {parent}");
+    }
+    println!("author {}\n", escape(&record.author));
+    for line in record.message.lines() {
+        println!("{}", escape(line));
+    }
+    Ok(0)
 }
 
 #[derive(clap::Args)]

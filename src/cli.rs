@@ -152,7 +152,7 @@ enum Command {
     /// Changes the worktree and index: delete tracked files whose contents a commit holds
     #[command(visible_alias = "rm", after_help = EXIT_CODES)]
     Remove(files_cmd::RemoveArgs),
-    /// Commits of the current Task: `record commit`, `record amend`
+    /// Read a commit by OID or edit the current Task’s commits
     #[command(subcommand)]
     Record(record_cmd::RecordAction),
     /// Changes the Task: exact alias of `record commit`
@@ -336,6 +336,7 @@ fn git_command_label(command: &Command) -> &'static str {
         Command::Add(_) => "add",
         Command::Forget(_) => "forget",
         Command::Remove(_) => "remove",
+        Command::Record(record_cmd::RecordAction::Show(_)) => "record show",
         Command::Record(record_cmd::RecordAction::Commit(_)) | Command::Commit(_) => {
             "record commit"
         }
@@ -407,6 +408,7 @@ fn run(command: Command) -> Result<u8> {
         Command::Add(args) => files_cmd::add(args),
         Command::Forget(args) => files_cmd::forget(args),
         Command::Remove(args) => files_cmd::remove(args),
+        Command::Record(record_cmd::RecordAction::Show(args)) => record_cmd::show(args),
         Command::Record(record_cmd::RecordAction::Commit(args)) | Command::Commit(args) => {
             record_cmd::commit(args, false)
         }

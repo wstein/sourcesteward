@@ -21,7 +21,7 @@ Commands:
   add          Changes the index: track new files, their contents are read at commit
   forget       Changes the index: stop tracking files and keep them
   remove       Changes the worktree and index: delete tracked files whose contents a commit holds [alias: rm]
-  record       Commits of the current Task: `record commit`, `record amend`
+  record       Read a commit by OID or edit the current Task’s commits
   commit       Changes the Task: exact alias of `record commit`
   amend        Changes the Task: exact alias of `record amend`
   ci           The tested commits of the default branch with their CI runs, jobs and change (read-only)
@@ -657,11 +657,12 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw record`
 
 ```text
-Commits of the current Task: `record commit`, `record amend`
+Read a commit by OID or edit the current Task’s commits
 
 Usage: stw record <COMMAND>
 
 Commands:
+  show    Read one Git commit by its full object ID
   commit  Changes the Task: commit the current contents of its tracked files
   amend   Changes the Task: replace your own head commit; without -m or -F its message stays
   help    Print this message or the help of the given subcommand(s)
@@ -669,6 +670,36 @@ Commands:
 Options:
   -h, --help
           Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw record show`
+
+```text
+Read one Git commit by its full object ID
+
+Usage: stw record show [OPTIONS] <OID>
+
+Arguments:
+  <OID>
+          Full commit object ID
+
+Options:
+      --json
+          Print one JSON object instead of text
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Exit codes:
+  0  everything asked for worked
+  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
+     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
+
+--json prints one JSON object with "schema_version" (see README.md).
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
