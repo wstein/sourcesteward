@@ -54,7 +54,7 @@
                 <span class="side-repository">{entry.repo.name}</span>
             </span>
             <span class="change-count" title={said[0]} aria-label={said[0]}>
-                <svg viewBox="0 0 14 12" width="12" height="11" aria-hidden="true"><path d="M0 6h4m6 0h4M10 6a3 3 0 1 0-6 0a3 3 0 1 0 6 0" fill="none" stroke="currentColor" stroke-width="1.3" /></svg>{records ?? "?"}{rest}{#if work?.unrecorded}<span class="change-unsaved">+{work.unrecorded}</span>{/if}
+                <svg viewBox="0 0 14 12" width="12" height="11" aria-hidden="true"><path d="M0 6h4m6 0h4M10 6a3 3 0 1 0-6 0a3 3 0 1 0 6 0" fill="none" stroke="currentColor" stroke-width="1.3" /></svg>{records ?? "?"}{rest}{#if work?.unassigned}<span class="change-unsaved">+{work.unassigned}</span>{:else if work?.unassigned === null}+?{/if}
             </span>
             <span class="side-files" title={said[1]} aria-label={said[1]}>
                 <svg class="side-page" viewBox="0 0 12 14" width="9" height="11" aria-hidden="true"><path d="M1 1h6l4 4v8H1z M7 1v4h4" fill="none" stroke="currentColor" stroke-width="1.3" /></svg>

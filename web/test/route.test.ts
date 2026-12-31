@@ -13,7 +13,7 @@ test("an address round trips and nothing else reaches a request", () => {
     ]) assert.deepEqual(parse(format(route)), route);
     for (const bad of ["", "#overview", "#task=a", "#task=a/../b", "#task=a/b/c", "#task=a%2F..%2F/b", "#task=a/b?x"])
         assert.equal(parse(bad), null, bad);
-    assert.equal(parse("#task=a/b&commit=HEAD")?.commit, null);
+    assert.equal(parse("#task=a/b&record=HEAD")?.commit, null);
     assert.equal(parse("#task=a/b&tab=other")?.tab, "records");
     assert.equal(address({ repo: "a", task: "b" }), "/api/v1/tasks/a/b");
 });
@@ -36,7 +36,7 @@ test("unknown is never 0 and a secret file says why it is empty", () => {
 test("a Task without the usual content says so", () => {
     const page = (state: string, checkout: string | null = null) =>
         ({ task: { state }, checkout, records: [] }) as unknown as Parameters<typeof note>[0];
-    assert.match(note(page("planned")), /no commits and no files/);
+    assert.match(note(page("planned")), /no Records and no files/);
     assert.match(note(page("unreadable")), /Nothing is known/);
     assert.match(note(page("elsewhere")), /unknown/);
     assert.match(note(page("landed")), /checkout is gone/);
@@ -44,7 +44,7 @@ test("a Task without the usual content says so", () => {
 });
 
 test("an answer of another shape is not shown", () => {
-    const page = { api: "v1", task: { id: "t" }, records: null, unrecorded: [], branches: [], files: { files: [] } };
+    const page = { api: "v1", task: { id: "t" }, records: null, unassigned: [], branches: [], files: { files: [] } };
     assert.equal(usable(page, "t"), true);
     for (const other of [null, {}, { ...page, api: "v2" }, { ...page, task: undefined }, { ...page, files: { files: null } },
         { ...page, records: undefined }, { ...page, branches: undefined }]) assert.equal(usable(other, "t"), false, JSON.stringify(other));

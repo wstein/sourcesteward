@@ -29,7 +29,7 @@
                     </span>
                     <span class="commit-author">{commit.author}</span>
                 </a>
-                {#if open}<Commit source="{address(route)}/commits/{commit.id}" {route} {version} />{/if}
+                {#if open}<Commit source="{address(route)}/records/{commit.id}" {route} {version} />{/if}
             </div>
         </li>
     {/each}

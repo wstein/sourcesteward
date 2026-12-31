@@ -17,7 +17,7 @@
                 <div>
                     <div class="wait-line">
                         <b>{repo.name}</b>
-                        <small>{push.count} unpushed commit{push.count === 1 ? "" : "s"}</small>
+                        <small>{push.count} unpushed Record{push.count === 1 ? "" : "s"}</small>
                         {#if push.command}<Copy value={push.command} label="Copy command for {repo.name}" />{/if}
                     </div>
                     {#if push.command}

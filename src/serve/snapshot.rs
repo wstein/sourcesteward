@@ -3,8 +3,9 @@ use super::numbers::{Job, Numbers};
 use super::waits;
 use crate::overview::{self, Checkout, Phase, State, Tool, Work};
 use crate::task_storage::store::STATE;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::sync::Mutex;
 use stw_model::web::{
     AgentTool, Overview, TaskState, Unavailable, WebRepository, WebTask, WebWork,
@@ -107,10 +108,11 @@ pub(super) fn repository(root: &PathBuf, name: String, numbers: &Numbers) -> Web
     match overview::tasks(root) {
         Ok(Some(found)) => {
             out.id = found.repository;
+            let others = records(&found.tasks);
             let jobs = found
                 .tasks
                 .iter()
-                .filter_map(|task| job(root, task))
+                .filter_map(|task| job(root, task, &others))
                 .collect();
             numbers.refresh(root, jobs);
             out.tasks = tasks(found.tasks, |id| numbers.get(root, id));
@@ -202,15 +204,29 @@ fn origin_distance(repo: &gix::Repository, out: &mut WebRepository) -> crate::er
 }
 
 /// A claimed Task has files to read; a planned one has changed nothing and an ended one is not shown.
-pub(super) fn job(root: &Path, task: &overview::Task) -> Option<Job> {
+pub(super) fn job(
+    root: &Path,
+    task: &overview::Task,
+    others: &Arc<HashSet<gix::ObjectId>>,
+) -> Option<Job> {
     matches!(task.state, State::Active | State::Elsewhere).then(|| Job {
         id: task.id.clone(),
         // Never the folder the server was started in.
         dir: task.worktree.clone().unwrap_or_else(|| root.to_owned()),
         checkout: task.worktree.is_some(),
-        base: task.base,
-        recorded: task.recorded,
+        task: task.clone(),
+        others: others.clone(),
     })
+}
+
+/// The Records of all Tasks: none of them is another Task's unassigned work.
+pub(super) fn records(tasks: &[overview::Task]) -> Arc<HashSet<gix::ObjectId>> {
+    Arc::new(
+        tasks
+            .iter()
+            .flat_map(|task| task.history.iter().copied())
+            .collect(),
+    )
 }
 
 pub(super) fn tool(tool: Tool) -> AgentTool {
@@ -228,13 +244,15 @@ fn state(task: &overview::Task, work: Option<Work>) -> TaskState {
         changed: match (work.files, work.unsaved) {
             (Some(files), _) if files > 0 => Some(true),
             (_, Some(unsaved)) if unsaved > 0 => Some(true),
+            _ if work.dirty => Some(true),
             (Some(_), Some(_)) => Some(false),
             _ => None,
         },
-        unrecorded: work.unrecorded,
+        unrecorded: work.unassigned,
     });
     let records = task.records.unwrap_or(0);
-    match overview::phase(task.state, records, task.on_stream, checkout) {
+    let on_stream = task.on_stream || work.is_some_and(|work| work.on_stream);
+    match overview::phase(task.state, records, on_stream, checkout) {
         Phase::OnStream => TaskState::OnStream,
         Phase::NotStarted => TaskState::NotStarted,
         Phase::Unread => TaskState::Unread,
@@ -259,8 +277,8 @@ fn tasks(found: Vec<overview::Task>, work: impl Fn(&str) -> Option<Work>) -> Vec
                 State::Created => Some(overview::work(
                     Path::new(""),
                     false,
-                    None,
-                    None,
+                    &task,
+                    &HashSet::new(),
                     std::time::Instant::now(),
                 )),
                 // Nothing of it can be read: unknown, not "not read yet".
@@ -282,7 +300,7 @@ fn tasks(found: Vec<overview::Task>, work: impl Fn(&str) -> Option<Work>) -> Vec
                     unsaved: work.unsaved,
                     added: work.added,
                     removed: work.removed,
-                    unrecorded: work.unrecorded,
+                    unassigned: work.unassigned,
                 }),
                 id: task.id,
                 short,

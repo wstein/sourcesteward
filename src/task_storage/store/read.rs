@@ -20,7 +20,7 @@ pub struct Overview {
 }
 
 /// Times are Unix seconds. A value that the store does not tell is absent.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Task {
     pub id: String,
     /// Absent when this version cannot read the Task.

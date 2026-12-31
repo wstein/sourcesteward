@@ -79,10 +79,10 @@ test("each state has the badge of the present viewer, ended Tasks none", () => {
 });
 test("numbers tell unread from unknown", () => {
     assert.deepEqual([undefined, null, 0, 999, 1234, 12345].map(number), ["…", "?", "0", "999", "1.2k", "12k"]);
-    const work = { files: 1, unsaved: 2, added: 3, removed: null, unrecorded: 1 };
+    const work = { files: 1, unsaved: 2, added: 3, removed: null, unassigned: 1 };
     assert.deepEqual(numbers({ ...task("1", "unsaved", null), records: 2, work }),
-        ["2 commits, 1 not recorded", "1 committed file, 2 uncommitted", "lines unknown"]);
-    assert.deepEqual(numbers(task("1", "in-work", null)), ["commits unknown", "files not read yet", "lines not read yet"]);
+        ["2 Records, 1 not assigned yet", "1 committed file, 2 uncommitted", "lines unknown"]);
+    assert.deepEqual(numbers(task("1", "in-work", null)), ["Records unknown", "files not read yet", "lines not read yet"]);
 });
 test("a mark goes and comes, at most as many as the present viewer takes", () => {
     assert.deepEqual(toggled(["a"], "a"), []);
@@ -101,9 +101,9 @@ test("the order by agent has the five fixed groups of the present viewer, by age
         [["Claude", "46"], ["Codex", "3"], ["Human", "2"], ["Other agent", "1"], ["Nobody", "5"]]);
 });
 test("what only the Records tell says that the rest is unknown", () => {
-    const work = { files: 1, unsaved: null, added: 1, removed: 0, unrecorded: null };
+    const work = { files: 1, unsaved: null, added: 1, removed: 0, unassigned: null };
     assert.deepEqual(numbers({ ...task("1", "elsewhere", null), records: 2, work }),
-        ["2 commits recorded, others unknown", "1 file in the Records, uncommitted unknown",
+        ["2 Records, others unknown", "1 file in the Records, uncommitted unknown",
             "1 lines added, 0 removed in the Records, the rest unknown"]);
     assert.equal(partial(work), true);
     assert.equal(partial({ ...work, files: null }), false);

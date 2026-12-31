@@ -29,10 +29,10 @@ export const portion = (shown: number, total: number) => Math.min(total, shown +
 /** What a Task without the usual content says of itself; empty otherwise. */
 export function note(page: WebTaskPage): string {
     switch (page.task.state) {
-        case "planned": return "Planned: not started, so it has no commits and no files yet.";
+        case "planned": return "Planned: not started, so it has no Records and no files yet.";
         case "unreadable": return "This Task cannot be read by this version. Nothing is known about its content.";
         case "elsewhere": return "Claimed, with no checkout here: only what the Records hold is shown; work that is not "
-            + "committed, and commits that are no Record, are unknown.";
+            + "committed, and Records not assigned yet, are unknown.";
         case "landed": return "Landed. " + (page.checkout ? "" : "Its checkout is gone: the Records are shown.");
         case "abandoned": return "Abandoned.";
         default: return page.checkout || !page.records ? ""
@@ -47,7 +47,7 @@ const list = (value: unknown) => value === null || Array.isArray(value);
 /** Whether an answer has the shape this page can show: an open page may be older than the server. */
 export function usable(answer: unknown, task: string): answer is WebTaskPage {
     const page = answer as Partial<WebTaskPage> | null;
-    return page?.api === "v1" && page.task?.id === task && list(page.records) && list(page.unrecorded)
+    return page?.api === "v1" && page.task?.id === task && list(page.records) && list(page.unassigned)
         && Array.isArray(page.branches) && (page.files === null || Array.isArray(page.files?.files));
 }
 

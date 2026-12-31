@@ -17,8 +17,8 @@ const shown = (group: GroupKey, badge: string, label: string, tone: string): Sho
  * `null` is not active work. */
 export const SHOWN: Record<TaskState, Shown | null> = {
     "on-stream": shown("main", "Main", "On main, not closed", "neutral"),
-    "not-started": shown("work", "Not started", "Not started · no commits of its own and a clean worktree", "draft"),
-    unsaved: shown("work", "Unsav.", "Unsaved · commits that stw has not recorded", "neutral"),
+    "not-started": shown("work", "Not started", "Not started · no Records of its own and a clean worktree", "draft"),
+    unsaved: shown("work", "Unsav.", "Unsaved · Records not assigned to this Task yet", "neutral"),
     "in-work": shown("work", "Open", "Open · in work", "neutral"),
     unread: shown("work", "\u2026", "Checkout not read", "neutral"),
     planned: shown("planned", "Plan", "Planned · not started", "neutral"),
@@ -148,14 +148,14 @@ const plural = (n: number, word: string) => n + " " + word + (n === 1 ? "" : "s"
 /** Whether only the Records could be read: without a checkout here the rest is unknown. */
 export const partial = (work: WebTask["work"]) => work !== null && work.unsaved === null && work.files !== null;
 
-/** Commits, files and lines in words, in that order; `records` is absent for a planned Task, which has none. */
+/** Records, files and lines in words, in that order; `records` is absent for a planned Task, which has none. */
 export function numbers(task: WebTask): [string, string, string] {
     const work = task.work;
     const records = task.records ?? (task.state === "planned" ? 0 : null);
     const unread = work ? "unknown" : "not read yet";
-    const commits = records === null ? "commits unknown"
-        : partial(work) ? plural(records, "commit") + " recorded, others unknown"
-            : plural(records, "commit") + (work?.unrecorded ? ", " + work.unrecorded + " not recorded" : "");
+    const commits = records === null ? "Records unknown"
+        : partial(work) ? plural(records, "Record") + ", others unknown"
+            : plural(records, "Record") + (work?.unassigned ? ", " + work.unassigned + " not assigned yet" : "");
     const files = partial(work) ? plural(work!.files!, "file") + " in the Records, uncommitted unknown"
         : work?.files == null || work.unsaved == null ? "files " + unread
         : work.unsaved ? plural(work.files, "committed file") + ", " + work.unsaved + " uncommitted"

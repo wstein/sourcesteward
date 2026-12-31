@@ -224,30 +224,46 @@ fn sequence(
         foreign.extend(other.records.into_iter().flatten());
     }
     let mut records = Vec::new();
-    let mut cursor = head;
-    loop {
+    let stop = above_stream(repo, head, object(base)?, tips, |cursor| {
         let current = oid(cursor)?;
-        if current == base {
-            records.reverse();
-            return Ok((base, records));
-        }
-        if on_stream(repo, cursor, tips)? {
-            if (records.is_empty() && !empty_task)
-                || !crate::repo::is_ancestor(repo, object(base)?, cursor)?
-            {
-                return Err(Error::preflight(format!(
-                    "Stream checkout or fast-forward at {cursor}; saved Task tip is {}. Preserve HEAD with git branch NAME HEAD, then use git checkout --detach {} to return to the saved Task tip. Inspect git status before continuing.",
-                    recorded.hex(), recorded.hex()
-                )));
-            }
-            records.reverse();
-            return Ok((current, records));
-        }
         if foreign.contains(&current) {
             return Err(Error::preflight(format!(
                 "commit {cursor} belongs to another Task"
             )));
         }
+        records.push(current);
+        Ok(())
+    })?;
+    records.reverse();
+    let current = oid(stop)?;
+    if current == base {
+        return Ok((base, records));
+    }
+    if (records.is_empty() && !empty_task) || !crate::repo::is_ancestor(repo, object(base)?, stop)?
+    {
+        return Err(Error::preflight(format!(
+            "Stream checkout or fast-forward at {stop}; saved Task tip is {}. Preserve HEAD with git branch NAME HEAD, then use git checkout --detach {} to return to the saved Task tip. Inspect git status before continuing.",
+            recorded.hex(), recorded.hex()
+        )));
+    }
+    Ok((current, records))
+}
+
+/// The one rule for where a Task's work starts below `head`: at its base, or at the first commit that is already on
+/// the Stream. `each` sees every commit above it, youngest first; a history that is not linear is not told.
+fn above_stream(
+    repo: &gix::Repository,
+    head: ObjectId,
+    base: ObjectId,
+    tips: &StreamTips,
+    mut each: impl FnMut(ObjectId) -> Result<()>,
+) -> Result<ObjectId> {
+    let mut cursor = head;
+    loop {
+        if cursor == base || on_stream(repo, cursor, tips)? {
+            return Ok(cursor);
+        }
+        each(cursor)?;
         let commit = repo.find_commit(cursor)?;
         let mut parents = commit.parent_ids();
         let parent = parents
@@ -258,12 +274,122 @@ fn sequence(
                     "ambiguous Git history: expected a linear sequence above the Task base",
                 )
             })?;
-        records.push(current);
         cursor = parent.detach();
     }
 }
 
-/// A journaled undo is already effective when Git adds replacement commits.
+/// What of a checkout is a Task's own work, as a page may say it.
+pub(crate) struct Own {
+    /// From where files and lines count; `None` when own work and other commits cannot be told apart.
+    pub base: Option<ObjectId>,
+    /// Commits that are no Record, youngest first; `None` when not to be told.
+    pub unassigned: Option<Vec<ObjectId>>,
+    /// The Records' work, replayed here, is on the Stream though stw has not recorded how it got there.
+    pub on_stream: bool,
+}
+
+/// The most commits a page reads above the Stream.
+const OWN: usize = 1000;
+
+/// `head` is the checkout of the Task with the Records `records`, oldest first; `others` are the Records of all
+/// Tasks. Reads only.
+pub(crate) fn own(
+    repo: &gix::Repository,
+    stream: &str,
+    branch: &str,
+    head: ObjectId,
+    base: ObjectId,
+    records: &[ObjectId],
+    others: &std::collections::HashSet<ObjectId>,
+) -> Own {
+    let unknown = |on_stream| Own {
+        base: None,
+        unassigned: None,
+        on_stream,
+    };
+    let recorded = records.last().copied().unwrap_or(base);
+    if head == recorded {
+        return Own {
+            base: Some(base),
+            unassigned: Some(Vec::new()),
+            on_stream: false,
+        };
+    }
+    let Some(local) = crate::repo::resolve(repo, branch) else {
+        return unknown(false);
+    };
+    let tips = StreamTips {
+        local,
+        tracking: tracking_tip(repo, stream),
+    };
+    let mut above = Vec::new();
+    let Ok(stop) = above_stream(repo, head, base, &tips, |cursor| {
+        if above.len() == OWN {
+            return Err(Error::preflight("too many commits"));
+        }
+        above.push(cursor);
+        Ok(())
+    }) else {
+        return unknown(false);
+    };
+    let kept = stop == base || records.contains(&stop);
+    if !kept {
+        if !crate::repo::is_ancestor(repo, base, stop).unwrap_or(false) {
+            return unknown(false);
+        }
+        // The checkout itself is on the Stream: its commits and the Stream's look the same.
+        if above.is_empty() && !records.is_empty() {
+            return unknown(replayed(repo, head, recorded).unwrap_or(false));
+        }
+    }
+    let mut from = if kept { base } else { stop };
+    let foreign = |id: &ObjectId| others.contains(id) && !records.contains(id);
+    // Another Task's commits below the own ones move the start up; above them nothing can be told apart.
+    if let Some(first) = above.iter().position(foreign) {
+        if !above[first..].iter().all(foreign) {
+            return unknown(false);
+        }
+        from = above[first];
+        above.truncate(first);
+    }
+    above.retain(|id| !records.contains(id));
+    Own {
+        base: Some(from),
+        unassigned: Some(above),
+        on_stream: false,
+    }
+}
+
+/// Whether the worktree HEAD reflog leads from `from` to `head` through steps that make local work.
+fn replayed(repo: &gix::Repository, head: ObjectId, from: ObjectId) -> Result<bool> {
+    let reference = repo.find_reference("HEAD")?;
+    let mut log = reference.log_iter();
+    let mut cursor = head;
+    if let Some(lines) = log.rev()? {
+        for line in lines {
+            let line = line.map_err(refusal)?;
+            if line.new_oid != cursor || !produces(&line.message) {
+                break;
+            }
+            if line.previous_oid == from {
+                return Ok(true);
+            }
+            cursor = line.previous_oid;
+        }
+    }
+    Ok(false)
+}
+
+/// Whether a reflog message stands for a step that makes local work.
+fn produces(message: &[u8]) -> bool {
+    !message.starts_with(b"cherry-pick: fast-forward")
+        && (message.starts_with(b"commit:")
+            || message.starts_with(b"commit (amend):")
+            || replay_step(message).is_some()
+            || message.starts_with(b"cherry-pick:")
+            || message.starts_with(b"revert:"))
+}
+
 fn after_undo<'a>(
     repo: &gix::Repository,
     top: &Path,
@@ -350,11 +476,7 @@ fn reconcile(
             if line.message.starts_with(b"cherry-pick: fast-forward") {
                 return Err(Error::preflight("a cherry-pick fast-forward does not establish Task ownership; check git reflog show HEAD"));
             }
-            let produced = line.message.starts_with(b"commit:")
-                || line.message.starts_with(b"commit (amend):")
-                || replay_step(&line.message).is_some()
-                || line.message.starts_with(b"cherry-pick:")
-                || line.message.starts_with(b"revert:");
+            let produced = produces(&line.message);
             // A reset alone proves nothing. Its immediate replacement must
             // be a local commit retaining all work above the reset target.
             let squash_reset = line.message.starts_with(b"reset:")

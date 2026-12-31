@@ -16,8 +16,9 @@ pub(super) struct Job {
     pub id: String,
     pub dir: PathBuf,
     pub checkout: bool,
-    pub base: Option<gix::ObjectId>,
-    pub recorded: Option<gix::ObjectId>,
+    pub task: overview::Task,
+    /// The Records of all Tasks of the repository.
+    pub others: Arc<HashSet<gix::ObjectId>>,
 }
 
 #[derive(Default)]
@@ -69,7 +70,7 @@ impl Numbers {
             let deadline = Instant::now() + BUDGET;
             for job in jobs {
                 let found =
-                    overview::work(&job.dir, job.checkout, job.base, job.recorded, deadline);
+                    overview::work(&job.dir, job.checkout, &job.task, &job.others, deadline);
                 let Ok(mut known) = this.known.lock() else {
                     return;
                 };

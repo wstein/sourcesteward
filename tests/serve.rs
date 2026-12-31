@@ -461,12 +461,12 @@ fn files_the_commits_change_and_uncommitted_files_are_counted_as_the_present_vie
     // Lines from the base to the checkout, each file once: +2 +2 +3, -2 of `kept`.
     assert_eq!(
         task_of(&found, &id)["work"],
-        serde_json::json!({"files": 2, "unsaved": 4, "added": 7, "removed": 2, "unrecorded": 0}),
+        serde_json::json!({"files": 2, "unsaved": 4, "added": 7, "removed": 2, "unassigned": 0}),
         "{found}"
     );
     assert_eq!(
         task_of(&found, &planned)["work"],
-        serde_json::json!({"files": 0, "unsaved": 0, "added": 0, "removed": 0, "unrecorded": 0})
+        serde_json::json!({"files": 0, "unsaved": 0, "added": 0, "removed": 0, "unassigned": 0})
     );
     assert_eq!(std::fs::read(one.join(".git/index")).ok(), index);
 }
@@ -602,7 +602,7 @@ fn a_task_without_a_checkout_here_tells_only_what_its_records_hold() {
         assert_eq!(task_of(&found, &id)["state"], "elsewhere", "{found}");
         assert_eq!(
             task_of(&found, &id)["work"],
-            serde_json::json!({"files": 1, "unsaved": null, "added": 1, "removed": 0, "unrecorded": null}),
+            serde_json::json!({"files": 1, "unsaved": null, "added": 1, "removed": 0, "unassigned": null}),
             "{found}"
         );
     }
@@ -620,7 +620,7 @@ fn a_file_with_a_secret_name_is_counted_and_not_read() {
     let found = counted(&server);
     assert_eq!(
         task_of(&found, &id)["work"],
-        serde_json::json!({"files": 0, "unsaved": 2, "added": null, "removed": null, "unrecorded": 0}),
+        serde_json::json!({"files": 0, "unsaved": 2, "added": null, "removed": null, "unassigned": 0}),
         "{found}"
     );
 }
@@ -755,7 +755,7 @@ fn a_task_opens_with_its_records_files_and_diffs() {
         (&"feat: first <b>".into(), &"claude".into(), &3.into()),
         "{page}"
     );
-    assert_eq!(page["unrecorded"][0]["subject"], "by hand");
+    assert_eq!(page["unassigned"][0]["subject"], "by hand");
     let files = &page["files"];
     assert_eq!(files["total"], 6, "{files}");
     // A file that is committed and changed again counts on both sides, as in the present viewer: .env and kept.
@@ -802,7 +802,7 @@ fn a_task_opens_with_its_records_files_and_diffs() {
     assert_eq!(texts(&diff, "hunk"), ["@@ -1,3 +1,4 @@"]);
 
     // The commit of a Record, as the commit page of the present viewer shows it, a secret name among its files.
-    let commit = format!("{address}/commits/{}", records[0]["id"].as_str().unwrap());
+    let commit = format!("{address}/records/{}", records[0]["id"].as_str().unwrap());
     let (status, found) = server.get(&commit);
     assert_eq!(status, 200, "{found}");
     assert!(found["message"].as_str().unwrap().contains("<script>"));
@@ -829,17 +829,17 @@ fn only_what_belongs_to_a_served_task_is_answered() {
     let server = Server::start(&[&one]);
     let address = server.task(&id);
     let key = address.split('/').nth(4).unwrap().to_owned();
-    assert_eq!(server.get(&format!("{address}/commits/{base}")).0, 200);
+    assert_eq!(server.get(&format!("{address}/records/{base}")).0, 200);
     for path in [
         format!("/api/v1/tasks/{key}/nothing"),
         format!("/api/v1/tasks/nothing/{id}"),
         format!("/api/v1/tasks/{key}/..%2F..%2Fetc"),
-        format!("{address}/commits/{foreign}"),
-        format!("{address}/commits/HEAD"),
-        format!("{address}/commits/..%2Fmain"),
+        format!("{address}/records/{foreign}"),
+        format!("{address}/records/HEAD"),
+        format!("{address}/records/..%2Fmain"),
         format!("{address}/diff/0"),
         format!("{address}/diff/kept"),
-        format!("{address}/commits/{base}/diff/99"),
+        format!("{address}/records/{base}/diff/99"),
     ] {
         let status = server.get(&path).0;
         assert!(status == 404 || status == 400, "{path}: {status}");
@@ -875,7 +875,7 @@ fn a_task_says_what_it_does_not_know_and_bounds_what_it_shows() {
         "base",
         "files",
         "records",
-        "unrecorded",
+        "unassigned",
         "description",
     ] {
         assert!(page[absent].is_null(), "{absent}: {page}");
@@ -883,7 +883,7 @@ fn a_task_says_what_it_does_not_know_and_bounds_what_it_shows() {
     let (_, page) = server.get(&server.task(&gone));
     assert_eq!(page["task"]["state"], "elsewhere");
     assert!(
-        page["checkout"].is_null() && page["unrecorded"].is_null(),
+        page["checkout"].is_null() && page["unassigned"].is_null(),
         "{page}"
     );
     assert_eq!(file_of(&page["files"], "saved").1["unsaved"], false);
@@ -949,12 +949,12 @@ fn a_task_reads_nothing_beyond_a_link_and_bounds_its_list() {
     let (_, page) = server.get(&address);
     assert_eq!(page["files"]["total"], 1002);
     assert_eq!(page["files"]["files"].as_array().unwrap().len(), 1000);
-    let commit = page["unrecorded"][0]["id"].as_str().unwrap().to_owned();
-    let found = server.get(&format!("{address}/commits/{commit}")).1;
+    let commit = page["unassigned"][0]["id"].as_str().unwrap().to_owned();
+    let found = server.get(&format!("{address}/records/{commit}")).1;
     let (at, file) = file_of(&found["files"], "sub");
     assert_eq!(file["kind"], "submodule", "{found}");
-    let (_, diff) = server.get(&format!("{address}/commits/{commit}/diff/{at}"));
-    assert!(diff["new_commit"].is_string(), "{diff}");
+    let (_, diff) = server.get(&format!("{address}/records/{commit}/diff/{at}"));
+    assert!(diff["new_record"].is_string(), "{diff}");
 }
 
 /// `git diff`'s added and removed lines of one file of the checkout against `base`.
@@ -985,7 +985,7 @@ fn no_control_or_direction_character_reaches_the_page() {
     let address = server.task(&id);
     let (_, page) = server.get(&address);
     let commit = format!(
-        "{address}/commits/{}",
+        "{address}/records/{}",
         page["records"][0]["id"].as_str().unwrap()
     );
     let (at, _) = file_of(&page["files"], "od\u{fffd}d");
@@ -1071,7 +1071,7 @@ fn numbers_are_those_of_git_diff_and_no_filter_program_starts() {
     assert_eq!((added, removed), ((1, 1), (1, 1)));
     assert_eq!(
         task_of(&found, &id)["work"],
-        serde_json::json!({"files": 0, "unsaved": 2, "added": 2, "removed": 2, "unrecorded": 0})
+        serde_json::json!({"files": 0, "unsaved": 2, "added": 2, "removed": 2, "unassigned": 0})
     );
     let address = server.task(&id);
     let (_, page) = server.get(&address);
@@ -1095,6 +1095,9 @@ fn numbers_are_those_of_git_diff_and_no_filter_program_starts() {
         (&"filtered".into(), &serde_json::Value::Null)
     );
     assert!(page["task"]["work"]["added"].is_null() && page["task"]["work"]["unsaved"].is_null());
+    // Only that file: the checkout is read, and the Task is not "not read".
+    assert_ne!(page["task"]["state"], "unread", "{page}");
+    assert_eq!(page["task"]["work"]["files"], 0);
     assert!(!marker.exists(), "a filter program ran");
 }
 
@@ -1174,7 +1177,7 @@ fn a_merge_as_base_and_an_uncommitted_submodule_move() {
     );
     let diff = server.get(&format!("{address}/diff/{at}")).1;
     assert_eq!(
-        (&diff["old_commit"], &diff["new_commit"]),
+        (&diff["old_record"], &diff["new_record"]),
         (&old.into(), &new.into()),
         "{diff}"
     );
@@ -1268,7 +1271,7 @@ fn a_landed_and_an_unreadable_task_open() {
         (200, &"unreadable".into()),
         "{page}"
     );
-    for absent in ["base", "files", "records", "checkout", "unrecorded"] {
+    for absent in ["base", "files", "records", "checkout", "unassigned"] {
         assert!(page[absent].is_null(), "{absent}: {page}");
     }
 }
@@ -1320,12 +1323,104 @@ fn a_raised_gitlink_lists_the_commits_between() {
     let raised = git(&tree, &["rev-parse", "HEAD"]);
 
     let server = Server::start(&[&one]);
-    let commit = format!("{}/commits/{raised}", server.task(&id));
+    let commit = format!("{}/records/{raised}", server.task(&id));
     let (at, _) = file_of(&server.get(&commit).1["files"], "sub");
     let (_, diff) = server.get(&format!("{commit}/diff/{at}"));
-    assert_eq!(diff["old_commit"], old.as_str(), "{diff}");
-    let between = diff["commits"].as_array().unwrap();
+    assert_eq!(diff["old_record"], old.as_str(), "{diff}");
+    let between = diff["records"].as_array().unwrap();
     assert_eq!(between.len(), 1);
     assert_eq!(between[0]["subject"], "second");
     assert_eq!(diff["more"], false);
+}
+
+fn write_record(tree: &PathBuf, actor: &str, file: &str) {
+    std::fs::write(tree.join(file), format!("{file}\n")).unwrap();
+    record(tree, actor, file, &format!("feat: {file}"));
+}
+
+#[test]
+fn records_of_the_stream_and_of_other_tasks_are_no_work_of_this_one() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    stw(&one, &["init"]);
+    let (mine, tree) = started(&one, "mine", "starter");
+    let (other, theirs) = started(&one, "other", "second");
+    for file in ["a", "b", "c"] {
+        write_record(&tree, "starter", file);
+    }
+    for file in ["k1", "k2"] {
+        write_record(&theirs, "second", file);
+    }
+    // The other Task lands with plain Git; this one is rebased on it and goes on with plain Git.
+    git(
+        &one,
+        &[
+            "merge",
+            "-q",
+            "--ff-only",
+            &git(&theirs, &["rev-parse", "HEAD"]),
+        ],
+    );
+    git(&tree, &["rebase", "-q", "main"]);
+    std::fs::write(tree.join("d"), "d\n").unwrap();
+    git(&tree, &["add", "d"]);
+    git(&tree, &["commit", "-q", "-m", "feat: d"]);
+
+    let server = Server::start(&[&one]);
+    let address = server.task(&mine);
+    let (_, page) = server.get(&address);
+    let work = &page["task"]["work"];
+    assert_eq!(work["unassigned"], 4, "{page}");
+    assert_eq!(
+        (&work["files"], &work["added"]),
+        (&4.into(), &4.into()),
+        "{work}"
+    );
+    assert_eq!(page["unassigned"].as_array().unwrap().len(), 4);
+    assert!(page["files"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|file| !file["path"].as_str().unwrap().starts_with('k')));
+
+    // Now main moves onto it: its commits and those of the Stream look the same.
+    git(
+        &one,
+        &[
+            "merge",
+            "-q",
+            "--ff-only",
+            &git(&tree, &["rev-parse", "HEAD"]),
+        ],
+    );
+    let (_, page) = server.get(&address);
+    let work = &page["task"]["work"];
+    assert_eq!(page["task"]["state"], "on-stream", "{page}");
+    for unknown in ["unassigned", "files", "added", "removed"] {
+        assert!(work[unknown].is_null(), "{unknown}: {work}");
+    }
+    assert!(page["unassigned"].is_null(), "{page}");
+    assert_eq!(page["records"].as_array().unwrap().len(), 3);
+
+    // A checkout that was only moved to the Stream is not the Task's work on it.
+    git(&tree, &["checkout", "-q", "--detach", "main~6"]);
+    assert_ne!(server.get(&address).1["task"]["state"], "on-stream");
+
+    // Another Task's Records below the own work are left out of it.
+    let (third, top) = started(&one, "third", "third");
+    let (_, fourth) = started(&one, "fourth", "fourth");
+    write_record(&fourth, "fourth", "k3");
+    let head = git(&fourth, &["rev-parse", "HEAD"]);
+    git(&top, &["checkout", "-q", "--detach", &head]);
+    std::fs::write(top.join("t"), "t\n").unwrap();
+    git(&top, &["add", "t"]);
+    git(&top, &["commit", "-q", "-m", "feat: t"]);
+    let (_, page) = server.get(&server.task(&third));
+    let work = &page["task"]["work"];
+    assert_eq!(
+        (&work["unassigned"], &work["files"], &work["added"]),
+        (&1.into(), &1.into(), &1.into()),
+        "{page}"
+    );
+    assert_ne!(third, other);
 }

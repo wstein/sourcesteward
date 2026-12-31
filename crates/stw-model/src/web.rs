@@ -10,7 +10,7 @@ pub enum TaskState {
     NotStarted,
     /// No Record, and the checkout is not read yet or cannot be read.
     Unread,
-    /// The checkout holds commits that are no Record.
+    /// The checkout holds Records not assigned to the Task.
     Unsaved,
     InWork,
     Planned,
@@ -49,8 +49,8 @@ record!(WebWork {
     /// Files that differ from the last commit, untracked included; none of them counts in `files`.
     unsaved:Option<u64>,
     added:Option<u64>, removed:Option<u64>,
-    /// Commits of the checkout that are no Record yet.
-    unrecorded:Option<u64>
+    /// Commits of the checkout not assigned to the Task yet.
+    unassigned:Option<u64>
 });
 
 /// Whose commits wait, compared with the configured identity.
@@ -123,7 +123,7 @@ record!(Overview {
     repositories:Vec<WebRepository>
 });
 
-// A commit of a Task: a Record, a commit that is no Record yet, or its base.
+// A Record of a Task, one not assigned to it yet, or its base.
 record!(WebCommit {
     id:String,
     subject:String,
@@ -227,14 +227,14 @@ record!(WebDiff {
     lines:Vec<WebLine>,
     /// Lines beyond the limit are left out, or a long line is shortened.
     cut:bool,
-    /// The commits of a submodule.
-    old_commit:Option<String>, new_commit:Option<String>,
-    /// The commits of a raised submodule, at most 20; absent when it is not read.
-    commits:Option<Vec<WebSubject>>, more:bool
+    /// The Records of a submodule.
+    old_record:Option<String>, new_record:Option<String>,
+    /// The Records of a raised submodule, at most 20; absent when it is not read.
+    records:Option<Vec<WebSubject>>, more:bool
 });
 
 record!(WebCommitPage {
-    commit:WebCommit,
+    record:WebCommit,
     message:String, message_cut:bool,
     parents:Vec<String>,
     files:Option<WebFiles>
@@ -254,8 +254,8 @@ record!(WebTaskPage {
     checkout:Option<String>,
     /// The youngest first, at most 200; absent for a Task without Records or unreadable.
     records:Option<Vec<WebCommit>>,
-    /// Commits of the checkout that are no Record yet, at most 50; absent without a checkout.
-    unrecorded:Option<Vec<WebCommit>>,
+    /// Commits of the checkout not assigned to the Task yet, at most 50; absent without a checkout.
+    unassigned:Option<Vec<WebCommit>>,
     /// The body of the youngest Record.
     description:Option<String>,
     /// From the base to the checkout, without one to the youngest Record; absent when not read.

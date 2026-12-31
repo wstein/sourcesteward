@@ -15,7 +15,7 @@
         const from = source, _ = version;
         let stale = false;
         fetch(from, { cache: "no-store" }).then(async answer => {
-            if (!answer.ok) throw new Error(answer.status === 404 ? "This commit is not one of the Task." : "Could not read the commit.");
+            if (!answer.ok) throw new Error(answer.status === 404 ? "This Record is not one of the Task." : "Could not read the Record.");
             const found: WebCommitPage = await answer.json();
             if (!stale) { page = found; trouble = ""; }
         }).catch(error => { if (!stale) trouble = error.message; });
@@ -26,11 +26,11 @@
 <div class="commit-open">
     {#if trouble}<p class="side-note wait-warning">{trouble}</p>{/if}
     {#if !page}
-        {#if !trouble}<p class="side-note">Reading commit…</p>{/if}
+        {#if !trouble}<p class="side-note">Reading Record…</p>{/if}
     {:else}
         <p class="commit-facts">
-            <code>{page.commit.id}</code> <Copy value={page.commit.id} label="Copy commit ID" />
-            <span>{page.commit.author} · {when(page.commit.time)}</span>
+            <code>{page.record.id}</code> <Copy value={page.record.id} label="Copy Record ID" />
+            <span>{page.record.author} · {when(page.record.time)}</span>
             {#if page.parents.length}<span>parent {page.parents.map(id => id.slice(0, 8)).join(", ")}</span>{/if}
         </p>
         <pre class="commit-message">{page.message}</pre>
@@ -38,7 +38,7 @@
         {#if page.files}
             <Files files={page.files} {source} {route} {version} start />
         {:else}
-            <p class="side-note">The files of this commit are not read.</p>
+            <p class="side-note">The files of this Record are not read.</p>
         {/if}
     {/if}
 </div>

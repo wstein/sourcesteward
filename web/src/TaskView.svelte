@@ -51,6 +51,15 @@
     const times = $derived(task ? "Created " + when(task.created_at) + "\nClaimed " + when(task.claimed_at)
         + "\nIn this state since " + when(task.since) : "");
 
+    // What a tab holds beyond its number: "?" where the checkout does not tell.
+    function more(tab: Tab): number | string {
+        if (!page!.checkout) return 0;
+        if (tab === "records") return task!.work && task!.work.unassigned === null ? "?" : page!.unassigned?.length ?? 0;
+        return task!.work && task!.work.unsaved === null ? "?" : task!.work?.unsaved ?? 0;
+    }
+    // Where the Task's own Records cannot be told from others, only what is not committed is listed.
+    const apart = $derived(!!page?.checkout && task?.work?.unassigned === null && task.work.files === null);
+
     function keys(event: KeyboardEvent) {
         const at = TABS.indexOf(route.tab);
         const next = event.key === "Home" ? 0 : event.key === "End" ? TABS.length - 1
@@ -110,7 +119,7 @@
     <div class="tabs" role="tablist" aria-label="Task details">
         {#each TABS as tab}
             {const count = $derived(tab === "records" ? records : task!.work?.files ?? (planned ? 0 : null))}
-            {const extra = $derived(tab === "records" ? page!.unrecorded?.length ?? 0 : task!.work?.unsaved ?? 0)}
+            {const extra = $derived(more(tab))}
             <button type="button" id="tab-{tab}" role="tab" aria-selected={route.tab === tab} aria-controls="task-tab"
                 tabindex={route.tab === tab ? 0 : -1} onkeydown={keys}
                 onclick={() => { location.hash = format({ ...route, tab, commit: null }); }}>
@@ -134,16 +143,16 @@
                     {/if}
                 </div>
             {/if}
-            {#if page.unrecorded?.length}
+            {#if page.unassigned?.length}
                 <div class="not-saved">
-                    <h2>Not saved ({page.unrecorded.length}{page.unrecorded.length === 50 ? "+" : ""})</h2>
-                    <Commits commits={page.unrecorded} {route} {version} />
-                    <p class="side-note">Commits of the worktree that are no Record yet.</p>
+                    <h2>Not assigned ({page.unassigned.length}{page.unassigned.length === 50 ? "+" : ""})</h2>
+                    <Commits commits={page.unassigned} {route} {version} />
+                    <p class="side-note">Not assigned to this Task yet.</p>
                 </div>
             {/if}
             {#if page.base}
                 <p class="base-line">Base <a href={format({ ...route, commit: route.commit === page.base.id ? null : page.base.id })}><code>{page.base.id.slice(0, 7)}</code></a></p>
-                {#if route.commit === page.base.id}<Commit source="{source}/commits/{route.commit}" {route} {version} />{/if}
+                {#if route.commit === page.base.id}<Commit source="{source}/records/{route.commit}" {route} {version} />{/if}
             {/if}
             {#if page.records}
                 <h2>Records ({records ?? "?"})</h2>
@@ -157,7 +166,8 @@
                 <p class="side-note">{planned ? "No Record yet." : "The Records are unknown."}</p>
             {/if}
         {:else if page.files}
-            <h2>{page.checkout ? "Files from base to worktree" : "Files in the Records"} ({page.files.total})</h2>
+            <h2>{apart ? "Uncommitted files" : page.checkout ? "Files from base to worktree" : "Files in the Records"} ({page.files.total})</h2>
+            {#if apart}<p class="side-note">Which Records are this Task's own cannot be told: only uncommitted files are listed.</p>{/if}
             <Files files={page.files} {source} {route} {version} />
         {:else}
             <p class="side-note">{planned ? "No file is changed yet." : "The changed files are not known."}</p>

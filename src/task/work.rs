@@ -2,13 +2,17 @@
 //! starts no program, and stops at its limits with "unknown" rather than a part of the answer.
 use crate::error::{Error, Result};
 use crate::task::changes::{self, Disk, Sides};
+use crate::task_storage::store::commit;
+pub(crate) use crate::task_storage::store::commit::Own;
+use crate::task_storage::store::read::Task;
 use gix::ObjectId;
+use std::collections::HashSet;
 use std::path::Path;
 use std::time::Instant;
 
 /// `None` is unknown. `files` are those the commits change, `unsaved` those in which the checkout differs from its
-/// last commit: a file can be both, as the present viewer counts. Lines are the net change from the base to the
-/// checkout.
+/// last commit: a file can be both, as the present viewer counts. Lines are the net change from where the Task's own
+/// work starts to the checkout.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Work {
     pub files: Option<u64>,
@@ -16,36 +20,63 @@ pub struct Work {
     pub added: Option<u64>,
     pub removed: Option<u64>,
     /// Commits of the checkout that stw has not recorded yet.
-    pub unrecorded: Option<u64>,
+    pub unassigned: Option<u64>,
+    /// Git lists a file of the checkout as changed, though its count may be unknown.
+    pub dirty: bool,
+    /// The work of the Records is on the Stream under commits that are not recorded.
+    pub on_stream: bool,
 }
 
-/// `dir` is the checkout, or without one the served repository. `base` is absent for a planned Task, which has
-/// changed nothing; `recorded` is the last Record, else the base. Without a checkout only what the Records hold is
-/// counted: unsaved files and unrecorded commits are unknown.
+/// `dir` is the checkout, or without one the served repository. A planned Task has no base and has changed nothing.
+/// `others` are the Records of all Tasks. Without a checkout only what the Records hold is counted: unsaved files
+/// and unassigned commits are unknown.
 pub fn work(
     dir: &Path,
     checkout: bool,
-    base: Option<ObjectId>,
-    recorded: Option<ObjectId>,
+    task: &Task,
+    others: &HashSet<ObjectId>,
     deadline: Instant,
 ) -> Work {
-    let (Some(base), Some(recorded)) = (base, recorded) else {
+    let (Some(base), Some(recorded)) = (task.base, task.recorded) else {
         return Work {
             files: Some(0),
             unsaved: Some(0),
             added: Some(0),
             removed: Some(0),
-            unrecorded: Some(0),
+            unassigned: Some(0),
+            ..Work::default()
         };
     };
-    read(dir, checkout, base, recorded, deadline).unwrap_or_default()
+    read(dir, checkout, task, base, recorded, others, deadline).unwrap_or_default()
+}
+
+/// The commits of a checkout that are the Task's own work, by the rule of `stw task commit`.
+pub(crate) fn own(
+    repo: &gix::Repository,
+    task: &Task,
+    head: ObjectId,
+    base: ObjectId,
+    others: &HashSet<ObjectId>,
+) -> Own {
+    match (&task.stream, &task.branch) {
+        (Some(stream), Some(branch)) => {
+            commit::own(repo, stream, branch, head, base, &task.history, others)
+        }
+        _ => Own {
+            base: None,
+            unassigned: None,
+            on_stream: false,
+        },
+    }
 }
 
 fn read(
     dir: &Path,
     checkout: bool,
+    task: &Task,
     base: ObjectId,
     recorded: ObjectId,
+    others: &HashSet<ObjectId>,
     deadline: Instant,
 ) -> Result<Work> {
     let repo = crate::repo::open(dir)?;
@@ -55,8 +86,12 @@ fn read(
         recorded
     };
     let mut found = Work::default();
+    let mut from = Some(base);
     if checkout {
-        found.unrecorded = Some(crate::repo::count_range(&repo, head, recorded)? as u64);
+        let own = own(&repo, task, head, base, others);
+        found.unassigned = own.unassigned.map(|ids| ids.len() as u64);
+        found.on_stream = own.on_stream;
+        from = own.base;
     }
     let top = match checkout {
         true => Some(
@@ -65,15 +100,17 @@ fn read(
         ),
         false => None,
     };
-    let old = repo.find_commit(base)?.tree()?;
+    // Without a start of its own only what is not saved can be said.
+    let old = repo.find_commit(from.unwrap_or(head))?.tree()?;
     let new = repo.find_commit(head)?.tree()?;
     let entries = changes::between(&repo, &old, &new, top, deadline)?;
     if entries.len() > changes::PATHS {
         return Ok(found);
     }
     let unsaved = entries.iter().filter(|entry| entry.unsaved).count();
-    found.files = Some(entries.iter().filter(|entry| entry.committed).count() as u64);
+    found.files = from.map(|_| entries.iter().filter(|entry| entry.committed).count() as u64);
     found.unsaved = checkout.then_some(unsaved as u64);
+    found.dirty = unsaved > 0;
     let mut disk = top.map(|top| Disk::new(&repo, top)).transpose()?;
     // Whether a file behind a filter program differs from its commit is not known.
     if let Some(disk) = &mut disk {
@@ -83,6 +120,9 @@ fn read(
                 return Ok(found);
             }
         }
+    }
+    if from.is_none() {
+        return Ok(found);
     }
     let (mut added, mut removed) = (0u64, 0u64);
     for entry in &entries {

@@ -10,7 +10,7 @@ export function parse(hash: string): Route | null {
     const found = new URLSearchParams(hash.replace(/^#/, ""));
     const [repo, task, ...rest] = (found.get("task") ?? "").split("/");
     if (!KEY.test(repo ?? "") || !KEY.test(task ?? "") || rest.length) return null;
-    const commit = found.get("commit");
+    const commit = found.get("record");
     return {
         repo, task, tab: found.get("tab") === "files" ? "files" : "records",
         commit: commit !== null && COMMIT.test(commit) ? commit : null,
@@ -20,7 +20,7 @@ export function parse(hash: string): Route | null {
 
 export function format(route: Route): string {
     return "#task=" + route.repo + "/" + route.task + (route.tab === "files" ? "&tab=files" : "")
-        + (route.commit ? "&commit=" + route.commit : "") + (route.split ? "&split=1" : "");
+        + (route.commit ? "&record=" + route.commit : "") + (route.split ? "&split=1" : "");
 }
 
 /** Where the server answers about this Task. */

@@ -48,13 +48,13 @@ text only. -->
         {#if !trouble}<p class="side-note">Reading diff…</p>{/if}
     {:else if diff.kind === "submodule"}
         <div class="gitlink">
-            <p>Submodule: <code>{diff.old_commit ?? "none"}</code> to <code>{diff.new_commit ?? "none or not committed"}</code></p>
-            {#if diff.commits?.length}
-                <h4>Commits in old..new</h4>
-                <ul>{#each diff.commits as commit (commit.id)}<li><code>{commit.id.slice(0, 8)}</code> {commit.subject}</li>{/each}</ul>
-                {#if diff.more}<p>Showing the first {diff.commits.length} commits.</p>{/if}
+            <p>Submodule: <code>{diff.old_record ?? "none"}</code> to <code>{diff.new_record ?? "none or not committed"}</code></p>
+            {#if diff.records?.length}
+                <h4>Records in old..new</h4>
+                <ul>{#each diff.records as commit (commit.id)}<li><code>{commit.id.slice(0, 8)}</code> {commit.subject}</li>{/each}</ul>
+                {#if diff.more}<p>Showing the first {diff.records.length} Records.</p>{/if}
             {:else}
-                <p class="side-note">{diff.commits ? "No commit between them." : "The commits between them are not read."}</p>
+                <p class="side-note">{diff.records ? "No Record between them." : "The Records between them are not read."}</p>
             {/if}
         </div>
     {:else if NOTICE[diff.kind]}

@@ -78,9 +78,9 @@ pub(super) fn serve(port: u16, roots: Vec<PathBuf>) -> Result<u8> {
             .route("/api/v1/events", get(events))
             .route("/api/v1/tasks/{repo}/{task}", get(task))
             .route("/api/v1/tasks/{repo}/{task}/diff/{file}", get(net_diff))
-            .route("/api/v1/tasks/{repo}/{task}/commits/{commit}", get(commit))
+            .route("/api/v1/tasks/{repo}/{task}/records/{record}", get(commit))
             .route(
-                "/api/v1/tasks/{repo}/{task}/commits/{commit}/diff/{file}",
+                "/api/v1/tasks/{repo}/{task}/records/{record}/diff/{file}",
                 get(commit_diff),
             )
             .layer(middleware::from_fn(move |request: Request, next: Next| {
