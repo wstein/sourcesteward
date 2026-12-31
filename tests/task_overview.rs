@@ -206,6 +206,36 @@ fn the_end_of_a_task_is_the_time_of_the_step_that_ended_it() {
     assert_eq!(row(&r, &open).ended_at, None);
 }
 
+/// The history only grows: a second look reads what is new, not what it has seen.
+#[test]
+fn a_second_look_reads_only_the_new_steps_of_the_history() {
+    let r = Repo::new();
+    for title in ["a", "b", "c", "d"] {
+        r.run(&["task", "create", title]);
+    }
+    let walked = || tasks(&r.0).unwrap().unwrap().walked;
+    let first = walked();
+    assert!(first >= 4, "{first}");
+    assert_eq!(walked(), 0);
+    let e = r.run(&["task", "create", "e"]);
+    assert_eq!(walked(), 1);
+    let kept = row(&r, &e);
+    assert!(kept.created_at.is_some());
+    let ids = |n: usize| {
+        let found = tasks(&r.0).unwrap().unwrap().tasks;
+        assert_eq!(found.len(), n);
+        assert!(
+            found.iter().all(|task| task.created_at.is_some()),
+            "{found:?}"
+        );
+    };
+    ids(5);
+    // A history that does not lead back to the one seen is read from its start.
+    r.git(&["update-ref", "refs/stw/v2/state", "refs/stw/v2/state~2"]);
+    assert!(walked() > 1);
+    ids(3);
+}
+
 #[test]
 fn what_cannot_be_read_is_listed_as_unknown() {
     let r = Repo::new();

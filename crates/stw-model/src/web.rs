@@ -90,8 +90,6 @@ record!(WebTask {
     records:Option<u64>,
     /// The youngest Record.
     record:Option<String>, record_at:Option<i64>,
-    /// Of a landed or abandoned Task: when it ended, where the history tells it.
-    ended_at:Option<i64>,
     /// The tool that the youngest Record with a known co-author names.
     author:Option<AgentTool>,
     /// The tool of the holder: from its name, else from that co-author.
@@ -101,6 +99,16 @@ record!(WebTask {
     /// When stw recorded something about the Task in the last hour, oldest first.
     activity:Vec<i64>
 });
+
+record!(WebEnd {
+    /// The `key` of the repository and the ID of the Task.
+    repository: String,
+    task: String,
+    /// When the Task landed or was abandoned, in Unix seconds.
+    at: i64
+});
+
+record!(WebEnds { api:String, ends:Vec<WebEnd> });
 
 record!(WebRepository {
     /// Of the served folder, stable and its own: two clones of one repository differ only here and in the name.

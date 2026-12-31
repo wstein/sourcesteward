@@ -1,0 +1,45 @@
+{
+  "$defs": {
+    "WebEnd": {
+      "properties": {
+        "at": {
+          "description": "When the Task landed or was abandoned, in Unix seconds.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "repository": {
+          "description": "The `key` of the repository and the ID of the Task.",
+          "type": "string"
+        },
+        "task": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "repository",
+        "task"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/api/1/ends.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "api": {
+      "type": "string"
+    },
+    "ends": {
+      "items": {
+        "$ref": "#/$defs/WebEnd"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "api",
+    "ends"
+  ],
+  "title": "WebEnds",
+  "type": "object"
+}

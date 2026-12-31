@@ -17,6 +17,11 @@ export interface WebCommit {
   time: number;
   tool: AgentTool | null;
 }
+export interface WebEnd {
+  at: number;
+  repository: string;
+  task: string;
+}
 export interface WebFile {
   added: number | null;
   kind: FileKind;
@@ -81,7 +86,6 @@ export interface WebTask {
   author: AgentTool | null;
   claimed_at: number | null;
   created_at: number | null;
-  ended_at: number | null;
   holder: string | null;
   id: string;
   record: string | null;
@@ -140,4 +144,8 @@ export interface WebDiff {
   old_record: string | null;
   path: string;
   records: WebSubject[] | null;
+}
+export interface WebEnds {
+  api: string;
+  ends: WebEnd[];
 }

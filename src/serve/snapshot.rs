@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex;
 use stw_model::web::{
-    AgentTool, Overview, TaskState, Unavailable, WebRepository, WebTask, WebWork,
+    AgentTool, Overview, TaskState, Unavailable, WebEnd, WebEnds, WebRepository, WebTask, WebWork,
 };
 
 const UNAVAILABLE: [Unavailable; 8] = [
@@ -29,6 +29,28 @@ pub(super) fn root(dir: &Path) -> Option<PathBuf> {
         .unwrap_or_else(|| repo.common_dir().to_owned())
         .canonicalize()
         .ok()
+}
+
+/// When the ended Tasks ended: asked for by the Tasks page only.
+pub(super) fn ends(roots: &[PathBuf]) -> WebEnds {
+    let ends = roots.iter().flat_map(|root| {
+        let tasks = overview::tasks(root)
+            .ok()
+            .flatten()
+            .map(|found| found.tasks);
+        let repository = stand_in(root);
+        tasks.into_iter().flatten().filter_map(move |task| {
+            Some(WebEnd {
+                repository: repository.clone(),
+                at: task.ended_at?,
+                task: task.id,
+            })
+        })
+    });
+    WebEnds {
+        api: "v1".into(),
+        ends: ends.collect(),
+    }
 }
 
 pub(super) fn overview(roots: &[PathBuf], numbers: &Numbers) -> Overview {
@@ -331,7 +353,6 @@ fn tasks(found: Vec<overview::Task>, work: impl Fn(&str) -> Option<Work>) -> Vec
                 records: task.records.map(|n| n as u64),
                 record: task.history.last().map(ToString::to_string),
                 record_at: task.recorded_at,
-                ended_at: task.ended_at,
                 activity: task.activity,
             }
         })
@@ -339,9 +360,13 @@ fn tasks(found: Vec<overview::Task>, work: impl Fn(&str) -> Option<Work>) -> Vec
 }
 
 fn short(ids: &BTreeSet<&str>, id: &str) -> String {
-    let shared = ids
-        .iter()
-        .filter(|other| **other != id)
+    use std::ops::Bound::{Excluded, Unbounded};
+    // In sorted order the longest shared start is with a neighbour.
+    let below = ids.range::<str, _>((Unbounded, Excluded(id))).next_back();
+    let above = ids.range::<str, _>((Excluded(id), Unbounded)).next();
+    let shared = [below, above]
+        .into_iter()
+        .flatten()
         .map(|other| {
             id.bytes()
                 .zip(other.bytes())

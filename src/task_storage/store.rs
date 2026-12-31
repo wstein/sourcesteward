@@ -429,3 +429,4 @@ pub(crate) mod commit;
 pub(crate) mod read;
 pub(crate) mod save;
 pub(crate) mod start;
+mod walk;

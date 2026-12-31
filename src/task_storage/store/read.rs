@@ -1,10 +1,11 @@
 //! Every Task of one repository with its derived state. Reads only, from one metadata tree.
 use super::start::Claim;
+use super::walk::walk;
 use super::*;
 use crate::task::checkout;
 use crate::task::domain::{self, Life};
 use crate::task_storage::{Lifecycle, Task as Stored};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 pub use crate::task::domain::State;
@@ -17,6 +18,8 @@ pub struct Overview {
     pub root: PathBuf,
     /// Ordered by ID.
     pub tasks: Vec<Task>,
+    /// How many metadata commits this answer had to read.
+    pub walked: usize,
 }
 
 /// Times are Unix seconds. A value that the store does not tell is absent.
@@ -63,11 +66,8 @@ pub struct Task {
     pub activity: Vec<i64>,
 }
 
-/// How far back activity is read, and over how many metadata commits at most.
+/// How far back activity is read.
 const ACTIVITY_SECONDS: i64 = 3600;
-const ACTIVITY_COMMITS: usize = 1000;
-/// How many metadata commits at most are compared to find when Tasks ended.
-const ENDED_COMMITS: usize = 10_000;
 
 /// `None` in a repository that `stw init` has not registered.
 pub fn tasks(dir: &Path) -> Result<Option<Overview>> {
@@ -86,21 +86,25 @@ pub fn tasks(dir: &Path) -> Result<Option<Overview>> {
     let root = crate::repo::worktrees::main_work_tree(&repo)
         .unwrap_or_else(|| repo.common_dir().to_owned())
         .canonicalize()?;
+    // Each folder is read once: looking up every Task by its path reads them again for each.
+    let claims = claim_files(&tree).map_err(refusal)?;
+    let tips: Vec<Option<gix::ObjectId>> = (state.streams.iter())
+        .map(|stream| crate::repo::resolve(&repo, &stream.branch))
+        .collect();
     let mut tasks = BTreeMap::new();
-    for (id, path) in files(&tree).map_err(refusal)? {
-        let row = read(&repo, &tree, tip, &state, &id, &path);
+    for (id, file) in files(&tree).map_err(refusal)? {
+        let claim = claims.get(&id).copied();
+        let row = read(&repo, (&tree, tip), &state, &tips, &id, file, claim);
         tasks.insert(id, row);
     }
     let now = gix::date::Time::now_local_or_utc().seconds;
-    let ending = (tasks.values())
-        .filter(|task| matches!(task.state, State::Landed | State::Abandoned))
-        .map(|task| task.id.clone())
-        .collect();
-    let history =
-        history(&repo, tip, tasks.len(), now - ACTIVITY_SECONDS, ending).map_err(refusal)?;
-    for (id, time) in history.ended {
+    let ids: Vec<&str> = tasks.keys().map(String::as_str).collect();
+    let (history, walked) = walk(&repo, tip, &ids, now - ACTIVITY_SECONDS).map_err(refusal)?;
+    for (id, time) in history.changed {
         if let Some(task) = tasks.get_mut(&id) {
-            task.ended_at = Some(time);
+            if matches!(task.state, State::Landed | State::Abandoned) {
+                task.ended_at = Some(time);
+            }
         }
     }
     for (id, time) in history.created {
@@ -120,30 +124,59 @@ pub fn tasks(dir: &Path) -> Result<Option<Overview>> {
         repository: key(state.repository),
         root,
         tasks: tasks.into_values().collect(),
+        walked,
     }))
 }
 
-/// ID and path of every Task file.
-fn files(tree: &gix::Tree<'_>) -> StoreResult<Vec<(String, String)>> {
+/// A file of the metadata tree; `None` where it is not a regular one.
+type File = Option<gix::ObjectId>;
+
+/// The names and files of a folder.
+fn entries(tree: &gix::Tree<'_>) -> StoreResult<Vec<(String, File)>> {
+    let mut found = vec![];
+    for entry in tree.iter() {
+        let entry = entry?;
+        let file = (entry.mode().kind() == EntryKind::Blob).then(|| entry.object_id());
+        found.push((entry.filename().to_string(), file));
+    }
+    Ok(found)
+}
+
+/// ID and file of every Task.
+fn files(tree: &gix::Tree<'_>) -> StoreResult<Vec<(String, File)>> {
     let Some(tasks) = tree.lookup_entry_by_path("tasks")? else {
         return Ok(vec![]);
     };
     let mut files = vec![];
     for shard in tasks.object()?.try_into_tree()?.iter() {
-        let shard = shard?;
-        for file in shard.object()?.try_into_tree()?.iter() {
-            let name = file?.filename().to_string();
+        for (name, file) in entries(&shard?.object()?.try_into_tree()?)? {
             if let Some(id) = name.strip_suffix(".cbor") {
-                let path = format!("tasks/{}/{name}", shard.filename());
-                files.push((id.to_owned(), path));
+                files.push((id.to_owned(), file));
             }
         }
     }
     Ok(files)
 }
 
-fn stored(tree: &gix::Tree<'_>, id: &str, path: &str) -> Option<Stored> {
-    let raw = blob(tree, path).ok()?;
+/// The claim files by Task ID.
+fn claim_files(tree: &gix::Tree<'_>) -> StoreResult<HashMap<String, File>> {
+    let Some(claims) = tree.lookup_entry_by_path("claims")? else {
+        return Ok(HashMap::new());
+    };
+    let entries = entries(&claims.object()?.try_into_tree()?)?;
+    Ok(entries
+        .into_iter()
+        .filter_map(|(name, file)| Some((name.strip_suffix(".json")?.to_owned(), file)))
+        .collect())
+}
+
+fn data(repo: &gix::Repository, file: File) -> StoreResult<Vec<u8>> {
+    let file = file.ok_or("expected regular metadata file")?;
+    Ok(repo.find_object(file)?.try_into_blob()?.data.clone())
+}
+
+fn stored(repo: &gix::Repository, id: &str, file: File) -> Option<Stored> {
+    let raw = data(repo, file).ok()?;
     match Document::read(&raw).ok()?.entry() {
         Ok(Entry::Task(task)) if key(task.id) == id => Some(task.clone()),
         _ => None,
@@ -151,12 +184,11 @@ fn stored(tree: &gix::Tree<'_>, id: &str, path: &str) -> Option<Stored> {
 }
 
 /// `Err` for a claim that cannot be trusted, `Ok(None)` for no claim.
-fn claim_of(tree: &gix::Tree<'_>, id: &str) -> StoreResult<Option<Claim>> {
-    let path = format!("claims/{id}.json");
-    if tree.lookup_entry_by_path(&path)?.is_none() {
+fn claim_of(repo: &gix::Repository, id: &str, file: Option<File>) -> StoreResult<Option<Claim>> {
+    let Some(file) = file else {
         return Ok(None);
-    }
-    let claim: Claim = serde_json::from_slice(&blob(tree, &path)?)?;
+    };
+    let claim: Claim = serde_json::from_slice(&data(repo, file)?)?;
     if claim.task != id {
         return Err("claim of another Task".into());
     }
@@ -165,11 +197,12 @@ fn claim_of(tree: &gix::Tree<'_>, id: &str) -> StoreResult<Option<Claim>> {
 
 fn read(
     repo: &gix::Repository,
-    tree: &gix::Tree<'_>,
-    tip: gix::ObjectId,
+    (tree, tip): (&gix::Tree<'_>, gix::ObjectId),
     registration: &Registration,
+    tips: &[Option<gix::ObjectId>],
     id: &str,
-    path: &str,
+    file: File,
+    claim: Option<File>,
 ) -> Task {
     let mut row = Task {
         id: id.to_owned(),
@@ -194,13 +227,11 @@ fn read(
         author: None,
         activity: Vec::new(),
     };
-    let Some(task) = stored(tree, id, path) else {
+    let Some(task) = stored(repo, id, file) else {
         return row;
     };
-    let stream = registration
-        .streams
-        .iter()
-        .find(|stream| stream.id == task.target);
+    let at = (registration.streams.iter()).position(|stream| stream.id == task.target);
+    let stream = at.map(|at| &registration.streams[at]);
     row.stream = stream.map(|stream| stream.name.clone());
     row.branch = stream.map(|stream| stream.branch.clone());
     row.records = task.records.as_ref().map(Vec::len);
@@ -215,13 +246,11 @@ fn read(
     });
     row.author = author(repo, &records);
     row.predecessor = task.predecessor.as_ref().map(|before| key(before.task));
-    row.on_stream = stream
-        .and_then(|stream| crate::repo::resolve(repo, &stream.branch))
-        .is_some_and(|tip| {
-            !records.is_empty()
-                && (records.iter().rev())
-                    .all(|record| crate::repo::is_ancestor(repo, *record, tip).unwrap_or(false))
-        });
+    row.on_stream = at.and_then(|at| tips[at]).is_some_and(|tip| {
+        !records.is_empty()
+            && (records.iter().rev())
+                .all(|record| crate::repo::is_ancestor(repo, *record, tip).unwrap_or(false))
+    });
     row.history = records;
     let has_base = task.base.is_some();
     row.title = Some(task.title);
@@ -230,7 +259,7 @@ fn read(
         Lifecycle::Landed => Life::Landed,
         Lifecycle::Abandoned => Life::Abandoned,
     };
-    let Ok(claim) = claim_of(tree, id) else {
+    let Ok(claim) = claim_of(repo, id, claim) else {
         // The end of a Task stands without its claim.
         if life != Life::Open {
             row.state = domain::state(life, has_base, None);
@@ -264,98 +293,4 @@ fn author(repo: &gix::Repository, records: &[gix::ObjectId]) -> Option<Tool> {
         let message = commit.message_raw().ok()?.to_string();
         Tool::of_message(&message)
     })
-}
-
-#[derive(Default)]
-struct History {
-    /// From the metadata commit that says so.
-    created: HashMap<String, i64>,
-    activity: HashMap<String, Vec<i64>>,
-    ended: HashMap<String, i64>,
-}
-
-/// One walk over the metadata commits for all Tasks: back to the last missing creation time, for activity back
-/// to the first commit older than `since`, and for the Tasks of `ending` back to the step that changed them last.
-fn history(
-    repo: &gix::Repository,
-    tip: gix::ObjectId,
-    wanted: usize,
-    since: i64,
-    mut ending: HashSet<String>,
-) -> StoreResult<History> {
-    let mut found = History::default();
-    let mut recent = ACTIVITY_COMMITS;
-    let mut older = ENDED_COMMITS;
-    let mut next = Some(tip);
-    while let Some(id) = next
-        .filter(|_| recent > 0 || found.created.len() < wanted || (older > 0 && !ending.is_empty()))
-    {
-        // A shallow fetch leaves the older commits out: their Tasks have no known creation time.
-        let Ok(commit) = repo.find_commit(id) else {
-            break;
-        };
-        next = commit.parent_ids().next().map(|parent| parent.detach());
-        let time = commit.time()?.seconds;
-        let message = commit.message_raw()?.to_string();
-        if let Some(task) = message.trim_end().strip_prefix("Create Task ") {
-            found.created.insert(task.to_owned(), time);
-        }
-        if time < since {
-            recent = 0;
-        }
-        let counted = recent > 0;
-        let sought = older > 0 && !ending.is_empty();
-        if !counted && !sought {
-            continue;
-        }
-        recent = recent.saturating_sub(1);
-        older = older.saturating_sub(1);
-        // Without its parent a commit does not tell what it changed.
-        let Some(Ok(parent)) = next.map(|id| repo.find_commit(id)) else {
-            continue;
-        };
-        for task in changed(&commit.tree()?, &parent.tree()?)? {
-            if ending.remove(&task) {
-                found.ended.insert(task.clone(), time);
-            }
-            if counted {
-                found.activity.entry(task).or_default().push(time);
-            }
-        }
-    }
-    for times in found.activity.values_mut() {
-        times.sort_unstable();
-    }
-    Ok(found)
-}
-
-/// The IDs of the Task files that differ. Unchanged folders are not opened.
-fn changed(tree: &gix::Tree<'_>, parent: &gix::Tree<'_>) -> StoreResult<Vec<String>> {
-    let mut ids = Vec::new();
-    for (shard, now) in entries(tree, "tasks")? {
-        let path = format!("tasks/{shard}");
-        if parent.lookup_entry_by_path(&path)?.map(|e| e.object_id()) == Some(now) {
-            continue;
-        }
-        let before: HashMap<_, _> = entries(parent, &path)?.into_iter().collect();
-        for (name, now) in entries(tree, &path)? {
-            if before.get(&name) != Some(&now) {
-                ids.extend(name.strip_suffix(".cbor").map(str::to_owned));
-            }
-        }
-    }
-    Ok(ids)
-}
-
-/// Names and objects of a folder, none where it does not exist.
-fn entries(tree: &gix::Tree<'_>, path: &str) -> StoreResult<Vec<(String, gix::ObjectId)>> {
-    let Some(folder) = tree.lookup_entry_by_path(path)? else {
-        return Ok(vec![]);
-    };
-    let mut found = vec![];
-    for entry in folder.object()?.try_into_tree()?.iter() {
-        let entry = entry?;
-        found.push((entry.filename().to_string(), entry.object_id()));
-    }
-    Ok(found)
 }

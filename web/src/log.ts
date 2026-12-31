@@ -1,5 +1,5 @@
 // The Task log: which group a Task stands in, which day, and what the filter keeps. No state is derived here.
-import type { Overview, TaskState, WebTask } from "./api.gen.ts";
+import type { Overview, TaskState, WebEnds, WebTask } from "./api.gen.ts";
 import { SHOWN, type Entry } from "./model.ts";
 
 export const LOG_STATES = [["open", "Open"], ["on-stream", "On Stream"], ["landed", "Landed"], ["abandoned", "Abandoned"]] as const;
@@ -31,8 +31,22 @@ export const LOGGED: Record<TaskState, Logged> = {
 
 export const ended = (task: WebTask) => LOGGED[task.state].group !== "open";
 
+/** A Task with when it ended, which the server tells the Tasks page apart from the overview. */
+export type LogTask = WebTask & { ended_at?: number | null };
+
+export function withEnds(overview: Overview, ends: WebEnds["ends"]): Overview {
+    const at = new Map(ends.map(end => [end.repository + "/" + end.task, end.at]));
+    return {
+        ...overview,
+        repositories: overview.repositories.map(repo => ({
+            ...repo,
+            tasks: repo.tasks.map(task => ({ ...task, ended_at: at.get(repo.key + "/" + task.id) })),
+        })),
+    };
+}
+
 /** Unix seconds of the day a row stands under; `null` where the server knows none. */
-export const dayTime = (task: WebTask): number | null =>
+export const dayTime = (task: LogTask): number | null =>
     (ended(task) ? task.ended_at : null) ?? task.record_at ?? task.created_at;
 
 function matches(task: WebTask, filter: Filter): boolean {

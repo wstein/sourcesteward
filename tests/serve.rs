@@ -1554,7 +1554,9 @@ fn a_task_of_the_overview_names_its_youngest_record_and_when_it_ended() {
     assert_eq!(task["record"], git(&tree, &["rev-parse", "HEAD"]), "{task}");
     let time: i64 = git(&tree, &["log", "-1", "--format=%ct"]).parse().unwrap();
     assert_eq!(task["record_at"], time);
-    assert!(task["ended_at"].is_null());
+    assert!(task.get("ended_at").is_none(), "{task}");
+    let ends = server.get("/api/v1/ends").1;
+    assert_eq!(ends, serde_json::json!({"api": "v1", "ends": []}));
     let none = task_of(&found, &planned);
     assert!(
         none["record"].is_null() && none["record_at"].is_null(),
@@ -1576,4 +1578,43 @@ fn records_that_were_replayed_onto_the_stream_are_not_called_apart() {
     let server = Server::start(&[&one]);
     let (_, page) = server.get(&server.task(&id));
     assert_eq!(page["sync"]["records_apart"], false, "{page}");
+}
+
+#[test]
+fn the_end_of_a_task_is_told_where_the_tasks_page_asks() {
+    use stw::task_storage::{Document, Entry, Lifecycle};
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    stw(&one, &["init"]);
+    let done = stw(&one, &["task", "create", "done"]);
+    let server = Server::start(&[&one]);
+    assert_eq!(server.get("/api/v1/ends").1["ends"], serde_json::json!([]));
+    let path = format!("tasks/{}/{done}.cbor", &done[..2]);
+    let spec = format!("refs/stw/v2/state:{path}");
+    let raw = Command::new("git")
+        .current_dir(&one)
+        .args(["cat-file", "blob", &spec])
+        .output()
+        .unwrap()
+        .stdout;
+    let Entry::Task(mut task) = Document::read(&raw).unwrap().entry().unwrap().clone() else {
+        panic!("not a Task");
+    };
+    task.lifecycle = Lifecycle::Landed;
+    put(
+        &one,
+        temp.path(),
+        &path,
+        &Entry::Task(task).bytes().unwrap(),
+    );
+    let ends = server.get("/api/v1/ends").1;
+    let closed: i64 = git(&one, &["log", "-1", "--format=%ct", "refs/stw/v2/state"])
+        .parse()
+        .unwrap();
+    assert_eq!(ends["ends"][0]["task"], done, "{ends}");
+    assert_eq!(ends["ends"][0]["at"], closed);
+    assert_eq!(
+        ends["ends"][0]["repository"],
+        server.overview()["repositories"][0]["key"]
+    );
 }

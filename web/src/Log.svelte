@@ -1,10 +1,10 @@
 <!-- The Task log: every Task of the served repositories, filtered in the browser. A row opens the Task page. -->
 <script lang="ts">
-    import type { Overview } from "./api.gen.ts";
+    import type { Overview, WebEnds } from "./api.gen.ts";
     import Copy from "./Copy.svelte";
     import { focus } from "./focus.svelte.ts";
     import { folds } from "./folds.svelte.ts";
-    import { clock, day, dayTime, ended, log, LOG_STATES, LOGGED, rows, type Filter, type Group } from "./log.ts";
+    import { clock, day, dayTime, ended, log, LOG_STATES, LOGGED, rows, withEnds, type Filter, type Group } from "./log.ts";
     import { number, numbers, partial, people, series } from "./model.ts";
     import { format, formatLog } from "./route.ts";
     import Signs from "./Signs.svelte";
@@ -13,7 +13,16 @@
 
     const PAGE = 200;
     let limit = $state(PAGE);
-    const groups = $derived(log(overview, filter));
+    // When the ended Tasks ended: asked for here, the overview does not carry it.
+    let ends = $state<WebEnds["ends"]>([]);
+    $effect(() => {
+        void overview;
+        fetch("/api/v1/ends", { cache: "no-store" })
+            .then(answer => answer.ok ? answer.json() : Promise.reject(answer.status))
+            .then((found: WebEnds) => { ends = found.ends; })
+            .catch(() => { /* the rows keep the day of their youngest Record */ });
+    });
+    const groups = $derived(log(withEnds(overview, ends), filter));
     const total = $derived(rows(groups));
     const several = $derived(overview.repositories.length > 1);
     // Abandoned starts closed; asked for by the filter it is open.
@@ -55,7 +64,7 @@
 <div class="log">
     <h1>Tasks</h1>
     <div class="log-filter" role="search">
-        <input type="search" value={filter.q} placeholder="Title, ID, holder or Record" aria-label="Filter the Tasks" oninput={event => choose({ ...filter, q: event.currentTarget.value })} />
+        <input type="search" value={filter.q} placeholder="Title, ID, holder or youngest Record" aria-label="Filter the Tasks" oninput={event => choose({ ...filter, q: event.currentTarget.value })} />
         <div class="log-states" role="group" aria-label="State">
             {#each LOG_STATES as [key, label]}
                 <button type="button" aria-pressed={filter.state === key} onclick={() => choose({ ...filter, state: filter.state === key ? "" : key })}>{label}</button>

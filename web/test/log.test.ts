@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Overview, WebRepository, WebTask } from "../src/api.gen.ts";
-import { dayTime, log, rows } from "../src/log.ts";
+import { dayTime, log, rows, withEnds, type LogTask } from "../src/log.ts";
 import { formatLog, parseLog } from "../src/route.ts";
 
-const task = (id: string, state: WebTask["state"], more: Partial<WebTask> = {}): WebTask => ({
+const task = (id: string, state: WebTask["state"], more: Partial<LogTask> = {}): LogTask => ({
     id, short: id, title: "Title " + id, state, since: null, holder: null, stream: "main", worktree: null,
-    created_at: null, claimed_at: null, records: null, record: null, record_at: null, ended_at: null,
+    created_at: null, claimed_at: null, records: null, record: null, record_at: null,
     activity: [], author: null, tool: null, work: null, ...more,
 });
 const repo = (name: string, tasks: WebTask[]): WebRepository => ({
@@ -39,6 +39,11 @@ test("the day of a row is its end, else its youngest Record, else its creation",
     assert.equal(dayTime(task("x", "planned")), null);
     // An open Task has not ended, whatever the history says of an older end.
     assert.equal(dayTime(task("x", "in-work", { ended_at: 3, record_at: 2 })), 2);
+});
+test("an end belongs to the Task of its repository", () => {
+    const found = withEnds(overview, [{ repository: "b", task: "A3", at: 7 }, { repository: "a", task: "A3", at: 9 }]);
+    assert.equal((found.repositories[0].tasks[2] as LogTask).ended_at, 9);
+    assert.equal((found.repositories[1].tasks[0] as LogTask).ended_at, undefined);
 });
 test("the text filter reads title, ID, holder and the youngest Record", () => {
     assert.deepEqual(ids({ q: "title a3" }), [["history", "A3"]]);

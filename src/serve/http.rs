@@ -75,6 +75,7 @@ pub(super) fn serve(port: u16, roots: Vec<PathBuf>) -> Result<u8> {
             });
         let router = page
             .route("/api/v1/overview", get(overview))
+            .route("/api/v1/ends", get(ends))
             .route("/api/v1/events", get(events))
             .route("/api/v1/tasks/{repo}/{task}", get(task))
             .route("/api/v1/tasks/{repo}/{task}/diff/{file}", get(net_diff))
@@ -147,6 +148,10 @@ async fn overview(State(app): State<Arc<App>>) -> Response {
         Some(body) => ([(header::CONTENT_TYPE, "application/json")], body).into_response(),
         None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
+}
+
+async fn ends(State(app): State<Arc<App>>) -> Response {
+    answer(app, |app| Some(snapshot::ends(&app.roots))).await
 }
 
 /// Reads off the loop; what is not there is not found.

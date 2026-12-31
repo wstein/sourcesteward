@@ -346,14 +346,6 @@
             "null"
           ]
         },
-        "ended_at": {
-          "description": "Of a landed or abandoned Task: when it ended, where the history tells it.",
-          "format": "int64",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
         "holder": {
           "type": [
             "string",
@@ -447,7 +439,6 @@
         "author",
         "claimed_at",
         "created_at",
-        "ended_at",
         "holder",
         "id",
         "record",

@@ -90,6 +90,7 @@ fn the_types_are_current() {
         ("WebTaskPage", stw_model::schema::web_task(true)),
         ("WebCommitPage", stw_model::schema::web_commit(true)),
         ("WebDiff", stw_model::schema::web_diff(true)),
+        ("WebEnds", stw_model::schema::web_ends(true)),
     ];
     let mut shapes = std::collections::BTreeMap::new();
     for (_, schema) in &answers {
