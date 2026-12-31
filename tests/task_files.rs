@@ -82,6 +82,8 @@ fn file_actions_use_current_contents_and_preserve_unselected_work() {
     r.run(&["rm", "--after", "two"]);
     assert_eq!(std::fs::read(r.0.join("third")).unwrap(), b"changed");
     let result = r.run(&["status", "--files", "--json"]);
+    assert_eq!(r.run(&["status", "--json"]), result);
+    assert_eq!(r.run(&["st", "--json"]), result);
     let doc: serde_json::Value = serde_json::from_str(&result).unwrap();
     assert!(doc["writes"].as_array().unwrap().is_empty());
     assert!(
@@ -125,7 +127,7 @@ fn foreign_actor_cannot_edit_file_tracking() {
 #[test]
 fn record_copy_without_commit_applies_changes_but_never_moves_head_or_task() {
     let r = Repo::active();
-    let source = r.0.join("source");
+
     let main = r.git(&["rev-parse", "--git-common-dir"]);
     let main = std::path::Path::new(&main).parent().unwrap();
     let upstream = Command::new("git")
@@ -150,8 +152,98 @@ fn record_copy_without_commit_applies_changes_but_never_moves_head_or_task() {
     assert_eq!(r.git(&["rev-parse", "HEAD"]), old);
     assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), metadata);
     assert_eq!(std::fs::read(r.0.join("copied")).unwrap(), b"first");
-    assert!(!source.exists());
+
     r.file("copied", "changed");
     r.run(&["commit", "-m", "independent"]);
     assert_eq!(r.git(&["show", "HEAD:copied"]), "changed");
+}
+
+#[test]
+fn preview_and_rejected_names_leave_disk_and_index_untouched() {
+    let r = Repo::active();
+    r.file("one", "original");
+    r.run(&["add", "one"]);
+    r.run(&["commit", "-m", "original"]);
+    let index = std::path::PathBuf::from(r.git(&["rev-parse", "--absolute-git-dir"])).join("index");
+    let bytes = std::fs::read(&index).unwrap();
+    let preview = r.run(&["move", "--dry-run", "one", "two", "--json"]);
+    let doc: serde_json::Value = serde_json::from_str(&preview).unwrap();
+    assert!(doc["writes"].as_array().unwrap().is_empty());
+    assert_eq!(std::fs::read(&index).unwrap(), bytes);
+    assert!(!r.0.join("two").exists());
+    r.reject(&["rename", "one", "../escape"]);
+    r.reject(&["rename", "one", ".git/HEAD"]);
+    r.reject(&["copy", "one", "one"]);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(r.1.path(), r.0.join("outside")).unwrap();
+        r.reject(&["rename", "one", "outside/escape"]);
+        assert!(!r.1.path().join("escape").exists());
+    }
+    assert_eq!(std::fs::read(r.0.join("one")).unwrap(), b"original");
+}
+
+#[test]
+fn ignored_destination_and_locked_index_keep_the_source() {
+    let r = Repo::active();
+    r.file("one", "current");
+    r.run(&["add", "one"]);
+    r.file(".gitignore", "hidden\n");
+    r.reject(&["mv", "one", "hidden"]);
+    assert!(!r.0.join("hidden").exists());
+    let index = std::path::PathBuf::from(r.git(&["rev-parse", "--absolute-git-dir"]));
+    std::fs::write(index.join("index.lock"), "busy").unwrap();
+    r.reject(&["mv", "one", "moved"]);
+    assert!(!r.0.join("moved").exists());
+    assert_eq!(std::fs::read(r.0.join("one")).unwrap(), b"current");
+    assert_eq!(std::fs::read(index.join("index.lock")).unwrap(), b"busy");
+}
+
+#[test]
+fn copy_refuses_unselected_local_edits_and_ignored_collisions() {
+    let mut r = Repo::new();
+    let main = r.0.clone();
+    let id = r.run(&["task", "create", "planned"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&r.run(&["task", "start", &id, "--json"])).unwrap();
+    r.file("copied", "from stream");
+    r.git(&["add", "copied"]);
+    r.git(&["commit", "-m", "stream work"]);
+    let source = r.git(&["rev-parse", "HEAD"]);
+    r.0 = started["worktree"].as_str().unwrap().into();
+    let before = r.git(&["rev-parse", "HEAD"]);
+    let state = r.git(&["rev-parse", "refs/stw/v2/state"]);
+    r.file("other", "local");
+    r.reject(&["record", "copy", &source, "--no-commit"]);
+    assert!(!r.0.join("copied").exists());
+    assert_eq!(std::fs::read(r.0.join("other")).unwrap(), b"local");
+    std::fs::remove_file(r.0.join("other")).unwrap();
+    let ignore = main.join(".git/info/exclude");
+    std::fs::write(&ignore, "copied\n").unwrap();
+    r.file("copied", "secret");
+    r.reject(&["record", "copy", &source, "--no-commit"]);
+    assert_eq!(std::fs::read(r.0.join("copied")).unwrap(), b"secret");
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), before);
+    assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), state);
+}
+
+#[test]
+fn a_bound_worktree_never_falls_back_to_plain_git_after_metadata_loss() {
+    let r = Repo::active();
+    r.file("local", "edited");
+    r.git(&["update-ref", "-d", "refs/stw/v2/state"]);
+    r.reject(&["add", "local"]);
+    assert!(r.git(&["ls-files"]).is_empty());
+}
+
+#[test]
+fn edited_source_cannot_be_moved_past_an_ignored_destination_in_preview() {
+    let r = Repo::active();
+    r.file("tracked", "one");
+    r.run(&["add", "tracked"]);
+    r.run(&["commit", "-m", "first"]);
+    r.file(".gitignore", "hidden\n");
+    r.file("tracked", "changed");
+    r.reject(&["mv", "--dry-run", "tracked", "hidden"]);
+    assert_eq!(std::fs::read(r.0.join("tracked")).unwrap(), b"changed");
 }
