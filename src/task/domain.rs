@@ -54,3 +54,36 @@ pub fn start<T: Eq, S: Copy>(
         _ => Err("expected one registered target Stream"),
     }
 }
+
+/// What the stored Task says about its end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Life {
+    Open,
+    Landed,
+    Abandoned,
+}
+
+/// The state every surface shows for a Task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Created,
+    Active,
+    /// Claimed, but this clone has no checkout for the claim: started elsewhere or interrupted.
+    Elsewhere,
+    Landed,
+    Abandoned,
+    /// Stored facts that no command of this version writes, or that cannot be read.
+    Unknown,
+}
+
+/// `claim` is absent without a claim, and otherwise says whether this clone has its checkout.
+pub fn state(life: Life, has_base: bool, claim: Option<bool>) -> State {
+    match (life, has_base, claim) {
+        (Life::Landed, ..) => State::Landed,
+        (Life::Abandoned, ..) => State::Abandoned,
+        (Life::Open, false, None) => State::Created,
+        (Life::Open, true, Some(true)) => State::Active,
+        (Life::Open, true, Some(false)) => State::Elsewhere,
+        (Life::Open, ..) => State::Unknown,
+    }
+}

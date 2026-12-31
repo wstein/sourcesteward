@@ -11,12 +11,12 @@ pub(crate) struct Started {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Claim {
-    task: String,
-    actor: String,
-    generation: String,
+pub(super) struct Claim {
+    pub(super) task: String,
+    pub(super) actor: String,
+    pub(super) generation: String,
     base: String,
-    started_at: i64,
+    pub(super) started_at: i64,
 }
 
 impl Claim {

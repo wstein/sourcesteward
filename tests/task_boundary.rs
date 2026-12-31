@@ -33,3 +33,16 @@ fn start_requires_open_unbased_unclaimed_work_and_one_matching_stream() {
     assert!(domain::start(true, false, false, 3, &streams).is_err());
     assert!(domain::start(true, false, false, 1, &[(1, "a"), (1, "b")]).is_err());
 }
+
+#[test]
+fn the_state_follows_the_end_then_claim_and_local_checkout() {
+    use domain::{state, Life, State};
+    assert_eq!(state(Life::Open, false, None), State::Created);
+    assert_eq!(state(Life::Open, true, Some(true)), State::Active);
+    assert_eq!(state(Life::Open, true, Some(false)), State::Elsewhere);
+    assert_eq!(state(Life::Landed, true, Some(true)), State::Landed);
+    assert_eq!(state(Life::Abandoned, false, None), State::Abandoned);
+    // No command writes these: they are not guessed.
+    assert_eq!(state(Life::Open, true, None), State::Unknown);
+    assert_eq!(state(Life::Open, false, Some(true)), State::Unknown);
+}
