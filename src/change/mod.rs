@@ -318,9 +318,12 @@ fn execute(
             Some(head) => repair::discard(&ctx, id.as_deref(), &head, dry_run),
             None => repair::run(&ctx, id.as_deref(), dry_run),
         },
-        Some(ChangeCommand::Commit { id, message, amend }) => {
-            trailer::commit(&ctx, id.as_deref(), &message, amend)
-        }
+        Some(ChangeCommand::Commit {
+            id,
+            message,
+            amend,
+            paths,
+        }) => trailer::commit(&ctx, id.as_deref(), &message, amend, paths),
         Some(ChangeCommand::Absorb {
             apply,
             plan_sum,

@@ -1,4 +1,6 @@
 //! Explicit authoring and review checks for the Stw-Id commit trailer.
+mod index;
+use index::CommitIndex;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -671,7 +673,13 @@ pub(super) fn advise(ctx: &Ctx, oid: ObjectId, at: AdviceAt) {
     }
 }
 
-pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool) -> Result<Report> {
+pub(super) fn commit(
+    ctx: &Ctx,
+    typed: Option<&str>,
+    message: &str,
+    amend: bool,
+    paths: Vec<String>,
+) -> Result<Report> {
     super::require_readable_refs(ctx, &[])?;
     let cid = selected_id(ctx, typed, shortid::Access::Write)?;
     let _lock = ctx.lock(&cid)?;
@@ -706,16 +714,22 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
     let signer = crate::repo::open_for_commit(&ctx.top)
         .map_err(|e| Refusal::failed(e.to_string()))
         .and_then(|repo| Ok(crate::commit_write::Signer::load(&repo)?))?;
+    let mut index = CommitIndex::capture(ctx, &admin, before, paths)?;
+    require_same_head(ctx, &admin, before)?;
     let mut record = CommitRecord::prepare(ctx, &cid, before)?;
     let result = git_runner::shared().run_with_stdin(
         &ctx.top,
         Op::Worktree(WorktreeOp::CommitChange {
             amend,
+            index: index.lock.clone(),
             sign: signer.on(),
         }),
         Some(&prepared),
     );
-    let (after, branch) = ctx.head_of(&admin)?;
+    let (after, branch) = ctx.head_of(&admin).inspect_err(|_| index.keep = true)?;
+    if after != Some(before) || result.is_ok() {
+        index.publish()?;
+    }
     record.finish(
         ctx,
         after.filter(|after| branch.is_none() && *after != before),
@@ -730,6 +744,12 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
         if let Some(after) = after.filter(|after| *after != before) {
             failure.message = format!("HEAD moved to {after}: {}", failure.message);
             failure.writes = writes;
+        }
+        if !index.others.is_empty() {
+            failure.message.push_str(&format!(
+                " Untracked files left out: {}",
+                index.others.join(", ")
+            ));
         }
         return Err(failure);
     }
@@ -750,6 +770,13 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
     report.field("id", json!(cid));
     report.field("head", json!(head.to_string()));
     report.text = format!("{head}\n");
+    if !index.others.is_empty() {
+        report.text.push_str(&format!(
+            "Untracked files left out: {}\n",
+            index.others.join(", ")
+        ));
+        report.field("untracked", json!(index.others));
+    }
     let undo = format!("stw undo {}", record.journal.id());
     report.field("operation", json!(record.journal.id()));
     report.field("undo", json!(undo));

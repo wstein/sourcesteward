@@ -128,7 +128,7 @@ pub(super) enum ChangeCommand {
         #[command(subcommand)]
         action: HookCommand,
     },
-    /// Changes the worktree: commit staged files with the Change's Stw-Id trailer
+    /// Changes the worktree: commit tracked edits and intent-to-add files with the Change's Stw-Id trailer
     Commit {
         /// Change id or unique prefix [default: that of the current worktree]
         id: Option<String>,
@@ -138,6 +138,9 @@ pub(super) enum ChangeCommand {
         /// Replace the current commit; it must carry this Change's trailer or none (a missing one is added)
         #[arg(long)]
         amend: bool,
+        /// Commit only these paths from the worktree root, including named new files. First unstage any staged changes.
+        #[arg(last = true, value_name = "PATH")]
+        paths: Vec<String>,
     },
     /// Changes the worktree or your own branch: fold the staged changes into your own commits (a plan; --apply folds)
     #[command(after_help = ABSORB_HELP)]

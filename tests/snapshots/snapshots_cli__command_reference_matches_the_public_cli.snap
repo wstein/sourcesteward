@@ -1,6 +1,5 @@
 ---
 source: tests/snapshots_cli.rs
-assertion_line: 53
 expression: reference
 ---
 # SourceSteward command reference
@@ -2112,7 +2111,7 @@ Commands:
   save              Changes a change: record the head of its worktree (commit, amend, rebase, rewrite); a pure rebase carries the CLEAR
   repair            Changes a change: check rewrite edges and repair an unambiguous base link after a manual rebase and save
   hook              Manage the optional commit-msg hook that adds Stw-Id in a Change worktree
-  commit            Changes the worktree: commit staged files with the Change's Stw-Id trailer
+  commit            Changes the worktree: commit tracked edits and intent-to-add files with the Change's Stw-Id trailer
   absorb            Changes the worktree or your own branch: fold the staged changes into your own commits (a plan; --apply folds)
   rewrite           Changes the worktree: change the commits of an open Change (a plan; --apply carries it out)
   check             Reads the worktree: verify Change trailers above an exact base and print the review head
@@ -2520,13 +2519,16 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw change commit`
 
 ```text
-Changes the worktree: commit staged files with the Change's Stw-Id trailer
+Changes the worktree: commit tracked edits and intent-to-add files with the Change's Stw-Id trailer
 
-Usage: stw change commit [OPTIONS] --message <TEXT> [ID]
+Usage: stw change commit [OPTIONS] --message <TEXT> [ID] [-- <PATH>...]
 
 Arguments:
   [ID]
           Change id or unique prefix [default: that of the current worktree]
+
+  [PATH]...
+          Commit only these paths from the worktree root, including named new files. First unstage any staged changes
 
 Options:
   -m, --message <TEXT>

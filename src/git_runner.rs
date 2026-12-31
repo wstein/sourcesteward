@@ -537,11 +537,13 @@ pub enum WorktreeOp {
     ReadCommit(Hex40),
     InterpretChangeTrailers,
     CommitChange {
+        index: PathBuf,
         amend: bool,
         /// Whether Git signs: said on its command line, which its hooks do not inherit.
         sign: bool,
     },
     ResolveCommit(String),
+    StagedForCommit(Hex40),
     IndexChanges(Hex40),
     WorktreeChanges(PathBuf),
     LocalCommits(Hex40),
@@ -720,7 +722,7 @@ impl WorktreeOp {
                 "--parse",
                 "--no-divider",
             ]),
-            Self::CommitChange { amend, sign } => {
+            Self::CommitChange { amend, sign, .. } => {
                 let mut args = v(&["commit", "--cleanup=verbatim", "-F", "-"]);
                 args.push(if *sign { "--gpg-sign" } else { "--no-gpg-sign" }.into());
                 if *amend {
@@ -733,6 +735,18 @@ impl WorktreeOp {
                 "--verify",
                 "--end-of-options",
                 &format!("{revision}^{{commit}}"),
+            ]),
+            Self::StagedForCommit(head) => v(&[
+                "diff",
+                "--cached",
+                "--ita-invisible-in-index",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-renames",
+                "--name-only",
+                "-z",
+                head.as_str(),
+                "--",
             ]),
             Self::IndexChanges(index) => v(&[
                 "diff",
@@ -916,6 +930,7 @@ impl WorktreeOp {
             Self::LoadIndex { index, .. } => index.as_deref(),
             Self::WriteTree(index)
             | Self::WorktreeChanges(index)
+            | Self::CommitChange { index, .. }
             | Self::Capture { index, .. }
             | Self::Materialize { index, .. }
             | Self::ApplyCached { index, .. }
@@ -1419,6 +1434,9 @@ impl Op {
             | Op::DataPush { .. } => &[],
             Op::Worktree(WorktreeOp::DiffWorktreeU0) => HUNK_DIFF_LEADING,
             Op::Worktree(WorktreeOp::CommitChange { .. }) => &[],
+            Op::Worktree(WorktreeOp::Capture { .. }) if eol == WorktreeEol::Checkout => {
+                &["--literal-pathspecs"]
+            }
             Op::Worktree(_) if eol == WorktreeEol::Checkout => SYNC_PIN_LEADING,
             Op::Worktree(_) => WORKTREE_LEADING,
             Op::BlameLines { .. } => {
@@ -3195,7 +3213,12 @@ mod commit_change_args {
     #[test]
     fn git_commit_is_always_told_whether_to_sign() {
         for (sign, flag) in [(true, "--gpg-sign"), (false, "--no-gpg-sign")] {
-            let args = WorktreeOp::CommitChange { amend: false, sign }.args();
+            let args = WorktreeOp::CommitChange {
+                index: "index.lock".into(),
+                amend: false,
+                sign,
+            }
+            .args();
             assert!(args.iter().any(|arg| arg == flag), "{args:?}");
         }
     }
