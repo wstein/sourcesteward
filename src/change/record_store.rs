@@ -9,14 +9,15 @@ use super::report::{render_report, Refusal, Report, Result};
 use super::shortid;
 use crate::task_storage::store::{commit as native, STATE};
 
-fn task_error(error: impl std::fmt::Display) -> Refusal {
-    Refusal::new("task-required", error.to_string(), "git status")
-}
 use super::store::Ctx;
 use super::trailer::{self, AdviceAt, REVIEW_LIMIT};
 use crate::record::commit::{self, GitRecord, Ledger};
 use crate::record::domain::{self, NoRecord, Recorded, Request};
 use crate::record::{publish, refusals};
+
+fn task_error(error: impl std::fmt::Display) -> Refusal {
+    Refusal::new("task-required", error.to_string(), "git status")
+}
 
 /// What `record commit` and its aliases ask for. Paths are relative to the root of the worktree.
 #[derive(Default)]
@@ -295,6 +296,7 @@ impl Ledger for RecordLedger<'_> {
         let writes = vec!["worktree-head", "index"];
         let native = self.task.is_some();
         let result = if let Some(task) = self.task.take() {
+            crate::journal::kill_point("before-task-record");
             trailer::require_same_head(ctx, self.admin, head).and_then(|_| {
                 task.advance(&ctx.repo, &ctx.top, self.before, head)
                     .map_err(task_error)
@@ -304,6 +306,12 @@ impl Ledger for RecordLedger<'_> {
         };
         if let Err(mut failure) = result {
             failure.message = format!("git commit wrote {head}: {}", failure.message);
+            if native {
+                failure = Refusal::failed(failure.message);
+                if let Some(record) = &self.journal {
+                    failure.next = format!("stw undo {}", record.journal.id());
+                }
+            }
             failure.writes = writes;
             return Err(failure);
         }

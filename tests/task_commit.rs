@@ -146,3 +146,65 @@ fn checking_out_another_tip_is_not_an_amend() {
     assert!(!result.status.success(), "{result:?}");
     assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), state);
 }
+
+#[test]
+fn metadata_contention_reports_the_written_head_and_undo() {
+    let mut r = Repo::new();
+    let id = r.run(&["task", "create", "planned"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&r.run(&["task", "start", &id, "--json"])).unwrap();
+    let lock = r.0.join(".git/refs/stw/v2/state.lock");
+    r.0 = started["worktree"].as_str().unwrap().into();
+    let old = r.git(&["rev-parse", "HEAD"]);
+    let state = r.git(&["rev-parse", "refs/stw/v2/state"]);
+    std::fs::write(r.0.join("file"), "first").unwrap();
+    r.git(&["add", "file"]);
+    std::fs::write(&lock, "held").unwrap();
+    let result = r.cmd(&["commit", "-m", "native"]).output().unwrap();
+    assert!(!result.status.success());
+    assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    assert_eq!(std::fs::read(&lock).unwrap(), b"held");
+    let head = r.git(&["rev-parse", "HEAD"]);
+    assert_ne!(head, old);
+    let message = String::from_utf8_lossy(&result.stderr);
+    assert!(message.contains(&head), "{message}");
+    assert!(message.contains("stw undo "), "{message}");
+    std::fs::remove_file(lock).unwrap();
+    r.run(&["undo"]);
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), old);
+    assert_eq!(std::fs::read(r.0.join("file")).unwrap(), b"first");
+}
+
+#[test]
+fn interrupted_publication_preserves_the_git_commit_for_the_next_write() {
+    let mut r = Repo::new();
+    let id = r.run(&["task", "create", "planned"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&r.run(&["task", "start", &id, "--json"])).unwrap();
+    r.0 = started["worktree"].as_str().unwrap().into();
+    let state = r.git(&["rev-parse", "refs/stw/v2/state"]);
+    std::fs::write(r.0.join("file"), "first").unwrap();
+    r.git(&["add", "file"]);
+    let result = r
+        .cmd(&["commit", "-m", "native"])
+        .env("STW_UNDO_KILL_AT", "before-task-record")
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), None, "{result:?}");
+    assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    let head = r.git(&["rev-parse", "HEAD"]);
+    assert_eq!(r.git(&["status", "--porcelain"]), "");
+    std::fs::write(r.0.join("file"), "next").unwrap();
+    r.run(&["commit", "-m", "second"]);
+    assert_eq!(r.git(&["rev-parse", "HEAD^"]), head);
+    let path = format!("refs/stw/v2/state:tasks/{}/{id}.cbor", &id[..2]);
+    let data = Command::new("git")
+        .current_dir(&r.0)
+        .args(["show", &path])
+        .output()
+        .unwrap()
+        .stdout;
+    assert!(data
+        .windows(20)
+        .any(|s| s == gix::ObjectId::from_hex(head.as_bytes()).unwrap().as_slice()));
+}
