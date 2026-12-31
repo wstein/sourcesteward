@@ -1,17 +1,99 @@
-//! Git runs hooks and signs against a private index. The real index remains locked from the staged
-//! check through publication. A separate marker survives even if someone removes index.lock.
+//! Keep Git's candidate index separate until HEAD moves. The marker doubles as the real index
+//! lock, so it remains attributable across SIGKILL even if someone unlinks the lock.
 use std::fs;
 use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 
 use super::*;
 
+const MARKER: &str = "stw-commit-pending";
+const PRIVATE: &str = "stw-commit-index";
+
 pub(super) struct CommitIndex {
     index: PathBuf,
-    pub(super) lock: PathBuf,
+    lock: PathBuf,
+    pub(super) pending: PathBuf,
     marker: PathBuf,
     pub(super) keep: bool,
-    owns_marker: bool,
     original: String,
+    _lease: fs::File,
+}
+
+fn interrupted() -> Refusal {
+    Refusal::new(
+        "commit-interrupted",
+        "Another Git process is still committing or the interrupted commit no longer matches HEAD and the index. Keep the pending files and inspect the history.",
+        "git diff --cached --name-status HEAD",
+    )
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    fs::symlink_metadata(a).is_ok_and(|left| {
+        fs::symlink_metadata(b).is_ok_and(|right| {
+            left.ino() == right.ino() && left.dev() == right.dev() && left.is_file()
+        })
+    })
+}
+
+fn staged(top: &Path, head: ObjectId, index: Option<PathBuf>) -> Result<Vec<u8>> {
+    let head = git_runner::Hex40::parse(&head.to_string())
+        .ok_or_else(|| Refusal::failed("expected SHA-1"))?;
+    Ok(git_runner::shared()
+        .run(
+            top,
+            Op::Worktree(WorktreeOp::StagedForCommit { head, index }),
+        )?
+        .stdout)
+}
+
+pub(in crate::change) fn recover(ctx: &Ctx, top: &Path, admin: &Path) -> Result<()> {
+    let marker = admin.join(MARKER);
+    if !marker.try_exists()? {
+        return Ok(());
+    }
+    let lease = git_runner::open_owner_marker(&marker)?;
+    lease.try_lock().map_err(|_| interrupted())?;
+    let text = fs::read_to_string(&marker)?;
+    let [base, original, remaining] = *text.split_whitespace().collect::<Vec<_>>().as_slice()
+    else {
+        return Err(interrupted());
+    };
+    let (Some(head), None) = ctx.head_of(admin)? else {
+        return Err(interrupted());
+    };
+    let mut state = CommitIndex {
+        index: admin.join("index"),
+        lock: admin.join("index.lock"),
+        pending: admin.join(PRIVATE),
+        marker,
+        keep: true,
+        original: original.into(),
+        _lease: lease,
+    };
+    let locked = same_file(&state.marker, &state.lock);
+    if state.lock.try_exists()? && !locked {
+        return Err(interrupted());
+    }
+    if same_file(&state.index, &state.pending) {
+        if crate::sha256::hex(&staged(top, head, Some(state.pending.clone()))?) != remaining {
+            return Err(interrupted());
+        }
+    } else {
+        state.check_index().map_err(|_| interrupted())?;
+        if head.to_string() != base {
+            if !locked
+                || !state.pending.is_file()
+                || crate::sha256::hex(&staged(top, head, Some(state.pending.clone()))?) != remaining
+            {
+                return Err(interrupted());
+            }
+            state.publish()?;
+            return Ok(());
+        }
+    }
+    state.keep = false;
+    Ok(())
 }
 
 impl CommitIndex {
@@ -20,29 +102,33 @@ impl CommitIndex {
         admin: &Path,
         before: ObjectId,
         tracked: bool,
-        paths: Vec<String>,
+        paths: &[String],
     ) -> Result<Self> {
-        let marker = admin.join("stw-commit-pending");
+        let marker = admin.join(MARKER);
         let index = admin.join("index");
         let lock = admin.join("index.lock");
-        if marker.try_exists()? {
-            return Err(Refusal::new(
-                "commit-interrupted",
-                format!("An interrupted commit left {}. Check HEAD and the index before another commit. The previous HEAD and index checksum are in this file.", marker.display()),
-                "git diff --cached --name-status HEAD",
-            ));
-        }
-        for name in &paths {
+        for name in paths {
             let path = Path::new(name);
+            let directory = ctx
+                .top
+                .join(path)
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_dir());
+            // A tracked submodule is exactly one index entry even though its checkout is a directory.
+            let gitlink = directory
+                && git_runner::shared()
+                    .run(&ctx.top, Op::Worktree(WorktreeOp::IndexEntries))?
+                    .stdout
+                    .split(|b| *b == 0)
+                    .any(|entry| {
+                        entry.starts_with(b"160000 ")
+                            && entry.splitn(2, |b| *b == b'\t').nth(1) == Some(name.as_bytes())
+                    });
             if path.is_absolute()
                 || path
                     .components()
                     .any(|part| part == std::path::Component::ParentDir)
-                || ctx
-                    .top
-                    .join(path)
-                    .symlink_metadata()
-                    .is_ok_and(|m| m.is_dir())
+                || (directory && !gitlink)
             {
                 return Err(Refusal::new(
                     "file-required",
@@ -52,17 +138,8 @@ impl CommitIndex {
             }
         }
         let original = fs::read(&index)?;
-        let head = git_runner::Hex40::parse(&before.to_string())
-            .ok_or_else(|| Refusal::failed("expected SHA-1"))?;
         let git = git_runner::shared();
-        let staged = git.run(&ctx.top, Op::Worktree(WorktreeOp::StagedForCommit(head)))?;
-        if !staged.stdout.is_empty() {
-            return Err(Refusal::new(
-                "staged-changes",
-                format!("Staged changes in {}. To keep the worktree and clear staging, unstage the listed paths.", names(&staged.stdout).join(", ")),
-                "git restore --staged -- :/",
-            ));
-        }
+        let delta = staged(&ctx.top, before, None)?;
         let selected: std::collections::BTreeSet<_> =
             paths.iter().map(|name| name.as_bytes()).collect();
         let omitted = |operation| -> Result<Vec<String>> {
@@ -79,15 +156,15 @@ impl CommitIndex {
                 .iter()
                 .map(|name| super::super::absorb::quoted(name))
                 .collect::<Vec<_>>();
-            format!("stw change commit -m '<message>' -- {}", quoted.join(" "))
+            quoted.join(" ")
         };
         if !tracked {
             let unknown = omitted(WorktreeOp::Untracked { ignored: false })?;
             if !unknown.is_empty() {
                 return Err(Refusal::new(
                     "untracked-files",
-                    format!("Untracked files: {}. Include them by path after -- or mark intent-to-add with git add -N. Use --tracked to leave them out this time.", unknown.join(", ")),
-                    command(&unknown),
+                    format!("Untracked files: {}. Paths after -- limit the commit to those files. To include new files alongside tracked edits, run git add -N. Use --tracked to leave them out this time.", unknown.join(", ")),
+                    format!("git add -N -- {}", command(&unknown)),
                 ));
             }
         }
@@ -99,37 +176,82 @@ impl CommitIndex {
                     "Missing files: {}. Name each removal explicitly after --.",
                     missing.join(", ")
                 ),
-                command(&missing),
+                format!("stw change commit -m '<message>' -- {}", command(&missing)),
             ));
         }
-        let mut file = fs::File::create_new(&lock).map_err(|e| {
-            Refusal::new(
-                "index-locked",
-                format!("cannot lock {}: {e}", index.display()),
-                "git status",
-            )
-        })?;
-        let mut guard = Self {
+        let mut preserved = Vec::new();
+        if !delta.is_empty() {
+            let dirty = git.run(&ctx.top, Op::Worktree(WorktreeOp::DirtyForCommit))?;
+            let changed: std::collections::BTreeSet<_> =
+                dirty.stdout.split(|byte| *byte == 0).collect();
+            let mut rows = delta.split(|b| *b == 0);
+            let mut conflicts = vec![];
+            while let Some(header) = rows.next().filter(|row| !row.is_empty()) {
+                let name = rows.next().ok_or_else(interrupted)?;
+                if changed.contains(name)
+                    || header.ends_with(b" U")
+                    || (header.ends_with(b" D")
+                        && ctx
+                            .top
+                            .join(std::ffi::OsStr::from_bytes(name))
+                            .symlink_metadata()
+                            .is_ok_and(|meta| !meta.is_dir()))
+                {
+                    conflicts.push(String::from_utf8_lossy(name));
+                }
+                if !paths.is_empty() && !selected.contains(name) {
+                    preserved.extend_from_slice(header);
+                    preserved.push(0);
+                    preserved.extend_from_slice(name);
+                    preserved.push(0);
+                }
+            }
+            if !conflicts.is_empty() {
+                return Err(Refusal::new("staged-changes",
+                    format!("Staged changes differ from the worktree in {}. Save separate staged edits before unstaging.", conflicts.join(", ")),
+                    "git restore --staged -- :/"));
+            }
+        }
+        let digest = crate::sha256::hex(&original);
+        let pending = admin.join(PRIVATE);
+        if pending.try_exists()?
+            || pending.with_extension("lock").try_exists()?
+            || pending.with_extension("ready").try_exists()?
+        {
+            return Err(interrupted());
+        }
+        let mut temp = tempfile::NamedTempFile::new_in(admin)?;
+        temp.as_file().try_lock_shared()?;
+        writeln!(temp, "{before} {digest} {}", crate::sha256::hex(&preserved))?;
+        let lease = temp
+            .persist_noclobber(&marker)
+            .map_err(|e| Refusal::failed(e.to_string()))?;
+        let guard = Self {
             index,
             lock,
             marker,
+            pending,
             keep: false,
-            owns_marker: false,
-            original: crate::sha256::hex(&original),
+            original: digest,
+            _lease: lease,
         };
+        fs::hard_link(&guard.marker, &guard.lock).map_err(|e| {
+            Refusal::new(
+                "index-locked",
+                format!("cannot lock {}: {e}", guard.index.display()),
+                "git status",
+            )
+        })?;
         guard.check_index()?;
+        let mut file = fs::File::create_new(&guard.pending)?;
         file.write_all(&original)?;
         file.set_permissions(fs::metadata(&guard.index)?.permissions())?;
         drop(file);
-        let mut pending = fs::File::create_new(&guard.marker)?;
-        guard.owns_marker = true;
-        writeln!(pending, "{before} {}", guard.original)?;
-        drop(pending);
         git.run_sync_pin(
             &ctx.top,
             WorktreeOp::Capture {
-                index: guard.lock.clone(),
-                paths,
+                index: guard.pending.clone(),
+                paths: paths.to_vec(),
                 ignored_too: false,
             },
         )?;
@@ -151,34 +273,35 @@ impl CommitIndex {
     pub(super) fn publish(&mut self) -> Result<()> {
         self.keep = true;
         self.check_index()?;
-        fs::rename(&self.lock, &self.index).map_err(|error| {
-            let mut failure = Refusal::failed(format!(
-                "HEAD moved but index publication failed: {error}. Inspect {}",
-                self.marker.display()
-            ));
-            failure.writes = vec!["worktree-head"];
-            failure
-        })?;
-        fs::remove_file(&self.marker)?;
+        if !same_file(&self.lock, &self.marker) {
+            return Err(interrupted());
+        }
+        // Keep the candidate linked until publication is observable after a crash.
+        let ready = self.pending.with_extension("ready");
+        if !same_file(&self.pending, &ready) {
+            fs::hard_link(&self.pending, &ready)?;
+        }
+        fs::rename(&ready, &self.index)?;
+        self.keep = false;
         Ok(())
     }
 }
 
 impl Drop for CommitIndex {
     fn drop(&mut self) {
-        if !self.keep {
+        if self.keep {
+            return;
+        }
+        if same_file(&self.lock, &self.marker) {
             let _ = fs::remove_file(&self.lock);
-            if self.owns_marker {
-                let _ = fs::remove_file(&self.marker);
-            }
+        }
+        for file in [
+            self.pending.with_extension("lock"),
+            self.pending.with_extension("ready"),
+            self.pending.clone(),
+            self.marker.clone(),
+        ] {
+            let _ = fs::remove_file(file);
         }
     }
-}
-
-fn names(bytes: &[u8]) -> Vec<String> {
-    bytes
-        .split(|b| *b == 0)
-        .filter(|path| !path.is_empty())
-        .map(|path| String::from_utf8_lossy(path).into_owned())
-        .collect()
 }

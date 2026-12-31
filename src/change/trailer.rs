@@ -1,5 +1,5 @@
 //! Explicit authoring and review checks for the Stw-Id commit trailer.
-mod index;
+pub(super) mod index;
 use index::CommitIndex;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -686,6 +686,7 @@ pub(super) fn commit(
     let _lock = ctx.lock(&cid)?;
     crate::signals::arm_stop().map_err(Refusal::failed)?;
     let admin = worktree(ctx, &cid)?;
+    index::recover(ctx, &ctx.top, &admin)?;
     let before = detached_head(ctx, &admin)?;
     if amend {
         require_amendable(ctx, &cid, before)?;
@@ -715,14 +716,15 @@ pub(super) fn commit(
     let signer = crate::repo::open_for_commit(&ctx.top)
         .map_err(|e| Refusal::failed(e.to_string()))
         .and_then(|repo| Ok(crate::commit_write::Signer::load(&repo)?))?;
-    let mut index = CommitIndex::capture(ctx, &admin, before, tracked, paths)?;
+    let mut index = CommitIndex::capture(ctx, &admin, before, tracked, &paths)?;
     require_same_head(ctx, &admin, before)?;
     let mut record = CommitRecord::prepare(ctx, &cid, before)?;
     let result = git_runner::shared().run_with_stdin(
         &ctx.top,
         Op::Worktree(WorktreeOp::CommitChange {
             amend,
-            index: index.lock.clone(),
+            index: index.pending.clone(),
+            paths,
             sign: signer.on(),
         }),
         Some(&prepared),

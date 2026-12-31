@@ -538,13 +538,18 @@ pub enum WorktreeOp {
     InterpretChangeTrailers,
     CommitChange {
         index: PathBuf,
+        paths: Vec<String>,
         amend: bool,
         /// Whether Git signs: said on its command line, which its hooks do not inherit.
         sign: bool,
     },
     ResolveCommit(String),
     MissingForCommit,
-    StagedForCommit(Hex40),
+    DirtyForCommit,
+    StagedForCommit {
+        head: Hex40,
+        index: Option<PathBuf>,
+    },
     IndexChanges(Hex40),
     WorktreeChanges(PathBuf),
     LocalCommits(Hex40),
@@ -723,11 +728,23 @@ impl WorktreeOp {
                 "--parse",
                 "--no-divider",
             ]),
-            Self::CommitChange { amend, sign, .. } => {
-                let mut args = v(&["commit", "--cleanup=verbatim", "-F", "-"]);
+            Self::CommitChange {
+                amend, sign, paths, ..
+            } => {
+                let mut args = v(&[
+                    "--literal-pathspecs",
+                    "commit",
+                    "--cleanup=verbatim",
+                    "-F",
+                    "-",
+                ]);
                 args.push(if *sign { "--gpg-sign" } else { "--no-gpg-sign" }.into());
                 if *amend {
                     args.push("--amend".into());
+                }
+                if !paths.is_empty() {
+                    args.extend(v(&["--only", "--"]));
+                    args.extend(paths.iter().cloned());
                 }
                 args
             }
@@ -738,14 +755,24 @@ impl WorktreeOp {
                 &format!("{revision}^{{commit}}"),
             ]),
             Self::MissingForCommit => v(&["ls-files", "--deleted", "-z"]),
-            Self::StagedForCommit(head) => v(&[
+            Self::DirtyForCommit => v(&[
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-renames",
+                "--name-only",
+                "-z",
+                "--",
+            ]),
+            Self::StagedForCommit { head, .. } => v(&[
                 "diff",
                 "--cached",
                 "--ita-invisible-in-index",
                 "--no-ext-diff",
                 "--no-textconv",
                 "--no-renames",
-                "--name-only",
+                "--raw",
+                "--no-abbrev",
                 "-z",
                 head.as_str(),
                 "--",
@@ -929,7 +956,7 @@ impl WorktreeOp {
 
     fn index(&self) -> Option<&Path> {
         match self {
-            Self::LoadIndex { index, .. } => index.as_deref(),
+            Self::StagedForCommit { index, .. } | Self::LoadIndex { index, .. } => index.as_deref(),
             Self::WriteTree(index)
             | Self::WorktreeChanges(index)
             | Self::CommitChange { index, .. }
@@ -2424,6 +2451,32 @@ impl Runner {
         let mut cmd = Command::new(exe);
         cmd.args(argv).current_dir(repo);
         self.apply_env(&mut cmd, Some(repo), &op);
+        // Keep a shared lease in Git itself. After SIGKILL of the caller an orphaned hook or
+        // signer can still finish the commit. Recovery must wait until the child exits.
+        if let Op::Worktree(
+            WorktreeOp::Capture { index, .. } | WorktreeOp::CommitChange { index, .. },
+        ) = &op
+        {
+            if index
+                .file_name()
+                .is_some_and(|name| name == "stw-commit-index")
+            {
+                use std::os::unix::process::CommandExt;
+                let marker = open_owner_marker(&index.with_file_name("stw-commit-pending"))
+                    .map_err(|e| GitError::Spawn(e.to_string()))?;
+                marker
+                    .try_lock_shared()
+                    .map_err(|e| GitError::Spawn(e.to_string()))?;
+                // SAFETY: the live descriptor is owned by this closure. fcntl is async-signal-safe
+                // and only the child clears CLOEXEC, so concurrent spawns cannot inherit the lease.
+                unsafe {
+                    cmd.pre_exec(move || {
+                        rustix::io::fcntl_setfd(&marker, rustix::io::FdFlags::empty())?;
+                        Ok(())
+                    });
+                }
+            }
+        }
         // a diff of a large pull request is bigger than the default bound of a call
         let limits = match op {
             Op::DiffNumstat { .. } => Limits {
@@ -3217,6 +3270,7 @@ mod commit_change_args {
         for (sign, flag) in [(true, "--gpg-sign"), (false, "--no-gpg-sign")] {
             let args = WorktreeOp::CommitChange {
                 index: "index.lock".into(),
+                paths: vec![],
                 amend: false,
                 sign,
             }
