@@ -1,4 +1,5 @@
 //! Plan and start Tasks on registered Streams.
+pub(crate) mod changes;
 pub(crate) mod checkout;
 pub(crate) mod domain;
 pub(crate) mod work;

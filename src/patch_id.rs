@@ -246,33 +246,24 @@ pub(crate) fn content(repo: &gix::Repository, kind: EntryKind, id: ObjectId) -> 
     Ok(repo.find_object(id)?.data.clone())
 }
 
-/// The unified-diff lines of `before` -> `after` (`---`, `+++`, hunk headers, 3 lines of context) as `out`.
-fn render_hunks(
-    out: &mut Vec<Line>,
-    before: &[u8],
-    after: &[u8],
-    old_name: &[u8],
-    new_name: &[u8],
-) {
+/// One hunk of a unified diff: where it starts on both sides (lines from 0) and its lines, each with its sign.
+pub(crate) struct Hunk<'a> {
+    pub(crate) old_start: u32,
+    pub(crate) new_start: u32,
+    pub(crate) lines: Vec<(u8, &'a [u8])>,
+}
+
+/// The unified hunks of `before` -> `after` with 3 lines of context, the one place where lines are diffed: Myers
+/// without the slider heuristic.
+pub(crate) fn unified<'a>(before: &'a [u8], after: &'a [u8]) -> Vec<Hunk<'a>> {
     let input = InternedInput::new(before, after);
     let mut diff = Diff::compute(Algorithm::Myers, &input);
     diff.postprocess_no_heuristic(&input);
     let hunks: Vec<_> = diff.hunks().collect();
-    if hunks.is_empty() {
-        return;
-    }
-    out.push(Line::Text([b"--- ".as_slice(), old_name].concat()));
-    out.push(Line::Text([b"+++ ".as_slice(), new_name].concat()));
-    let b: Vec<&[u8]> = input.before.iter().map(|t| input.interner[*t]).collect();
-    let a: Vec<&[u8]> = input.after.iter().map(|t| input.interner[*t]).collect();
-    // a missing final newline adds a `\ No newline` marker line, which git does not hash
-    let emit = |lines: &mut Vec<Line>, prefix: u8, line: &[u8]| {
-        let mut l = Vec::with_capacity(line.len() + 1);
-        l.push(prefix);
-        l.extend_from_slice(line);
-        lines.push(Line::Text(l));
-    };
+    let b: Vec<&'a [u8]> = input.before.iter().map(|t| input.interner[*t]).collect();
+    let a: Vec<&'a [u8]> = input.after.iter().map(|t| input.interner[*t]).collect();
     let nb = b.len() as u32;
+    let mut found = Vec::new();
     let mut i = 0;
     while i < hunks.len() {
         // group hunks whose gap is at most 2 * CONTEXT lines (xdiff: max_common)
@@ -281,17 +272,17 @@ fn render_hunks(
         {
             j += 1;
         }
-        let mut lines: Vec<Line> = Vec::new();
+        let mut lines: Vec<(u8, &'a [u8])> = Vec::new();
         let start = hunks[i].before.start.saturating_sub(CONTEXT);
         for k in start..hunks[i].before.start {
-            emit(&mut lines, b' ', b[k as usize]);
+            lines.push((b' ', b[k as usize]));
         }
         for n in i..=j {
             for k in hunks[n].before.clone() {
-                emit(&mut lines, b'-', b[k as usize]);
+                lines.push((b'-', b[k as usize]));
             }
             for k in hunks[n].after.clone() {
-                emit(&mut lines, b'+', a[k as usize]);
+                lines.push((b'+', a[k as usize]));
             }
             let gap_end = if n < j {
                 hunks[n + 1].before.start
@@ -299,21 +290,51 @@ fn render_hunks(
                 (hunks[n].before.end + CONTEXT).min(nb)
             };
             for k in hunks[n].before.end..gap_end {
-                emit(&mut lines, b' ', b[k as usize]);
+                lines.push((b' ', b[k as usize]));
             }
         }
+        // the context before the first change stands on both sides
+        let new_start = hunks[i].after.start - (hunks[i].before.start - start);
+        found.push(Hunk {
+            old_start: start,
+            new_start,
+            lines,
+        });
+        i = j + 1;
+    }
+    found
+}
+
+/// The unified-diff lines of `before` -> `after` (`---`, `+++`, hunk headers, 3 lines of context) as `out`.
+fn render_hunks(
+    out: &mut Vec<Line>,
+    before: &[u8],
+    after: &[u8],
+    old_name: &[u8],
+    new_name: &[u8],
+) {
+    let hunks = unified(before, after);
+    if hunks.is_empty() {
+        return;
+    }
+    out.push(Line::Text([b"--- ".as_slice(), old_name].concat()));
+    out.push(Line::Text([b"+++ ".as_slice(), new_name].concat()));
+    for hunk in hunks {
         let count = |signs: [u8; 2]| {
-            lines
-                .iter()
-                .filter(|l| matches!(l, Line::Text(t) if signs.contains(&t[0])))
-                .count() as i64
+            let lines = hunk.lines.iter();
+            lines.filter(|(sign, _)| signs.contains(sign)).count() as i64
         };
         out.push(Line::Hunk {
             before: count(*b" -"),
             after: count(*b" +"),
         });
-        out.append(&mut lines);
-        i = j + 1;
+        // a missing final newline adds a `\ No newline` marker line, which git does not hash
+        for (sign, line) in hunk.lines {
+            let mut l = Vec::with_capacity(line.len() + 1);
+            l.push(sign);
+            l.extend_from_slice(line);
+            out.push(Line::Text(l));
+        }
     }
 }
 
