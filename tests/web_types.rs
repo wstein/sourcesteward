@@ -62,7 +62,10 @@ fn the_committed_page_is_built_from_these_sources() {
     }
     for name in ["index.html", "app.js", "app.css", "LICENSE-svelte-MIT"] {
         let path = format!("dist/{name}");
-        assert!(listed.contains(&path), "{path} is not held: run npm run build");
+        assert!(
+            listed.contains(&path),
+            "{path} is not held: run npm run build"
+        );
     }
     for entry in std::fs::read_dir(web.join("src")).unwrap() {
         let path = format!("src/{}", entry.unwrap().file_name().to_string_lossy());

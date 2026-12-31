@@ -347,7 +347,12 @@ fn two_clones_of_one_repository_are_told_apart() {
             let clone = dir.join("same");
             git(
                 &clone,
-                &["fetch", "-q", "origin", "refs/stw/v2/state:refs/stw/v2/state"],
+                &[
+                    "fetch",
+                    "-q",
+                    "origin",
+                    "refs/stw/v2/state:refs/stw/v2/state",
+                ],
             );
             clone
         })
