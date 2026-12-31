@@ -231,6 +231,7 @@ pub const ALL: &[(&str, &str)] = &[
     ("target-worktree-dirty", "The target worktree has uncommitted changes."),
     ("target-worktree-missing", "… is checked out in a folder that is gone"),
     ("task-required", "use stw task create TITLE --start in a V2 repository"),
+    ("task-reword", "use git commit --amend to edit the current Task tip"),
     ("timeout", "no matching unread message arrived in time"),
     ("too-many-labels", "a Change may have at most eight labels"),
     ("too-many-levels", "more than … branches in the chain"),
