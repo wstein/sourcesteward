@@ -259,17 +259,19 @@ fn moved_stream_is_the_new_base_and_never_own_work() {
 }
 
 #[test]
-fn fast_forward_and_foreign_tip_are_refused() {
+fn empty_task_fast_forward_succeeds_and_foreign_tip_is_refused() {
     let mut r = Repo::new();
     let (id, first) = r.start();
     let (_, second) = r.start();
     r.git(&["commit", "--allow-empty", "-m", "upstream"]);
+    let stream = r.git(&["rev-parse", "HEAD"]);
     r.0 = first;
     r.git(&["merge", "--ff-only", "main"]);
     std::fs::write(r.0.join("file"), "test").unwrap();
     r.git(&["add", "file"]);
-    r.refuse_tip("Stream checkout or fast-forward");
-    r.git(&["reset", "--hard", "HEAD^"]);
+    let first_record = r.run(&["commit", "-m", "native"]);
+    assert_eq!(r.git(&["rev-parse", "HEAD^"]), stream);
+    assert!(r.contains(&id, &first_record));
     std::fs::write(r.0.join("file"), "foreign").unwrap();
     r.git(&["add", "file"]);
     r.run(&["commit", "-m", "foreign"]);
