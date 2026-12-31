@@ -34,6 +34,10 @@ pub mod lint_pr;
 pub mod lint_pr_cmd;
 pub mod oplog;
 pub mod output;
+/// Tasks and their derived state, for every surface that shows them.
+pub mod overview {
+    pub use crate::task_storage::store::read::{tasks, Overview, State, Task};
+}
 pub mod patch_id;
 pub mod patch_rename;
 pub mod prove;

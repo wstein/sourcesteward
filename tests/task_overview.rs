@@ -1,0 +1,193 @@
+//! The reader of all Tasks: repositories made by the real commands, read through the library.
+#[path = "common/isolate.rs"]
+mod isolate;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use stw::overview::{tasks, State};
+use stw::task_storage::{Document, Entry, Lifecycle};
+
+struct Repo(PathBuf, tempfile::TempDir);
+impl Repo {
+    fn git_in(&self, args: &[&str], envs: &[(&str, &Path)], input: Option<&[u8]>) -> Vec<u8> {
+        let mut cmd = Command::new("git");
+        cmd.current_dir(&self.0)
+            .args(args)
+            .envs(envs.iter().copied())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        let mut child = cmd.spawn().unwrap();
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), input.unwrap_or_default())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        out.stdout
+    }
+    fn git(&self, args: &[&str]) -> String {
+        String::from_utf8(self.git_in(args, &[], None))
+            .unwrap()
+            .trim()
+            .into()
+    }
+    fn run(&self, args: &[&str]) -> String {
+        let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&self.0)
+            .env("STW_ACTOR", "starter")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().into()
+    }
+    fn unregistered() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let r = Self(temp.path().join("repo"), temp);
+        std::fs::create_dir(&r.0).unwrap();
+        r.git(&["init", "-q", "-b", "main"]);
+        r.git(&["config", "user.name", "Example"]);
+        r.git(&["config", "user.email", "example@example.test"]);
+        r.git(&["commit", "-q", "--allow-empty", "-m", "first"]);
+        r
+    }
+    fn new() -> Self {
+        let r = Self::unregistered();
+        r.run(&["init"]);
+        r
+    }
+    /// Publish one file of the metadata tree, as no command of this version can.
+    fn put(&self, path: &str, data: &[u8]) {
+        let index = self.1.path().join("index");
+        let envs: &[(&str, &Path)] = &[("GIT_INDEX_FILE", &index)];
+        self.git_in(&["read-tree", "refs/stw/v2/state"], envs, None);
+        let blob =
+            String::from_utf8(self.git_in(&["hash-object", "-w", "--stdin"], &[], Some(data)))
+                .unwrap();
+        let entry = format!("100644,{},{path}", blob.trim());
+        self.git_in(
+            &["update-index", "--add", "--cacheinfo", &entry],
+            envs,
+            None,
+        );
+        let tree = String::from_utf8(self.git_in(&["write-tree"], envs, None)).unwrap();
+        let commit = self.git(&[
+            "commit-tree",
+            tree.trim(),
+            "-p",
+            "refs/stw/v2/state",
+            "-m",
+            "x",
+        ]);
+        self.git(&["update-ref", "refs/stw/v2/state", &commit]);
+    }
+    fn path(id: &str) -> String {
+        format!("tasks/{}/{id}.cbor", &id[..2])
+    }
+    fn close(&self, id: &str, lifecycle: Lifecycle) {
+        let spec = format!("refs/stw/v2/state:{}", Self::path(id));
+        let raw = self.git_in(&["cat-file", "blob", &spec], &[], None);
+        let Entry::Task(mut task) = Document::read(&raw).unwrap().entry().unwrap().clone() else {
+            panic!("not a Task");
+        };
+        task.lifecycle = lifecycle;
+        self.put(&Self::path(id), &Entry::Task(task).bytes().unwrap());
+    }
+}
+
+fn row(repo: &Repo, id: &str) -> stw::overview::Task {
+    let overview = tasks(&repo.0).unwrap().unwrap();
+    overview.tasks.into_iter().find(|t| t.id == id).unwrap()
+}
+
+#[test]
+fn an_unregistered_repository_has_no_overview() {
+    assert!(tasks(&Repo::unregistered().0).unwrap().is_none());
+    let empty = tempfile::tempdir().unwrap();
+    assert!(tasks(empty.path()).is_err());
+}
+
+#[test]
+fn a_planned_and_a_started_task_with_stream_holder_and_times() {
+    let r = Repo::new();
+    let planned = r.run(&["task", "create", "planned"]);
+    let started = r.run(&["task", "create", "started"]);
+    let out = r.run(&["task", "start", &started]);
+    let worktree = PathBuf::from(out.split_once("  ").unwrap().1);
+
+    let overview = tasks(&r.0).unwrap().unwrap();
+    assert_eq!(overview.root, r.0.canonicalize().unwrap());
+    assert_eq!(overview.repository.len(), 21);
+    assert_eq!(overview.tasks.len(), 2);
+
+    let p = row(&r, &planned);
+    assert_eq!(
+        (p.title.as_deref(), p.state),
+        (Some("planned"), State::Created)
+    );
+    assert_eq!(p.stream.as_deref(), Some("main"));
+    assert_eq!(
+        (p.holder, p.worktree, p.claimed_at, p.records),
+        (None, None, None, None)
+    );
+    let created: i64 = r
+        .git(&[
+            "log",
+            "--format=%ct",
+            "--fixed-strings",
+            &format!("--grep=Create Task {planned}"),
+            "refs/stw/v2/state",
+        ])
+        .parse()
+        .unwrap();
+    assert_eq!(p.created_at, Some(created));
+    assert_eq!(p.since, Some(created));
+
+    let s = row(&r, &started);
+    assert_eq!(s.state, State::Active);
+    assert_eq!(s.holder.as_deref(), Some("starter"));
+    assert_eq!(s.worktree, Some(worktree.clone()));
+    assert_eq!(s.records, Some(0));
+    assert!(s.claimed_at.is_some() && s.since == s.claimed_at);
+
+    // Read from the linked checkout: the same facts.
+    assert_eq!(
+        tasks(&worktree).unwrap().unwrap().tasks,
+        tasks(&r.0).unwrap().unwrap().tasks
+    );
+
+    r.git(&["worktree", "remove", worktree.to_str().unwrap()]);
+    let gone = row(&r, &started);
+    assert_eq!((gone.state, gone.worktree), (State::Elsewhere, None));
+    assert_eq!(gone.holder.as_deref(), Some("starter"));
+}
+
+#[test]
+fn ended_tasks_keep_their_row_and_no_time_in_state() {
+    let r = Repo::new();
+    let landed = r.run(&["task", "create", "done"]);
+    let abandoned = r.run(&["task", "create", "dropped"]);
+    r.close(&landed, Lifecycle::Landed);
+    r.close(&abandoned, Lifecycle::Abandoned);
+    // The end stands even when the claim left behind cannot be read.
+    r.put(&format!("claims/{landed}.json"), b"{}");
+    assert_eq!(row(&r, &landed).state, State::Landed);
+    assert_eq!(row(&r, &abandoned).state, State::Abandoned);
+    assert_eq!(row(&r, &landed).since, None);
+    assert!(row(&r, &landed).created_at.is_some());
+}
+
+#[test]
+fn what_cannot_be_read_is_listed_as_unknown() {
+    let r = Repo::new();
+    let broken = r.run(&["task", "create", "broken"]);
+    let claimed = r.run(&["task", "create", "claimed"]);
+    let fine = r.run(&["task", "create", "fine"]);
+    r.put(&Repo::path(&broken), b"not an object");
+    r.put(&format!("claims/{claimed}.json"), b"{}");
+    let b = row(&r, &broken);
+    assert_eq!((b.state, b.title, b.stream), (State::Unknown, None, None));
+    let c = row(&r, &claimed);
+    assert_eq!(
+        (c.state, c.title.as_deref()),
+        (State::Unknown, Some("claimed"))
+    );
+    assert_eq!(row(&r, &fine).state, State::Created);
+}
