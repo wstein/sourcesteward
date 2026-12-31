@@ -20,7 +20,34 @@ pub(crate) fn local(repo: &gix::Repository, id: &str, generation: &str) -> Optio
 
 pub(crate) struct Checkout {
     root: PathBuf,
+    git_dir: PathBuf,
     pub path: String,
+}
+
+fn worktree_lock(git_dir: &Path) -> Result<std::fs::File> {
+    let path = git_dir.join("stw-task-worktree.flock");
+    // Keep this file: removing it after unlocking would allow waiters to lock different inodes.
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return Ok(lock),
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(Error::preflight(format!(
+                    "another start is adding or removing a worktree; timed out waiting for {}",
+                    path.display()
+                )));
+            }
+            Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
+        }
+    }
 }
 
 impl Checkout {
@@ -67,37 +94,27 @@ impl Checkout {
             .ok_or_else(|| Error::preflight("expected a UTF-8 worktree path"))?
             .to_owned();
         let base = Hex40::parse(base).ok_or_else(|| Error::preflight("expected SHA-1"))?;
-        std::fs::create_dir(&target)?;
         // Git inspects every worktree while adding one, including directories another add is still creating.
-        // Keep this file: removing it after unlocking would allow waiters to lock different inodes.
-        let add = (|| -> Result<_> {
-            let lock = std::fs::OpenOptions::new()
-                .create(true)
-                .truncate(false)
-                .write(true)
-                .open(git_dir.join("stw-task-worktree.flock"))?;
-            lock.lock()?;
-            Ok(git_runner::shared().run(
-                &root,
-                Op::Worktree(WorktreeOp::AddWorktree {
-                    path: path.clone(),
-                    base,
-                    checkout: true,
-                }),
-            ))
-        })();
-        let add = match add {
-            Ok(result) => result,
-            Err(error) => {
-                let _ = std::fs::remove_dir(&target);
-                return Err(error);
-            }
-        };
+        let lock = worktree_lock(&git_dir)?;
+        std::fs::create_dir(&target)?;
+        let add = git_runner::shared().run(
+            &root,
+            Op::Worktree(WorktreeOp::AddWorktree {
+                path: path.clone(),
+                base,
+                checkout: true,
+            }),
+        );
+        drop(lock);
         if let Err(e) = add {
             let _ = std::fs::remove_dir(&target);
             return Err(Error::repository(format!("git worktree add: {e}")));
         }
-        let checkout = Self { root, path };
+        let checkout = Self {
+            root,
+            git_dir,
+            path,
+        };
         if let Err(e) = checkout.bind(id, generation) {
             checkout.remove()?;
             return Err(e);
@@ -112,6 +129,8 @@ impl Checkout {
     }
 
     pub fn remove(&self) -> Result<()> {
+        let _lock = worktree_lock(&self.git_dir)
+            .map_err(|e| Error::repository(format!("start failed; inspect {}: {e}", self.path)))?;
         git_runner::shared()
             .run(
                 &self.root,

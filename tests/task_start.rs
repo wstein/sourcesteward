@@ -154,7 +154,7 @@ fn parallel_starts_do_not_overlap_git_worktree_add() {
     let quote =
         |path: &std::path::Path| format!("'{}'", path.display().to_string().replace('\'', "'\\''"));
     let wrapper = format!(
-        "#!/bin/sh\ngate={gate}\ncase \" $* \" in *\" worktree add \"*)\n  if ! mkdir \"$gate\"; then echo 'overlapping worktree add' >&2; exit 1; fi\n  trap 'rmdir \"$gate\"' EXIT\n  sleep 0.3\n  {git} \"$@\"\n  exit $?\n  ;;\nesac\nexec {git} \"$@\"\n",
+        "#!/bin/sh\ngate={gate}\ncase \" $* \" in *\" worktree add \"*)\n  if ! mkdir \"$gate\"; then echo 'overlapping worktree add' >&2; exit 1; fi\n  trap 'rmdir \"$gate\"' EXIT\n  sleep 0.1\n  {git} \"$@\"\n  exit $?\n  ;;\nesac\nexec {git} \"$@\"\n",
         gate = quote(&root.join("git-add-active")),
         git = quote(&git),
     );
@@ -181,6 +181,107 @@ fn parallel_starts_do_not_overlap_git_worktree_add() {
         .collect();
     for (out, id) in results.into_iter().zip(&ids) {
         check(out, &r, id);
+    }
+}
+
+#[test]
+fn a_busy_worktree_lock_is_bounded_and_leaves_no_directory() {
+    let r = Repo::new();
+    let id = r.run(&["task", "create", "busy"]);
+    let path = r.0.join(".git/stw-task-worktree.flock");
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    lock.lock().unwrap();
+    let mut child = r
+        .cmd(&["task", "start", &id, "--json"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if child.try_wait().unwrap().is_some() {
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("start did not stop waiting for the worktree lock");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let out = child.wait_with_output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("another start") && text.contains(path.to_str().unwrap()),
+        "{text}"
+    );
+    assert!(!std::fs::read_dir(r.0.parent().unwrap())
+        .unwrap()
+        .flatten()
+        .any(|entry| entry.file_name().to_string_lossy().starts_with(&id)));
+}
+
+#[test]
+fn a_failed_start_removes_its_worktree_before_another_add() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let r = Repo::new();
+    let first = r.run(&["task", "create", "first"]);
+    let second = r.run(&["task", "create", "second"]);
+    let root = r.0.parent().unwrap();
+    let bin = root.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("git"))
+        .find(|path| path.is_file())
+        .unwrap()
+        .canonicalize()
+        .unwrap();
+    let quote =
+        |path: &std::path::Path| format!("'{}'", path.display().to_string().replace('\'', "'\\''"));
+    let started = root.join("removing");
+    let wrapper = format!(
+        "#!/bin/sh\ngate={gate}\ncase \" $* \" in *\" worktree add \"*|*\" worktree remove \"*)\n  if ! mkdir \"$gate\"; then echo 'overlapping worktree operations' >&2; exit 1; fi\n  trap 'rmdir \"$gate\"' EXIT\n  case \" $* \" in *\" worktree remove \"*) touch {started};; esac\n  sleep 1\n  {git} \"$@\"\n  exit $?;;\nesac\nexec {git} \"$@\"\n",
+        gate = quote(&root.join("git-active")),
+        started = quote(&started),
+        git = quote(&git),
+    );
+    let executable = bin.join("git");
+    std::fs::write(&executable, wrapper).unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut paths = vec![bin];
+    paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+    let path = std::env::join_paths(paths).unwrap();
+    std::fs::write(r.0.join(".git/refs/stw/v2/state.lock"), "held").unwrap();
+    let spawn = |id: &str| {
+        r.cmd(&["task", "start", id])
+            .env("PATH", &path)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let mut a = spawn(&first);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !started.exists() {
+        if std::time::Instant::now() >= deadline || a.try_wait().unwrap().is_some() {
+            let _ = a.kill();
+            let out = a.wait_with_output().unwrap();
+            panic!("the first start did not reach worktree removal: {out:?}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let b = spawn(&second);
+    for out in [a.wait_with_output().unwrap(), b.wait_with_output().unwrap()] {
+        let text = String::from_utf8_lossy(&out.stderr);
+        assert!(text.contains("metadata lock"), "{out:?}");
+        assert!(!text.contains("overlapping worktree operations"), "{out:?}");
     }
 }
 
