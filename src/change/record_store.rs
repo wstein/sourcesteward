@@ -332,7 +332,7 @@ impl Ledger for RecordLedger<'_> {
             if native {
                 failure = Refusal::failed(failure.message);
                 failure.next =
-                    "Keep the commit. Inspect stw status and the reported cause before continuing."
+                    "Keep the commit. Inspect git status and the reported cause before continuing."
                         .into();
             }
             failure.writes = writes;

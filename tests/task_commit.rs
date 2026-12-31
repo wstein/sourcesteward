@@ -175,7 +175,7 @@ fn metadata_contention_reports_the_written_head_and_recovery() {
     let message = String::from_utf8_lossy(&result.stderr);
     assert!(message.contains(&head), "{message}");
     assert!(!message.contains("stw undo "), "{message}");
-    assert!(message.contains("Inspect stw status"), "{message}");
+    assert!(message.contains("Inspect git status"), "{message}");
     assert!(!message.contains("after contention clears"), "{message}");
     std::fs::remove_file(lock).unwrap();
     r.run(&["undo"]);
