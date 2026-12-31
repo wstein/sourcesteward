@@ -336,15 +336,16 @@ Run `stw change commit` directly on the files in the worktree. Without paths, it
 tracked files and new files marked with `git add -N` (intent to add). After `--`, name only the files
 to commit, relative to the worktree root. Git applies attributes, runs the commit hooks and signs as configured.
 
-Each new, non-ignored file needs a choice before the commit can proceed. Name it after `--` to include it,
-use `git add -N -- path/to/file` to register it for a later commit, or pass `--tracked` to leave unknown
-new files out this time. The next commit checks again. Confirm each missing tracked file by naming it
-after `--` to record its removal, even with `--tracked`. Restore an accidentally removed file first.
+For a new file, run `git add -N -- path/to/file` to include it with your tracked edits, or use
+`--tracked` to leave unknown new files out this time. The next commit checks again. Giving paths after
+`--` limits the commit to those files, including any new files you name. Confirm missing tracked files
+by naming them after `--` or recording the deletion with `git rm`.
 
-If any path has staged changes, the command lists the paths and refuses the commit. Check
-`git diff --cached` first. Use `git restore --staged -- path/to/file` to keep the worktree version and
-clear staging for that path. If the staged version contains separate edits, save them before unstaging.
-After success, the index matches HEAD. [Recover an interrupted commit](cleanup-and-recovery.md#an-interrupted-change-commit).
+Staged additions, renames, removals and edits are accepted when they match the worktree. A path left
+out of the selection keeps its staged version. If any staged path differs from the worktree, the command
+lists the affected paths and refuses the commit. Compare `git diff --cached` with `git diff` and save
+any separate staged edits before using `git restore --staged -- path/to/file`. The index then agrees
+with HEAD for the committed paths. [Recover an interrupted commit](cleanup-and-recovery.md#an-interrupted-change-commit).
 
 The local record of a Change (`<git common dir>/stw/changes/<id>.json`) keeps the path of the worktree under the key
 `worktree`. A record written before the rename has the key `workspace`: it is read as `worktree` (a record is data,
@@ -361,6 +362,9 @@ stw change check --base "$base"
 Use the full commit ID directly before the work as `$base`. The check prints
 the exact HEAD for review after verifying each commit in the linear range
 (up to 200). After a rebase, check against the new base and review its new HEAD.
+
+By default `--amend` also includes every tracked worktree edit. Use paths to limit the edits.
+For the message alone use `stw change rewrite reword`.
 
 `stw change commit --amend -m "updated message"` replaces a commit that
 carries the same Change trailer or no `Stw-Id` line; in the second case the

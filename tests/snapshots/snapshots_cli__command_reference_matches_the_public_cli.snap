@@ -2528,14 +2528,14 @@ Arguments:
           Change id or unique prefix [default: that of the current worktree]
 
   [PATH]...
-          Commit only these files relative to the worktree root. Name new files or mark them with git add -N. Unstage staged edits first
+          Commit only these files relative to the worktree root. Name new files or mark them with git add -N. Staged edits must match the worktree
 
 Options:
   -m, --message <TEXT>
           Commit message (subject and optional body)
 
       --amend
-          Replace the current commit; it must carry this Change's trailer or none (a missing one is added)
+          Replace the tip with all tracked edits unless paths limit them. For the message alone use change rewrite reword
 
       --tracked
           Leave unknown new files out this time. Name missing files explicitly to confirm their removal

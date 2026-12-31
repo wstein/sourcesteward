@@ -135,13 +135,13 @@ pub(super) enum ChangeCommand {
         /// Commit message (subject and optional body)
         #[arg(short, long, value_name = "TEXT")]
         message: String,
-        /// Replace the current commit; it must carry this Change's trailer or none (a missing one is added)
+        /// Replace the tip with all tracked edits unless paths limit them. For the message alone use change rewrite reword.
         #[arg(long)]
         amend: bool,
         /// Leave unknown new files out this time. Name missing files explicitly to confirm their removal.
         #[arg(long)]
         tracked: bool,
-        /// Commit only these files relative to the worktree root. Name new files or mark them with git add -N. Unstage staged edits first.
+        /// Commit only these files relative to the worktree root. Name new files or mark them with git add -N. Staged edits must match the worktree.
         #[arg(last = true, value_name = "PATH")]
         paths: Vec<String>,
     },
