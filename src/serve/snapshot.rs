@@ -295,7 +295,8 @@ fn tasks(found: Vec<overview::Task>, work: impl Fn(&str) -> Option<Work>) -> Vec
                 _ => work(&task.id),
             };
             let state = state(&task, work);
-            let finished = matches!(&state, TaskState::Finished);
+            // Also once it is on the Stream: finish took a clean checkout.
+            let finished = task.state == State::Finished;
             let held = task
                 .holder
                 .as_deref()

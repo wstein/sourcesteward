@@ -241,6 +241,9 @@ fn finished_tasks_are_shown_and_stream_takes_precedence() {
         ],
     );
     assert_eq!(task(&server.overview())["state"], "on-stream");
+    let landed = task(&self::counted(&server));
+    assert_eq!(landed["work"]["unsaved"], 0, "{landed}");
+    assert_eq!(landed["work"]["unassigned"], 0, "{landed}");
 }
 
 #[test]
