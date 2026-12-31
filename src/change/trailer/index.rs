@@ -20,10 +20,13 @@ pub(super) struct CommitIndex {
     _lease: fs::File,
 }
 
-fn interrupted() -> Refusal {
+fn interrupted(admin: &Path) -> Refusal {
     Refusal::new(
         "commit-interrupted",
-        "Another Git process is still committing or the interrupted commit no longer matches HEAD and the index. Keep the pending files and inspect the history.",
+        format!(
+            "A Git process is still committing or recovery cannot verify HEAD and the index. Wait for Git and retry. If still blocked, inspect the history and both indexes in {}. Only after reconciling and backing up the changes, remove {PRIVATE} and {MARKER} there. See docs/cleanup-and-recovery.md.",
+            admin.display()
+        ),
         "git diff --cached --name-status HEAD",
     )
 }
@@ -53,14 +56,14 @@ pub(in crate::change) fn recover(ctx: &Ctx, top: &Path, admin: &Path) -> Result<
         return Ok(());
     }
     let lease = git_runner::open_owner_marker(&marker)?;
-    lease.try_lock().map_err(|_| interrupted())?;
+    lease.try_lock().map_err(|_| interrupted(admin))?;
     let text = fs::read_to_string(&marker)?;
     let [base, original, remaining] = *text.split_whitespace().collect::<Vec<_>>().as_slice()
     else {
-        return Err(interrupted());
+        return Err(interrupted(admin));
     };
     let (Some(head), None) = ctx.head_of(admin)? else {
-        return Err(interrupted());
+        return Err(interrupted(admin));
     };
     let mut state = CommitIndex {
         index: admin.join("index"),
@@ -73,20 +76,27 @@ pub(in crate::change) fn recover(ctx: &Ctx, top: &Path, admin: &Path) -> Result<
     };
     let locked = same_file(&state.marker, &state.lock);
     if state.lock.try_exists()? && !locked {
-        return Err(interrupted());
+        return Err(interrupted(admin));
     }
     if same_file(&state.index, &state.pending) {
         if crate::sha256::hex(&staged(top, head, Some(state.pending.clone()))?) != remaining {
-            return Err(interrupted());
+            return Err(interrupted(admin));
         }
     } else {
-        state.check_index().map_err(|_| interrupted())?;
+        state.check_index().map_err(|_| interrupted(admin))?;
         if head.to_string() != base {
-            if !locked
-                || !state.pending.is_file()
+            if !state.pending.is_file()
                 || crate::sha256::hex(&staged(top, head, Some(state.pending.clone()))?) != remaining
             {
-                return Err(interrupted());
+                return Err(interrupted(admin));
+            }
+            if !locked {
+                // Somebody followed Git's lock-removal advice. Reacquire without replacing an
+                // intervening writer, then recheck HEAD and the original index under the lock.
+                fs::hard_link(&state.marker, &state.lock).map_err(|_| interrupted(admin))?;
+                if ctx.head_of(admin)? != (Some(head), None) {
+                    return Err(interrupted(admin));
+                }
             }
             state.publish()?;
             return Ok(());
@@ -225,7 +235,7 @@ impl CommitIndex {
             || pending.with_extension("lock").try_exists()?
             || pending.with_extension("ready").try_exists()?
         {
-            return Err(interrupted());
+            return Err(interrupted(admin));
         }
         let mut temp = tempfile::NamedTempFile::new_in(admin)?;
         temp.as_file().try_lock_shared()?;
@@ -281,7 +291,9 @@ impl CommitIndex {
         self.keep = true;
         self.check_index()?;
         if !same_file(&self.lock, &self.marker) {
-            return Err(interrupted());
+            return Err(interrupted(
+                self.index.parent().expect("worktree index has a parent"),
+            ));
         }
         // Keep the candidate linked until publication is observable after a crash.
         let ready = self.pending.with_extension("ready");

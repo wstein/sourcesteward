@@ -386,6 +386,45 @@ fn a_head_that_save_kept_is_not_taken_back() {
 }
 
 #[test]
+fn worktree_commit_recovers_a_missing_lock_after_head_moved_for_save_and_commit() {
+    for save in [false, true] {
+        let (fx, _id, ws) = saved();
+        let dir = fx.path.join(".git/fake");
+        fs::create_dir_all(&dir).unwrap();
+        let path = fake_git(
+            &dir,
+            &format!(
+                "case \"$*\" in *' commit '*) '{}' \"$@\"; kill -9 $PPID; exit 1;; esac",
+                super::change::real_git().display()
+            ),
+        );
+        fs::write(ws.join("f"), "committed").unwrap();
+        let out = run_with_path(&ws, &["commit", "-m", "feat: f"], &path);
+        assert!(!out.status.success());
+        assert_eq!(git(&ws, &["show", "HEAD:f"]), "committed");
+        let admin = PathBuf::from(git(&ws, &["rev-parse", "--absolute-git-dir"]));
+        fs::remove_file(admin.join("index.lock")).unwrap();
+        fs::write(ws.join("f"), "later edit").unwrap();
+        let published = head(&ws);
+        if save {
+            json(&ws, &["save"], 0);
+            assert_eq!(head(&ws), published);
+            assert_eq!(git(&ws, &["show", "HEAD:f"]), "committed");
+            assert_eq!(git(&ws, &["diff", "--name-only"]), "f");
+        } else {
+            json(&ws, &["commit", "-m", "fix: later"], 0);
+            assert_eq!(git(&ws, &["rev-parse", "HEAD^"]), published);
+            assert_eq!(git(&ws, &["show", "HEAD:f"]), "later edit");
+        }
+        assert_eq!(git(&ws, &["diff", "--cached", "--name-only"]), "");
+        assert_eq!(fs::read_to_string(ws.join("f")).unwrap(), "later edit");
+        for name in ["index.lock", "stw-commit-pending", "stw-commit-index"] {
+            assert!(!admin.join(name).exists(), "{name}");
+        }
+    }
+}
+
+#[test]
 fn worktree_commit_detects_an_interruption_after_the_lock_was_removed_and_git_committed() {
     let (fx, _id, ws) = saved();
     let dir = fx.path.join(".git/fake");
@@ -410,10 +449,28 @@ fn worktree_commit_detects_an_interruption_after_the_lock_was_removed_and_git_co
     let bytes = fs::read(admin.join("index")).unwrap();
     let refused = json(&ws, &["save"], 2);
     assert_eq!(refused["error"]["code"], "commit-interrupted");
+    let message = refused["error"]["message"].as_str().unwrap();
+    for hint in [
+        admin.to_str().unwrap(),
+        "stw-commit-index",
+        "stw-commit-pending",
+        "remove",
+    ] {
+        assert!(message.contains(hint), "{message}");
+    }
     assert_eq!(head(&ws), at);
     assert_eq!(fs::read(admin.join("index")).unwrap(), bytes);
     let refused = json(&ws, &["commit", "-m", "retry"], 2);
     assert_eq!(refused["error"]["code"], "commit-interrupted");
+    let message = refused["error"]["message"].as_str().unwrap();
+    for hint in [
+        admin.to_str().unwrap(),
+        "stw-commit-index",
+        "stw-commit-pending",
+        "remove",
+    ] {
+        assert!(message.contains(hint), "{message}");
+    }
     assert_eq!(head(&ws), at);
     assert_eq!(fs::read(admin.join("index")).unwrap(), bytes);
     assert!(admin.join("stw-commit-pending").is_file());

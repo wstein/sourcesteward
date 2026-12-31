@@ -712,9 +712,23 @@ Schema 5 of `stw status --json` and `stw status PATH --json` carries the hint at
 The next `stw change commit` or `stw change save` checks the pending operation. If Git is still running,
 wait for it to exit and retry. Before HEAD moves, recovery discards the private index when the original
 index is intact. After HEAD moves, recovery publishes the private index only if its staged differences
-from the new HEAD match the edits intentionally left out. It preserves later worktree edits.
+from the new HEAD match the edits intentionally left out. It preserves later worktree edits. If someone
+removed only `index.lock`, stw reacquires it before publication and checks the index and HEAD again.
 
-If someone removed the lock and committed with Git, or the index or HEAD cannot be verified,
-both commands refuse with `commit-interrupted`. Keep the marker and pending index in the worktree's
-Git directory. Inspect `git log -2 --stat` and `git diff --cached --name-status HEAD` before reconciling
-the changes. A Git commit made after the lock disappeared may have reversed the earlier commit.
+If Git committed again after the lock disappeared, the commit may have reversed the earlier change.
+When the evidence disagrees, `commit` and `save` both refuse with `commit-interrupted` and print the
+worktree's Git directory. Stop other writers and wait for Git, its hooks and signers to exit. From the
+Change worktree inspect the latest commits, the current staged changes and the pending index:
+
+```sh
+admin=$(git rev-parse --absolute-git-dir)
+git log -2 --stat
+git diff --cached --name-status HEAD
+GIT_INDEX_FILE="$admin/stw-commit-index" git diff --cached --name-status HEAD
+```
+
+Back up the two indexes, the marker and later edits separately. Check the history for a reversal and
+reconcile the current index and files with the intended HEAD. Preserve any staged changes deliberately
+left out of the original commit. Only after checking the result and confirming that no writer is active,
+remove `stw-commit-index` and `stw-commit-pending` from that Git directory. Keep any unrelated
+`index.lock`. Retry `stw change save` or `stw change commit` in the same worktree.
