@@ -13,7 +13,7 @@
 </script>
 
 <div class="bar-row log-filter" role="search" aria-label="Filter">
-    <label>Filter <input type="search" value={filter.q} placeholder="Title, ID, holder or Record" aria-label="Filter by text" oninput={event => choose({ ...filter, q: event.currentTarget.value })} /></label>
+    <label>Filter <input type="search" value={filter.q} placeholder="Title, ID, holder or youngest Record" aria-label="Filter by text" oninput={event => choose({ ...filter, q: event.currentTarget.value })} /></label>
     <label>from <input type="date" value={filter.since} aria-label="From this day" onchange={event => choose({ ...filter, since: event.currentTarget.value })} /></label>
     <label>to <input type="date" value={filter.until} aria-label="Up to this day" onchange={event => choose({ ...filter, until: event.currentTarget.value })} /></label>
     <div class="log-states" role="group" aria-label="State">

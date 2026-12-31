@@ -230,7 +230,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 .log h2, .log-day, .log-wide { grid-column: 1 / -1; }
 .log h2 { margin: .5rem 0 0; font-size: .95rem; border-bottom: 2px solid var(--ink); }
 #task .log h2 button.fold { border: 0; background: none; padding: .15rem 0; font-weight: 700; }
-.log-day { grid-column-start: 2; padding: .45rem 0 .1rem; color: var(--muted); font-size: .8rem; font-weight: 700; border-bottom: 1px solid var(--line); }
+.log-day { grid-column-start: 2; list-style: none; padding: .45rem 0 .1rem; color: var(--muted); font-size: .8rem; font-weight: 700; border-bottom: 1px solid var(--line); }
 /* The time stands before the lined and tinted part of a row. */
 .log-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: 1.9rem; white-space: nowrap; background: linear-gradient(var(--line), var(--line)) right bottom / calc(100% - 3rem) 1px no-repeat, linear-gradient(to right, transparent 3rem, var(--series-rest) 0); }
 .log-row:hover, .log-row:focus-within { background: linear-gradient(var(--line), var(--line)) right bottom / calc(100% - 3rem) 1px no-repeat, linear-gradient(to right, transparent 3rem, var(--series-hover) 0); }
@@ -242,15 +242,24 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 .log-title:hover { text-decoration: underline; }
 #task .log button.copy-icon { padding: 0 .1rem; opacity: 0; }
 #task .log .log-row:is(:hover, :focus-within) button.copy-icon { opacity: 1; }
-.log-repo { color: var(--muted); }
+.log-repo { color: var(--muted); max-width: 6rem; }
 .log-record { display: flex; align-items: center; font-size: .75rem; }
 .log-count, .log-files, .log-lines { text-align: end; font-variant-numeric: tabular-nums; font-size: .8rem; }
 .log-count svg, .log-files svg { vertical-align: -1px; margin-inline-end: .15rem; color: var(--muted); }
 .log-person { display: flex; align-items: center; gap: .3rem; font-size: .75rem; }
+.log-person > span:last-child { max-width: 8rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #task .log button.focus-star { border: 0; background: none; padding: 0; }
 /* The lesser parts give way before the title, as in the present viewer. */
 @container log (max-width: 52rem) {
   .log-person > span:last-child { display: none; }
+}
+/* A repository column takes its room from the lesser parts, not from the title. */
+@container log (max-width: 64rem) {
+  .log[data-several] .log-person > span:last-child { display: none; }
+}
+@container log (max-width: 52rem) {
+  .log[data-several] .log-grid { --record: ; }
+  .log[data-several] .log-record { display: none; }
 }
 @container log (max-width: 46rem) {
   .log-grid { --lines: ; }
