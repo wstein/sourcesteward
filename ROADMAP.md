@@ -1,45 +1,65 @@
-# SourceSteward roadmap
+# Source Steward roadmap
 
-`stw` is experimental. This roadmap states what comes next and in which order. It is a plan, not a promise.
-Only the next milestone is binding. Later milestones are planned and may change.
+Source Steward is undergoing an architectural transition. Releases v0.5.0–v0.7.0 are
+legacy, retained for historical reference and not recommended for use. There is
+no recommended public release. Development builds are for evaluation and testing
+in disposable repositories only. v0.8 and 0.9 were not released.
 
-Last reviewed: 2026-12-27.
+This roadmap is a plan, not a release promise. The first release of the new
+architecture is planned as v0.10.0, only when the agreed cutover and release
+criteria are met. Later milestones may change.
 
-## How this roadmap changes
-
-- Only the next milestone is binding. Later milestones are planned and carry the date of the last review.
-- The roadmap is revised at a milestone boundary. New ideas go to the [proposals](#proposals) list and are rated at the next boundary.
-- Every change of order is recorded in the [changes](#changes) table with its date and reason.
-
-## Principles
-
-1. **Read first.** A command that writes has a plan preview, compare-and-swap on every ref it moves, a backup ref under `refs/stw/backup/<run>/<k>` and an entry in the operation log.
-2. **Recovery through the operation log.** New writing commands should record recoverable changes for `stw oplog undo`. Existing `stw tidy restore` and `stw sync restore` remain available.
-3. **Writing to GitHub only by push and own pull requests.** `stw` commands run once per task and print versioned JSON on request; `stw watch --stream` and the planned `stw serve` keep running until stopped. `stw` pushes own branches and creates or updates own pull requests; it never posts comments, marks ready, merges or changes settings. Creating and updating pull requests is not built yet; it comes with topic and shipping. See [what `stw` does not do](docs/what-stw-does-not-do.md).
-4. **New behavior is proved before it ships.** Behavior without a Go counterpart goes through a spike, live acceptance by the owner, product code, and an independent review of the exact head. Ports of Go behavior name each deviation.
-5. **JSON schemas are versioned.** Changes are additive. A breaking change raises `schema_version`.
-6. **Pragmatic for people and agents, on top of Git.** `stw` offers a short working model that does not require the index or Git vocabulary for everyday work. Objects, remotes and hooks stay Git's, so `git` and `gh` can read every result.
+Last reviewed: 2026-12-31.
 
 ## Milestones
 
-| Milestone | Status | Theme | Content | Done when |
-| --- | --- | --- | --- | --- |
-| 0.6.0 | released | Release | [SourceSteward v0.6.0](https://github.com/wstein/sourcesteward/releases/tag/v0.6.0) | The tag points to the checked build commit. The Linux x86-64 and macOS ARM64 archives passed smoke tests. |
-| 0.7 | released | Change model | [SourceSteward v0.7.0](https://github.com/wstein/sourcesteward/releases/tag/v0.7.0): the Change as the unit of work, stacks, conflicts that can wait, local review, undo and redo, records and `stw watch --changes`. See the [release notes](docs/release-notes-0.7.md). | The tag points to the checked build commit, and the release has four archives with checksums. |
-| 0.8 | next | One CLI | One set of verbs, flags, IDs and error codes for the whole CLI. 0.8 breaks the command line without a transition: old names are removed and give no hint. JSON outputs change only where a name, an ID or an error code changes, with one `schema_version` step. A shorter way to a landing: waiting for a message, waking its reader, landing in one step, refusals that name the next step. Changed behavior, not built yet: `stw change land` requires a CLEAR by default; landing without a review needs an explicit option, and the record says so. `unland` takes back a landing that is not pushed yet. `stw change checkout` goes to an earlier patch set of a Change, and `stw undo` in a Change restores the earlier patch set together with its review vote. | Not set yet. |
-| 0.9 | planned, to be re-planned | Data model, new JSON, missing features, MCP reading | A new data model with all `--json` outputs on it, a further `schema_version` step; see [data model, web UI and MCP](#data-model-web-ui-and-mcp). This is the second milestone with breaking changes. Also `change cherry-pick` (the same Change on another branch), `change duplicate` (a copy as a new Change), and `stw push` for release branches. MCP on the same data model, over stdio; its first step only reads and does not include messages. A small trial of `stw serve`. This is probably too much for one milestone; the content is planned again before it starts, and a part may move to a later one. | Not set yet. |
-| 0.10 | planned | `stw serve` and the new web UI, reading | `stw serve` and a new web UI in TypeScript with Svelte, built page by page. It only reads. | Not set yet. |
-| 0.11 | planned | Writing through MCP and the web UI | First a design of who may write, then writing through MCP and the web UI. | Not set yet. |
-| Before 0.12 | planned | Rest of the conflict workflow, rewrite and revert | Conflicts that are recorded and solved later are part of 0.7 ([design](docs/migration-plan.md#conflict-workflow-decision-2026-12-20)). Still open: `stw stats conflicts` and conflict rates in `status`. Editing the commits of an open Change with squash, fixup, drop and move, next to the existing reword; landed commits are never rewritten. `stw change revert` creates a new Change that reverses a landed one and leaves the history untouched. Issue [#2](https://github.com/wstein/sourcesteward/issues/2). | Rewrite and revert cover their planned operations, review gates and recovery paths. |
-| 0.12 | planned | Topic and shipping | A topic as ordered Changes with a branch `topic/<slug>` of its own, rewritable with a lease. Shipping: publish a topic as a branch with its pull request, and land it after its checks passed. Topic states in `stw watch`. | The owner sees a topic published and landed live, with the checks of the pull request. |
-| 0.13 | planned | Conflict diagnostics and handoff | `stw inspect --blast-radius` and a guide for handing a conflict to an agent. Issue [#10](https://github.com/wstein/sourcesteward/issues/10). | A real conflict can be inspected and handed to another agent with its recorded context. |
-| 1.0 | planned | Evidence and stable | The open `needs-live-acceptance` issues ([#3](https://github.com/wstein/sourcesteward/issues/3), [#4](https://github.com/wstein/sourcesteward/issues/4), [#5](https://github.com/wstein/sourcesteward/issues/5), [#9](https://github.com/wstein/sourcesteward/issues/9)); the ref-drift rule of the recovery commands belongs to #5: a recovery that resets an existing ref refuses and keeps the newer value (`stw sync restore`, `stw oplog undo`, `stw tidy restore`; integration tests exist). The local CLEAR receipt contract ([#8](https://github.com/wstein/sourcesteward/issues/8)): schema, binding to head and repository, reviewer trust; the review storage is built, the contract is open. `stw prove` and `stw review carry-over` without GitHub. The push and workflow policy in Rust. All commands accepted. JSON schemas frozen and documented. Linux and macOS tested. One full mutation run. Security findings triaged. | Each acceptance label is removed or the open rest is named. A receipt is verified across the host and the reviewer environment. The documentation states the compatibility promise. |
+| Milestone | Status | Planned scope |
+| --- | --- | --- |
+| v0.10.0 | In development; not released | Complete the Git-native Task and Record workflow, saved Revisions, independent revision-bound review, integration into Streams and optional Topics, data migration and public/private separation. Complete the agreed cutover, tests and release checks before publishing. |
+| v0.10.x | Planned | Stabilize the new architecture after v0.10.0: fixes, operational experience, compatibility and documentation improvements. |
+| v0.11.0+ | Planned | Develop the model step by step: richer web and MCP access, branch and pull-request interoperability, conflict diagnostics and handoff, and other features listed below. The order and scope are not fixed. |
+| v1.0.0 | Planned, later | A stable product version with documented compatibility, agreed evidence and acceptance, supported-platform checks, security review and a full mutation run. |
 
-### Data model, web UI and MCP
+## Release history
 
-- **Data model (0.9).** A crate `stw-model` holds the model. TypeScript types for the web UI are generated from the Rust types with schemars. A repository is identified by its path relative to the workspace. Where a record and a Markdown file hold the same fact, the record takes precedence.
-- **`stw serve` (trial in 0.9, then 0.10).** The backend of the web UI, in Rust with axum and tokio. It reads through in-process calls of the domain code, not by running `stw --json`. Live updates come from fingerprint polling, sent as server-sent events. It has no anonymous mode.
-- **Access.** `stw serve` listens on loopback only, checks the request origin, and prints a URL with a token made at each start, which is exchanged once for a cookie. This does not keep out processes of the same user.
+| Release | Status | Historical record |
+| --- | --- | --- |
+| [v0.5.0](https://github.com/wstein/sourcesteward/releases/tag/v0.5.0) | Legacy; not recommended | Rust cutover. |
+| [v0.6.0](https://github.com/wstein/sourcesteward/releases/tag/v0.6.0) | Legacy; not recommended | Linux x86-64 and macOS ARM64 archives were smoke-tested. |
+| [v0.7.0](https://github.com/wstein/sourcesteward/releases/tag/v0.7.0) | Legacy; not recommended | Change model, local review, stacks and recovery; four archives with checksums. See the [release notes](docs/release-notes-0.7.md). |
+
+## Work carried forward
+
+The former 0.8 and 0.9 plans were not released. Their work is carried into the
+new architecture or retained below for later planning, without claiming that it
+is already available:
+
+- A consistent CLI, versioned JSON, clear refusals, messages and wake-up, and
+  review-gated integration belong to the v0.10.0 cutover. The cutover must also
+  preserve required review evidence, carry-over, undo and recovery semantics.
+- The shared data model and read-only web view are in development; their complete
+  Task, Revision, review and integration views are part of the cutover work.
+- MCP reading, and web or MCP writing after a design of authorization, remain
+  planned. A web view does not by itself imply a write interface.
+- Branch import and interoperability, copying work to another Stream, release
+  branches, Topic publication and pull-request shipping remain planned.
+- Conflict handoff and diagnostics, conflict statistics, further rewrite and
+  revert operations, checkpoints belonging to a Task, `unland`, and restoration
+  of earlier saved work remain to be designed or completed. Landed work is not
+  rewritten by these plans.
+- The existing acceptance items [#3](https://github.com/wstein/sourcesteward/issues/3),
+  [#4](https://github.com/wstein/sourcesteward/issues/4),
+  [#5](https://github.com/wstein/sourcesteward/issues/5),
+  [#9](https://github.com/wstein/sourcesteward/issues/9) and the evidence
+  contract [#8](https://github.com/wstein/sourcesteward/issues/8) remain open
+  until individually satisfied or explicitly rescheduled.
+
+## Principles
+
+Git remains the storage and interoperability foundation. Planned write operations
+must explain their effects and refusal conditions; recovery, review and evidence
+are checked before release. JSON changes require documented versioning. The web
+interface currently reads; further access is planned separately.
 
 ## Not planned
 
@@ -76,6 +96,7 @@ Open for the owner: whether using GitButler crates or the `but` binary is a Comp
 
 | Date | Change | Reason |
 | --- | --- | --- |
+| 2026-12-31 | v0.5.0–v0.7.0 are legacy; v0.8 and v0.9 are not released. The next planned release is v0.10.0, followed by v0.10.x, v0.11.0+ and later v1.0.0. | Owner decision D-20261231-64: publish only after the agreed architectural cutover and release criteria are met. |
 | 2026-11-26 | Roadmap created. | Plan the work after the cutover to Rust (0.5.0) and the 0.6.0 release. |
 | 2026-11-26 | Issue #2 moved from 0.6.x to 0.9. | It covers deferred conflict resolution, which the roadmap places in 0.9. Issue #10 is listed under 0.9 as well. |
 | 2026-11-27 | 0.7 now covers the working model (#38), hunk selection without staging (#39), stable references after rewrites (#40) and `restack apply`. | Owner decision: establish early an interface that is pragmatic for people and agents, and reduce the cost of changing commit hashes. The milestone is large; it can be split at the boundary. |
