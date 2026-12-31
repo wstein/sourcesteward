@@ -262,3 +262,85 @@ fn refused_pairs_and_record_copies_return_one_document_with_json() {
         assert_eq!(doc["writes"], serde_json::json!([]));
     }
 }
+
+#[test]
+fn record_copy_reuses_identical_objects_and_replays_onto_another_parent() {
+    for replay in [false, true] {
+        let r = Repo::active();
+        let base = r.git(&["rev-parse", "HEAD"]);
+        let common = r.git(&["rev-parse", "--git-common-dir"]);
+        let repository = std::path::Path::new(&common).parent().unwrap();
+        std::fs::write(repository.join("from-source"), "external work").unwrap();
+        for args in [
+            vec!["add", "from-source"],
+            vec!["commit", "-m", "external source"],
+        ] {
+            let out = Command::new("git")
+                .current_dir(repository)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+        }
+        let source = r.git(&["rev-parse", "main"]);
+        if replay {
+            r.file("task", "own");
+            r.git(&["add", "task"]);
+            r.run(&["commit", "-m", "own"]);
+        }
+        let old = r.git(&["rev-parse", "HEAD"]);
+        let result = r.run(&["record", "copy", &source, "--json"]);
+        let doc: serde_json::Value = serde_json::from_str(&result).unwrap();
+        let new = r.git(&["rev-parse", "HEAD"]);
+        assert_eq!(doc["data"]["source"], source);
+        assert_eq!(doc["data"]["head"], new);
+        assert_eq!(new == source, !replay);
+        assert_eq!(r.git(&["rev-parse", "HEAD^"]), old);
+        assert_eq!(r.git(&["log", "-1", "--format=%B"]), "external source");
+        assert!(r.git(&["status", "--porcelain"]).is_empty());
+        assert_eq!(r.git(&["show", "HEAD:from-source"]), "external work");
+        if replay {
+            assert_eq!(r.git(&["show", "HEAD:task"]), "own");
+        } else {
+            assert_eq!(old, base);
+        }
+    }
+}
+
+#[test]
+fn a_copy_of_a_copy_names_its_immediate_source_across_tasks() {
+    let root = Repo::new();
+    let start = |title: &str| {
+        let id = root.run(&["task", "create", title]);
+        let started: serde_json::Value =
+            serde_json::from_str(&root.run(&["task", "start", &id, "--json"])).unwrap();
+        (
+            id,
+            std::path::PathBuf::from(started["worktree"].as_str().unwrap()),
+        )
+    };
+    let (a, first) = start("first");
+    let (b, second) = start("second");
+    let mut r = root;
+    r.file("source", "external");
+    r.git(&["add", "source"]);
+    r.git(&["commit", "-m", "original"]);
+    let original = r.git(&["rev-parse", "HEAD"]);
+    let mut source = original.clone();
+    for (task, dir) in [(a, first), (b, second)] {
+        r.0 = dir;
+        r.file(&task, "distinct parent");
+        r.run(&["add", &task]);
+        r.run(&["commit", "-m", &task]);
+        r.run(&["record", "copy", &source]);
+        let result = r.git(&["rev-parse", "HEAD"]);
+        assert_ne!(result, source);
+        assert_ne!(result, original);
+        let path = format!("refs/stw/v2/state:origins/{task}/{result}.json");
+        let edge: serde_json::Value = serde_json::from_str(&r.git(&["show", &path])).unwrap();
+        assert_eq!(edge["kind"], "copied from");
+        assert_eq!(edge["source"], source);
+        assert_eq!(r.git(&["log", "-1", "--format=%B"]), "original");
+        source = result;
+    }
+}
