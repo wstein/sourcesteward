@@ -199,3 +199,9 @@ export function repoTone(repo: WebRepository): "bad" | "local" | "pending" | "cl
     if (repo.upstream === null) return "local";
     return repo.ahead || repo.behind || repo.files ? "pending" : "clean";
 }
+
+/** Author and holder in words, as the tooltip of their signs says it. */
+export function people(task: WebTask): string {
+    return "Author: " + (task.author ? TOOLS[task.author] : "unknown") + ". " + (task.holder
+        ? "Working on it now: " + task.holder + (task.tool ? " (" + TOOLS[task.tool] + ")" : "") : "Nobody has it now");
+}

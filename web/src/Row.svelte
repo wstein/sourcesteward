@@ -1,16 +1,16 @@
 <!-- One open Task in the three lines of the present viewer, its focus star beside them. -->
 <script lang="ts">
     import { focus } from "./focus.svelte.ts";
-    import { activity, age, number, numbers, partial, series, SHOWN, tone, TOOLS, type Entry } from "./model.ts";
+    import { activity, age, number, numbers, partial, people, series, SHOWN, tone, type Entry } from "./model.ts";
+    import { format } from "./route.ts";
+    import Signs from "./Signs.svelte";
 
-    let { entry, now }: { entry: Entry; now: number } = $props();
+    let { entry, now, open }: { entry: Entry; now: number; open: boolean } = $props();
     const task = $derived(entry.task);
     const work = $derived(task.work);
     const state = $derived(SHOWN[task.state]!);
     const colour = $derived(series(task.id));
-    const written = $derived(task.author ? TOOLS[task.author] : "");
-    const people = $derived("Author: " + (written || "unknown") + ". " + (task.holder
-        ? "Working on it now: " + task.holder + (task.tool ? " (" + TOOLS[task.tool] + ")" : "") : "Nobody has it now"));
+    const who = $derived(people(task));
     const shown = $derived(age(task.since, now));
     const title = $derived(task.title ?? "Not readable");
     const bars = $derived(activity(task.activity, now));
@@ -19,7 +19,7 @@
     const stated = (seconds: number | null) => seconds === null ? "unknown" : new Date(seconds * 1000).toLocaleString();
     const said = $derived(numbers(task));
     const words = $derived([
-        title, "Task " + task.id, entry.repo.name, state.label, people, ...said,
+        title, "Task " + task.id, entry.repo.name, state.label, who, ...said,
         "Stream " + (task.stream ?? "unknown"), task.worktree ? "checkout " + task.worktree : "no checkout here",
         "created " + stated(task.created_at), "claimed " + stated(task.claimed_at),
         shown ? "in this state for " + shown : "time in state unknown",
@@ -34,23 +34,12 @@
 </script>
 
 <li class="side-item">
-    <div class="side-change" title={words} style:--series-hue={colour.hue} style:--series-lightness="{colour.lightness}%" data-series>
+    <a class="side-change" href={format({ repo: entry.repo.key, task: task.id, tab: "records", commit: null })} aria-current={open ? "true" : undefined} title={words} style:--series-hue={colour.hue} style:--series-lightness="{colour.lightness}%" data-series>
         <span class="side-heading"><span class="side-title">{title}</span></span>
         <span class="side-meta">
             <span class="change-id" data-series>{task.short}</span>
-            <span class="side-person" title={people}>
-                <span class="side-signs">
-                    <span class="side-face side-wrote" title={people}>
-                        <span class={["side-author", task.author && "claim-tool"]} data-tool={task.author} data-unknown={task.author ? undefined : "true"}>{task.author ? "" : "?"}</span>
-                    </span>
-                    {#if task.holder}
-                        <span class="side-face side-works" title={people}>
-                            <span class={["side-author", task.tool && "claim-tool"]} data-tool={task.tool} data-unknown={task.tool ? undefined : "true"}>{task.tool ? "" : "?"}</span>
-                        </span>
-                    {:else}
-                        <span class="side-face side-nobody" title={people}></span>
-                    {/if}
-                </span>
+            <span class="side-person" title={who}>
+                <Signs {task} words={who} />
                 <span class="side-agent">{task.holder ?? ""}</span>
             </span>
             <span class="change-review-badge" data-status-tone={state.tone} title={state.label} aria-label={state.label}>{state.badge}</span>
@@ -75,7 +64,7 @@
                 {#if none && !rest}+/−0{:else}<span class={work?.added == null ? "" : "add"}>+{number(work === null ? undefined : work.added)}</span>/<span class={work?.removed == null ? "" : "del"}>−{number(work === null ? undefined : work.removed)}</span>{rest}{/if}
             </span>
         </span>
-    </div>
+    </a>
     <button type="button" class="focus-star" aria-pressed={marked} aria-label={mark} title={mark.split(":")[0]} onclick={() => focus.toggle(task.id)}>
         <svg class="focus-star-icon" viewBox="0 0 16 16" aria-hidden="true"><path class="focus-star-shape" d="M8 1.2 L10.1 5.7 L15 6.3 L11.4 9.7 L12.3 14.6 L8 12.2 L3.7 14.6 L4.6 9.7 L1 6.3 L5.9 5.7 Z" /></svg>
     </button>

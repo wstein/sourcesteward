@@ -1,4 +1,4 @@
-<!-- Waits for you, Active Work, Repositories. The server says what is true; this page orders and draws it. -->
+<!-- The overview on the left, the Task the address names on the right. The server says what is true. -->
 <script lang="ts">
     import { onMount } from "svelte";
     import type { Overview } from "./api.gen.ts";
@@ -6,7 +6,9 @@
     import { folds } from "./folds.svelte.ts";
     import { entries, groups, ORDERS, rowKey, unavailable, type Order } from "./model.ts";
     import Repos from "./Repos.svelte";
+    import { parse } from "./route.ts";
     import Row from "./Row.svelte";
+    import TaskView from "./TaskView.svelte";
     import Waits from "./Waits.svelte";
 
     const ORDER_KEY = "stw-overview-order";
@@ -23,6 +25,22 @@
     let redraw: (() => void) | null = null;
     let order = $state(remembered());
     let now = $state(Date.now());
+
+    let route = $state(parse(location.hash));
+    // How often the server told of a change: what is open reads again.
+    let version = $state(0);
+    const HIDDEN_KEY = "stw-overview-side-hidden";
+    let folded = $state((() => { try { return localStorage.getItem(HIDDEN_KEY) === "true"; } catch { return false; } })());
+    // Below 1000 px the overview lies over an open Task, asked for by its button.
+    let drawer = $state(false);
+    function fold(next: boolean) {
+        folded = next;
+        try { localStorage.setItem(HIDDEN_KEY, String(next)); } catch { /* not remembered */ }
+    }
+    function navigate() {
+        route = parse(location.hash);
+        drawer = false;
+    }
 
     const work = $derived(overview ? entries(overview) : []);
     const grouped = $derived(groups(work, order, now));
@@ -58,7 +76,7 @@
             events = null;
             if (document.hidden) return;
             events = new EventSource("/api/v1/events");
-            events.addEventListener("changed", read);
+            events.addEventListener("changed", () => { version++; read(); });
             events.onerror = () => { trouble = "no events"; };
         };
         document.addEventListener("visibilitychange", listen);
@@ -73,6 +91,12 @@
     });
 </script>
 
+<svelte:window onhashchange={navigate} onkeydown={event => { if (event.key === "Escape") drawer = false; }} />
+
+<div id="shell" data-task={route ? "open" : "none"} data-side={folded ? "folded" : "shown"} data-drawer={drawer ? "open" : "closed"}>
+<nav id="side" aria-label="Overview">
+<button type="button" class="side-fold" title="Hide the overview" aria-label="Hide the overview" onclick={() => fold(true)}>«</button>
+<button type="button" class="drawer-close" title="Close the overview" aria-label="Close the overview" onclick={() => { drawer = false; }}>×</button>
 {#if trouble}
     <p class="side-note wait-warning" role="status">stw serve does not answer ({trouble}){overview ? "; this is what it said before" : ""}.</p>
 {/if}
@@ -102,7 +126,7 @@
                     {#if folds.open(id)}
                         <ul>
                             {#each group.entries as entry (rowKey(entry))}
-                                <Row {entry} {now} />
+                                <Row {entry} {now} open={route?.repo === entry.repo.key && route.task === entry.task.id} />
                             {/each}
                         </ul>
                     {/if}
@@ -121,3 +145,19 @@
         <p class="side-note wait-warning" role="alert">This page cannot show the answer of stw serve: {String(error)}</p>
     {/snippet}
 </svelte:boundary>
+</nav>
+<div class="side-buttons">
+    <button type="button" class="side-unfold" title="Show the overview" aria-label="Show the overview" onclick={() => fold(false)}>»</button>
+    <button type="button" class="side-open" title="Show the overview" aria-label="Show the overview" aria-expanded={drawer} onclick={() => { drawer = !drawer; }}>☰</button>
+</div>
+<main id="task">
+    {#if route}
+        <p class="task-close"><a href="#overview">Close</a></p>
+        {#key route.repo + "/" + route.task}
+            <TaskView {route} {version} />
+        {/key}
+    {:else}
+        <p class="side-note">Choose a Task to see its Records and files.</p>
+    {/if}
+</main>
+</div>
