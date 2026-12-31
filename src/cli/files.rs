@@ -45,8 +45,24 @@ fn refuse(code: &str, message: impl Into<String>, next: impl Into<String>) -> Re
     }
 }
 
-fn blocked(why: Blocked, path: &str) -> Refused {
+/// `path` from the root of the worktree, as typed from `from` below it, ready for a shell.
+fn typed(from: &std::path::Path, path: &str) -> String {
+    let parts: Vec<_> = from.iter().collect();
+    let target: Vec<_> = std::path::Path::new(path).iter().collect();
+    let common = parts
+        .iter()
+        .zip(&target)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut shown = PathBuf::new();
+    shown.extend(std::iter::repeat_n("..", parts.len() - common));
+    shown.extend(&target[common..]);
+    crate::change::quoted(&shown.to_string_lossy())
+}
+
+fn blocked(why: Blocked, path: &str, shown: &str) -> Refused {
     let mut r = match why {
+        Blocked::Absent => refuse("not-tracked", "there is no such file", "git status"),
         Blocked::Unresolved => refuse(
             "unresolved-path",
             "has an unresolved conflict",
@@ -90,7 +106,7 @@ fn blocked(why: Blocked, path: &str) -> Refused {
         ),
     };
     r.message = format!("{path} {}", r.message);
-    r.next = format!("{} -- {path}", r.next);
+    r.next = format!("{} -- {shown}", r.next);
     r
 }
 
@@ -98,13 +114,15 @@ fn execute(action: Action, args: &FileArgs) -> Result<Plan, Refused> {
     let cwd = std::env::current_dir()
         .and_then(|cwd| cwd.canonicalize())
         .map_err(|e| refuse("file-required", e.to_string(), "stw --help"))?;
-    let (top, admin): (PathBuf, PathBuf) = crate::change::record_store::repaired_worktree(&cwd)
-        .map_err(|[code, message, next]| Refused {
-            code,
-            message,
-            next,
-            exit: exit::USAGE,
-        })?;
+    let (top, admin): (PathBuf, PathBuf) =
+        crate::change::record_store::worktree(&cwd, !args.dry_run).map_err(
+            |[code, message, next]| Refused {
+                code,
+                message,
+                next,
+                exit: exit::USAGE,
+            },
+        )?;
     let paths = args
         .paths
         .iter()
@@ -125,9 +143,13 @@ fn execute(action: Action, args: &FileArgs) -> Result<Plan, Refused> {
             "git status",
         ));
     }
+    let top_of_worktree = top.clone();
     let mut store = GitFiles::new(top);
     domain::run(&mut store, action, &paths, args.dry_run).map_err(|failure| match failure {
-        Failure::Blocked(why, path) => blocked(why, &path),
+        Failure::Blocked(why, path) => {
+            let from = cwd.strip_prefix(&top_of_worktree).unwrap_or(&cwd);
+            blocked(why, &path, &typed(from, &path))
+        }
         Failure::Store(e) => Refused {
             code: "failed".into(),
             message: e.to_string(),

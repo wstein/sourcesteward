@@ -50,6 +50,11 @@ fn staged(top: &Path, head: ObjectId, index: Option<PathBuf>) -> Result<Vec<u8>>
         .stdout)
 }
 
+/// A commit left something that `recover` has to settle.
+pub(in crate::change) fn waiting(admin: &Path) -> bool {
+    admin.join(MARKER).exists()
+}
+
 pub(in crate::change) fn recover(ctx: &Ctx, top: &Path, admin: &Path) -> Result<()> {
     let marker = admin.join(MARKER);
     if !marker.try_exists()? {

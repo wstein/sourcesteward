@@ -6,12 +6,21 @@ use std::path::{Path, PathBuf};
 use super::store::Ctx;
 use super::trailer::index;
 
-/// The root and the Git directory of the worktree at `cwd`, with an interrupted commit repaired.
-pub(crate) fn repaired_worktree(cwd: &Path) -> Result<(PathBuf, PathBuf), [String; 3]> {
+/// The root and the Git directory of the worktree at `cwd`. With `repair` an interrupted commit is
+/// repaired; without, which must write nothing, one refuses.
+pub(crate) fn worktree(cwd: &Path, repair: bool) -> Result<(PathBuf, PathBuf), [String; 3]> {
     let parts = |r: super::report::Refusal| [r.code.to_string(), r.message, r.next];
     let ctx = Ctx::open(cwd).map_err(parts)?;
     let admin = ctx.repo.git_dir().to_path_buf();
     let admin = admin.canonicalize().unwrap_or(admin);
-    index::recover(&ctx, &ctx.top, &admin).map_err(parts)?;
+    if repair {
+        index::recover(&ctx, &ctx.top, &admin).map_err(parts)?;
+    } else if index::waiting(&admin) {
+        return Err([
+            "commit-interrupted".into(),
+            "An interrupted commit waits to be repaired; run the command without --dry-run.".into(),
+            "stw status".into(),
+        ]);
+    }
     Ok((ctx.top, admin))
 }

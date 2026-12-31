@@ -63,6 +63,8 @@ pub enum Step {
 pub(crate) enum Blocked {
     Unresolved,
     Folder,
+    /// Neither a file, nor tracked, nor recorded.
+    Absent,
     Missing,
     Present,
     Ignored,
@@ -97,6 +99,9 @@ fn step(action: Action, file: &File) -> Result<Option<Step>, Blocked> {
         return Err(Blocked::Folder);
     }
     let missing = file.disk == Disk::Missing;
+    if missing && file.tracked == No && !file.recorded {
+        return Err(Blocked::Absent);
+    }
     match action {
         Action::Add => match file.tracked {
             _ if missing => Err(Blocked::Missing),

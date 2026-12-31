@@ -109,7 +109,7 @@ fn add_refuses_as_a_whole_what_it_cannot_track() {
     fx.write("new", "n\n");
     fx.write("x.log", "x\n");
     assert_eq!(refused(&fx.path, &["add", "new", "x.log"]), "ignored-path");
-    assert_eq!(refused(&fx.path, &["add", "new", "gone"]), "missing-paths");
+    assert_eq!(refused(&fx.path, &["add", "new", "gone"]), "not-tracked");
     assert_eq!(refused(&fx.path, &["add", "new", "sub"]), "file-required");
     assert_eq!(refused(&fx.path, &["add", "../outside"]), "file-required");
     assert_eq!(refused(&fx.path, &["add", ".git/config"]), "file-required");
@@ -272,4 +272,74 @@ fn a_commit_killed_after_head_moved_is_published_before_a_file_command() {
     assert!(!killed.status.success());
     ok(&ws, &["forget", "sub/b"]);
     assert_eq!(status(&ws), "D  sub/b\n?? sub/b\n");
+}
+
+fn hint(dir: &Path, args: &[&str]) -> (String, String) {
+    let out = stw(dir, &[args, &["--json"]].concat());
+    assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    (
+        doc["error"]["message"].as_str().unwrap().to_owned(),
+        doc["error"]["next"][0]["command"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+    )
+}
+
+#[test]
+fn a_name_that_names_nothing_is_not_sent_to_rm_after() {
+    let fx = repo();
+    for args in [
+        &["add", "nosuch"][..],
+        &["forget", "nosuch"],
+        &["rm", "nosuch"],
+    ] {
+        let (message, next) = hint(&fx.path, args);
+        assert!(message.contains("no such file"), "{message}");
+        assert!(!next.contains("--after"), "{next}");
+    }
+}
+
+#[test]
+fn a_hint_names_the_path_from_the_current_directory_and_quotes_it() {
+    let fx = repo();
+    fx.write("sub/b", "edit\n");
+    let (_, next) = hint(&fx.path.join("sub"), &["rm", "b"]);
+    assert_eq!(next, "git diff -- b");
+    fx.write("sub/d e", "n\n");
+    fx.write("top", "n\n");
+    let (_, next) = hint(&fx.path.join("sub"), &["rm", "d e"]);
+    assert_eq!(next, "git status -- 'd e'");
+    let (_, next) = hint(&fx.path.join("sub"), &["rm", "../top"]);
+    assert_eq!(next, "git status -- ../top");
+}
+
+#[test]
+fn a_path_through_a_linked_directory_is_refused() {
+    let fx = repo();
+    std::os::unix::fs::symlink("sub", fx.path.join("link")).unwrap();
+    for args in [&["rm", "link/b"][..], &["forget", "link/b"]] {
+        assert_eq!(refused(&fx.path, args), "file-required");
+    }
+}
+
+#[test]
+fn a_dry_run_leaves_an_interrupted_commit_as_it_is() {
+    let fx = repo();
+    let (_, ws) = start(&fx.path);
+    let dir = fx.path.join(".git/fake");
+    fs::create_dir_all(&dir).unwrap();
+    let path = fake_git(
+        &dir,
+        "case \"$*\" in *' commit '*) kill -9 $PPID; exit 1;; esac",
+    );
+    fs::write(ws.join("a"), "edit\n").unwrap();
+    let killed = run_with_path(&ws, &["commit", "-m", "feat: a"], &path);
+    assert!(!killed.status.success());
+    let admin = PathBuf::from(git(&ws, &["rev-parse", "--absolute-git-dir"]));
+    let (message, _) = hint(&ws, &["forget", "sub/b", "--dry-run"]);
+    assert!(message.contains("interrupted"), "{message}");
+    assert!(admin.join("index.lock").exists());
+    assert!(admin.join("stw-commit-pending").exists());
 }
