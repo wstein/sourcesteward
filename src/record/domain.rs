@@ -30,6 +30,8 @@ pub(crate) enum Disk {
     Missing,
     File,
     Folder,
+    /// A folder or a link took the place of a tracked file, or of a folder above it.
+    Replaced,
     /// A submodule: a record can take it, the file commands cannot.
     Module,
 }
@@ -102,7 +104,7 @@ fn step(action: Action, file: &File) -> Result<Option<Step>, Blocked> {
     if matches!(file.disk, Disk::Folder | Disk::Module) {
         return Err(Blocked::Folder);
     }
-    let missing = file.disk == Disk::Missing;
+    let missing = matches!(file.disk, Disk::Missing | Disk::Replaced);
     if missing && file.tracked == No && !file.recorded {
         return Err(Blocked::Absent);
     }
@@ -204,10 +206,15 @@ pub(crate) struct Request {
 }
 
 pub(crate) trait RecordStore: FileStore {
+    /// A record that is put together and not yet written; dropping it writes nothing.
+    type Prepared;
     type Receipt;
     /// The sum over everything a record of these paths would take.
     fn plan_sum(&mut self, paths: &[String]) -> Result<String, Self::Error>;
-    fn write(&mut self, paths: &[String]) -> Result<Self::Receipt, Self::Error>;
+    fn prepare(&mut self, paths: &[String]) -> Result<Self::Prepared, Self::Error>;
+    /// Whether the prepared record takes nothing but `paths`, and what they hold now.
+    fn holds(&mut self, prepared: &Self::Prepared, paths: &[String]) -> Result<bool, Self::Error>;
+    fn write(&mut self, prepared: Self::Prepared) -> Result<Self::Receipt, Self::Error>;
 }
 
 #[derive(Debug)]
@@ -239,7 +246,9 @@ fn change(file: &File) -> Change {
         Tracked::No if file.disk == Disk::Missing || file.ignored => Change::Unknown,
         Tracked::No => Change::Untracked,
         Tracked::Staged if file.edited => Change::Staged,
-        _ if file.disk == Disk::Missing => Change::Missing,
+        // the file is gone and something else stands there: what stands there is not taken with it
+        _ if file.disk == Disk::Replaced && file.recorded => Change::Take,
+        _ if matches!(file.disk, Disk::Missing | Disk::Replaced) => Change::Missing,
         Tracked::Intent | Tracked::Staged => Change::Take,
         _ if file.edited => Change::Take,
         _ => Change::Same,
@@ -313,17 +322,30 @@ pub(crate) fn commit<S: RecordStore>(
     if paths.is_empty() && !request.empty {
         return Err(NoRecord::Unready(Unready::Nothing, paths));
     }
-    if request.dry_run || request.expected.is_some() {
-        let sum = store.plan_sum(&paths).map_err(NoRecord::Store)?;
-        if request.expected.as_ref().is_some_and(|seen| *seen != sum) {
-            return Err(NoRecord::Unready(Unready::Changed, paths));
-        }
-        if request.dry_run {
-            return Ok(Recorded::Planned { paths, sum });
-        }
+    // the plan: these files as they are now. Preview and record rest on it
+    let planned = store.plan_sum(&paths).map_err(NoRecord::Store)?;
+    if request.expected.as_ref().is_some_and(|s| *s != planned) {
+        return Err(NoRecord::Unready(Unready::Changed, paths));
+    }
+    if request.dry_run {
+        return Ok(Recorded::Planned {
+            paths,
+            sum: planned,
+        });
+    }
+    let prepared = store.prepare(&paths).map_err(NoRecord::Store)?;
+    // files may have changed since: what gets written must be what was planned
+    let held = store.holds(&prepared, &paths).map_err(NoRecord::Store)?;
+    let now = store.inspect(&paths).map_err(NoRecord::Store)?;
+    let moved = now
+        .iter()
+        .any(|a| files.iter().any(|b| a.path == b.path && a.disk != b.disk));
+    let sum = store.plan_sum(&paths).map_err(NoRecord::Store)?;
+    if !held || moved || sum != planned {
+        return Err(NoRecord::Unready(Unready::Changed, paths));
     }
     store
-        .write(&paths)
+        .write(prepared)
         .map(Recorded::Written)
         .map_err(NoRecord::Store)
 }

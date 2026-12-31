@@ -1195,8 +1195,13 @@ tracked (`stw forget`, `git rm --cached`) is committed as removed and stays in t
 differs from the worktree refuses the commit (`staged-changes`). Give the message with `-m` (repeat it for further
 paragraphs) or `-F FILE` (`-` reads standard input). There is no `--addremove` and no `-e` yet.
 
-`--dry-run --json` writes nothing and names the files with a `plan_sum`. `--plan-sum SUM` commits only if the plan
-still has that sum (`plan-sum-mismatch`); the sum covers the head, the message is not part of it.
+Where a directory or a link took the place of a tracked file, or of a directory above it, the commit records the
+removal of the file only. What stands there now is untracked: `stw add` it, and ignored files stay out.
+
+`--dry-run --json` writes nothing and names the files with a `plan_sum`. A commit records those files with the
+contents it looked at: when a file changes before the write, it is refused (`plan-changed`) and HEAD stays.
+`--plan-sum SUM` also compares with an earlier preview; the sum covers the head, the message is not part of it.
+A sparse checkout commits as usual, with and without a sparse index.
 
 ### Hunks
 

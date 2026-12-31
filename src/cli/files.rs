@@ -114,15 +114,13 @@ fn execute(action: Action, args: &FileArgs) -> Result<Plan, Refused> {
     let cwd = std::env::current_dir()
         .and_then(|cwd| cwd.canonicalize())
         .map_err(|e| refuse("file-required", e.to_string(), "stw --help"))?;
-    let (top, admin): (PathBuf, PathBuf) =
-        crate::change::record_store::worktree(&cwd, !args.dry_run).map_err(
-            |[code, message, next]| Refused {
-                code,
-                message,
-                next,
-                exit: exit::USAGE,
-            },
-        )?;
+    let (top, admin): (PathBuf, PathBuf) = crate::change::record_store::open(&cwd, !args.dry_run)
+        .map_err(|refusal| Refused {
+        code: refusal.code.into(),
+        message: refusal.message,
+        next: refusal.next,
+        exit: exit::USAGE,
+    })?;
     let paths = args
         .paths
         .iter()

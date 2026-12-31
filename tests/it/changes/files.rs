@@ -343,3 +343,273 @@ fn a_dry_run_leaves_an_interrupted_commit_as_it_is() {
     assert!(admin.join("index.lock").exists());
     assert!(admin.join("stw-commit-pending").exists());
 }
+
+/// The report of the top-level command `args`.
+fn record(dir: &Path, args: &[&str], exit: i32) -> Value {
+    let out = stw(dir, &[args, &["--json"]].concat());
+    assert_eq!(out.status.code(), Some(exit), "{args:?}: {out:?}");
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+/// A Change over `repo()` that also holds the link `l`, with key files ignored.
+fn replaceable() -> (Fx, PathBuf) {
+    let fx = repo();
+    fx.write(".gitignore", "*.key\nbuild/\n");
+    std::os::unix::fs::symlink("a", fx.path.join("l")).unwrap();
+    git(&fx.path, &["add", "-A"]);
+    git(&fx.path, &["commit", "-qm", "ignore and link"]);
+    let (_, ws) = start(&fx.path);
+    (fx, ws)
+}
+
+/// What the last commit changed, as `status path` lines.
+fn changed(ws: &Path) -> String {
+    git(
+        ws,
+        &["show", "--name-status", "--no-renames", "--format=", "HEAD"],
+    )
+}
+
+#[test]
+fn a_folder_in_the_place_of_a_file_records_the_removal_and_takes_nothing_below() {
+    let (_fx, ws) = replaceable();
+    for (path, ignored) in [("a", "a/x.key"), ("l", "l/build/out")] {
+        fs::remove_file(ws.join(path)).unwrap();
+        fs::create_dir_all(ws.join(ignored).parent().unwrap()).unwrap();
+        fs::write(ws.join(ignored), "secret\n").unwrap();
+    }
+    let plan = record(&ws, &["commit", "--dry-run"], 0);
+    assert_eq!(plan["items"], serde_json::json!(["a", "l"]), "{plan}");
+    fs::write(ws.join("a/new"), "new\n").unwrap();
+    assert_eq!(refused(&ws, &["commit", "-m", "m"]), "untracked-files");
+    record(&ws, &["commit", "-m", "m", "--tracked"], 0);
+    assert_eq!(changed(&ws), "D\ta\nD\tl");
+    assert!(ws.join("a/x.key").exists());
+    assert_eq!(status(&ws), "?? a/new\n");
+}
+
+#[test]
+fn a_file_added_below_a_replaced_one_is_committed_and_the_ignored_one_is_not() {
+    let (_fx, ws) = replaceable();
+    fs::remove_file(ws.join("a")).unwrap();
+    fs::create_dir(ws.join("a")).unwrap();
+    fs::write(ws.join("a/x.key"), "secret\n").unwrap();
+    fs::write(ws.join("a/new"), "new\n").unwrap();
+    ok(&ws, &["add", "a/new"]);
+    record(&ws, &["commit", "-m", "m"], 0);
+    assert_eq!(changed(&ws), "D\ta\nA\ta/new");
+    assert_eq!(status(&ws), "");
+}
+
+#[test]
+fn an_amend_takes_the_removal_of_a_replaced_file_only() {
+    let (_fx, ws) = replaceable();
+    fs::write(ws.join("sub/b"), "more\n").unwrap();
+    record(&ws, &["commit", "-m", "m"], 0);
+    fs::remove_file(ws.join("a")).unwrap();
+    fs::create_dir(ws.join("a")).unwrap();
+    fs::write(ws.join("a/x.key"), "secret\n").unwrap();
+    ok(&ws, &["rm", "--after", "a"]);
+    ok(&ws, &["change", "commit", "-m", "m", "--amend"]);
+    assert_eq!(changed(&ws), "D\ta\nM\tsub/b");
+}
+
+#[test]
+fn a_parent_that_became_a_link_records_the_removal() {
+    let (fx, ws) = replaceable();
+    fs::remove_dir_all(ws.join("sub")).unwrap();
+    fs::create_dir(fx.path.join("elsewhere")).unwrap();
+    fs::write(fx.path.join("elsewhere/b"), "other\n").unwrap();
+    std::os::unix::fs::symlink(fx.path.join("elsewhere"), ws.join("sub")).unwrap();
+    record(&ws, &["commit", "-m", "m", "--tracked"], 0);
+    assert_eq!(changed(&ws), "D\tsub/b");
+}
+
+#[test]
+fn a_plan_sum_of_files_holds_only_for_what_was_planned() {
+    let (_fx, ws) = replaceable();
+    fs::write(ws.join("a"), "one\n").unwrap();
+    let plan = |args: &[&str]| {
+        let args = [&["commit", "--dry-run"], args].concat();
+        record(&ws, &args, 0)["plan_sum"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let sum = plan(&[]);
+    let stale = |args: &[&str]| {
+        let args = [&["commit", "-m", "m", "--plan-sum", &sum], args].concat();
+        assert_eq!(refused(&ws, &args), "plan-changed", "{args:?}");
+    };
+    fs::write(ws.join("a"), "two\n").unwrap();
+    stale(&[]);
+    fs::write(ws.join("a"), "one\n").unwrap();
+    assert_eq!(plan(&[]), sum);
+    let mode = |mode| {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(ws.join("a"), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(0o755);
+    stale(&[]);
+    mode(0o644);
+    git(&ws, &["add", "a"]);
+    stale(&[]);
+    git(&ws, &["restore", "--staged", "a"]);
+    fs::write(ws.join("sub/b"), "more\n").unwrap();
+    stale(&[]);
+    stale(&["sub/b"]);
+    record(&ws, &["commit", "-m", "m", "--plan-sum", &sum, "a"], 0);
+}
+
+/// Commit with a `git` that runs `before` once, when the record reads the files.
+fn commit_meanwhile(ws: &Path, before: &str, args: &[&str]) -> Value {
+    let bin = tempfile::tempdir().unwrap();
+    let body = format!("case \"$*\" in *\"add --force\"*) {before} ;; esac");
+    let path = fake_git(bin.path(), &body);
+    let args = [&["commit", "-m", "m", "--json"], args].concat();
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(ws)
+        .env("PATH", path)
+        .stdin(Stdio::null())
+        .args(&args)
+        .output()
+        .unwrap();
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {out:?}"))
+}
+
+#[test]
+fn a_file_changed_after_the_check_is_not_committed() {
+    let (_fx, ws) = replaceable();
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    fs::write(ws.join("a"), "checked\n").unwrap();
+    let plan = record(&ws, &["commit", "--dry-run"], 0);
+    let sum = plan["plan_sum"].as_str().unwrap();
+    let edit = format!("echo later > '{}'", ws.join("a").display());
+    let doc = commit_meanwhile(&ws, &edit, &["--plan-sum", sum]);
+    assert_eq!(doc["error"]["code"], "plan-changed", "{doc}");
+    // without --plan-sum the record still rests on what was looked at first
+    fs::write(ws.join("a"), "checked\n").unwrap();
+    let doc = commit_meanwhile(&ws, &edit, &[]);
+    assert_eq!(doc["error"]["code"], "plan-changed", "{doc}");
+    // a folder that takes the place of the file must bring nothing with it
+    let a = ws.join("a").display().to_string();
+    let swap = format!("rm '{a}'; mkdir '{a}'; echo s > '{a}/x.key'");
+    let doc = commit_meanwhile(&ws, &swap, &[]);
+    assert_eq!(doc["error"]["code"], "plan-changed", "{doc}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
+    assert!(!dir_index(&ws).with_file_name("index.lock").exists());
+}
+
+#[test]
+fn a_sparse_checkout_commits_with_and_without_a_sparse_index() {
+    for sparse in ["--sparse-index", "--no-sparse-index"] {
+        let fx = repo();
+        fx.write("keep/k", "k\n");
+        git(&fx.path, &["add", "-A"]);
+        git(&fx.path, &["commit", "-qm", "keep"]);
+        let (_, ws) = start(&fx.path);
+        git(&ws, &["sparse-checkout", "set", sparse, "keep"]);
+        fs::write(ws.join("keep/k"), "new\n").unwrap();
+        fs::write(ws.join("keep/added"), "added\n").unwrap();
+        ok(&ws, &["add", "keep/added"]);
+        let plan = record(&ws, &["commit", "--dry-run"], 0);
+        assert_eq!(plan["items"], serde_json::json!(["keep/added", "keep/k"]));
+        record(&ws, &["commit", "-m", "m"], 0);
+        assert_eq!(changed(&ws), "A\tkeep/added\nM\tkeep/k", "{sparse}");
+        assert_eq!(status(&ws), "", "{sparse}");
+        assert_eq!(git(&ws, &["show", "HEAD:sub/b"]), "b", "{sparse}");
+        fs::write(ws.join("keep/k"), "again\n").unwrap();
+        ok(&ws, &["change", "commit", "-m", "m", "--amend"]);
+        assert_eq!(status(&ws), "", "{sparse}");
+    }
+}
+
+/// Where a commit is killed: while it reads the files, before Git commits and after it did.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kill {
+    Reading,
+    BeforeCommit,
+    AfterCommit,
+}
+
+#[test]
+fn a_killed_commit_or_amend_loses_nothing() {
+    let kinds: [&[&str]; 3] = [
+        &["commit", "-m", "two"],
+        &["commit", "-m", "two", "--hunk"],
+        &["change", "commit", "-m", "two", "--amend"],
+    ];
+    for args in kinds {
+        for point in [Kill::Reading, Kill::BeforeCommit, Kill::AfterCommit] {
+            killed_at(args, point);
+        }
+    }
+}
+
+fn killed_at(args: &[&str], point: Kill) {
+    let case = format!("{args:?} {point:?}");
+    let fx = repo();
+    let (_, ws) = start(&fx.path);
+    fs::write(ws.join("sub/b"), "one\n").unwrap();
+    record(&ws, &["commit", "-m", "one"], 0);
+    fs::write(ws.join("a"), "two\n").unwrap();
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    let mut args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    if args.last().is_some_and(|a| a == "--hunk") {
+        let listed: Value = serde_json::from_str(&ok(&ws, &["commit", "--list-hunks"])).unwrap();
+        args.push(listed["hunks"][0]["id"].as_str().unwrap().to_owned());
+    }
+    let real = super::change::real_git().display().to_string();
+    let body = match point {
+        Kill::Reading => {
+            "case \"$*\" in *' add --force'*|*' apply '*) kill -9 $PPID; exit 1;; esac".into()
+        }
+        Kill::BeforeCommit => {
+            "case \"$*\" in *' commit '*) kill -9 $PPID; exit 1;; esac".to_string()
+        }
+        Kill::AfterCommit => {
+            format!("case \"$*\" in *' commit '*) '{real}' \"$@\"; kill -9 $PPID; exit 1;; esac")
+        }
+    };
+    let bin = tempfile::tempdir().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&ws)
+        .env("PATH", fake_git(bin.path(), &body))
+        .stdin(Stdio::null())
+        .args(&args)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{case}: not killed: {out:?}");
+    assert_eq!(fs::read_to_string(ws.join("a")).unwrap(), "two\n", "{case}");
+    // the next writing command repairs
+    fs::write(ws.join("f"), "f\n").unwrap();
+    ok(&ws, &["add", "f"]);
+    let admin = dir_index(&ws);
+    for left in [
+        "index.lock",
+        "stw-commit-pending",
+        "stw-commit-index",
+        "stw-commit-publish",
+    ] {
+        assert!(!admin.with_file_name(left).exists(), "{case}: {left}");
+    }
+    if point == Kill::AfterCommit {
+        assert_ne!(git(&ws, &["rev-parse", "HEAD"]), head, "{case}");
+        assert_eq!(status(&ws), " A f\n", "{case}");
+    } else {
+        assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head, "{case}");
+        assert_eq!(status(&ws), " M a\n A f\n", "{case}");
+        record(&ws, &["commit", "-m", "again", "a"], 0);
+    }
+    assert_eq!(git(&ws, &["show", "HEAD:a"]), "two", "{case}");
+    assert_eq!(git(&ws, &["show", "HEAD:sub/b"]), "one", "{case}");
+}
+
+#[test]
+fn a_refused_argument_is_reported_as_json() {
+    let (fx, ws) = replaceable();
+    for args in [["commit", "../outside"], ["commit", "-F/no/such/file"]] {
+        assert_eq!(refused(&ws, &args), "file-required", "{args:?}");
+    }
+    drop(fx);
+}

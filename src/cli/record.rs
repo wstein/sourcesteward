@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use crate::change::record_store::{self, Ask};
 use crate::error::{Error, Result};
 use crate::record::git;
+use crate::record::publish::Refusal;
 
 #[derive(clap::Subcommand)]
 pub(super) enum RecordAction {
@@ -60,21 +61,38 @@ fn message(args: &CommitArgs) -> Result<String> {
 
 pub(super) fn commit(args: CommitArgs) -> Result<u8> {
     let cwd = std::env::current_dir()?.canonicalize()?;
-    let (top, _) = record_store::worktree(&cwd, !args.dry_run && !args.list_hunks)
-        .map_err(|[_, message, next]| Error::usage(format!("{message}; try `{next}`")))?;
-    let named = args
-        .files
-        .iter()
-        .map(|file| {
-            git::inside(&top, &cwd, file)
-                .ok_or_else(|| Error::usage(format!("{file} is not a file inside this worktree")))
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let json = args.json;
+    let refuse = |code, message: String, next: &str| {
+        Ok(record_store::refuse(
+            json,
+            Refusal::new(code, message, next),
+        ))
+    };
+    let (top, _) = match record_store::open(&cwd, !args.dry_run && !args.list_hunks) {
+        Ok(found) => found,
+        Err(refusal) => return Ok(record_store::refuse(json, refusal)),
+    };
+    let mut named = Vec::new();
+    for file in &args.files {
+        let Some(path) = git::inside(&top, &cwd, file) else {
+            let message = format!("{file} is not a file inside this worktree");
+            return refuse("file-required", message, "git status");
+        };
+        named.push(path);
+    }
+    if !args.hunk.is_empty() && !named.is_empty() {
+        let message = "--hunk chooses the files itself; leave out the paths".into();
+        return refuse("usage", message, "stw commit --help");
+    }
     if args.list_hunks {
         return Ok(record_store::list_hunks(&cwd, &named));
     }
+    let message = match message(&args) {
+        Ok(message) => message,
+        Err(error) => return refuse("file-required", error.to_string(), "stw commit --help"),
+    };
     let ask = Ask {
-        message: message(&args)?,
+        message,
         named,
         hunks: args.hunk,
         tracked: args.tracked,

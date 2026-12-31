@@ -39,6 +39,13 @@ pub(crate) fn place(top: &Path, key: &str) -> PathBuf {
     top.join(std::ffi::OsString::from_vec(name(key)))
 }
 
+/// Whether a folder above the file of `key` is a link.
+pub(crate) fn linked(top: &Path, key: &str) -> bool {
+    let at = place(top, key);
+    let above = at.ancestors().skip(1);
+    above.take_while(|at| *at != top).any(Path::is_symlink)
+}
+
 pub(crate) struct GitFiles {
     top: PathBuf,
 }
@@ -88,7 +95,7 @@ impl GitFiles {
 
     /// Tracked paths whose worktree differs. `git diff` refreshes the index it reads, so it gets a
     /// copy that keeps the file time: the real index stays as it is.
-    fn edited(&self, index: &Path) -> Result<Vec<Vec<u8>>> {
+    pub(super) fn edited(&self, index: &Path) -> Result<Vec<Vec<u8>>> {
         if !index.exists() {
             return Ok(Vec::new());
         }
@@ -104,15 +111,10 @@ impl GitFiles {
     }
 }
 
-/// Mode and object of every file in the last commit; nothing before the first one.
-pub(crate) fn recorded(
-    repo: &gix::Repository,
-) -> Result<std::collections::BTreeMap<Vec<u8>, (u32, gix::ObjectId)>> {
-    let mut found = std::collections::BTreeMap::new();
-    if repo.head()?.is_unborn() {
-        return Ok(found);
-    }
-    let tree = repo.head_tree()?;
+type Files = std::collections::BTreeMap<Vec<u8>, (u32, gix::ObjectId)>;
+
+/// Every file of `tree`, its path after `prefix`.
+fn tree_files(tree: &gix::Tree<'_>, prefix: &[u8], found: &mut Files) -> Result<()> {
     let files = tree
         .traverse()
         .breadthfirst
@@ -120,9 +122,55 @@ pub(crate) fn recorded(
         .map_err(|e| Error::repository(e.to_string()))?;
     for entry in files.into_iter().filter(|entry| !entry.mode.is_tree()) {
         found.insert(
-            entry.filepath.to_vec(),
+            [prefix, &entry.filepath].concat(),
             (u32::from(entry.mode.value()), entry.oid),
         );
+    }
+    Ok(())
+}
+
+/// Mode and object of every file in the last commit; nothing before the first one.
+pub(crate) fn recorded(repo: &gix::Repository) -> Result<Files> {
+    let mut found = Files::new();
+    if !repo.head()?.is_unborn() {
+        tree_files(&repo.head_tree()?, b"", &mut found)?;
+    }
+    Ok(found)
+}
+
+/// One file of an index.
+#[derive(Clone, Copy)]
+pub(crate) struct Listed {
+    pub(crate) mode: u32,
+    pub(crate) id: gix::ObjectId,
+    pub(crate) intent: bool,
+}
+
+/// The files of `index` by path and conflict stage. A sparse index names a whole folder outside
+/// the checkout in one entry: its files are listed here one by one.
+pub(crate) fn listed(
+    repo: &gix::Repository,
+    index: &gix::index::File,
+) -> Result<std::collections::BTreeMap<(Vec<u8>, u32), Listed>> {
+    use gix::index::entry::{Flags, Mode};
+    let mut found = std::collections::BTreeMap::new();
+    for entry in index.entries() {
+        let path = entry.path(index).to_vec();
+        if entry.mode != Mode::DIR {
+            let intent = entry.flags.contains(Flags::INTENT_TO_ADD);
+            let (mode, id) = (entry.mode.bits(), entry.id);
+            found.insert((path, entry.stage_raw()), Listed { mode, id, intent });
+            continue;
+        }
+        let tree = repo
+            .find_tree(entry.id)
+            .map_err(|e| Error::repository(e.to_string()))?;
+        let mut files = Files::new();
+        tree_files(&tree, &path, &mut files)?;
+        found.extend(files.into_iter().map(|(path, (mode, id))| {
+            let intent = false;
+            ((path, 0), Listed { mode, id, intent })
+        }));
     }
     Ok(found)
 }
@@ -146,10 +194,8 @@ impl FileStore for GitFiles {
             .map_err(|e| Error::repository(e.to_string()))?;
         let mut staged = recorded.clone();
         let mut paths: BTreeSet<Vec<u8>> = named.iter().map(|path| name(path)).collect();
-        for entry in index.entries() {
-            let path = entry.path(&index).to_vec();
-            let same = staged.remove(&path) == Some((entry.mode.bits(), entry.id));
-            if !same {
+        for ((path, _), entry) in listed(&repo, &index)? {
+            if staged.remove(&path) != Some((entry.mode, entry.id)) {
                 paths.insert(path);
             }
         }
@@ -161,12 +207,12 @@ impl FileStore for GitFiles {
     }
 
     fn inspect(&mut self, paths: &[String]) -> Result<Vec<File>> {
-        use gix::index::entry::{Flags, Stage};
         let repo = crate::repo::open(&self.top)?;
         let index = repo
             .index_or_empty()
             .map_err(|e| Error::repository(e.to_string()))?;
         let head = recorded(&repo)?;
+        let index = listed(&repo, &index)?;
         let untracked: BTreeSet<_> = names(&self.git(WorktreeOp::Untracked { ignored: false })?)
             .into_iter()
             .collect();
@@ -177,20 +223,21 @@ impl FileStore for GitFiles {
                 let bytes = name(path);
                 let bytes = bytes.as_slice();
                 let record = head.get(bytes);
-                let entry = index.entry_by_path_and_stage(bytes.into(), Stage::Unconflicted);
-                let conflicted = [Stage::Base, Stage::Ours, Stage::Theirs]
-                    .into_iter()
-                    .any(|stage| index.entry_by_path_and_stage(bytes.into(), stage).is_some());
+                let entry = index.get(&(bytes.to_vec(), 0));
+                let conflicted = (1..=3).any(|stage| index.contains_key(&(bytes.to_vec(), stage)));
                 let tracked = match entry {
                     _ if conflicted => Tracked::Unresolved,
                     None => Tracked::No,
-                    Some(e) if e.flags.contains(Flags::INTENT_TO_ADD) => Tracked::Intent,
-                    Some(e) if record == Some(&(e.mode.bits(), e.id)) => Tracked::Clean,
+                    Some(e) if e.intent => Tracked::Intent,
+                    Some(e) if record == Some(&(e.mode, e.id)) => Tracked::Clean,
                     Some(_) => Tracked::Staged,
                 };
-                let module = entry.map(|e| e.mode.bits()).or(record.map(|r| r.0)) == Some(0o160000);
+                let module = entry.map(|e| e.mode).or(record.map(|r| r.0)) == Some(0o160000);
+                let held = entry.is_some() || record.is_some();
                 let disk = match place(&self.top, path).symlink_metadata() {
+                    _ if held && !module && linked(&self.top, path) => Disk::Replaced,
                     Ok(meta) if meta.is_dir() && module => Disk::Module,
+                    Ok(meta) if meta.is_dir() && held => Disk::Replaced,
                     Ok(meta) if meta.is_dir() => Disk::Folder,
                     Ok(_) => Disk::File,
                     Err(_) => Disk::Missing,

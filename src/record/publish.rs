@@ -2,6 +2,7 @@
 //! new real index is prepared beside it, to replace the old one once HEAD moved. The marker doubles
 //! as the lock of the real index, so it remains attributable across SIGKILL even if someone unlinks
 //! the lock.
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::MetadataExt;
@@ -9,10 +10,11 @@ use std::path::{Path, PathBuf};
 
 use gix::ObjectId;
 
+use super::git::Listed;
 use crate::git_runner::{self, Hex40, Op, WorktreeOp};
 
-type Refusal = crate::error::Refusal<serde_json::Value, (serde_json::Value, String)>;
-type Result<T> = std::result::Result<T, Refusal>;
+pub(crate) type Refusal = crate::error::Refusal<serde_json::Value, (serde_json::Value, String)>;
+pub(crate) type Result<T> = std::result::Result<T, Refusal>;
 
 const MARKER: &str = "stw-commit-pending";
 /// The index that `git commit` gets. The runner keeps the marker leased while Git holds this file.
@@ -40,7 +42,7 @@ pub(crate) struct CommitIndex {
     pub(crate) keep: bool,
     original: String,
     /// What the last commit held, by path.
-    recorded: std::collections::BTreeMap<Vec<u8>, (u32, ObjectId)>,
+    recorded: BTreeMap<Vec<u8>, (u32, ObjectId)>,
     _lease: fs::File,
 }
 
@@ -61,8 +63,8 @@ fn feed(top: &Path, op: WorktreeOp, input: &[u8]) -> Result<()> {
 }
 
 /// The `--index-info` line that gives `path` this entry.
-fn line(entry: &gix::index::Entry, path: &[u8]) -> Vec<u8> {
-    let head = format!("{:06o} {}\t", entry.mode.bits(), entry.id);
+fn line(entry: &Listed, path: &[u8]) -> Vec<u8> {
+    let head = format!("{:06o} {}\t", entry.mode, entry.id);
     [head.as_bytes(), path, b"\0"].concat()
 }
 
@@ -85,6 +87,17 @@ fn entries(index: &Path) -> Result<gix::index::File> {
         gix::index::decode::Options::default(),
     )
     .map_err(failed)
+}
+
+/// The files of the index at `path`, without conflicts, by path.
+fn files(top: &Path, path: &Path) -> Result<BTreeMap<Vec<u8>, Listed>> {
+    let repo = crate::repo::open(top).map_err(failed)?;
+    let listed = super::git::listed(&repo, &entries(path)?).map_err(failed)?;
+    Ok(listed
+        .into_iter()
+        .filter(|((_, stage), _)| *stage == 0)
+        .map(|((path, _), entry)| (path, entry))
+        .collect())
 }
 
 fn interrupted(admin: &Path) -> Refusal {
@@ -118,8 +131,20 @@ fn staged(top: &Path, head: ObjectId, index: Option<PathBuf>) -> Result<Vec<u8>>
 }
 
 /// A commit left something that `recover` has to settle.
-pub(crate) fn waiting(admin: &Path) -> bool {
+fn waiting(admin: &Path) -> bool {
     admin.join(MARKER).exists()
+}
+
+/// Refuse, where nothing may be written, while a commit waits to be repaired.
+pub(crate) fn require_none_waiting(admin: &Path) -> Result<()> {
+    if waiting(admin) {
+        return Err(Refusal::new(
+            "commit-interrupted",
+            "An interrupted commit waits to be repaired; run the command without --dry-run.",
+            "stw status",
+        ));
+    }
+    Ok(())
 }
 
 /// Finish or drop what a killed commit left, when HEAD and both indexes prove which.
@@ -286,21 +311,29 @@ impl CommitIndex {
             }
             Content::Files => {
                 // a path the real index lacks was removed on purpose, whether or not the file is there
-                let tracked = entries(&self.index)?;
+                let tracked = files(&self.top, &self.index)?;
                 let (mut present, mut lines) = (Vec::new(), Vec::new());
                 for path in paths {
                     let name = super::git::name(path);
                     let place = super::git::place(&self.top, path);
-                    match tracked.entry_by_path(name.as_slice().into()) {
+                    let on_disk = match super::git::linked(&self.top, path) {
+                        true => None,
+                        false => place.symlink_metadata().ok(),
+                    };
+                    let module = |entry: &Listed| entry.mode == 0o160000;
+                    match tracked.get(&name) {
                         // `git add` passes over a submodule that is not checked out
                         Some(entry)
-                            if entry.mode == gix::index::entry::Mode::COMMIT
-                                && !place.join(".git").exists()
-                                && place.is_dir() =>
+                            if module(entry) && !place.join(".git").exists() && place.is_dir() =>
                         {
                             lines.extend(line(entry, &name));
                         }
-                        Some(_) if place.symlink_metadata().is_ok() => {
+                        // never a folder: `git add` would take all below it, ignored files too
+                        Some(entry)
+                            if on_disk
+                                .as_ref()
+                                .is_some_and(|meta| !meta.is_dir() || module(entry)) =>
+                        {
                             present.extend(name);
                             present.push(0);
                         }
@@ -320,11 +353,11 @@ impl CommitIndex {
 
     /// Give the pending index the entries that the committed one has for `paths`.
     fn take(&self, paths: Vec<Vec<u8>>) -> Result<()> {
-        let committed = entries(&self.committed)?;
+        let committed = files(&self.top, &self.committed)?;
         // removals first, as in `fill`
         let (mut lines, mut added) = (Vec::new(), Vec::new());
         for path in paths {
-            match committed.entry_by_path(path.as_slice().into()) {
+            match committed.get(&path) {
                 Some(entry) => added.extend(line(entry, &path)),
                 None => lines.extend(removal(&path)),
             }
@@ -336,17 +369,20 @@ impl CommitIndex {
 
     /// After the commit: a hook may have added to it.
     pub(crate) fn settle(&self) -> Result<()> {
-        let committed = entries(&self.committed)?;
+        self.take(self.changed()?)
+    }
+
+    /// The paths that the index for `git commit` holds otherwise than the last commit.
+    pub(crate) fn changed(&self) -> Result<Vec<Vec<u8>>> {
         let mut before = self.recorded.clone();
         let mut changed = Vec::new();
-        for entry in committed.entries() {
-            let path = entry.path(&committed).to_vec();
-            if before.remove(&path) != Some((entry.mode.bits(), entry.id)) {
+        for (path, entry) in files(&self.top, &self.committed)? {
+            if before.remove(&path) != Some((entry.mode, entry.id)) {
                 changed.push(path);
             }
         }
         changed.extend(before.into_keys());
-        self.take(changed)
+        Ok(changed)
     }
 
     fn check_index(&self) -> Result<()> {
@@ -386,8 +422,11 @@ impl CommitIndex {
     }
 }
 
+/// Path, mode, object and intent flag of one entry.
+type Said = (Vec<u8>, u32, ObjectId, u32);
+
 /// What an index says, without its stat data.
-fn said(index: &Path) -> Result<Vec<(Vec<u8>, u32, gix::ObjectId, u32)>> {
+fn said(index: &Path) -> Result<Vec<Said>> {
     let file = entries(index)?;
     let intent = gix::index::entry::Flags::INTENT_TO_ADD;
     Ok(file

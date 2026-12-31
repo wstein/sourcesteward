@@ -263,6 +263,10 @@ mod code_registry_tests {
                 "error.rs",
                 "commit_write.rs",
                 "cli/files.rs",
+                "cli/record.rs",
+                "record/commit.rs",
+                "record/publish.rs",
+                "record/refusals.rs",
                 "absorb.rs",
                 "absorb_apply.rs",
             ]
