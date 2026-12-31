@@ -120,7 +120,7 @@ fn update(root: &Path, pin: Option<ObjectId>, preview: bool) -> Result<String> {
     if let Some(operation) = status::operation(&r) {
         return Err(blocked(format!("{operation} in progress")));
     }
-    super::recovery::guard(&r).map_err(blocked)?;
+    super::recovery::guard(&r, !preview).map_err(blocked)?;
     let before = r.head_id()?.detach();
     let branch = r.head_name()?.and_then(|n| repo::branch_short(n.as_ref()));
     let (source, tip) = match branch.as_deref() {
@@ -213,8 +213,13 @@ fn update(root: &Path, pin: Option<ObjectId>, preview: bool) -> Result<String> {
     crate::journal::kill_point("ff-before-complete");
     log.complete(&r).map_err(blocked)?;
     crate::journal::kill_point("ff-complete");
+    let directory = if pin.is_some() {
+        format!(" -C {:?}", root.to_string_lossy())
+    } else {
+        String::new()
+    };
     Ok(format!(
-        "fast-forwarded {before} to {tip}; stw undo {}",
+        "fast-forwarded {before} to {tip}; stw undo{directory} {}",
         log.id()
     ))
 }

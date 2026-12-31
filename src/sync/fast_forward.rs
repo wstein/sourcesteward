@@ -76,8 +76,8 @@ impl<E: std::error::Error + Send + Sync + 'static> From<E> for FfError {
     }
 }
 
-struct Change {
-    path: BString,
+pub(super) struct Change {
+    pub(super) path: BString,
     old: Option<(gix::objs::tree::EntryMode, ObjectId)>,
     new: Option<(gix::objs::tree::EntryMode, ObjectId)>,
 }
@@ -121,7 +121,7 @@ fn rel_path(b: &BStr) -> Result<std::path::PathBuf, FfError> {
     Ok(gix::path::from_bstr(b)?.into_owned())
 }
 
-fn tree_changes(
+pub(super) fn tree_changes(
     repo: &gix::Repository,
     old: &gix::Tree<'_>,
     new: &gix::Tree<'_>,

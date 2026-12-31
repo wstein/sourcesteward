@@ -762,6 +762,9 @@ fn plan_for(
         ));
     }
     // a HEAD belongs to one worktree: no `--force` moves another one's
+    // A detached submodule has no Change lock. Keep the saved-stand
+    // checks for linked Change worktrees and the ref comparison for both.
+    let detached_pull = base_command == "pull" && repo.git_dir() == repo.common_dir();
     let stand = match entries.iter().find(|e| !run && e.name == "HEAD") {
         Some(e) if !same_dir(&e.worktree, my) => {
             return Err(refuse(
@@ -775,6 +778,7 @@ fn plan_for(
                 format!("{} -C {} {}", cmd.line(), e.worktree, target.id),
             ))
         }
+        Some(_) if detached_pull => None,
         Some(_) => Some(
             crate::change::head_stand(my)
                 .map_err(|(code, message, next)| refuse(code, message, next))?,
@@ -786,7 +790,7 @@ fn plan_for(
     let mut metas = Vec::new();
     for e in &entries {
         match e.kind {
-            Some(RefKind::Head) if gone.contains(&e.worktree) => {}
+            Some(RefKind::Head) if detached_pull || gone.contains(&e.worktree) => {}
             Some(RefKind::Head) => {
                 let held = crate::change::head_stand(Path::new(&e.worktree))
                     .map_err(|(code, message, next)| refuse(code, message, next))?;

@@ -7,7 +7,7 @@ fn refusal(path: &std::path::Path) -> String {
     format!("lock {}: another program may still be running or an update was interrupted. Stop and check the writers. Make a backup of the checkout and Git directory before setting a verified stale lock aside; then inspect git status and retry",path.display())
 }
 
-pub(super) fn guard(r: &gix::Repository) -> Result<(), String> {
+pub(super) fn guard(r: &gix::Repository, apply: bool) -> Result<(), String> {
     let work = r
         .workdir()
         .ok_or("missing checkout")?
@@ -35,7 +35,8 @@ pub(super) fn guard(r: &gix::Repository) -> Result<(), String> {
         }
     }
     let head = r.head_id().map_err(|e| e.to_string())?.to_string();
-    let (records, damaged) = journal::list_checked(r)?;
+    let (records, damaged) =
+        journal::list_checked(r).map_err(|why| format!("journal-failed: {why}"))?;
     if let Some(why) = damaged
         .iter()
         .find(|msg| msg.contains("pull-") || msg.contains("sync-"))
@@ -54,15 +55,33 @@ pub(super) fn guard(r: &gix::Repository) -> Result<(), String> {
             .iter()
             .filter(|entry| entry.moved && entry.after.as_deref() == Some(head.as_str()))
         {
-            if std::fs::canonicalize(&entry.worktree).ok().as_deref() != Some(&work) {
+            if std::fs::canonicalize(&entry.worktree).is_ok_and(|path| path != work) {
                 continue;
             }
             // Once both the index and checked-out files agree with the new HEAD,
             // a killed writer that missed only the completion record is harmless.
             // Never fix up a dirty checkout or clear somebody else's lock.
             let state = status::changes_opts(r, false, true).map_err(|e| e.to_string())?;
-            if state.dirty_paths > 0 || state.conflicts > 0 {
-                return Err(format!("interrupted {}: HEAD moved but index or files differ. Keep a backup of your work. Inspect git status and stw undo --dry-run {}. Restore only verified missing files, then retry; your edits were left alone",op.id,op.id));
+            let previous = entry.before.as_deref().ok_or("missing previous Record")?;
+            let tree = |id: &str| {
+                let oid = gix::ObjectId::from_hex(id.as_bytes()).map_err(|e| e.to_string())?;
+                r.find_commit(oid)
+                    .map_err(|e| e.to_string())?
+                    .tree()
+                    .map_err(|e| e.to_string())
+            };
+            let paths = super::fast_forward::tree_changes(r, &tree(previous)?, &tree(&head)?)
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .filter(|change| state.paths.contains(&change.path))
+                .map(|change| format!("{:?}", change.path.to_string()))
+                .collect::<Vec<_>>();
+            if !paths.is_empty() {
+                return Err(format!("interrupted {}: HEAD moved but index or files differ at {}. Keep a backup of your work. Inspect git diff HEAD. Only for files without your own edits, run git restore --source=HEAD --staged --worktree -- PATHS with those paths, then retry",op.id,paths.join(", ")));
+            }
+            if apply {
+                let mut writer = Journal::from_record(r, op.clone());
+                writer.complete(r)?;
             }
         }
     }

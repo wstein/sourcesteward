@@ -329,3 +329,89 @@ fn a_staged_gitlink_is_never_replaced_even_if_the_child_itself_is_clean() {
         f.old
     );
 }
+
+#[test]
+fn an_interrupted_move_follows_the_checkout_and_clean_recovery_is_final() {
+    for command in ["pull", "sync"] {
+        for step in ["ff-after-ref", "ff-before-complete"] {
+            let mut f = Fixture::new();
+            let seed = f.w.p("seed");
+            f.w.commit(&seed, "unrelated", "before");
+            f.send_tip();
+            f.w.git(&f.local, &["fetch", "origin"]);
+            f.w.git(&f.local, &["merge", "--ff-only", "origin/main"]);
+            f.w.commit(&seed, "file", "incoming");
+            f.send_tip();
+            let killed = f
+                .command(command)
+                .env("STW_UNDO_KILL_AT", step)
+                .output()
+                .unwrap();
+            assert!(killed.status.code().is_none());
+            let moved = f.w.p("renamed");
+            std::fs::rename(&f.local, &moved).unwrap();
+            f.local = moved;
+            std::fs::write(f.local.join("unrelated"), "edit").unwrap();
+            if step == "ff-after-ref" {
+                std::fs::rename(
+                    f.local.join(".git/index.lock"),
+                    f.local.join(".git/saved-lock"),
+                )
+                .unwrap();
+                let why = f.refuse(command);
+                assert!(
+                    why.contains("interrupted")
+                        && why.contains("git restore")
+                        && why.contains("file")
+                        && !why.contains("unrelated"),
+                    "{why}"
+                );
+                f.w.git(
+                    &f.local,
+                    &[
+                        "restore",
+                        "--source=HEAD",
+                        "--staged",
+                        "--worktree",
+                        "--",
+                        "file",
+                    ],
+                );
+            }
+            {
+                let out = f.command(command).output().unwrap();
+                assert!(out.status.success(), "{out:?}");
+                std::fs::write(f.local.join("file"), "mine").unwrap();
+                let next = f.w.commit(&f.w.p("seed"), "independent", "next");
+                f.send_tip();
+                let out = f.command(command).output().unwrap();
+                assert!(out.status.success(), "{out:?}");
+                assert_eq!(f.head(), next);
+                assert_eq!(
+                    std::fs::read_to_string(f.local.join("file")).unwrap(),
+                    "mine"
+                );
+                assert_eq!(
+                    std::fs::read_to_string(f.local.join("unrelated")).unwrap(),
+                    "edit"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_printed_undo_works_in_a_detached_child() {
+    let f = superproject();
+    let child = f.local.join("child");
+    advance_pin(&f);
+    let text = f.pull(&["--recursive"], true);
+    assert!(
+        text.contains("stw undo -C") && text.contains("child"),
+        "{text}"
+    );
+    assert_eq!(f.w.git(&child, &["rev-parse", "HEAD"]), f.tip);
+    let undo = f.invoke(&child, &["undo"]);
+    assert!(undo.status.success(), "{undo:?}");
+    assert_eq!(f.w.git(&child, &["rev-parse", "HEAD"]), f.old);
+}

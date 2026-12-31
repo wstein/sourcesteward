@@ -239,8 +239,9 @@ fn dirty_with_submodules(repo: &gix::Repository, gate_dirty: usize) -> usize {
 
 fn sync_inner(r: &RepoRef, gh: Option<&Client>, o: &Opts, rec: &mut SyncRec) -> Result<()> {
     let repo = repo::open(&r.path)?;
-    if let Err(why) = recovery::guard(&repo) {
+    if let Err(why) = recovery::guard(&repo, o.apply) {
         rec.result = "error".into();
+        rec.err = Some(why.clone());
         rec.reason = why;
         return Ok(());
     }
