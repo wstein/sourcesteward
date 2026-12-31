@@ -156,5 +156,5 @@ fn short(ids: &BTreeSet<&str>, id: &str) -> String {
         })
         .max()
         .unwrap_or(0);
-    id.chars().take((shared + 1).max(8)).collect()
+    id.chars().take((shared + 1).max(4)).collect()
 }

@@ -131,7 +131,7 @@
           ]
         },
         "short": {
-          "description": "The shortest prefix of the ID that is unique in its repository, at least eight characters.",
+          "description": "The shortest prefix of the ID that is unique in its repository, at least four characters.",
           "type": "string"
         },
         "since": {

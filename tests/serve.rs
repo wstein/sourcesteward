@@ -171,7 +171,7 @@ fn the_overview_has_version_repositories_and_tasks_and_changes_nothing() {
     );
     for task in repo["tasks"].as_array().unwrap() {
         let short = task["short"].as_str().unwrap();
-        assert!(short.len() >= 8 && task["id"].as_str().unwrap().starts_with(short));
+        assert!(short.len() >= 4 && task["id"].as_str().unwrap().starts_with(short));
     }
     assert_ne!(task(&planned)["short"], task(&started)["short"]);
     let other = &found["repositories"][1];
