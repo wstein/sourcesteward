@@ -69,8 +69,7 @@ pub fn run_fits(entries: &[Planned]) -> bool {
     entries.len() <= MAX_REFS && bytes <= MAX_RUN_BYTES
 }
 
-/// A SIGKILL of this process at a named step of an undo, for the tests of an interrupted undo
-/// (`STW_UNDO_KILL_AT=<step>`). Nothing else reads the variable.
+/// A SIGKILL at a named step, for tests of interrupted operations (`STW_UNDO_KILL_AT=<step>`).
 pub fn kill_point(step: &str) {
     if std::env::var("STW_UNDO_KILL_AT").is_ok_and(|v| v == step) {
         crate::signals::kill_self();
