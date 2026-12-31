@@ -1,6 +1,7 @@
 //! Native, storage-free Task objects. Profile 1 (DATA-07) and WI-0366 M5–M7.
 //! Validation covers the stored fields. Checking Git parents requires the repository.
 mod cbor;
+pub(crate) mod store;
 use cbor::{Fields, Value};
 use std::collections::BTreeSet;
 

@@ -34,7 +34,7 @@ fn object(name: &str) -> Entry {
 #[test]
 fn independent_bytes_round_trip_without_changing_their_meaning() {
     let v = valid();
-    assert_eq!(v.len(), 8);
+    assert_eq!(v.len(), 9);
     for (name, data) in &v {
         let bytes = match name.as_str() {
             "wi-ref" => WorkItemRef::read(data).unwrap().bytes(),

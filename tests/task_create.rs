@@ -40,7 +40,8 @@ impl Repo {
 fn no_registered_store_means_no_write() {
     let repo = Repo::new();
     let out = repo.create(&["example"]);
-    assert!(!out.status.success());
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("stw init"));
     assert!(String::from_utf8_lossy(&out.stderr).contains("registered"));
     assert!(repo.git(&["for-each-ref"]).is_empty());
 }
@@ -87,7 +88,7 @@ fn planned_task_is_the_only_added_path() {
     let repo = Repo::new();
     repo.register(1, true);
     let before = repo.git(&["write-tree"]);
-    let out = repo.create(&["example"]);
+    let out = repo.create(&["  example  "]);
     assert!(
         out.status.success(),
         "{}",
@@ -120,6 +121,24 @@ fn planned_task_is_the_only_added_path() {
             current: None
         }
     );
+    let vectors: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/task_storage/valid.json")).unwrap();
+    let expected = vectors["planned"].as_str().unwrap().replacen(
+        &"03".repeat(13),
+        &task
+            .id
+            .0
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>(),
+        1,
+    );
+    let actual = raw
+        .stdout
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    assert_eq!(actual, expected);
     assert_eq!(id.len(), 21);
 
     assert_eq!(
@@ -137,17 +156,22 @@ fn planned_task_is_the_only_added_path() {
 }
 
 #[test]
-fn refuse_unknown_layout_unknown_target_and_missing_default() {
+fn refuse_unknown_layout_unknown_target_and_control_characters() {
     for (layout, args) in [
         (2, vec!["example", "--into", "main"]),
         (1, vec!["example", "--into", "other"]),
-        (1, vec!["example"]),
+        (1, vec!["bad\nline"]),
+        (1, vec!["bad\x1b"]),
         (1, vec![" ", "--into", "main"]),
     ] {
         let repo = Repo::new();
         repo.register(layout, false);
         let old = repo.git(&["rev-parse", STATE]);
-        assert!(!repo.create(&args).status.success());
+        let refusal = repo.create(&args);
+        assert_eq!(refusal.status.code(), Some(2));
+        if args.contains(&"other") {
+            assert!(String::from_utf8_lossy(&refusal.stderr).contains("main"));
+        }
         assert_eq!(repo.git(&["rev-parse", STATE]), old);
     }
 }
@@ -177,12 +201,14 @@ fn parallel_store_accepts_a_named_stream_and_rejects_two_stores() {
 fn creating_a_sibling_keeps_optional_repository_bytes() {
     let r = Repo::new();
     r.register(1, true);
-    let path = r.0.path().join("repository.cbor");
-    let mut bytes = std::fs::read(&path).unwrap();
-    bytes[0] += 1;
-    bytes.extend([0x18, 128, 0xf5]);
-    std::fs::write(path, bytes).unwrap();
-    r.git(&["add", "repository.cbor"]);
+    for file in ["repository.cbor", "streams/G4/G40G2081040G2081040G2.cbor"] {
+        let path = r.0.path().join(file);
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[0] += 1;
+        bytes.extend([0x18, 128, 0xf5]);
+        std::fs::write(path, bytes).unwrap();
+        r.git(&["add", file]);
+    }
     let tree = r.git(&["write-tree"]);
     let commit = r.git(&["commit-tree", &tree, "-m", "extension"]);
     r.git(&["update-ref", STATE, &commit]);
@@ -193,7 +219,135 @@ fn creating_a_sibling_keeps_optional_repository_bytes() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(
+        r.git(&["rev-parse", &format!("{STATE}:streams")]),
+        r.git(&["rev-parse", &format!("{commit}:streams")])
+    );
+    assert_eq!(
         r.git(&["rev-parse", &format!("{STATE}:repository.cbor")]),
         r.git(&["rev-parse", &format!("{commit}:repository.cbor")])
     );
+}
+
+impl Repo {
+    fn init(&self) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(self.0.path())
+            .arg("init")
+            .output()
+            .unwrap()
+    }
+}
+
+#[test]
+fn init_registers_the_current_branch_once_and_create_returns_json() {
+    let r = Repo::new();
+    r.git(&["symbolic-ref", "HEAD", "refs/heads/trunk"]);
+    let out = r.init();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let old = r.git(&["rev-parse", STATE]);
+    assert!(r.init().status.success());
+    assert_eq!(r.git(&["rev-parse", STATE]), old);
+    assert_eq!(
+        r.git(&["ls-tree", "-r", "--name-only", STATE])
+            .lines()
+            .count(),
+        3
+    );
+    let output = r.create(&["example", "--into", "trunk", "--json"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let id = doc["id"].as_str().unwrap();
+    assert_eq!(id.len(), 21);
+    assert_eq!(doc["schema_version"], 1);
+    assert_eq!(
+        r.git(&["ls-tree", "-r", "--name-only", STATE, "tasks"]),
+        format!("tasks/{}/{id}.cbor", &id[..2])
+    );
+    let bad = r.create(&["example", "--into", "absent", "--json"]);
+    assert_eq!(bad.status.code(), Some(2));
+    let doc: serde_json::Value = serde_json::from_slice(&bad.stdout).unwrap();
+    assert!(doc["blocker"].as_str().unwrap().contains("trunk"));
+}
+
+#[test]
+fn simultaneous_creates_publish_every_task_once() {
+    let r = Repo::new();
+    r.register(1, false);
+    let gate = std::sync::Barrier::new(24);
+    let ids = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..24)
+            .map(|_| {
+                s.spawn(|| {
+                    gate.wait();
+                    let out = r.create(&["example"]);
+                    assert!(
+                        out.status.success(),
+                        "{}",
+                        String::from_utf8_lossy(&out.stderr)
+                    );
+                    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|w| w.join().unwrap())
+            .collect::<std::collections::BTreeSet<_>>()
+    });
+    assert_eq!(ids.len(), 24);
+    assert_eq!(r.git(&["rev-list", "--count", STATE]), "25");
+    assert_eq!(
+        r.git(&["ls-tree", "-r", "--name-only", STATE, "tasks"]),
+        ids.into_iter()
+            .map(|id| format!("tasks/{}/{id}.cbor", &id[..2]))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+#[test]
+fn refused_initialization_and_missing_identity_leave_refs_untouched() {
+    let empty = Repo(tempfile::tempdir().unwrap());
+    let out = empty.init();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("git init"));
+    let sha = Repo(tempfile::tempdir().unwrap());
+    sha.git(&["init", "--object-format=sha256", "-q"]);
+    let out = sha.init();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("SHA-256"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let r = Repo::new();
+    r.git(&["config", "--unset", "user.email"]);
+    assert_eq!(r.init().status.code(), Some(2));
+    assert!(r.git(&["for-each-ref"]).is_empty());
+    r.register(1, true);
+    let old = r.git(&["rev-parse", STATE]);
+    assert_eq!(r.create(&["example"]).status.code(), Some(2));
+    assert_eq!(r.git(&["rev-parse", STATE]), old);
+}
+
+#[test]
+fn a_held_state_lock_is_bounded_and_actionable() {
+    let r = Repo::new();
+    r.register(1, true);
+    let old = r.git(&["rev-parse", STATE]);
+    let lock = r.0.path().join(format!(".git/{STATE}.lock"));
+    std::fs::write(&lock, b"other").unwrap();
+    let out = r.create(&["example"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("repeat"));
+    assert_eq!(std::fs::read(&lock).unwrap(), b"other");
+    assert_eq!(r.git(&["rev-parse", STATE]), old);
 }
