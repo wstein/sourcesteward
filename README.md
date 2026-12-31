@@ -36,7 +36,7 @@ Holtwerk and Steenwerk are development codenames.
 
 | Status | Workflow |
 | --- | --- |
-| Historical · Holtwerk | v0.5.0–v0.7.0 are no longer recommended. The last of these used Changes and patch sets. |
+| Legacy, not recommended · Holtwerk | v0.5.0–v0.7.0 are retained for historical reference. The last of these used Changes and patch sets. |
 | In development on `main` · Steenwerk | Register a Stream, pull updates, create and start a Task, commit changes and inspect Tasks in the browser. |
 | Planned | Finish a Task, save a Revision, review it and land the Task, alone or with others in a Topic. |
 
