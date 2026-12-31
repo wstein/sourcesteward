@@ -272,22 +272,16 @@ fn overview_recognizes_only_a_verified_finished_task() {
 }
 
 #[test]
-fn ambiguous_replayed_work_is_not_called_a_stream_checkout() {
+fn replayed_work_amended_and_landed_is_still_own() {
     let mut repo = Repo::new();
-    let (_, _) = replay_then_stream_catches_up(&mut repo);
+    let (id, mut own) = replay_then_stream_catches_up(&mut repo);
     let old = repo.git(&["rev-parse", "HEAD"]);
     repo.git(&["commit", "--amend", "-m", "amended"]);
     let head = repo.git(&["rev-parse", "HEAD"]);
     repo.git(&["update-ref", "refs/heads/main", &head, &old]);
-    let state = repo.git(&["rev-parse", "refs/stw/v2/state"]);
-    let out = repo.cmd(&["task", "finish"]).output().unwrap();
-    assert!(!out.status.success());
-    let text = String::from_utf8_lossy(&out.stderr);
-    assert!(text.contains("cannot establish Task ownership"), "{text}");
-    assert!(text.contains("git reflog show HEAD"), "{text}");
-    assert!(!text.contains("Stream checkout or fast-forward"), "{text}");
-    assert_eq!(repo.git(&["rev-parse", "HEAD"]), head);
-    assert_eq!(repo.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    repo.run(&["task", "finish"]);
+    *own.last_mut().unwrap() = head;
+    assert_eq!(stored_records(&repo, &id), own);
 }
 
 #[test]
@@ -1453,7 +1447,7 @@ fn partial_followed_by_unassigned_record_stays_refused() {
 }
 
 #[test]
-fn amended_unassigned_record_stays_refused() {
+fn amended_unassigned_record_is_new_work() {
     let mut repo = Repo::new();
     let main = repo.0.clone();
     let task = repo.run(&["task", "create", "unassigned"]);
@@ -1470,22 +1464,20 @@ fn amended_unassigned_record_stays_refused() {
     repo.git(&["merge", "--ff-only", &head]);
     repo.0 = worktree;
     let state = repo.git(&["rev-parse", "refs/stw/v2/state"]);
-    for args in [
-        vec!["task", "finish"],
-        vec!["task", "finish", "--no-change"],
-    ] {
-        let out = repo.cmd(&args).output().unwrap();
-        assert!(!out.status.success(), "{out:?}");
-        let text = String::from_utf8_lossy(&out.stderr);
-        assert!(text.contains("unassigned Record"), "{text}");
-        assert!(!text.contains("--no-change"), "{text}");
-        assert_eq!(repo.git(&["rev-parse", "HEAD"]), head);
-        assert_eq!(repo.git(&["rev-parse", "refs/stw/v2/state"]), state);
-    }
+    let out = repo
+        .cmd(&["task", "finish", "--no-change"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("new Records"));
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(repo.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    repo.run(&["task", "finish"]);
+    assert_eq!(stored_records(&repo, &task).last(), Some(&head));
 }
 
 #[test]
-fn reverted_unassigned_record_stays_refused() {
+fn reverted_unassigned_record_is_new_work() {
     let mut repo = Repo::new();
     let main = repo.0.clone();
     let task = repo.run(&["task", "create", "unassigned"]);
@@ -1502,18 +1494,16 @@ fn reverted_unassigned_record_stays_refused() {
     repo.git(&["merge", "--ff-only", &head]);
     repo.0 = worktree;
     let state = repo.git(&["rev-parse", "refs/stw/v2/state"]);
-    for args in [
-        vec!["task", "finish"],
-        vec!["task", "finish", "--no-change"],
-    ] {
-        let out = repo.cmd(&args).output().unwrap();
-        assert!(!out.status.success(), "{out:?}");
-        let text = String::from_utf8_lossy(&out.stderr);
-        assert!(text.contains("unassigned Record"), "{text}");
-        assert!(!text.contains("--no-change"), "{text}");
-        assert_eq!(repo.git(&["rev-parse", "HEAD"]), head);
-        assert_eq!(repo.git(&["rev-parse", "refs/stw/v2/state"]), state);
-    }
+    let out = repo
+        .cmd(&["task", "finish", "--no-change"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("new Records"));
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(repo.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    repo.run(&["task", "finish"]);
+    assert_eq!(stored_records(&repo, &task).last(), Some(&head));
 }
 
 #[test]
@@ -1554,12 +1544,7 @@ fn replayed_unassigned_work_cannot_finish_without_change() {
             .unwrap();
         assert!(!out.status.success(), "{replay}: {out:?}");
         let text = String::from_utf8_lossy(&out.stderr);
-        let expected = if replay == "rebase" {
-            "new Records"
-        } else {
-            "unassigned Record"
-        };
-        assert!(text.contains(expected), "{replay}: {text}");
+        assert!(text.contains("new Records"), "{replay}: {text}");
         assert_eq!(repo.git(&["rev-parse", "HEAD"]), head);
         assert_eq!(repo.git(&["rev-parse", "refs/stw/v2/state"]), state);
     }
@@ -1986,4 +1971,564 @@ fn saved_empty_record_replay_without_reflog_is_refused() {
     assert_eq!(repo.git(&["rev-parse", "refs/stw/v2/state"]), state);
     assert_eq!(stored_records(&repo, &task), original);
     assert_eq!(repo.git(&["rev-parse", "HEAD"]), head);
+}
+
+/// One Task in a repository: `main` is the Stream's checkout, `tree` the Task's.
+struct Scene {
+    repo: Repo,
+    main: std::path::PathBuf,
+    tree: std::path::PathBuf,
+    task: String,
+    base: String,
+}
+
+impl Scene {
+    fn new() -> Self {
+        let mut repo = Repo::new();
+        repo.git(&["config", "core.editor", "true"]);
+        let main = repo.0.clone();
+        let task = repo.run(&["task", "create", "table"]);
+        let started: serde_json::Value =
+            serde_json::from_str(&repo.run(&["task", "start", &task, "--json"])).unwrap();
+        let tree = std::path::PathBuf::from(started["worktree"].as_str().unwrap());
+        repo.0 = tree.clone();
+        let base = repo.git(&["rev-parse", "HEAD"]);
+        Self {
+            repo,
+            main,
+            tree,
+            task,
+            base,
+        }
+    }
+    fn git(&self, args: &[&str]) -> String {
+        self.repo.git(args)
+    }
+    fn in_main(&mut self, args: &[&str]) -> String {
+        self.repo.0 = self.main.clone();
+        let out = self.repo.git(args);
+        self.repo.0 = self.tree.clone();
+        out
+    }
+    fn write(&self, name: &str, content: &str) {
+        std::fs::write(self.repo.0.join(name), content).unwrap();
+        self.git(&["add", name]);
+    }
+    fn head(&self) -> String {
+        self.git(&["rev-parse", "HEAD"])
+    }
+    /// A Record made by `stw commit`.
+    fn record(&self, name: &str) -> String {
+        self.write(name, name);
+        self.repo.run(&["commit", "-m", name]);
+        self.head()
+    }
+    /// Own work made by plain Git, not assigned yet.
+    fn plain(&self, name: &str) -> String {
+        self.write(name, name);
+        self.git(&["commit", "-m", name]);
+        self.head()
+    }
+    fn stream(&mut self, name: &str) -> String {
+        self.repo.0 = self.main.clone();
+        let id = self.plain(name);
+        self.repo.0 = self.tree.clone();
+        id
+    }
+    /// A rebase that stops at a conflict, resolved and continued.
+    fn resolved_rebase(&mut self, name: &str) {
+        self.repo.0 = self.main.clone();
+        self.plain(name);
+        let text = "stream\n";
+        self.write(name, text);
+        self.git(&["commit", "--amend", "--no-edit"]);
+        self.repo.0 = self.tree.clone();
+        let out = Command::new("git")
+            .current_dir(&self.tree)
+            .args(["rebase", "main"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        self.write(name, "resolved\n");
+        self.git(&["rebase", "--continue"]);
+    }
+    fn rebase_todo(&self, edit: &str, onto: &str) {
+        let out = Command::new("git")
+            .current_dir(&self.tree)
+            .env("GIT_SEQUENCE_EDITOR", format!("sed -i.bak {edit}"))
+            .args(["rebase", "-i", onto])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+}
+
+enum Want {
+    /// Finish succeeds and stores exactly these Records.
+    Stored(Vec<String>),
+    /// Refused with all of these words, and nothing changes.
+    Refused(Vec<String>),
+}
+
+fn check(
+    failed: &mut Vec<String>,
+    name: &str,
+    args: &[&str],
+    scene: impl FnOnce(&mut Scene) -> Want,
+) {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut s = Scene::new();
+        let want = scene(&mut s);
+        let head = s.head();
+        let state = s.git(&["rev-parse", "refs/stw/v2/state"]);
+        let out = s.repo.cmd(args).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(s.head(), head);
+        match want {
+            Want::Stored(records) => {
+                assert!(out.status.success(), "{text}");
+                assert_eq!(stored_records(&s.repo, &s.task), records);
+            }
+            Want::Refused(words) => {
+                assert!(!out.status.success(), "accepted");
+                assert_eq!(s.git(&["rev-parse", "refs/stw/v2/state"]), state);
+                for word in words {
+                    assert!(text.contains(&word), "no {word:?} in {text}");
+                }
+            }
+        }
+    }));
+    if let Err(panic) = result {
+        let why = panic
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_default();
+        failed.push(format!("{name}: {why}"));
+    }
+}
+
+fn words(list: &[&str]) -> Want {
+    Want::Refused(list.iter().map(|s| s.to_string()).collect())
+}
+
+#[test]
+fn every_assigned_record_is_proven_at_finish() {
+    let finish: &[&str] = &["task", "finish"];
+    let mut failed = Vec::new();
+    check(&mut failed, "amend", finish, |s| {
+        s.record("a");
+        s.write("a", "changed");
+        s.git(&["commit", "--amend", "--no-edit"]);
+        Want::Stored(vec![s.head()])
+    });
+    check(&mut failed, "amend with a new message", finish, |s| {
+        s.record("a");
+        s.git(&["commit", "--amend", "-m", "b"]);
+        Want::Stored(vec![s.head()])
+    });
+    check(&mut failed, "rebase then amend", finish, |s| {
+        s.record("a");
+        s.stream("s");
+        s.git(&["rebase", "main"]);
+        s.write("a", "changed");
+        s.git(&["commit", "--amend", "--no-edit"]);
+        Want::Stored(vec![s.head()])
+    });
+    check(&mut failed, "amend then rebase", finish, |s| {
+        s.record("a");
+        s.write("a", "changed");
+        s.git(&["commit", "--amend", "--no-edit"]);
+        s.stream("s");
+        s.git(&["rebase", "main"]);
+        Want::Stored(vec![s.head()])
+    });
+    check(&mut failed, "resolved conflict", finish, |s| {
+        s.record("a");
+        s.resolved_rebase("a");
+        Want::Stored(vec![s.head()])
+    });
+    check(
+        &mut failed,
+        "resolved conflict in the first of two",
+        finish,
+        |s| {
+            s.record("a");
+            s.record("b");
+            s.resolved_rebase("a");
+            Want::Stored(vec![s.git(&["rev-parse", "HEAD^"]), s.head()])
+        },
+    );
+    check(&mut failed, "squash by soft reset", finish, |s| {
+        s.record("a");
+        s.record("b");
+        s.git(&["reset", "--soft", &s.base]);
+        s.git(&["commit", "-m", "both"]);
+        Want::Stored(vec![s.head()])
+    });
+    check(&mut failed, "revert of an own Record", finish, |s| {
+        let a = s.record("a");
+        s.git(&["revert", "--no-edit", "HEAD"]);
+        Want::Stored(vec![a, s.head()])
+    });
+    check(&mut failed, "merged into the Stream", finish, |s| {
+        let a = s.record("a");
+        s.in_main(&["merge", "--ff-only", &a]);
+        Want::Stored(vec![a])
+    });
+    check(&mut failed, "cherry-picked into the Stream", finish, |s| {
+        let a = s.record("a");
+        s.stream("s");
+        s.in_main(&["cherry-pick", &a]);
+        s.git(&["checkout", "--detach", "main"]);
+        Want::Stored(vec![s.head()])
+    });
+    check(&mut failed, "empty Record by reflog", finish, |s| {
+        s.git(&["commit", "--allow-empty", "-m", "e"]);
+        s.record("a");
+        s.stream("s");
+        s.git(&["rebase", "main"]);
+        Want::Stored(vec![s.git(&["rev-parse", "HEAD^"]), s.head()])
+    });
+    check(&mut failed, "dropped by reset", finish, |s| {
+        s.record("a");
+        let b = s.record("b");
+        s.git(&["reset", "--hard", "HEAD^"]);
+        words(&[&b])
+    });
+    check(&mut failed, "replaced by other work", finish, |s| {
+        let a = s.record("a");
+        s.git(&["reset", "--hard", &s.base]);
+        s.plain("c");
+        words(&[&a])
+    });
+    check(&mut failed, "as many new commits", finish, |s| {
+        s.record("a");
+        let b = s.record("b");
+        s.git(&["reset", "--hard", "HEAD^"]);
+        s.plain("c");
+        words(&[&b])
+    });
+    check(&mut failed, "squash that drops content", finish, |s| {
+        let a = s.record("a");
+        s.record("b");
+        s.git(&["reset", "--soft", &s.base]);
+        s.git(&["rm", "-q", "--cached", "a"]);
+        std::fs::remove_file(s.tree.join("a")).unwrap();
+        s.git(&["commit", "-m", "only b"]);
+        words(&[&a])
+    });
+    check(&mut failed, "empty Record dropped", finish, |s| {
+        s.git(&["commit", "--allow-empty", "-m", "e"]);
+        s.record("a");
+        let e = s.git(&["rev-parse", "HEAD^"]);
+        s.stream("s");
+        s.git(&["rebase", "--onto", "main", "HEAD^"]);
+        words(&[&e])
+    });
+    check(
+        &mut failed,
+        "partly landed and another commit",
+        finish,
+        |s| {
+            let a = s.record("a");
+            s.record("b");
+            s.record("c");
+            s.in_main(&["merge", "--ff-only", &a]);
+            s.stream("s");
+            s.git(&["rebase", "main"]);
+            s.git(&["commit", "--allow-empty", "-m", "next"]);
+            words(&[&a])
+        },
+    );
+    check(&mut failed, "cherry-picked twice", finish, |s| {
+        let a = s.record("a");
+        s.stream("s");
+        s.in_main(&["cherry-pick", &a]);
+        s.in_main(&["revert", "--no-edit", "HEAD"]);
+        s.in_main(&["cherry-pick", &a]);
+        s.git(&["checkout", "--detach", "main"]);
+        words(&[&a])
+    });
+    check(&mut failed, "foreign tip checked out", finish, |s| {
+        let a = s.record("a");
+        s.in_main(&["switch", "-q", "-c", "other"]);
+        let other = s.stream("o");
+        s.in_main(&["switch", "-q", "main"]);
+        s.git(&["checkout", "--detach", &other]);
+        words(&[&a])
+    });
+    // May be refused: the way back that is named must work.
+    for (name, edit) in [("reword", "1s/^pick/reword/"), ("fixup", "2s/^pick/fixup/")] {
+        let s = Scene::new();
+        s.record("a");
+        let b = s.record("b");
+        s.rebase_todo(edit, &s.base);
+        let out = s.repo.cmd(finish).output().unwrap();
+        if !out.status.success() {
+            let text = String::from_utf8_lossy(&out.stderr);
+            if !text.contains(&format!("git checkout --detach {b}")) {
+                failed.push(format!("{name}: no way back in {text}"));
+                continue;
+            }
+            s.git(&["branch", "backup-task", "HEAD"]);
+            s.git(&["checkout", "-q", "--detach", &b]);
+            if !s.repo.cmd(finish).output().unwrap().status.success() {
+                failed.push(format!("{name}: the way back fails"));
+            }
+        }
+    }
+    check(&mut failed, "plain commit on merged Records", finish, |s| {
+        let a = s.record("a");
+        let b = s.record("b");
+        let p = s.plain("p");
+        s.in_main(&["merge", "--ff-only", &p]);
+        Want::Stored(vec![a, b, p])
+    });
+    check(
+        &mut failed,
+        "plain commit, two of three landed",
+        finish,
+        |s| {
+            let a = s.record("a");
+            let b = s.record("b");
+            s.in_main(&["merge", "--ff-only", &b]);
+            let c = s.record("c");
+            let p = s.plain("p");
+            Want::Stored(vec![a, b, c, p])
+        },
+    );
+    check(&mut failed, "plain commit, rebased, landed", finish, |s| {
+        s.record("a");
+        s.plain("p");
+        s.stream("s");
+        s.git(&["rebase", "main"]);
+        let records = vec![s.git(&["rev-parse", "HEAD^"]), s.head()];
+        s.in_main(&["merge", "--ff-only", &records[1]]);
+        Want::Stored(records)
+    });
+    check(
+        &mut failed,
+        "first cherry-picked, dropped by rebase",
+        finish,
+        |s| {
+            let a = s.record("a");
+            s.record("b");
+            s.stream("s");
+            s.in_main(&["cherry-pick", &a]);
+            s.git(&["-c", "advice.skippedCherryPicks=false", "rebase", "main"]);
+            Want::Stored(vec![s.git(&["rev-parse", "HEAD^"]), s.head()])
+        },
+    );
+    check(&mut failed, "revert, reapply, rebase", finish, |s| {
+        s.record("a");
+        s.git(&["revert", "--no-edit", "HEAD"]);
+        s.git(&["revert", "--no-edit", "HEAD"]);
+        s.stream("s");
+        s.git(&["rebase", "main"]);
+        let all = s.git(&["rev-list", "--reverse", "main..HEAD"]);
+        Want::Stored(all.lines().map(str::to_owned).collect())
+    });
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+#[test]
+fn no_change_means_no_new_record() {
+    let none: &[&str] = &["task", "finish", "--no-change"];
+    let mut failed = Vec::new();
+    check(&mut failed, "nothing", none, |_| Want::Stored(vec![]));
+    check(&mut failed, "made and reset away", none, |s| {
+        s.plain("a");
+        s.git(&["reset", "--hard", &s.base]);
+        Want::Stored(vec![])
+    });
+    for (name, args) in [
+        ("merge", vec!["merge", "--ff-only", "main"]),
+        ("rebase", vec!["rebase", "main"]),
+        ("checkout", vec!["checkout", "--detach", "main"]),
+        ("reset", vec!["reset", "--hard", "main"]),
+    ] {
+        check(&mut failed, name, none, |s| {
+            s.stream("s");
+            s.git(&args);
+            Want::Stored(vec![])
+        });
+    }
+    check(&mut failed, "pull", none, |s| {
+        s.stream("s");
+        let main = s.main.to_str().unwrap().to_owned();
+        s.git(&["pull", "--ff-only", &main, "main"]);
+        Want::Stored(vec![])
+    });
+    check(&mut failed, "another branch and back", none, |s| {
+        s.stream("s");
+        s.git(&["checkout", "--detach", "main"]);
+        s.stream("t");
+        s.git(&["merge", "--ff-only", "main"]);
+        Want::Stored(vec![])
+    });
+    check(&mut failed, "unassigned on the Stream", none, |s| {
+        let a = s.plain("a");
+        s.in_main(&["merge", "--ff-only", &a]);
+        words(&["new Records"])
+    });
+    check(&mut failed, "amended", none, |s| {
+        s.plain("a");
+        s.git(&["commit", "--amend", "-m", "b"]);
+        let a = s.head();
+        s.in_main(&["merge", "--ff-only", &a]);
+        words(&["new Records"])
+    });
+    check(&mut failed, "reverted", none, |s| {
+        s.plain("a");
+        s.git(&["revert", "--no-edit", "HEAD"]);
+        let a = s.head();
+        s.in_main(&["merge", "--ff-only", &a]);
+        words(&["new Records"])
+    });
+    check(&mut failed, "cherry-picked there, reset here", none, |s| {
+        let a = s.plain("a");
+        s.stream("s");
+        s.in_main(&["cherry-pick", &a]);
+        s.git(&["reset", "--hard", "main"]);
+        words(&[&a])
+    });
+    check(&mut failed, "made, reset, Stream advanced", none, |s| {
+        let a = s.plain("a");
+        s.git(&["reset", "--hard", &s.base]);
+        s.stream("s");
+        s.git(&["merge", "--ff-only", "main"]);
+        words(&[&a, &s.base])
+    });
+    check(&mut failed, "new Record", none, |s| {
+        s.record("a");
+        words(&["new Records"])
+    });
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+#[test]
+fn own_work_that_already_lies_on_the_stream_is_taken_over() {
+    let finish: &[&str] = &["task", "finish"];
+    let mut failed = Vec::new();
+    check(&mut failed, "one", finish, |s| {
+        let a = s.plain("a");
+        s.in_main(&["merge", "--ff-only", &a]);
+        Want::Stored(vec![a])
+    });
+    check(&mut failed, "amended", finish, |s| {
+        s.plain("a");
+        s.git(&["commit", "--amend", "-m", "b"]);
+        let a = s.head();
+        s.in_main(&["merge", "--ff-only", &a]);
+        Want::Stored(vec![a])
+    });
+    check(&mut failed, "reverted", finish, |s| {
+        let a = s.plain("a");
+        s.git(&["revert", "--no-edit", "HEAD"]);
+        let r = s.head();
+        s.in_main(&["merge", "--ff-only", &r]);
+        Want::Stored(vec![a, r])
+    });
+    check(&mut failed, "one landed, one not", finish, |s| {
+        let a = s.plain("a");
+        s.in_main(&["merge", "--ff-only", &a]);
+        let b = s.plain("b");
+        Want::Stored(vec![a, b])
+    });
+    check(&mut failed, "amended then one more", finish, |s| {
+        s.plain("a");
+        s.git(&["commit", "--amend", "-m", "a2"]);
+        let a = s.head();
+        s.in_main(&["merge", "--ff-only", &a]);
+        let b = s.plain("b");
+        Want::Stored(vec![a, b])
+    });
+    check(&mut failed, "rebased then landed", finish, |s| {
+        s.plain("a");
+        s.stream("s");
+        s.git(&["rebase", "main"]);
+        let a = s.head();
+        s.in_main(&["merge", "--ff-only", &a]);
+        Want::Stored(vec![a])
+    });
+    for (name, take) in [
+        ("merged main first", ["merge", "--ff-only", "main"]),
+        ("checked main out first", ["checkout", "--detach", "main"]),
+    ] {
+        for amend in [false, true] {
+            check(&mut failed, name, finish, |s| {
+                s.stream("s");
+                s.git(&take);
+                let mut p = s.plain("p");
+                if amend {
+                    s.git(&["commit", "--amend", "-m", "p2"]);
+                    p = s.head();
+                }
+                s.in_main(&["merge", "--ff-only", &p]);
+                Want::Stored(vec![p])
+            });
+        }
+    }
+    check(&mut failed, "below the Stream", finish, |s| {
+        let a = s.plain("a");
+        s.in_main(&["merge", "--ff-only", &a]);
+        s.stream("s");
+        s.git(&["rebase", "main"]);
+        words(&[&format!("git checkout --detach {a}")])
+    });
+    check(
+        &mut failed,
+        "cherry-picked there, reset here",
+        finish,
+        |s| {
+            let a = s.plain("a");
+            s.stream("s");
+            s.in_main(&["cherry-pick", &a]);
+            s.git(&["reset", "--hard", "main"]);
+            words(&[&format!("git checkout --detach {a}")])
+        },
+    );
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+#[test]
+fn commit_takes_own_work_over_or_names_a_way_that_works() {
+    for amend in [false, true] {
+        let mut s = Scene::new();
+        let mut a = s.plain("a");
+        if amend {
+            s.git(&["commit", "--amend", "-m", "a2"]);
+            a = s.head();
+        }
+        s.in_main(&["merge", "--ff-only", &a]);
+        let b = s.record("b");
+        assert_eq!(stored_records(&s.repo, &s.task), [a, b]);
+    }
+    let mut s = Scene::new();
+    s.stream("s");
+    s.git(&["merge", "--ff-only", "main"]);
+    let a = s.plain("a");
+    s.in_main(&["merge", "--ff-only", &a]);
+    let b = s.record("b");
+    assert_eq!(stored_records(&s.repo, &s.task), [a, b]);
+    let mut s = Scene::new();
+    let a = s.plain("a");
+    s.in_main(&["merge", "--ff-only", &a]);
+    s.stream("s");
+    s.git(&["rebase", "main"]);
+    s.write("b", "b");
+    let out = s.repo.cmd(&["commit", "-m", "b"]).output().unwrap();
+    assert!(!out.status.success());
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        text.contains(&format!("git checkout --detach {a}")),
+        "{text}"
+    );
+    s.git(&["checkout", "--detach", &a]);
+    let b = {
+        s.repo.run(&["commit", "-m", "b"]);
+        s.head()
+    };
+    assert_eq!(stored_records(&s.repo, &s.task), [a, b]);
 }
