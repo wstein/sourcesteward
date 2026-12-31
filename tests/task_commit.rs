@@ -529,10 +529,20 @@ impl Repo {
         let state = self.git(&["rev-parse", "refs/stw/v2/state"]);
         let out = self.cmd(&["commit", "-m", "native"]).output().unwrap();
         assert!(!out.status.success(), "{out:?}");
-        assert!(
-            String::from_utf8_lossy(&out.stderr).contains(expected),
-            "{out:?}"
-        );
+        let text = String::from_utf8_lossy(&out.stderr);
+        assert!(text.contains(expected), "{out:?}");
+        for forbidden in [
+            "reset --hard",
+            "clean -f",
+            "checkout -f",
+            "branch -D",
+            "restore --staged",
+        ] {
+            assert!(
+                !text.contains(forbidden),
+                "unsafe advice {forbidden:?}: {text}"
+            );
+        }
         assert_eq!(self.git(&["rev-parse", "HEAD"]), head);
         assert_eq!(self.git(&["rev-parse", "refs/stw/v2/state"]), state);
     }
@@ -680,7 +690,7 @@ fn a_drop_with_missing_work_points_to_the_recorded_tip() {
     let old = r.git(&["rev-parse", "HEAD"]);
     r.git(&["rebase", "--onto", "HEAD~2", "HEAD~1"]);
     std::fs::write(r.0.join("two"), "next").unwrap();
-    r.refuse_tip(&format!("git reset --hard {old}"));
+    r.refuse_tip(&old);
 }
 
 #[test]
@@ -698,7 +708,7 @@ fn replacing_a_record_with_unrelated_files_is_not_a_squash() {
     r.git(&["add", "extra"]);
     r.git(&["commit", "-m", "replacement"]);
     r.git(&["add", "file"]);
-    r.refuse_tip(&format!("git reset --hard {old}"));
+    r.refuse_tip(&old);
 }
 
 #[test]

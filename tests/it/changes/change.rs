@@ -2185,8 +2185,12 @@ fn worktree_commit_preserves_staging_and_an_existing_lock() {
     let bytes = fs::read(&index).unwrap();
     let out = stw(&ws, &["commit", "-m", "refused"]);
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("git restore --staged"));
+    let advice = String::from_utf8_lossy(&out.stderr);
+    assert!(advice.contains("git status"), "{advice}");
+    assert!(!advice.contains("git restore --staged"), "{advice}");
     assert_eq!(fs::read(&index).unwrap(), bytes);
+    assert_eq!(git(&ws, &["show", ":a"]), "staged");
+    assert_eq!(fs::read_to_string(ws.join("a")).unwrap(), "later");
     git(&ws, &["restore", "--staged", "a"]);
     let bytes = fs::read(&index).unwrap();
     fs::write(&lock, "busy").unwrap();

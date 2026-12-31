@@ -38,6 +38,89 @@ impl Repo {
     }
 }
 
+fn assert_safe_advice(text: &str) {
+    for forbidden in [
+        "reset --hard",
+        "clean -f",
+        "checkout -f",
+        "branch -D",
+        "restore --staged",
+    ] {
+        assert!(
+            !text.contains(forbidden),
+            "unsafe advice {forbidden:?}: {text}"
+        );
+    }
+}
+
+#[test]
+fn staged_only_content_is_preserved_and_advice_is_safe() {
+    let mut r = Repo::new();
+    let (_, dir) = r.start();
+    r.0 = dir;
+    std::fs::write(r.0.join("file"), "only in index").unwrap();
+    r.git(&["add", "file"]);
+    std::fs::write(r.0.join("file"), "worktree version").unwrap();
+    let head = r.git(&["rev-parse", "HEAD"]);
+    let state = r.git(&["rev-parse", "refs/stw/v2/state"]);
+    let staged = r.git(&["show", ":file"]);
+    let out = r
+        .cmd(&["commit", "-m", "refused", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(report["error"]["code"], "staged-changes");
+    assert_eq!(report["writes"], serde_json::json!([]));
+    assert!(text.contains("git status"), "{text}");
+    assert_safe_advice(&text);
+    assert_eq!(r.git(&["show", ":file"]), staged);
+    assert_eq!(staged, "only in index");
+    assert_eq!(
+        std::fs::read(r.0.join("file")).unwrap(),
+        b"worktree version"
+    );
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), state);
+}
+
+#[test]
+fn shortened_task_refusal_names_saved_tip_without_destructive_advice() {
+    let mut r = Repo::new();
+    let (_, dir) = r.start();
+    r.0 = dir;
+    for name in ["one", "two"] {
+        std::fs::write(r.0.join(name), name).unwrap();
+        r.git(&["add", name]);
+        r.run(&["commit", "-m", name]);
+    }
+    let saved = r.git(&["rev-parse", "HEAD"]);
+    r.git(&["rebase", "--onto", "HEAD~2", "HEAD~1"]);
+    std::fs::write(r.0.join("two"), "next").unwrap();
+    let head = r.git(&["rev-parse", "HEAD"]);
+    let state = r.git(&["rev-parse", "refs/stw/v2/state"]);
+    let status = r.git(&["status", "--porcelain"]);
+    let out = r
+        .cmd(&["commit", "-m", "refused", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(report["writes"], serde_json::json!([]));
+    assert!(
+        text.contains(&saved) && text.contains("shortened"),
+        "{text}"
+    );
+    assert!(text.contains("git branch backup-task HEAD"), "{text}");
+    assert_safe_advice(&text);
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    assert_eq!(r.git(&["status", "--porcelain"]), status);
+    assert_eq!(std::fs::read(r.0.join("two")).unwrap(), b"next");
+}
+
 impl Repo {
     fn start(&self) -> (String, std::path::PathBuf) {
         let id = self.run(&["task", "create", "planned"]);
@@ -64,6 +147,14 @@ impl Repo {
             String::from_utf8_lossy(&out.stderr).contains(expected),
             "{out:?}"
         );
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(&head),
+            "{out:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("git status"),
+            "{out:?}"
+        );
         assert_eq!(self.git(&["rev-parse", "HEAD"]), head);
         assert_eq!(self.git(&["rev-parse", "refs/stw/v2/state"]), state);
     }
@@ -72,13 +163,13 @@ impl Repo {
 #[test]
 fn empty_task_rebase_or_fast_forward_adopts_the_stream_base() {
     use stw::task_storage::{Document, Entry};
-    for mode in ["rebase", "fast-forward", "tracking"] {
+    for mode in ["rebase", "fast-forward", "tracking", "origin"] {
         let mut r = Repo::new();
         let (id, task_dir) = r.start();
         let old = r.git(&["rev-parse", "HEAD"]);
         r.git(&["commit", "--allow-empty", "-m", "upstream"]);
         let stream = r.git(&["rev-parse", "HEAD"]);
-        if mode == "tracking" {
+        if matches!(mode, "tracking" | "origin") {
             let bare = r.1.path().join("origin.git");
             let cloned = Command::new("git")
                 .args(["clone", "--bare"])
@@ -89,7 +180,9 @@ fn empty_task_rebase_or_fast_forward_adopts_the_stream_base() {
             assert!(cloned.status.success(), "{cloned:?}");
             r.git(&["remote", "add", "origin", bare.to_str().unwrap()]);
             r.git(&["fetch", "origin"]);
-            r.git(&["branch", "--set-upstream-to", "origin/main", "main"]);
+            if mode == "tracking" {
+                r.git(&["branch", "--set-upstream-to", "origin/main", "main"]);
+            }
             r.git(&["reset", "--hard", &old]);
         }
         r.0 = task_dir;
@@ -131,6 +224,89 @@ fn empty_task_rebase_or_fast_forward_adopts_the_stream_base() {
         let claim: serde_json::Value = serde_json::from_str(&claim).unwrap();
         assert_eq!(claim["base"], stream, "{mode}");
     }
+}
+
+fn check_reconcile(movement: &str, writer: &str) {
+    use stw::task_storage::{Document, Entry};
+    let mut r = Repo::new();
+    let (id, dir) = r.start();
+    r.git(&["commit", "--allow-empty", "-m", "upstream"]);
+    let stream = r.git(&["rev-parse", "HEAD"]);
+    r.0 = dir;
+    match movement {
+        "fast-forward" => {
+            r.git(&["merge", "--ff-only", "main"]);
+        }
+        _ => {
+            r.git(&["rebase", "main"]);
+        }
+    }
+    std::fs::write(r.0.join("one"), "first work").unwrap();
+    r.git(&["add", "one"]);
+    let state = r.git(&["rev-parse", "refs/stw/v2/state"]);
+    if writer == "git" {
+        r.git(&["commit", "-m", "external first"]);
+    } else {
+        let out = r
+            .cmd(&["commit", "-m", "interrupted first"])
+            .env("STW_UNDO_KILL_AT", "before-task-record")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), None, "{movement}: {out:?}");
+    }
+    let first = r.git(&["rev-parse", "HEAD"]);
+    assert_eq!(
+        r.git(&["rev-parse", "HEAD^"]),
+        stream,
+        "{movement}/{writer}"
+    );
+    assert_eq!(
+        r.git(&["rev-parse", "refs/stw/v2/state"]),
+        state,
+        "{movement}/{writer}"
+    );
+    std::fs::write(r.0.join("one"), "second work").unwrap();
+    let last = r.run(&["commit", "-m", "followup"]);
+    assert_eq!(r.git(&["rev-parse", "HEAD^"]), first, "{movement}/{writer}");
+    let bytes = r.task_bytes(&id);
+    let Document::Known(Entry::Task(task)) = Document::read(&bytes).unwrap() else {
+        panic!("Task")
+    };
+    assert_eq!(task.base.unwrap().hex(), stream, "{movement}/{writer}");
+    assert_eq!(
+        task.records
+            .unwrap()
+            .iter()
+            .map(|oid| oid.hex())
+            .collect::<Vec<_>>(),
+        vec![first.clone(), last],
+        "{movement}/{writer}"
+    );
+    let claim = r.git(&["show", &format!("refs/stw/v2/state:claims/{id}.json")]);
+    let claim: serde_json::Value = serde_json::from_str(&claim).unwrap();
+    assert_eq!(claim["base"], stream, "{movement}/{writer}");
+    assert_eq!(r.git(&["show", &format!("{first}:one")]), "first work");
+    assert_eq!(std::fs::read(r.0.join("one")).unwrap(), b"second work");
+}
+
+#[test]
+fn fast_forward_then_git_commit() {
+    check_reconcile("fast-forward", "git");
+}
+
+#[test]
+fn fast_forward_then_interrupted_commit() {
+    check_reconcile("fast-forward", "interrupted-stw");
+}
+
+#[test]
+fn rebase_then_git_commit() {
+    check_reconcile("rebase", "git");
+}
+
+#[test]
+fn rebase_then_interrupted_commit() {
+    check_reconcile("rebase", "interrupted-stw");
 }
 
 #[test]
@@ -183,7 +359,7 @@ fn empty_task_does_not_trust_an_unconfigured_remote_ref() {
     r.git(&["rebase", "origin/main"]);
     std::fs::write(r.0.join("file"), "work").unwrap();
     r.git(&["add", "file"]);
-    r.refuse_tip("Stream checkout or fast-forward");
+    r.refuse_tip("rebase target");
 }
 
 #[test]
