@@ -6395,12 +6395,35 @@ fn changelog_finish_command_keeps_the_landing_decision() {
 #[test]
 fn changelog_explicit_skip_works_with_broken_history() {
     let fx = fixture();
-    let (id, _, _) = saved(&fx.path);
+    let (id, _, head) = saved(&fx.path);
+    review(&fx.path, "coordinator", &["start", &id], 0);
+    let reason = fx.path.join(".git/rationale");
+    fs::write(&reason, "Reviewed the patch set.").unwrap();
+    review(
+        &fx.path,
+        "sol",
+        &[
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
     let reference = format!("refs/stw/review/{id}/meta");
+    let tip = git(&fx.path, &["rev-parse", &reference]);
     git(&fx.path, &["update-ref", &reference, "HEAD"]);
     change(&fx.path, &["land", &id, "--changelog-skip"], 0);
     let (_, doc) = super::data_store::data(&fx.path, &["read", "changes", &id], "");
     assert_eq!(doc["data"]["events"][0]["changelog"], json!({"skip":true}));
+    git(&fx.path, &["update-ref", &reference, &tip]);
+    let shown = change(&fx.path, &["show", &id], 0);
+    let landing = &shown["data"]["change"]["landing"];
+    assert_eq!(landing["checks"]["value"], json!([]), "{shown}");
+    assert_eq!(landing["review"]["reason"], "not-recorded", "{shown}");
 }
 
 #[test]

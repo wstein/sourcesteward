@@ -2039,29 +2039,25 @@ pub(super) fn proposal(history: &[Value]) -> Option<&Value> {
         .find_map(|row| row.get("changelog"))
 }
 
-fn landing_review(review: &Review<'_>, ps: PatchSet) -> Value {
+fn landing_review(review: &Review<'_>, ps: PatchSet) -> Option<Value> {
     let mut current = ps;
     let mut chain = Vec::new();
     loop {
         let assessment = review.overview(current).assessment;
-        let Some((reviewer, vote)) = assessment.selected_vote() else {
-            return Value::Null;
-        };
+        let (reviewer, vote) = assessment.selected_vote()?;
         chain.push(current.number);
         if !vote.carried {
             chain.reverse();
-            return json!({"reviewer":reviewer,"chain":chain});
+            return Some(json!({"reviewer":reviewer,"chain":chain}));
         }
         let from = review
             .rows(current.head)
             .into_iter()
             .find(|row| row["seq"].as_u64() == Some(vote.sequence))
             .map(|row| text(row, "from"));
-        let Some(previous) = review.subject.versions.iter().copied().find(|version| {
+        let previous = review.subject.versions.iter().copied().find(|version| {
             Some(version.head.to_string().as_str()) == from && version.position < current.position
-        }) else {
-            return Value::Null;
-        };
+        })?;
         current = previous;
     }
 }
@@ -2072,7 +2068,7 @@ pub(in crate::change) fn public_result(
     ctx: &Ctx,
     change: &Change,
     decision: Option<Value>,
-) -> crate::change::Result<(Value, Value)> {
+) -> crate::change::Result<(Value, Option<Value>)> {
     let fallback = decision.clone();
     let checked = (|| -> Result<_> {
         let history = store::read(&ctx.repo, &change.id, store::tip(ctx, &change.id)?)?;
@@ -2081,7 +2077,7 @@ pub(in crate::change) fn public_result(
         if let Some(entry) = decision.or_else(|| proposal.cloned()) {
             record["changelog"] = entry;
         }
-        let mut evidence = Value::Null;
+        let mut evidence = Some(Value::Null);
         if !history.is_empty() {
             let subject = Subject::load(ctx, change.clone())?;
             let review = Review::from_subject(ctx, &subject, &history)?;
@@ -2099,7 +2095,7 @@ pub(in crate::change) fn public_result(
         Ok((record, evidence))
     })();
     if let (Err(_), Some(entry)) = (&checked, fallback) {
-        return Ok((json!({"v":1,"id":change.id,"changelog":entry}), Value::Null));
+        return Ok((json!({"v":1,"id":change.id,"changelog":entry}), None));
     }
     checked.map_err(|issue| {
         crate::change::Refusal::new(
@@ -2292,7 +2288,7 @@ pub(in crate::change) fn reviewed_landing(
     cid: &str,
     base: ObjectId,
     head: ObjectId,
-) -> crate::change::Result<(String, ObjectId, ObjectId, Value)> {
+) -> crate::change::Result<(String, ObjectId, ObjectId, Option<Value>)> {
     let checked = (|| -> Result<_> {
         let subject = versions::resolve(ctx, Some(cid))?;
         let ps = subject.current(None)?;

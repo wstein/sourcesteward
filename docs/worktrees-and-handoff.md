@@ -808,7 +808,9 @@ each carry. A direct vote has one number. `none used` means the landing used no 
 
 `not recorded` means the evidence is unknown (`state: unknown`, `reason: not-recorded`).
 This applies to older records, reconciliation and a run that only closes work already on the
-target, including a retry after the move succeeded and closing failed.
+target, including a retry after the move succeeded and closing failed. If the review history
+cannot be read or the carry chain cannot be traced, the review is unknown. A move still
+records the checks that ran.
 
 ## Preview a Change landing
 
