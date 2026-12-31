@@ -8,14 +8,15 @@ export const STATUS: Record<FileStatus, string> = {
 /** Why a file shows no lines; empty for one that does. */
 export const NOTICE: Record<FileKind, string> = {
     text: "", binary: "Binary file.", large: "Larger than 1 MiB: not shown.", submodule: "Submodule.",
-    secret: "Content not shown (sensitive path)", unread: "Not read in time.",
+    secret: "Content not shown (sensitive path)", filtered: "Not compared: the file is stored through a filter program.",
+    unread: "Not read in time.",
 };
 
 /** The figure at the end of a file row. */
 export function figure(file: WebFile): string {
     const mode = file.mode ? " · mode " + file.mode : "";
     if (file.kind === "secret") return NOTICE.secret;
-    if (file.kind !== "text") return file.kind + mode;
+    if (file.kind !== "text") return (file.kind === "filtered" ? "not compared" : file.kind) + mode;
     return "+" + (file.added ?? "?") + " −" + (file.removed ?? "?") + mode;
 }
 
@@ -45,3 +46,12 @@ export function counted(label: string, count: number | null, extra = 0): string 
 }
 
 export const when = (seconds: number | null) => seconds === null ? "unknown" : new Date(seconds * 1000).toLocaleString();
+
+const list = (value: unknown) => value === null || Array.isArray(value);
+
+/** Whether an answer has the shape this page can show: an open page may be older than the server. */
+export function usable(answer: unknown, task: string): answer is WebTaskPage {
+    const page = answer as Partial<WebTaskPage> | null;
+    return page?.api === "v1" && page.task?.id === task && list(page.records) && list(page.unrecorded)
+        && (page.files === null || Array.isArray(page.files?.files));
+}

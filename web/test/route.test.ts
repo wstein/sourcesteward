@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { address, format, parse } from "../src/route.ts";
-import { counted, figure, mark, note, portion } from "../src/task.ts";
+import { counted, figure, mark, note, portion, usable } from "../src/task.ts";
 
 const oid = "0123456789abcdef0123456789abcdef01234567";
 
@@ -42,4 +42,12 @@ test("a Task without the usual content says so", () => {
     assert.match(note(page("elsewhere")), /unknown/);
     assert.match(note(page("landed")), /checkout is gone/);
     assert.equal(note(page("in-work", "/w")), "");
+});
+
+test("an answer of another shape is not shown", () => {
+    const page = { api: "v1", task: { id: "t" }, records: null, unrecorded: [], files: { files: [] } };
+    assert.equal(usable(page, "t"), true);
+    for (const other of [null, {}, { ...page, api: "v2" }, { ...page, task: undefined }, { ...page, files: { files: null } },
+        { ...page, records: undefined }]) assert.equal(usable(other, "t"), false, JSON.stringify(other));
+    assert.equal(usable(page, "u"), false);
 });

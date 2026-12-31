@@ -253,6 +253,7 @@ a.side-change:focus-visible { outline: 2px solid var(--edge-more); outline-offse
 .diff-line[data-kind="added"] { background: var(--add-bg); }
 .diff-line[data-kind="removed"] { background: var(--del-bg); }
 .diff-line[data-kind="hunk"] { background: var(--quiet-bg); color: var(--muted); }
+.diff-line[data-kind="note"] { color: var(--muted); }
 .diff-portion { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .3rem .5rem; }
 @media (max-width: 999px) {
   #shell, #shell[data-side="folded"] { display: block; }

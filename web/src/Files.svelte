@@ -11,7 +11,8 @@
 
 {#if !files.files.length}<p class="side-note">No file differs.</p>{/if}
 {#if files.total > files.files.length}<p class="side-note wait-warning">{files.files.length} of {files.total} files are listed.</p>{/if}
-{#each files.files as file, index (file.path + "\0" + (file.old_path ?? ""))}
+<!-- Two names can show alike, so the position is part of the key. -->
+{#each files.files as file, index (index + "\0" + file.path)}
     {const open = $derived(chosen[file.path] ?? start)}
     <section class="file">
         <button type="button" class="file-head" aria-expanded={open} onclick={() => { chosen[file.path] = !open; }}>

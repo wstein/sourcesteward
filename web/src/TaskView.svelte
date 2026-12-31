@@ -8,7 +8,7 @@
     import { number, numbers, people, SHOWN, partial } from "./model.ts";
     import { address, format, type Route, type Tab } from "./route.ts";
     import Signs from "./Signs.svelte";
-    import { counted, note, when } from "./task.ts";
+    import { counted, note, usable, when } from "./task.ts";
 
     let { route, version }: { route: Route; version: number } = $props();
 
@@ -22,7 +22,8 @@
         let stale = false;
         fetch(from, { cache: "no-store" }).then(async answer => {
             if (!answer.ok) throw new Error(answer.status === 404 ? "This Task is not here." : "stw serve could not read this Task.");
-            const found: WebTaskPage = await answer.json();
+            const found: unknown = await answer.json();
+            if (!usable(found, route.task)) throw new Error("stw serve answered in another form; reload the page.");
             if (!stale) { page = found; trouble = ""; }
         }).catch(error => { if (!stale) trouble = error.message; });
         return () => { stale = true; };
@@ -91,8 +92,7 @@
                 tabindex={route.tab === tab ? 0 : -1} onkeydown={keys}
                 onclick={() => { location.hash = format({ ...route, tab, commit: null }); }}>
                 {tab === "records" ? counted("Records", records, page.unrecorded?.length ?? 0)
-                    : page.files ? counted("Files changed", page.files.total - unsaved.length, unsaved.length)
-                        : counted("Files changed", task.state === "planned" ? 0 : null)}
+                    : counted("Files changed", task.work?.files ?? (task.state === "planned" ? 0 : null), task.work?.unsaved ?? 0)}
             </button>
         {/each}
     </div>
@@ -104,7 +104,7 @@
                 </button>
                 {#if uncommitted}
                     <ul class="uncommitted-list">
-                        {#each unsaved as file (file.path)}
+                        {#each unsaved as file}
                             <li><span class="file-status">{file.untracked ? "Untracked" : file.status}</span> <code>{file.path}</code></li>
                         {/each}
                     </ul>

@@ -154,7 +154,12 @@
     {#if route}
         <p class="task-close"><a href="#overview">Close</a></p>
         {#key route.repo + "/" + route.task}
-            <TaskView {route} {version} />
+            <svelte:boundary>
+                <TaskView {route} {version} />
+                {#snippet failed(error)}
+                    <p class="side-note wait-warning" role="alert">This page cannot show the answer of stw serve: {String(error)}</p>
+                {/snippet}
+            </svelte:boundary>
         {/key}
     {:else}
         <p class="side-note">Choose a Task to see its Records and files.</p>
