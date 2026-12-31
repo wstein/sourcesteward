@@ -23,9 +23,12 @@
 [![Historical releases](https://img.shields.io/badge/releases-historical-lightgrey)](https://github.com/wstein/sourcesteward/releases)
 [![License EUPL-1.2](https://img.shields.io/badge/license-EUPL--1.2-0b2545)](LICENSE)
 
-Source Steward is a Git-native version control and collaboration tool for people and AI agents.
-The goal is to let teams work in parallel while keeping a record of who owns each piece of work,
-which version a reviewer checked and what changed before it landed.
+Source Steward is a Git-native version control and collaboration system for people
+and autonomous coding agents. It is being developed to bring structured work,
+independent reviews, traceable revisions and controlled integration to the Git
+repositories teams already use.
+
+Agents work autonomously. Humans stay in control.
 
 ## Development Status
 
@@ -41,32 +44,38 @@ Holtwerk and Steenwerk are development codenames.
 
 ## Why Source Steward?
 
-Suppose one agent fixes a parser and another reviews the fix. The author then changes
-how the parser handles empty input. Does the review still cover what you are about to land?
+AI agents can produce software faster than humans can review, coordinate and
+understand it. Git records the resulting code, but does not inherently explain
+who is working on what, which revision was reviewed, or why work was integrated.
+Source Steward is being developed to make that work and its evidence visible.
 
-In the target workflow, the review identifies the exact saved Revision. If the behavior
-changes, the new Revision needs another review. The previous verdict stays in the history,
-so you can see which version it covered.
+Suppose one agent fixes a parser and another reviews the fix. The author then
+changes how the parser handles empty input. Does the review still cover what you
+are about to land? In the target workflow, the review identifies the saved
+Revision. A behavior change needs a new review; the earlier verdict stays in the
+history with the version it covered.
 
 ## Core Principles
 
 ### Git-native
 
-Source Steward stores your code in Git. Your editor, Git client and CI can use the same files and history.
+Git is the infrastructure. Source Steward uses native Git objects and worktrees,
+so editors, Git clients and CI remain part of the workflow.
 
 ### AI-first
 
-Agents work in separate worktrees, claim their work and can read structured command output.
-A person can inspect the same work independently.
+Agents are participants in the workflow. Separate worktrees, ownership and
+machine-readable output support independent work alongside people.
 
 ### Review-driven
 
-A reviewer checks a specific saved version. Findings, fixes and votes explain how the work reached a decision.
+The target workflow binds independent review to a saved Revision. Findings,
+fixes and votes explain how work reached an integration decision.
 
 ### Trunk-first
 
-Authors work in parallel. The goal is to land their work by fast-forward so the team
-can follow one line of development.
+Authors work in parallel. The goal is to land their work by fast-forward so the
+team can follow one line of development.
 
 **Distributed development. Centralized integration.**
 
@@ -126,6 +135,9 @@ For historical reference, see the [v0.7.0 documentation](https://github.com/wste
 The planned Task workflow gives each author a separate worktree and each reviewer a
 specific Revision to check. A coordinator can then compare the evidence with the project's
 review policy before landing. You choose how to run and coordinate the agents.
+Source Steward coordinates work, not workers.
+
+**Repository-centric storage. Workspace-centric collaboration.**
 
 [See what your coding agents are doing](docs/why-sourcesteward.md).
 
