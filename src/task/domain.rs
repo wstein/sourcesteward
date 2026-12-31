@@ -89,6 +89,8 @@ pub enum Phase {
     OnStream,
     /// No Record and nothing changed in its checkout.
     NotStarted,
+    /// No Record, and the checkout is not read.
+    Unread,
     /// The checkout holds commits that are no Record.
     Unsaved,
     InWork,
@@ -119,7 +121,8 @@ pub fn phase(state: State, records: usize, on_stream: bool, checkout: Checkout) 
         State::Active | State::Elsewhere if on_stream => Phase::OnStream,
         State::Elsewhere => Phase::Elsewhere,
         State::Active if unrecorded => Phase::Unsaved,
-        State::Active if records == 0 && checkout.changed != Some(true) => Phase::NotStarted,
+        State::Active if records == 0 && checkout.changed.is_none() => Phase::Unread,
+        State::Active if records == 0 && checkout.changed == Some(false) => Phase::NotStarted,
         State::Active => Phase::InWork,
     }
 }
@@ -195,9 +198,14 @@ mod phase_tests {
             unrecorded: Some(2),
         };
         let unread = Checkout::default();
+        let clean = Checkout {
+            changed: Some(false),
+            unrecorded: Some(0),
+        };
         for (state, records, on_stream, checkout, expected) in [
-            (State::Active, 0, false, unread, Phase::NotStarted),
-            (State::Active, 0, true, unread, Phase::NotStarted),
+            (State::Active, 0, false, clean, Phase::NotStarted),
+            (State::Active, 0, true, clean, Phase::NotStarted),
+            (State::Active, 0, false, unread, Phase::Unread),
             (State::Active, 0, false, dirty, Phase::InWork),
             (State::Active, 1, false, unread, Phase::InWork),
             (State::Active, 0, false, ahead, Phase::Unsaved),

@@ -8,6 +8,8 @@ pub enum TaskState {
     /// Every Record is on the Stream and the Task is not closed.
     OnStream,
     NotStarted,
+    /// No Record, and the checkout is not read yet or cannot be read.
+    Unread,
     /// The checkout holds commits that are no Record.
     Unsaved,
     InWork,

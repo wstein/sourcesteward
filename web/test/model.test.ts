@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Overview, WebRepository, WebTask } from "../src/api.gen.ts";
-import { activity, age, entries, FOCUS_LIMIT, groups, number, numbers, repoTone, rowKey, SHOWN, toggled, tone, unavailable } from "../src/model.ts";
+import { activity, age, entries, FOCUS_LIMIT, groups, number, numbers, partial, repoTone, rowKey, SHOWN, toggled, tone, unavailable } from "../src/model.ts";
 
 const now = 1_000_000_000;
 const task = (id: string, state: WebTask["state"], since: number | null, holder: string | null = null): WebTask => ({
@@ -30,7 +30,7 @@ test("the four orders", () => {
     assert.deepEqual(shape("state"), [["On main, not closed", "4"], ["In work", "2"], ["Elsewhere or interrupted", "5"], ["Planned", "1"]]);
     assert.deepEqual(shape("age"), [["Time in state", "1425"]]);
     assert.deepEqual(shape("repo"), [["a", "45"], ["b", "21"]]);
-    assert.deepEqual(shape("agent"), [["ada", "5"], ["sol", "2"], ["Nobody", "14"]]);
+    assert.deepEqual(shape("agent"), [["Other agent", "25"], ["Nobody", "14"]]);
 });
 test("ages and their colours", () => {
     assert.equal(age(null, now), "");
@@ -73,6 +73,7 @@ test("twelve bars of five minutes on fixed clock marks, oldest first", () => {
 test("each state has the badge of the present viewer, ended Tasks none", () => {
     assert.deepEqual(Object.entries(SHOWN).map(([state, shown]) => [state, shown?.badge ?? null]), [
         ["on-stream", "Main"], ["not-started", "Not started"], ["unsaved", "Unsav."], ["in-work", "Open"],
+        ["unread", "…"],
         ["planned", "Plan"], ["elsewhere", "Elsew."], ["unreadable", "?"], ["landed", null], ["abandoned", null],
     ]);
 });
@@ -88,4 +89,23 @@ test("a mark goes and comes, at most as many as the present viewer takes", () =>
     assert.deepEqual(toggled(["a"], "b"), ["a", "b"]);
     const full = Array.from({ length: FOCUS_LIMIT }, (_, n) => String(n));
     assert.deepEqual(toggled(full, "new"), full);
+});
+test("the order by agent has the five fixed groups of the present viewer, by age inside", () => {
+    const held = (id: string, holder: string | null, tool: WebTask["tool"], since: number) =>
+        ({ ...task(id, "in-work", ago(since), holder), tool });
+    const found = groups(entries({ ...overview, repositories: [repo("a", [
+        held("1", "grok-md", "grok", 60), held("2", "human", null, 60), held("3", "sol", "codex", 60),
+        held("4", "opus", "claude", 60), held("5", null, null, 60), held("6", "fable", "claude", 7200),
+    ])] }), "agent", now);
+    assert.deepEqual(found.map(group => [group.title, group.entries.map(e => e.task.id).join("")]),
+        [["Claude", "46"], ["Codex", "3"], ["Human", "2"], ["Other agent", "1"], ["Nobody", "5"]]);
+});
+test("what only the Records tell says that the rest is unknown", () => {
+    const work = { files: 1, unsaved: null, added: 1, removed: 0, unrecorded: null };
+    assert.deepEqual(numbers({ ...task("1", "elsewhere", null), records: 2, work }),
+        ["2 commits recorded, others unknown", "1 file in the Records, uncommitted unknown",
+            "1 lines added, 0 removed in the Records, the rest unknown"]);
+    assert.equal(partial(work), true);
+    assert.equal(partial({ ...work, files: null }), false);
+    assert.equal(partial(null), false);
 });

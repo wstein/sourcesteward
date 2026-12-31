@@ -20,6 +20,7 @@ export const SHOWN: Record<TaskState, Shown | null> = {
     "not-started": shown("work", "Not started", "Not started · no commits of its own and a clean worktree", "draft"),
     unsaved: shown("work", "Unsav.", "Unsaved · commits that stw has not recorded", "neutral"),
     "in-work": shown("work", "Open", "Open · in work", "neutral"),
+    unread: shown("work", "\u2026", "Checkout not read", "neutral"),
     planned: shown("planned", "Plan", "Planned · not started", "neutral"),
     elsewhere: shown("elsewhere", "Elsew.", "Elsewhere or interrupted · claimed, no checkout here", "waiting"),
     unreadable: shown("unreadable", "?", "Not readable", "neutral"),
@@ -78,7 +79,14 @@ function shownAge(since: number | null, now: number): number {
 
 type Compare = (a: Entry, b: Entry) => number;
 const rank = (state: TaskState) => GROUPS.findIndex(([name]) => name === SHOWN[state]?.group);
-const holder = (entry: Entry) => entry.task.holder ?? "";
+/** The groups of the order by agent in the order of the present viewer: who holds the claim now. */
+const AGENTS = ["Claude", "Codex", "Human", "Other agent", "Nobody"] as const;
+export function holderKind(task: WebTask): (typeof AGENTS)[number] {
+    if (task.holder === null) return "Nobody";
+    if (task.holder === "human") return "Human";
+    return task.tool === "claude" ? "Claude" : task.tool === "codex" ? "Codex" : "Other agent";
+}
+const agent = (entry: Entry) => AGENTS.indexOf(holderKind(entry.task));
 function keys(now: number): Record<Order, Compare> {
     return {
         repo: (a, b) => a.repo.name.localeCompare(b.repo.name, "en"),
@@ -87,8 +95,7 @@ function keys(now: number): Record<Order, Compare> {
             const x = shownAge(a.task.since, now), y = shownAge(b.task.since, now);
             return x === y ? 0 : x < y ? -1 : 1;
         },
-        // Nobody last.
-        agent: (a, b) => Number(!holder(a)) - Number(!holder(b)) || holder(a).localeCompare(holder(b), "en"),
+        agent: (a, b) => agent(a) - agent(b),
     };
 }
 
@@ -113,7 +120,7 @@ export function groups(list: Entry[], order: Order, now: number): Group[] {
         return [...found.values()];
     };
     if (order === "age") return by(() => "age", () => "Time in state");
-    if (order === "agent") return by(holder, entry => holder(entry) || "Nobody");
+    if (order === "agent") return by(e => holderKind(e.task), e => holderKind(e.task));
     if (order === "repo") return by(e => e.repo.key, e => e.repo.name).map(group => ({ ...group, repo: group.entries[0].repo }));
     return by(e => SHOWN[e.task.state]!.group, e => GROUPS[rank(e.task.state)][1]);
 }
@@ -138,18 +145,24 @@ export function number(value: number | null | undefined): string {
 }
 const plural = (n: number, word: string) => n + " " + word + (n === 1 ? "" : "s");
 
+/** Whether only the Records could be read: without a checkout here the rest is unknown. */
+export const partial = (work: WebTask["work"]) => work !== null && work.unsaved === null && work.files !== null;
+
 /** Commits, files and lines in words, in that order; `records` is absent for a planned Task, which has none. */
 export function numbers(task: WebTask): [string, string, string] {
     const work = task.work;
     const records = task.records ?? (task.state === "planned" ? 0 : null);
     const unread = work ? "unknown" : "not read yet";
     const commits = records === null ? "commits unknown"
-        : plural(records, "commit") + (work?.unrecorded ? ", " + work.unrecorded + " not recorded" : "");
-    const files = work?.files == null || work.unsaved == null ? "files " + unread
+        : partial(work) ? plural(records, "commit") + " recorded, others unknown"
+            : plural(records, "commit") + (work?.unrecorded ? ", " + work.unrecorded + " not recorded" : "");
+    const files = partial(work) ? plural(work!.files!, "file") + " in the Records, uncommitted unknown"
+        : work?.files == null || work.unsaved == null ? "files " + unread
         : work.unsaved ? plural(work.files, "committed file") + ", " + work.unsaved + " uncommitted"
             : plural(work.files, "file");
     const lines = work?.added == null || work.removed == null ? "lines " + unread
-        : work.added + " lines added, " + work.removed + " removed";
+        : work.added + " lines added, " + work.removed + " removed"
+            + (partial(work) ? " in the Records, the rest unknown" : "");
     return [commits, files, lines];
 }
 

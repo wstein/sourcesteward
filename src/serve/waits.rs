@@ -16,7 +16,18 @@ pub(super) fn push(root: &Path) -> Option<WebPush> {
     let head = repo::resolve(&repo, &format!("refs/heads/{branch}"))?;
     let upstream = repo::upstream_of(&repo, &branch);
     let (tracking, tip) = (upstream.full?, upstream.tip?);
-    let (remote, there) = tracking.strip_prefix("refs/remotes/")?.split_once('/')?;
+    // From the configuration: a remote name may hold a slash. `.` is a local upstream, which nothing is pushed to.
+    let config = repo.config_snapshot();
+    let setting = |key: &str| {
+        let found =
+            config
+                .plumbing()
+                .string_by("branch", Some(branch.as_bytes().as_bstr()), key)?;
+        Some(found.to_str().ok()?.to_owned())
+    };
+    let remote = setting("remote").filter(|remote| remote != ".")?;
+    let merge = setting("merge")?;
+    let there = merge.strip_prefix("refs/heads/")?;
     let count = repo::count_range(&repo, head, tip).ok()? as u64;
     if count == 0 {
         return None;
@@ -28,7 +39,7 @@ pub(super) fn push(root: &Path) -> Option<WebPush> {
     };
     let action = format!(
         "git push {} {}",
-        shell_word(remote),
+        shell_word(&remote),
         shell_word(&format!("refs/heads/{branch}:refs/heads/{there}"))
     );
     let command = (identity == PushIdentity::Same).then(|| {

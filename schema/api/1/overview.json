@@ -42,6 +42,13 @@
           "type": "string"
         },
         {
+          "description": "No Record, and the checkout is not read yet or cannot be read.",
+          "examples": [
+            "unread"
+          ],
+          "type": "string"
+        },
+        {
           "description": "The checkout holds commits that are no Record.",
           "examples": [
             "unsaved"

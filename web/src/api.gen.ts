@@ -1,7 +1,7 @@
 // Generated from crates/stw-model by tests/web_types.rs. Do not edit.
 export type AgentTool = "claude" | "codex" | "grok" | "agy";
 export type PushIdentity = "same" | "author" | "committer" | "both" | "unknown";
-export type TaskState = "not-started" | "in-work" | "planned" | "elsewhere" | "landed" | "abandoned" | "unreadable" | "on-stream" | "unsaved";
+export type TaskState = "not-started" | "in-work" | "planned" | "elsewhere" | "landed" | "abandoned" | "unreadable" | "on-stream" | "unread" | "unsaved";
 export type Unavailable = "votes" | "findings" | "review-states" | "needs-owner" | "postponed" | "work-item" | "stale-claim" | "author";
 export interface WebPush {
   action: string;

@@ -25,8 +25,9 @@ pub struct Work {
     pub unrecorded: Option<u64>,
 }
 
-/// `dir` is the checkout, or without one any place of the repository. `base` is absent for a planned Task, which has
-/// changed nothing; `recorded` is the last Record, else the base.
+/// `dir` is the checkout, or without one the served repository. `base` is absent for a planned Task, which has
+/// changed nothing; `recorded` is the last Record, else the base. Without a checkout only what the Records hold is
+/// counted: unsaved files and unrecorded commits are unknown.
 pub fn work(
     dir: &Path,
     checkout: bool,
@@ -59,10 +60,10 @@ fn read(
     } else {
         recorded
     };
-    let mut found = Work {
-        unrecorded: Some(crate::repo::count_range(&repo, head, recorded)? as u64),
-        ..Work::default()
-    };
+    let mut found = Work::default();
+    if checkout {
+        found.unrecorded = Some(crate::repo::count_range(&repo, head, recorded)? as u64);
+    }
     let old = repo.find_commit(base)?.tree()?;
     let new = repo.find_commit(head)?.tree()?;
     let committed: BTreeSet<BString> = crate::patch_id::changed_files(&repo, &old, &new)
@@ -86,10 +87,10 @@ fn read(
         return Ok(found);
     }
     found.files = Some(committed.difference(&unsaved).count() as u64);
-    found.unsaved = Some(unsaved.len() as u64);
+    found.unsaved = checkout.then_some(unsaved.len() as u64);
     let (mut added, mut removed) = (0u64, 0u64);
     for path in all {
-        if Instant::now() >= deadline {
+        if Instant::now() >= deadline || is_sensitive(path) {
             return Ok(found);
         }
         let before = stored(&old, path)?;
@@ -116,12 +117,37 @@ fn read(
     Ok(found)
 }
 
+/// Names whose content is never read, as in the present viewer: a list of names, no scan of the content. A template
+/// (`.env.example`) holds no secret.
+fn is_sensitive(path: &BString) -> bool {
+    let name = path.rsplit(|byte| *byte == b'/').next().unwrap_or_default();
+    let name = name.to_ascii_lowercase();
+    let starts = |prefix: &str| name.starts_with(prefix.as_bytes());
+    let ends = |suffix: &str| name.ends_with(suffix.as_bytes());
+    !ends(".example")
+        && ([
+            ".env",
+            "id_rsa",
+            "id_ed25519",
+            "id_ecdsa",
+            "secrets.",
+            "credentials",
+        ]
+        .into_iter()
+        .any(starts)
+            || ends(".pem")
+            || ends(".key")
+            || matches!(name.as_slice(), b".npmrc" | b".pypirc" | b".netrc"))
+}
+
 /// Paths that may differ from the last commit of the checkout, untracked ones one by one.
 fn candidates(repo: &gix::Repository, deadline: Instant) -> Result<BTreeSet<BString>> {
     let items = repo
         .status(gix::progress::Discard)?
         .untracked_files(gix::status::UntrackedFiles::Files)
         .tree_index_track_renames(gix::status::tree_index::TrackRenames::Disabled)
+        // Pairing renames would read untracked files, secret ones among them.
+        .index_worktree_rewrites(None)
         .into_iter(Vec::<BString>::new())?;
     let mut paths = BTreeSet::new();
     for item in items {
@@ -220,7 +246,8 @@ fn same(repo: &gix::Repository, tree: &gix::Tree<'_>, top: &Path, path: &BString
                 EntryKind::BlobExecutable => meta.is_file() && executable,
                 _ => false,
             };
-            if !same_kind || meta.len() != entry.id().header()?.size() {
+            // A file with a secret name is not opened: a candidate of the status is taken as changed.
+            if !same_kind || meta.len() != entry.id().header()?.size() || is_sensitive(path) {
                 return Ok(false);
             }
             let (Content::File(data) | Content::Link(data)) = on_disk(top, path)? else {

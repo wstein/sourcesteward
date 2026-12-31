@@ -46,8 +46,17 @@ impl Server {
     fn start(dirs: &[&PathBuf]) -> Self {
         Self::start_with(dirs, Stdio::inherit())
     }
+    /// Started in a folder of its own choice, as a user may.
+    fn start_in(cwd: &PathBuf, dirs: &[&PathBuf]) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_stw"));
+        command.current_dir(cwd);
+        Self::spawn(command, dirs, Stdio::inherit())
+    }
     fn start_with(dirs: &[&PathBuf], stderr: Stdio) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_stw"))
+        Self::spawn(Command::new(env!("CARGO_BIN_EXE_stw")), dirs, stderr)
+    }
+    fn spawn(mut command: Command, dirs: &[&PathBuf], stderr: Stdio) -> Self {
+        let mut child = command
             .args(["serve", "--port", "0"])
             .args(dirs)
             .stdout(Stdio::piped())
@@ -164,10 +173,15 @@ fn the_overview_has_version_repositories_and_tasks_and_changes_nothing() {
         folder_name.starts_with(&started) && !folder_name.contains('/'),
         "{folder_name}"
     );
+    // The first answer may come before the checkout is read; it then claims nothing about it.
     let active = task(&started);
+    assert!(
+        ["unread", "not-started"].contains(&active["state"].as_str().unwrap()),
+        "{active}"
+    );
     assert_eq!(
-        (&active["state"], &active["holder"], &active["stream"]),
-        (&"not-started".into(), &"starter".into(), &"main".into())
+        (&active["holder"], &active["stream"]),
+        (&"starter".into(), &"main".into())
     );
     for task in repo["tasks"].as_array().unwrap() {
         let short = task["short"].as_str().unwrap();
@@ -562,4 +576,98 @@ fn unpushed_commits_wait_with_a_command_for_the_own_identity_only() {
     let waiting = push(&server);
     assert_eq!(waiting["identity"], "author");
     assert!(waiting["command"].is_null(), "{waiting}");
+}
+
+#[test]
+fn a_task_without_a_checkout_here_tells_only_what_its_records_hold() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    stw(&one, &["init"]);
+    let (id, worktree) = started(&one, "gone", "starter");
+    std::fs::write(worktree.join("saved"), "1\n").unwrap();
+    record(&worktree, "starter", "saved", "saved");
+    std::fs::write(worktree.join("lost"), "1\n2\n").unwrap();
+    git(
+        &one,
+        &["worktree", "remove", "--force", worktree.to_str().unwrap()],
+    );
+    // A folder with work of its own, and the repository itself, must give the same answer.
+    let other = repository(&temp, "other");
+    std::fs::write(other.join("elsewhere"), "1\n2\n3\n").unwrap();
+    std::fs::write(one.join("mine"), "1\n2\n3\n4\n").unwrap();
+    for cwd in [&other, &one] {
+        let server = Server::start_in(cwd, &[&one]);
+        let found = counted(&server);
+        assert_eq!(task_of(&found, &id)["state"], "elsewhere", "{found}");
+        assert_eq!(
+            task_of(&found, &id)["work"],
+            serde_json::json!({"files": 1, "unsaved": null, "added": 1, "removed": 0, "unrecorded": null}),
+            "{found}"
+        );
+    }
+}
+
+#[test]
+fn a_file_with_a_secret_name_is_counted_and_not_read() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    stw(&one, &["init"]);
+    let (id, worktree) = started(&one, "secrets", "starter");
+    std::fs::write(worktree.join(".env"), "a\nb\nc\n").unwrap();
+    std::fs::write(worktree.join("id_ed25519"), "k\nk\n").unwrap();
+    let server = Server::start(&[&one]);
+    let found = counted(&server);
+    assert_eq!(
+        task_of(&found, &id)["work"],
+        serde_json::json!({"files": 0, "unsaved": 2, "added": null, "removed": null, "unrecorded": 0}),
+        "{found}"
+    );
+}
+
+#[test]
+fn behind_and_ahead_compare_with_origin_as_the_present_viewer_does() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    let bare = temp.path().join("origin.git");
+    git(&one, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+    git(&one, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    git(&one, &["push", "-q", "origin", "main"]);
+    // No tracking is configured: origin/main is the reference of a branch without one on origin.
+    git(&one, &["switch", "-q", "-c", "side"]);
+    git(&one, &["commit", "-q", "--allow-empty", "-m", "on side"]);
+    let server = Server::start(&[&one]);
+    let repo = |server: &Server| server.overview()["repositories"][0].clone();
+    let found = repo(&server);
+    assert_eq!(
+        (&found["upstream"], &found["ahead"], &found["behind"]),
+        (&"origin/main".into(), &1.into(), &0.into()),
+        "{found}"
+    );
+    git(&one, &["switch", "-q", "--detach"]);
+    let found = repo(&server);
+    let short = git(&one, &["rev-parse", "HEAD"])[..8].to_owned();
+    assert_eq!(found["branch"], short.as_str(), "{found}");
+    assert_eq!(found["upstream"], "origin/main", "{found}");
+}
+
+#[test]
+fn a_remote_with_a_slash_is_pushed_under_its_whole_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    let bare = temp.path().join("team.git");
+    git(&one, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+    git(
+        &one,
+        &["remote", "add", "team/origin", bare.to_str().unwrap()],
+    );
+    git(&one, &["push", "-q", "-u", "team/origin", "main"]);
+    git(&one, &["commit", "-q", "--allow-empty", "-m", "mine"]);
+    let server = Server::start(&[&one]);
+    let waiting = server.overview()["repositories"][0]["push"].clone();
+    assert_eq!(
+        waiting["action"], "git push team/origin refs/heads/main:refs/heads/main",
+        "{waiting}"
+    );
+    run(&one, "sh", &["-c", waiting["command"].as_str().unwrap()]);
+    assert!(server.overview()["repositories"][0]["push"].is_null());
 }

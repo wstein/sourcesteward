@@ -1,7 +1,7 @@
 <!-- One open Task in the three lines of the present viewer, its focus star beside them. -->
 <script lang="ts">
     import { focus } from "./focus.svelte.ts";
-    import { activity, age, number, numbers, series, SHOWN, tone, TOOLS, type Entry } from "./model.ts";
+    import { activity, age, number, numbers, partial, series, SHOWN, tone, TOOLS, type Entry } from "./model.ts";
 
     let { entry, now }: { entry: Entry; now: number } = $props();
     const task = $derived(entry.task);
@@ -29,6 +29,8 @@
     const records = $derived(task.records ?? (task.state === "planned" ? 0 : null));
     // Lines of a known zero read as one; unknown and unread ones keep their two places.
     const none = $derived(work?.added === 0 && work?.removed === 0);
+    // Without a checkout here every number stands for the Records only.
+    const rest = $derived(partial(work) ? "+?" : "");
 </script>
 
 <li class="side-item">
@@ -63,14 +65,14 @@
                 <span class="side-repository">{entry.repo.name}</span>
             </span>
             <span class="change-count" title={said[0]} aria-label={said[0]}>
-                <svg viewBox="0 0 14 12" width="12" height="11" aria-hidden="true"><path d="M0 6h4m6 0h4M10 6a3 3 0 1 0-6 0a3 3 0 1 0 6 0" fill="none" stroke="currentColor" stroke-width="1.3" /></svg>{records ?? "?"}{#if work?.unrecorded}<span class="change-unsaved">+{work.unrecorded}</span>{/if}
+                <svg viewBox="0 0 14 12" width="12" height="11" aria-hidden="true"><path d="M0 6h4m6 0h4M10 6a3 3 0 1 0-6 0a3 3 0 1 0 6 0" fill="none" stroke="currentColor" stroke-width="1.3" /></svg>{records ?? "?"}{rest}{#if work?.unrecorded}<span class="change-unsaved">+{work.unrecorded}</span>{/if}
             </span>
             <span class="side-files" title={said[1]} aria-label={said[1]}>
                 <svg class="side-page" viewBox="0 0 12 14" width="9" height="11" aria-hidden="true"><path d="M1 1h6l4 4v8H1z M7 1v4h4" fill="none" stroke="currentColor" stroke-width="1.3" /></svg>
-                <span>{number(work === null ? undefined : work.files)}{#if work?.unsaved}<span class="change-unsaved">+{work.unsaved}</span>{/if}</span>
+                <span>{number(work === null ? undefined : work.files)}{rest}{#if work?.unsaved}<span class="change-unsaved">+{work.unsaved}</span>{/if}</span>
             </span>
             <span class="side-lines" title={work?.unsaved ? "Numbers include work not saved" : said[2]} aria-label={said[2]}>
-                {#if none}+/−0{:else}<span class={work?.added == null ? "" : "add"}>+{number(work === null ? undefined : work.added)}</span>/<span class={work?.removed == null ? "" : "del"}>−{number(work === null ? undefined : work.removed)}</span>{/if}
+                {#if none && !rest}+/−0{:else}<span class={work?.added == null ? "" : "add"}>+{number(work === null ? undefined : work.added)}</span>/<span class={work?.removed == null ? "" : "del"}>−{number(work === null ? undefined : work.removed)}</span>{rest}{/if}
             </span>
         </span>
     </div>

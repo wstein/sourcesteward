@@ -98,7 +98,11 @@ fn repository(root: &PathBuf, name: String, numbers: &Numbers) -> WebRepository 
     match overview::tasks(root) {
         Ok(Some(found)) => {
             out.id = found.repository;
-            let jobs = found.tasks.iter().filter_map(job).collect();
+            let jobs = found
+                .tasks
+                .iter()
+                .filter_map(|task| job(root, task))
+                .collect();
             numbers.refresh(root, jobs);
             out.tasks = tasks(found.tasks, |id| numbers.get(root, id));
         }
@@ -138,11 +142,7 @@ fn stand_in(root: &Path) -> String {
 /// Branch, uncommitted paths and distance to the upstream of the main checkout.
 fn checkout(root: &Path, out: &mut WebRepository) -> crate::error::Result<()> {
     let repo = crate::repo::open(root)?;
-    let head = crate::status::head_facts(&repo)?;
-    out.branch = head.branch;
-    out.upstream = head.upstream.name;
-    out.ahead = head.ahead.map(|n| n as u64);
-    out.behind = head.behind.map(|n| n as u64);
+    origin_distance(&repo, out)?;
     out.fetched_at = std::fs::metadata(repo.common_dir().join("FETCH_HEAD"))
         .and_then(|file| file.modified())
         .ok()
@@ -155,11 +155,49 @@ fn checkout(root: &Path, out: &mut WebRepository) -> crate::error::Result<()> {
     Ok(())
 }
 
+/// The branch (a short commit ID for a detached HEAD) and the distance to origin, compared as the present viewer
+/// does: without `origin` nothing, else HEAD against the same branch on origin, else against `origin/main`.
+fn origin_distance(repo: &gix::Repository, out: &mut WebRepository) -> crate::error::Result<()> {
+    let branch = repo
+        .head_name()?
+        .and_then(|name| crate::repo::branch_short(name.as_ref()));
+    let head = repo.head_id().ok().map(|id| id.detach());
+    out.branch = branch
+        .clone()
+        .or_else(|| head.map(|id| id.to_string()[..8].to_owned()));
+    if repo.config_snapshot().string("remote.origin.url").is_none() {
+        return Ok(());
+    }
+    let same = branch.and_then(|branch| {
+        let tip = crate::repo::resolve(repo, &format!("refs/remotes/origin/{branch}"))?;
+        Some((format!("origin/{branch}"), tip))
+    });
+    let main = || {
+        // A symbolic origin/main is no branch of origin.
+        let name = "refs/remotes/origin/main";
+        let found = repo.try_find_reference(name).ok()??;
+        found.target().try_id()?;
+        Some(("origin/main".to_owned(), crate::repo::resolve(repo, name)?))
+    };
+    let Some((name, tip)) = same.or_else(main) else {
+        // origin without anything to compare with: unreadable, as there.
+        out.upstream = Some("origin".to_owned());
+        return Ok(());
+    };
+    out.upstream = Some(name);
+    if let Some(head) = head.filter(|_| !repo.is_shallow().unwrap_or(true)) {
+        out.ahead = Some(crate::repo::count_range(repo, head, tip)? as u64);
+        out.behind = Some(crate::repo::count_range(repo, tip, head)? as u64);
+    }
+    Ok(())
+}
+
 /// A claimed Task has files to read; a planned one has changed nothing and an ended one is not shown.
-fn job(task: &overview::Task) -> Option<Job> {
+fn job(root: &Path, task: &overview::Task) -> Option<Job> {
     matches!(task.state, State::Active | State::Elsewhere).then(|| Job {
         id: task.id.clone(),
-        dir: task.worktree.clone().unwrap_or_default(),
+        // Never the folder the server was started in.
+        dir: task.worktree.clone().unwrap_or_else(|| root.to_owned()),
         checkout: task.worktree.is_some(),
         base: task.base,
         recorded: task.recorded,
@@ -177,16 +215,20 @@ fn tool(tool: Tool) -> AgentTool {
 
 fn state(task: &overview::Task, work: Option<Work>) -> TaskState {
     let checkout = work.map_or_else(Checkout::default, |work| Checkout {
-        changed: [work.files, work.unsaved]
-            .iter()
-            .any(|n| n.is_some_and(|n| n > 0))
-            .then_some(true),
+        // Changed when a number says so, clean only when both are read.
+        changed: match (work.files, work.unsaved) {
+            (Some(files), _) if files > 0 => Some(true),
+            (_, Some(unsaved)) if unsaved > 0 => Some(true),
+            (Some(_), Some(_)) => Some(false),
+            _ => None,
+        },
         unrecorded: work.unrecorded,
     });
     let records = task.records.unwrap_or(0);
     match overview::phase(task.state, records, task.on_stream, checkout) {
         Phase::OnStream => TaskState::OnStream,
         Phase::NotStarted => TaskState::NotStarted,
+        Phase::Unread => TaskState::Unread,
         Phase::Unsaved => TaskState::Unsaved,
         Phase::InWork => TaskState::InWork,
         Phase::Planned => TaskState::Planned,
