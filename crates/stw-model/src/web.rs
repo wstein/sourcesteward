@@ -82,7 +82,7 @@ record!(WebTask {
     id:String,
     /// The shortest prefix of the ID that is unique in its repository, at least four characters.
     short:String,
-    title:Option<String>, state:TaskState, stream:Option<String>, holder:Option<String>,
+    title:Option<String>, state:TaskState, stream:Option<String>, holder:Option<String>, finished_by:Option<String>,
     /// Folder name of the checkout of the claim in this clone.
     worktree:Option<String>, created_at:Option<i64>, claimed_at:Option<i64>,
     /// Since when the Task is in its state.

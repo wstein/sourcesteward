@@ -31,6 +31,8 @@ pub struct Task {
     /// The branch of the Stream.
     pub branch: Option<String>,
     pub holder: Option<String>,
+    /// The declared author of the verified Finish, distinct from a current claim.
+    pub finished_by: Option<String>,
     /// The checkout of the claim in this clone.
     pub worktree: Option<PathBuf>,
     pub created_at: Option<i64>,
@@ -159,6 +161,7 @@ fn read(
         stream: None,
         branch: None,
         holder: None,
+        finished_by: None,
         worktree: None,
         created_at: None,
         claimed_at: None,
@@ -218,12 +221,12 @@ fn read(
     }
     let local = row.holder.is_some().then_some(row.worktree.is_some());
     row.state = domain::state(life, has_base, local);
-    if row.state == State::Unknown
-        && life == Life::Open
-        && local.is_none()
-        && super::save::verified_finished(repo, tree, tip, id)
-    {
-        row.state = State::Finished;
+    if row.state == State::Unknown && life == Life::Open && local.is_none() {
+        if let Some(finish) = super::save::verified_finished(repo, tree, tip, id) {
+            row.state = State::Finished;
+            row.finished_by = Some(finish.actor);
+            row.since = Some(finish.at);
+        }
     }
     if row.state == State::Active {
         row.since = row.claimed_at;

@@ -207,7 +207,10 @@ fn finished_tasks_are_shown_and_stream_takes_precedence() {
     let started: serde_json::Value =
         serde_json::from_str(&stw(&repo, &["task", "start", &finished, "--json"])).unwrap();
     let worktree = PathBuf::from(started["worktree"].as_str().unwrap());
-    git(&worktree, &["commit", "--allow-empty", "-m", "work"]);
+    std::fs::write(worktree.join("one"), "one\n").unwrap();
+    std::fs::write(worktree.join("two"), "two\n").unwrap();
+    git(&worktree, &["add", "one", "two"]);
+    git(&worktree, &["commit", "-m", "work"]);
     stw(&worktree, &["task", "finish", "--save"]);
     let server = Server::start(&[&repo]);
     let task = |value: &serde_json::Value| {
@@ -220,6 +223,12 @@ fn finished_tasks_are_shown_and_stream_takes_precedence() {
             .clone()
     };
     assert_eq!(task(&server.overview())["state"], "finished");
+    let counted = counted(&server);
+    let finished_task = task(&counted);
+    assert!(finished_task["holder"].is_null(), "{finished_task}");
+    assert_eq!(finished_task["finished_by"], "starter", "{finished_task}");
+    assert_eq!(finished_task["work"]["files"], 2, "{finished_task}");
+    assert_eq!(finished_task["work"]["added"], 2, "{finished_task}");
     git(
         &repo,
         &[
@@ -1435,7 +1444,7 @@ fn records_of_the_stream_and_of_other_tasks_are_no_work_of_this_one() {
         .iter()
         .all(|file| !file["path"].as_str().unwrap().starts_with('k')));
 
-    // Now main moves onto it: its commits and those of the Stream look the same.
+    // Main moves onto it; the replay proof still separates its Records from the Stream.
     git(
         &one,
         &[
@@ -1448,10 +1457,11 @@ fn records_of_the_stream_and_of_other_tasks_are_no_work_of_this_one() {
     let (_, page) = server.get(&address);
     let work = &page["task"]["work"];
     assert_eq!(page["task"]["state"], "on-stream", "{page}");
-    for unknown in ["unassigned", "files", "added", "removed"] {
-        assert!(work[unknown].is_null(), "{unknown}: {work}");
-    }
-    assert!(page["unassigned"].is_null(), "{page}");
+    assert_eq!(work["unassigned"], 4, "{work}");
+    assert_eq!(work["files"], 4, "{work}");
+    assert_eq!(work["added"], 4, "{work}");
+    assert_eq!(work["removed"], 0, "{work}");
+    assert_eq!(page["unassigned"].as_array().unwrap().len(), 4, "{page}");
     assert_eq!(page["records"].as_array().unwrap().len(), 3);
     let sync = &page["sync"];
     assert_eq!(

@@ -87,7 +87,7 @@
                 </span>
             {/if}
             {#if time}<span title={times}>{time[0]} {ago(time[1], now)}{time[0] === "In this state for" ? "" : " ago"}</span>{/if}
-            <span class="side-person" title={people(task)}><Signs {task} words={people(task)} /><span>{task.holder ?? "nobody"}</span></span>
+            <span class="side-person" title={people(task)}><Signs {task} words={people(task)} /><span>{task.holder ?? task.finished_by ?? "nobody"}</span></span>
         </p>
         <p class="task-place">
             Stream <code>{task.stream ?? "unknown"}</code> · Base

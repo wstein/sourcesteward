@@ -40,6 +40,10 @@ test("a Task without the usual content says so", () => {
     assert.match(note(page("unreadable")), /Nothing is known/);
     assert.match(note(page("elsewhere")), /unknown/);
     assert.match(note(page("landed")), /checkout is gone/);
+    assert.match(note(page("finished")), /Finished/);
+    const finishedOnStream = page("on-stream");
+    finishedOnStream.task.finished_by = "starter";
+    assert.match(note(finishedOnStream), /Finished/);
     assert.equal(note(page("in-work", "/w")), "");
 });
 

@@ -81,6 +81,7 @@ export interface WebTask {
   author: AgentTool | null;
   claimed_at: number | null;
   created_at: number | null;
+  finished_by: string | null;
   holder: string | null;
   id: string;
   records: number | null;

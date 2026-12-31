@@ -83,8 +83,9 @@ const rank = (state: TaskState) => GROUPS.findIndex(([name]) => name === SHOWN[s
 /** The groups of the order by agent in the order of the present viewer: who holds the claim now. */
 const AGENTS = ["Claude", "Codex", "Human", "Other agent", "Nobody"] as const;
 export function holderKind(task: WebTask): (typeof AGENTS)[number] {
-    if (task.holder === null) return "Nobody";
-    if (task.holder === "human") return "Human";
+    const person = task.holder ?? task.finished_by;
+    if (person === null) return "Nobody";
+    if (person === "human") return "Human";
     return task.tool === "claude" ? "Claude" : task.tool === "codex" ? "Codex" : "Other agent";
 }
 const agent = (entry: Entry) => AGENTS.indexOf(holderKind(entry.task));
@@ -203,6 +204,7 @@ export function repoTone(repo: WebRepository): "bad" | "local" | "pending" | "cl
 
 /** Author and holder in words, as the tooltip of their signs says it. */
 export function people(task: WebTask): string {
+    if (task.finished_by) return "Finished by: " + task.finished_by;
     return "Author: " + (task.author ? TOOLS[task.author] : "unknown") + ". " + (task.holder
         ? "Working on it now: " + task.holder + (task.tool ? " (" + TOOLS[task.tool] + ")" : "") : "Nobody has it now");
 }

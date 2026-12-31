@@ -40,7 +40,7 @@
             <span class="change-id" data-series>{task.short}</span>
             <span class="side-person" title={who}>
                 <Signs {task} words={who} />
-                <span class="side-agent">{task.holder ?? ""}</span>
+                <span class="side-agent">{task.holder ?? task.finished_by ?? ""}</span>
             </span>
             <span class="change-review-badge" data-status-tone={state.tone} title={state.label} aria-label={state.label}>{state.badge}</span>
             <span class="side-activity" role="img" title={chart} aria-label={chart}>

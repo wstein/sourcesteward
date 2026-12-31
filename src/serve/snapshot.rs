@@ -203,17 +203,25 @@ fn origin_distance(repo: &gix::Repository, out: &mut WebRepository) -> crate::er
     Ok(())
 }
 
-/// A claimed Task has files to read; a planned one has changed nothing and an ended one is not shown.
+/// A claimed Task has a checkout to read; a finished one is counted from its Records.
 pub(super) fn job(
     root: &Path,
     task: &overview::Task,
     others: &Arc<HashSet<gix::ObjectId>>,
 ) -> Option<Job> {
-    matches!(task.state, State::Active | State::Elsewhere).then(|| Job {
+    matches!(
+        task.state,
+        State::Active | State::Elsewhere | State::Finished
+    )
+    .then(|| Job {
         id: task.id.clone(),
         // Never the folder the server was started in.
-        dir: task.worktree.clone().unwrap_or_else(|| root.to_owned()),
-        checkout: task.worktree.is_some(),
+        dir: if task.state == State::Finished {
+            root.to_owned()
+        } else {
+            task.worktree.clone().unwrap_or_else(|| root.to_owned())
+        },
+        checkout: task.state != State::Finished && task.worktree.is_some(),
         task: task.clone(),
         others: others.clone(),
     })
@@ -287,12 +295,14 @@ fn tasks(found: Vec<overview::Task>, work: impl Fn(&str) -> Option<Work>) -> Vec
                 _ => work(&task.id),
             };
             let state = state(&task, work);
-            let held = task.holder.as_deref().and_then(Tool::of_agent);
+            let held = task
+                .holder
+                .as_deref()
+                .or(task.finished_by.as_deref())
+                .and_then(Tool::of_agent);
             WebTask {
                 author: task.author.map(tool),
-                tool: task
-                    .holder
-                    .is_some()
+                tool: (task.holder.is_some() || task.finished_by.is_some())
                     .then(|| held.or(task.author))
                     .flatten()
                     .map(tool),
@@ -309,6 +319,7 @@ fn tasks(found: Vec<overview::Task>, work: impl Fn(&str) -> Option<Work>) -> Vec
                 state,
                 stream: task.stream,
                 holder: task.holder,
+                finished_by: task.finished_by,
                 worktree: task
                     .worktree
                     .and_then(|path| Some(path.file_name()?.to_string_lossy().into_owned())),
