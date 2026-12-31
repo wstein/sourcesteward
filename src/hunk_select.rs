@@ -22,25 +22,7 @@ pub struct Fail {
 
 impl Fail {
     fn new(code: &'static str, message: impl Into<String>, status: u8) -> Fail {
-        let status = if status == exit::FAILED
-            && matches!(
-                code,
-                "bad-path"
-                    | "detached-head"
-                    | "symlink"
-                    | "unknown-hunk"
-                    | "intent-to-add"
-                    | "unrelated-staged"
-                    | "bad-plan"
-                    | "stale-branch"
-                    | "stale-worktree"
-                    | "stale-index"
-                    | "bad-index-action"
-                    | "bad-ref"
-                    | "plan-sum-required"
-                    | "plan-sum-mismatch"
-                    | "hunk-id-mismatch"
-            ) {
+        let status = if status == exit::FAILED && matches!(code, "symlink" | "unknown-hunk") {
             exit::USAGE
         } else {
             status
