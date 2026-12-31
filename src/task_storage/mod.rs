@@ -1,6 +1,6 @@
 //! Native, storage-free Task objects. Profile 1 (DATA-07) and WI-0366 M5–M7.
 //! No Git checkout, refs, CLI, legacy state or journal access. The caller supplies
-//! the evidence for repository-specific checks such as the first-parent chain.
+//! the evidence for repository-specific checks such as the exact single-parent chain.
 mod cbor;
 use cbor::{Fields, Value};
 use std::collections::BTreeSet;
@@ -199,26 +199,18 @@ impl Wire for Actor {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Origin {
-    Native,
-    Imported(Id),
-}
+pub struct Origin;
 impl Wire for Origin {
     fn value(&self) -> Value {
-        match self {
-            Self::Native => Value::Map(Fields::from([(0, 1u64.value())])),
-            Self::Imported(id) => Value::Map(Fields::from([(0, 2u64.value()), (1, id.value())])),
-        }
+        Value::Map(Fields::from([(0, 1u64.value())]))
     }
     fn parse(value: Value) -> Result<Self> {
-        let mut m = value.fields()?;
-        let origin = match u64::field(&mut m, 0)? {
-            1 => Self::Native,
-            2 => Self::Imported(Wire::field(&mut m, 1)?),
-            _ => return Err("unknown origin"),
-        };
-        closed(m)?;
-        Ok(origin)
+        let mut fields = value.fields()?;
+        if u64::field(&mut fields, 0)? != 1 {
+            return Err("unknown origin");
+        }
+        closed(fields)?;
+        Ok(Self)
     }
 }
 
@@ -309,9 +301,9 @@ embedded!(Actor, WorkItemRef, RevisionRef, Oid);
 pub enum Lifecycle {
     Planned = 1,
     Active,
-    Completed,
+    Finished,
     Landed,
-    Discarded,
+    Abandoned,
     Suspended,
 }
 impl Wire for Lifecycle {
@@ -323,9 +315,9 @@ impl Wire for Lifecycle {
         match u64::parse(value)? {
             1 => Ok(Planned),
             2 => Ok(Active),
-            3 => Ok(Completed),
+            3 => Ok(Finished),
             4 => Ok(Landed),
-            5 => Ok(Discarded),
+            5 => Ok(Abandoned),
             6 => Ok(Suspended),
             _ => Err("unknown lifecycle"),
         }
@@ -335,14 +327,6 @@ impl Wire for Lifecycle {
 fields!(Repository {
     3 id: Id,
     4 default_stream: Option<Id>,
-    5 name: Option<String>,
-    6 description: Option<String>,
-});
-fields!(Workspace {
-    3 id: Id,
-    4 name: String,
-    5 primary: Option<Id>,
-    6 description: Option<String>,
 });
 fields!(Stream {
     3 id: Id,
@@ -352,10 +336,6 @@ fields!(Stream {
 fields!(TaskRef {
     0 repository: Id,
     1 task: Id,
-});
-fields!(StreamRef {
-    0 repository: Id,
-    1 stream: Id,
 });
 fields!(Dependency {
     0 repository: Id,
@@ -370,7 +350,6 @@ fields!(Task {
     8 base: Option<Oid>,
     9 records: Option<Vec<Oid>>,
     10 predecessor: Option<TaskRef>,
-    11 topic: Option<Id>,
     12 current: Option<Id>,
 });
 fields!(Manifest {
@@ -397,41 +376,13 @@ fields!(Occurrence {
     8 saved_at: Option<i64>,
     9 saved_by: Option<Actor>,
 });
-fields!(Member {
-    0 task: TaskRef,
-    1 occurrence: Id,
-    2 revision: RevisionRef,
-    3 landed: Vec<Oid>,
-    4 decision: u64,
-    5 evidence: Option<Vec<Id>>,
-});
-fields!(Integration {
-    3 target: StreamRef,
-    4 before: Oid,
-    5 after: Oid,
-    6 members: Vec<Member>,
-    7 id: Id,
-    8 operation: Id,
-    9 actor: Actor,
-    10 at: i64,
-    11 origin: Origin,
-});
-fields!(Number {
-    3 task: Id,
-    4 number: u64,
-    5 occurrence: Id,
-});
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
     Repository(Repository),
-    Workspace(Workspace),
     Stream(Stream),
     Task(Task),
     Manifest(Manifest),
     Occurrence(Occurrence),
-    Integration(Integration),
-    Number(Number),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -444,10 +395,7 @@ pub enum Document<'a> {
 impl<'a> Document<'a> {
     pub fn read(raw: &'a [u8]) -> Result<Self> {
         let [profile, kind, schema] = cbor::registry(raw)?;
-        if profile != 1
-            || !matches!(kind, 1 | 2 | 4..=7 | 18 | 19)
-            || schema != if kind == 5 { 2 } else { 1 }
-        {
+        if profile != 1 || !matches!(kind, 1 | 4..=7) || schema != if kind == 5 { 2 } else { 1 } {
             return Ok(Self::Opaque(raw));
         }
         let mut map = Value::read(raw)?.fields()?;
@@ -457,13 +405,10 @@ impl<'a> Document<'a> {
         let body = Value::Map(map);
         let entry = match kind {
             1 => Entry::Repository(Repository::parse(body)?),
-            2 => Entry::Workspace(Workspace::parse(body)?),
             4 => Entry::Stream(Stream::parse(body)?),
             5 => Entry::Task(Task::parse(body)?),
             6 => Entry::Manifest(Manifest::parse(body)?),
             7 => Entry::Occurrence(Occurrence::parse(body)?),
-            18 => Entry::Integration(Integration::parse(body)?),
-            19 => Entry::Number(Number::parse(body)?),
             _ => return Err("unsupported register entry"),
         };
         entry.validate()?;
@@ -498,13 +443,10 @@ impl Entry {
     pub fn bytes(&self) -> Result<Vec<u8>> {
         let (kind, body) = match self {
             Self::Repository(x) => (1u64, x.value()),
-            Self::Workspace(x) => (2, x.value()),
             Self::Stream(x) => (4, x.value()),
             Self::Task(x) => (5, x.value()),
             Self::Manifest(x) => (6, x.value()),
             Self::Occurrence(x) => (7, x.value()),
-            Self::Integration(x) => (18, x.value()),
-            Self::Number(x) => (19, x.value()),
         };
         let mut map = body.fields()?;
         map.insert(0, 1u64.value());
@@ -550,40 +492,11 @@ impl Entry {
                 if x.task != x.revision.task || x.previous == Some(x.id) {
                     return Err("invalid occurrence binding");
                 }
-                match x.provenance.kind {
-                    1 if x.saved_at.is_some() && matches!(x.saved_by, Some(Actor::Declared(_))) => {
-                    }
-                    2 => {}
-                    _ => return Err("missing native save evidence or invalid provenance"),
-                }
-            }
-            Self::Number(x) if x.number == 0 => return Err("expected positive revision number"),
-            Self::Integration(x) => {
-                if matches!(x.origin, Origin::Native) && !matches!(x.actor, Actor::Declared(_)) {
-                    return Err("a native integration requires a declared name");
-                }
-                if x.members.is_empty() {
-                    return Err("empty integration");
-                }
-                let mut seen = BTreeSet::new();
-                let mut tip = x.before;
-                for member in &x.members {
-                    if member.task.repository != x.target.repository
-                        || member.task.task != member.revision.task
-                        || !seen.insert(member.task.task)
-                    {
-                        return Err("invalid integration member");
-                    }
-                    match member.decision {
-                        1 if member.evidence.as_ref().is_none_or(Vec::is_empty) => {}
-                        2 if member.evidence.as_ref().is_some_and(|e| !e.is_empty()) => {}
-                        3 if matches!(x.origin, Origin::Imported(_)) => {}
-                        _ => return Err("invalid review evidence"),
-                    }
-                    tip = chain(tip, &member.landed)?;
-                }
-                if tip != x.after {
-                    return Err("landing head mismatch");
+                if x.provenance.kind != 1
+                    || x.saved_at.is_none()
+                    || !matches!(x.saved_by, Some(Actor::Declared(_)))
+                {
+                    return Err("missing native save evidence or invalid provenance");
                 }
             }
             _ => {}
@@ -593,11 +506,11 @@ impl Entry {
 }
 
 impl Manifest {
-    /// Check the supplied repository's first-parent relation without loading or writing refs.
-    pub fn check_parents(&self, mut parent: impl FnMut(Oid) -> Option<Oid>) -> Result<()> {
+    /// Check the supplied repository's single-parent chain without loading or writing refs.
+    pub fn check_parents(&self, mut parents: impl FnMut(Oid) -> Option<Vec<Oid>>) -> Result<()> {
         let mut previous = self.base;
         for &oid in &self.records {
-            if parent(oid) != Some(previous) {
+            if parents(oid).as_deref() != Some(std::slice::from_ref(&previous)) {
                 return Err("record parent does not match");
             }
             previous = oid;
@@ -626,17 +539,6 @@ impl Occurrence {
             || self.revision.digest != crate::sha256::digest(raw)
         {
             return Err("wrong manifest or digest");
-        }
-        Ok(())
-    }
-}
-impl Number {
-    pub fn check_replay(&self, other: &Self) -> Result<()> {
-        if self.task == other.task
-            && self.number == other.number
-            && self.occurrence != other.occurrence
-        {
-            return Err("number already assigned to another occurrence");
         }
         Ok(())
     }
