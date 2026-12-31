@@ -1084,7 +1084,7 @@ fn submodule_with_change(relative: &str) -> (Fx, Fx, PathBuf, String, PathBuf, P
         ],
     );
     let sub = outer.path.join(relative).canonicalize().unwrap();
-    // a clone has no identity of its own, and `stw change commit` runs `git commit` without the identity `git()` sets
+    // a clone has no identity of its own, and `stw commit` runs `git commit` without the identity `git()` sets
     git(&sub, &["config", "user.name", "T"]);
     git(&sub, &["config", "user.email", "t@example.com"]);
     let (id, ws) = start(&sub);
