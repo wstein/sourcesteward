@@ -26,6 +26,11 @@ impl Repo {
         String::from_utf8(out.stdout).unwrap().trim().into()
     }
     fn new() -> Self {
+        let r = Self::uninitialized();
+        r.run(&["init"]);
+        r
+    }
+    fn uninitialized() -> Self {
         let temp = tempfile::tempdir().unwrap();
         let r = Self(temp.path().join("repo"), temp);
         std::fs::create_dir(&r.0).unwrap();
@@ -33,7 +38,6 @@ impl Repo {
         r.git(&["config", "user.name", "Example"]);
         r.git(&["config", "user.email", "example@example.test"]);
         r.git(&["commit", "--allow-empty", "-m", "first"]);
-        r.run(&["init"]);
         r
     }
 }
@@ -315,6 +319,134 @@ fn simultaneous_tasks_publish_both_records() {
         r.0 = dir;
         assert!(r.contains(&id, &r.git(&["rev-parse", "HEAD"])));
     }
+}
+
+fn commit_tasks_together(r: &mut Repo, tasks: Vec<(String, std::path::PathBuf)>) {
+    for (_, dir) in &tasks {
+        r.0 = dir.clone();
+        std::fs::write(dir.join("file"), dir.display().to_string()).unwrap();
+        r.git(&["add", "file"]);
+    }
+    let children: Vec<_> = tasks
+        .iter()
+        .map(|(_, dir)| {
+            r.cmd(&["commit", "-m", "own", "--json"])
+                .current_dir(dir)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let outputs: Vec<_> = children
+        .into_iter()
+        .map(|child| child.wait_with_output().unwrap())
+        .collect();
+    for (out, (id, dir)) in outputs.into_iter().zip(tasks) {
+        assert!(out.status.success(), "{out:?}");
+        r.0 = dir;
+        assert!(r.contains(&id, &r.git(&["rev-parse", "HEAD"])));
+    }
+}
+
+#[test]
+fn eight_tasks_commit_concurrently_on_first_journal_use() {
+    let mut r = Repo::new();
+    let tasks = (0..8).map(|_| r.start()).collect();
+    commit_tasks_together(&mut r, tasks);
+}
+
+#[test]
+fn eight_parallel_first_init_create_start_and_commit() {
+    let mut r = Repo::uninitialized();
+    let inits: Vec<_> = (0..8)
+        .map(|_| {
+            r.cmd(&["init"])
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let inits: Vec<_> = inits
+        .into_iter()
+        .map(|child| child.wait_with_output().unwrap())
+        .collect();
+    for out in inits {
+        assert!(out.status.success(), "init: {out:?}");
+    }
+    let creates: Vec<_> = (0..8)
+        .map(|i| {
+            r.cmd(&["task", "create", &format!("job {i}")])
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let creates: Vec<_> = creates
+        .into_iter()
+        .map(|child| child.wait_with_output().unwrap())
+        .collect();
+    let ids: Vec<_> = creates
+        .into_iter()
+        .map(|out| {
+            assert!(out.status.success(), "create: {out:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        })
+        .collect();
+    let starts: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            r.cmd(&["task", "start", id, "--json"])
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let starts: Vec<_> = starts
+        .into_iter()
+        .map(|child| child.wait_with_output().unwrap())
+        .collect();
+    let tasks: Vec<_> = ids
+        .into_iter()
+        .zip(starts)
+        .map(|(id, out)| {
+            assert!(out.status.success(), "start: {out:?}");
+            let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            (id, doc["worktree"].as_str().unwrap().into())
+        })
+        .collect();
+    commit_tasks_together(&mut r, tasks);
+}
+
+#[test]
+fn missing_index_names_its_path_and_a_v2_next_step() {
+    let mut r = Repo::new();
+    let (_, dir) = r.start();
+    r.0 = dir;
+    std::fs::write(r.0.join("file"), "content").unwrap();
+    r.git(&["add", "file"]);
+    let before = r.git(&["rev-parse", "HEAD"]);
+    let index = std::path::PathBuf::from(r.git(&["rev-parse", "--absolute-git-dir"])).join("index");
+    std::fs::remove_file(&index).unwrap();
+    let out = r
+        .cmd(&["commit", "-m", "message", "--json"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        doc["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(index.to_str().unwrap()),
+        "{doc}"
+    );
+    assert_eq!(doc["error"]["next"], "stw status", "{doc}");
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), before);
+    assert_eq!(std::fs::read(r.0.join("file")).unwrap(), b"content");
 }
 
 #[test]
