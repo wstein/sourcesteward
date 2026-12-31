@@ -133,7 +133,8 @@ save record (see "A saved stand"); its `HEAD` record alone is used only when a r
 
 `stw change commit` (also `--amend`) and `stw change absorb --apply` move the detached `HEAD` of the worktree. `stw undo`
 moves only that `HEAD` back, `stw redo` puts it forward again; index and files stay, so the content of an undone commit is
-staged afterwards. Both are refused, and nothing changes:
+staged afterwards. Before another `stw change commit`, review the staged content and use
+`git restore --staged -- :/` to keep the files and clear staging. Undo and redo are refused in these cases:
 
 - `saved-since`: `change save` recorded the stand and no save record takes it back: the first saved stand of a change,
   a stand that an older `stw` saved, or an operation named by its ID. Commit the correction on top.
@@ -706,3 +707,30 @@ The hint in `stw status` (new behavior without a Go counterpart; the owner accep
 
 Schema 5 of `stw status --json` and `stw status PATH --json` carries the hint at
 `data.repos[].oplog_hooks`. The one-line PATH view omits it. The field is null for a repository that could not be read, else `{state, reason, missing}`: `state` `installed`, `missing` or `blocked`; `reason` null, `hooks-path`, `foreign-hook` or `hooks-dir-symlink`; `missing` the names of the hooks that are not ours. There is no switch to hide the hint (no other status hint has one). Mutations `HH1` to `HH11`.
+
+### An interrupted Change commit
+
+If Git moved HEAD before stw published the index, `index.lock` keeps an ordinary Git commit from
+reversing the change. The next `stw change commit` reports `commit-interrupted` while the marker
+exists, even if the lock has disappeared. Stop other writers and check that the original processes have
+exited. In the Change worktree, inspect the previous HEAD and the SHA-256 of the previous index:
+
+```sh
+admin=$(git rev-parse --absolute-git-dir)
+cat "$admin/stw-commit-pending"
+git log -2 --format='%H %s'
+git diff --cached --name-status HEAD
+```
+
+Only if HEAD is the intended commit and the original index still has the recorded checksum, verify
+the pending index. Check that the lock exists and belongs to this operation. The following command
+must exit successfully and show no staged difference:
+
+```sh
+GIT_INDEX_FILE="$admin/index.lock" git diff --cached --exit-code HEAD
+```
+
+Then move `index.lock` to `index` in that directory and remove `stw-commit-pending`. This preserves
+later edits in the worktree. If the lock is gone, another commit followed, or the checks disagree,
+keep the index and marker. Inspect the history and staged changes before deciding which contents to
+restore. An ordinary Git commit after someone removes the lock can already have recorded a reversal.

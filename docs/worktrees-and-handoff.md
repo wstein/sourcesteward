@@ -332,7 +332,15 @@ an empty name is read and shown as before. The name is stored without surroundin
 refused with `bad-name`.
 
 Run these commands in the detached worktree created by `stw change start`.
-Stage the files with Git, then commit with the Change trailer.
+Run `stw change commit` directly on the files in the worktree. Without paths, it commits all tracked
+changes, including deletions and new files marked with `git add -N`. It lists other untracked files left
+out of the commit. After `--`, name only the files to commit, relative to the worktree root. New files
+can be named directly. Git still applies attributes, runs the commit hooks and signs as configured.
+
+If any path has staged changes, the command lists the paths and refuses the commit. Check
+`git diff --cached` first. Use `git restore --staged -- path/to/file` to keep the worktree version and
+clear staging for that path. If the staged version contains separate edits, save them before unstaging.
+After success, the index matches HEAD. [Recover an interrupted commit](cleanup-and-recovery.md#an-interrupted-change-commit).
 
 The local record of a Change (`<git common dir>/stw/changes/<id>.json`) keeps the path of the worktree under the key
 `worktree`. A record written before the rename has the key `workspace`: it is read as `worktree` (a record is data,
@@ -341,8 +349,7 @@ worktrees below its own work tree (`<work tree>/.worktrees/<id>`); stw takes tha
 the config of the submodule's git dir, also when it runs inside a worktree of the Change.
 
 ```sh
-git add -- path/to/file
-stw change commit -m "fix: describe the change"
+stw change commit -m "fix: describe the change" -- path/to/file
 stw change save
 stw change check --base "$base"
 ```
