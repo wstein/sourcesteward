@@ -301,7 +301,8 @@ fn the_tree_proof_checks_the_last_sibling_and_a_directory_in_place_of_a_file() {
     }
     fs::remove_file(ws.join("a")).unwrap();
     git(&ws, &["add", "-N", "wide"]);
-    wcommit(&ws, "wide");
+    json(&ws, &["commit", "-m", "wide", "--", "a"], 0);
+    super::change::wamend(&ws, "wide");
     json(&ws, &["save"], 0);
     let tip = git(&ws, &["rev-parse", "HEAD"]);
     git(&fx.path, &["merge", "-q", "--squash", &tip]);
@@ -366,7 +367,7 @@ fn content_that_differs_is_not_taken_for_landed() {
     // a removed file counts only when it is gone there
     let (id, ws) = start(&fx.path);
     fs::remove_file(ws.join("a")).unwrap();
-    wcommit(&ws, "rm");
+    json(&ws, &["commit", "-m", "rm", "--", "a"], 0);
     refused(&fx, &ws, &[&id, "--into", "o/main"], "not-landed");
 }
 

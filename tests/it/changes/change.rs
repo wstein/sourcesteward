@@ -2131,13 +2131,22 @@ fn worktree_commit_syncs_the_index_and_leaves_other_files_alone() {
     let fx = fixture();
     let (_, ws) = start(&fx.path);
     fs::write(ws.join("new"), "new\n").unwrap();
-    let empty = stw(&ws, &["commit", "-m", "none"]);
-    assert!(!empty.status.success());
-    assert!(String::from_utf8_lossy(&empty.stderr).contains("new"));
     fs::write(ws.join("a"), "changed\n").unwrap();
-    let result = stw(&ws, &["commit", "-m", "tracked"]);
+    let admin = PathBuf::from(git(&ws, &["rev-parse", "--absolute-git-dir"]));
+    let before = fs::read(admin.join("index")).unwrap();
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    let refused = stw(&ws, &["commit", "-m", "tracked"]);
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    let reason = String::from_utf8_lossy(&refused.stderr);
+    for hint in ["new", "git add -N", "--tracked", "-- new"] {
+        assert!(reason.contains(hint), "{reason}");
+    }
+    assert_eq!(fs::read(admin.join("index")).unwrap(), before);
+    assert!(!admin.join("index.lock").exists());
+    assert!(!admin.join("stw-commit-pending").exists());
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
+    let result = stw(&ws, &["commit", "--tracked", "-m", "tracked"]);
     assert!(result.status.success(), "{result:?}");
-    assert!(String::from_utf8_lossy(&result.stdout).contains("new"));
     assert_eq!(git(&ws, &["status", "--porcelain"]), "?? new");
     git(&ws, &["add", "new"]);
     git(&ws, &["commit", "-qm", "other"]);
@@ -2188,7 +2197,15 @@ fn worktree_commit_uses_git_attributes_and_literal_paths() {
     fs::write(ws.join("other.txt"), "not selected\n").unwrap();
     json(
         &ws,
-        &["commit", "-m", "text", "--", "*.txt", ".gitattributes"],
+        &[
+            "commit",
+            "-m",
+            "text",
+            "--tracked",
+            "--",
+            "*.txt",
+            ".gitattributes",
+        ],
         0,
     );
     assert_eq!(git(&ws, &["show", "HEAD:*.txt"]), "one\ntwo");
@@ -2196,8 +2213,47 @@ fn worktree_commit_uses_git_attributes_and_literal_paths() {
     assert_eq!(git(&ws, &["status", "--porcelain"]), "?? other.txt");
     fs::write(ws.join("a"), "other edit").unwrap();
     fs::remove_file(ws.join("*.txt")).unwrap();
-    json(&ws, &["commit", "-m", "delete", "--", "*.txt"], 0);
+    json(
+        &ws,
+        &["commit", "-m", "delete", "--tracked", "--", "*.txt"],
+        0,
+    );
     assert_eq!(git(&ws, &["show", "HEAD:a"]), "a");
     assert_eq!(git(&ws, &["diff", "--cached", "--name-only"]), "");
     assert_eq!(git(&ws, &["diff", "--name-only"]), "a");
+}
+
+#[test]
+fn worktree_commit_ignores_excluded_files_and_requires_a_named_removal() {
+    let fx = fixture();
+    let (_, ws) = start(&fx.path);
+    fs::write(fx.path.join(".git/info/exclude"), "ignored\n").unwrap();
+    fs::write(ws.join("ignored"), "private").unwrap();
+    fs::write(ws.join("a"), "edit\n").unwrap();
+    json(&ws, &["commit", "-m", "edit"], 0);
+    fs::remove_file(ws.join("a")).unwrap();
+    for flags in [vec![], vec!["--tracked"]] {
+        let mut args = vec!["commit", "-m", "delete"];
+        args.extend(flags);
+        let doc = json(&ws, &args, 2);
+        assert_eq!(doc["error"]["code"], "missing-paths");
+        assert_eq!(git(&ws, &["show", "HEAD:a"]), "edit");
+    }
+    json(&ws, &["commit", "-m", "delete", "--", "a"], 0);
+    assert_eq!(git(&ws, &["ls-files"]), "");
+    assert_eq!(fs::read(ws.join("ignored")).unwrap(), b"private");
+}
+
+#[test]
+fn worktree_commit_refuses_an_unnamed_new_file_even_with_a_named_one() {
+    let fx = fixture();
+    let (_, ws) = start(&fx.path);
+    fs::write(ws.join("named"), "first").unwrap();
+    fs::write(ws.join("another"), "left").unwrap();
+    let doc = json(&ws, &["commit", "-m", "select", "--", "named"], 2);
+    assert_eq!(doc["error"]["code"], "untracked-files");
+    let reason = doc["error"]["message"].as_str().unwrap();
+    assert!(reason.contains("another"), "{reason}");
+    assert!(!reason.contains("named"), "{reason}");
+    assert_eq!(git(&ws, &["ls-files"]), "a");
 }
