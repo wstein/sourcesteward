@@ -35,6 +35,8 @@ jobs:
           rustc --version
       - name: Check formatting
         run: cargo fmt --all -- --check
+      - name: Check CI evidence logic
+        run: python3 -m unittest discover -s .github/tests -p 'test_ci_evidence.py'
       - name: Run locked tests
         run: cargo test --locked
 
