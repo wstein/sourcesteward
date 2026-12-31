@@ -14,7 +14,11 @@ fn kind(schema: &Value) -> String {
         let values: Vec<_> = values.iter().map(Value::to_string).collect();
         return values.join(" | ");
     }
-    if let Some(any) = schema["anyOf"].as_array() {
+    // A variant with a doc comment stands alone in the schema.
+    if schema.get("const").is_some() {
+        return schema["const"].to_string();
+    }
+    if let Some(any) = (schema["anyOf"].as_array()).or_else(|| schema["oneOf"].as_array()) {
         return any.iter().map(kind).collect::<Vec<_>>().join(" | ");
     }
     let one = |name: &str| match name {

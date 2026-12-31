@@ -1,16 +1,31 @@
 // Order, grouping and wording of what the server answered. No state is derived here.
-import type { Overview, TaskState, Unavailable, WebRepository, WebTask } from "./api.gen.ts";
+import type { AgentTool, Overview, PushIdentity, TaskState, Unavailable, WebRepository, WebTask } from "./api.gen.ts";
 
 export type Order = "state" | "age" | "repo" | "agent";
 export const ORDERS: [Order, string][] = [["state", "State"], ["age", "Age"], ["repo", "Repo"], ["agent", "Agent"]];
 
-/** The groups of open work, in this order: group title and the short word of the badge. */
-export const STATES: [TaskState, string, string, string][] = [
-    ["active", "In work", "Work", "draft"],
-    ["elsewhere", "Elsewhere or interrupted", "Elsew.", "waiting"],
-    ["created", "Planned", "Plan", "neutral"],
-    ["unknown", "Not readable", "?", "blocked"],
-];
+/** The groups of open work in the order of the present viewer; those it does not have come after "In work". */
+export const GROUPS = [
+    ["main", "On main, not closed"], ["work", "In work"], ["elsewhere", "Elsewhere or interrupted"],
+    ["planned", "Planned"], ["unreadable", "Not readable"],
+] as const;
+export type GroupKey = (typeof GROUPS)[number][0];
+export interface Shown { group: GroupKey; badge: string; label: string; tone: string }
+const shown = (group: GroupKey, badge: string, label: string, tone: string): Shown => ({ group, badge, label, tone });
+
+/** Words and colour of each state the server derives. Exhaustive: a new state does not build without its line here;
+ * `null` is not active work. */
+export const SHOWN: Record<TaskState, Shown | null> = {
+    "on-stream": shown("main", "Main", "On main, not closed", "neutral"),
+    "not-started": shown("work", "Not started", "Not started · no commits of its own and a clean worktree", "draft"),
+    unsaved: shown("work", "Unsav.", "Unsaved · commits that stw has not recorded", "neutral"),
+    "in-work": shown("work", "Draft", "Draft · no review requested yet", "draft"),
+    planned: shown("planned", "Plan", "Planned · not started", "neutral"),
+    elsewhere: shown("elsewhere", "Elsew.", "Elsewhere or interrupted · claimed, no checkout here", "waiting"),
+    unreadable: shown("unreadable", "?", "Not readable", "neutral"),
+    landed: null,
+    abandoned: null,
+};
 
 export interface Entry { repo: WebRepository; task: WebTask }
 export interface Group { key: string; title: string; entries: Entry[]; repo?: WebRepository }
@@ -19,7 +34,7 @@ export interface Group { key: string; title: string; entries: Entry[]; repo?: We
 export const rowKey = (entry: Entry) => entry.repo.key + "/" + entry.task.id;
 
 /** Ended Tasks are not active work. */
-export const open = (repo: WebRepository) => repo.tasks.filter(task => STATES.some(([state]) => state === task.state));
+export const open = (repo: WebRepository) => repo.tasks.filter(task => SHOWN[task.state] !== null);
 export const entries = (overview: Overview): Entry[] =>
     overview.repositories.flatMap(repo => open(repo).map(task => ({ repo, task })));
 
@@ -43,12 +58,14 @@ export function activity(events: number[], now: number): { count: number; height
     return counts.map(count => ({ count, height: count ? Math.max(2, Math.round(12 * Math.min(count, 10) / 10)) : 1 }));
 }
 
-/** The colours of the present viewer: red from eight hours, work yellow from four; planned work rests. */
+/** The colours of the present viewer: red from eight hours, work yellow from four; what waits to start or elsewhere
+ * rests. */
 export function tone(state: TaskState, since: number | null, now: number): string {
     if (since === null) return "unknown";
-    if (state !== "active") return "calm";
+    const group = SHOWN[state]?.group;
+    if (group !== "work" && group !== "main") return "calm";
     const minutes = (now - since * 1000) / 60000;
-    return minutes >= 480 ? "red" : minutes >= 240 ? "warn" : "calm";
+    return minutes >= 480 ? "red" : group === "work" && minutes >= 240 ? "warn" : "calm";
 }
 
 /** Ages that read the same are equal; the unknown one comes last. */
@@ -60,7 +77,7 @@ function shownAge(since: number | null, now: number): number {
 }
 
 type Compare = (a: Entry, b: Entry) => number;
-const rank = (state: TaskState) => STATES.findIndex(([name]) => name === state);
+const rank = (state: TaskState) => GROUPS.findIndex(([name]) => name === SHOWN[state]?.group);
 const holder = (entry: Entry) => entry.task.holder ?? "";
 function keys(now: number): Record<Order, Compare> {
     return {
@@ -98,7 +115,7 @@ export function groups(list: Entry[], order: Order, now: number): Group[] {
     if (order === "age") return by(() => "age", () => "Time in state");
     if (order === "agent") return by(holder, entry => holder(entry) || "Nobody");
     if (order === "repo") return by(e => e.repo.key, e => e.repo.name).map(group => ({ ...group, repo: group.entries[0].repo }));
-    return by(e => e.task.state, e => STATES[rank(e.task.state)][1]);
+    return by(e => SHOWN[e.task.state]!.group, e => GROUPS[rank(e.task.state)][1]);
 }
 
 const HUES = [0, 24, 42, 68, 110, 150, 178, 200, 222, 258, 290, 325];
@@ -113,16 +130,53 @@ export function series(key: string): { hue: number; lightness: number } {
     return { hue: HUES[slot], lightness: LIGHTNESS[slot] };
 }
 
-const WORDS: Partial<Record<Unavailable, string>> = { "files-and-lines": "files and lines per Task", focus: "the focus star" };
+/** A number as the card says it: unread, unknown, or short from a thousand on. */
+export function number(value: number | null | undefined): string {
+    if (value === undefined) return "\u2026";
+    if (value === null) return "?";
+    return value < 1000 ? String(value) : (value < 9950 ? (value / 1000).toFixed(1) : Math.round(value / 1000)) + "k";
+}
+const plural = (n: number, word: string) => n + " " + word + (n === 1 ? "" : "s");
+
+/** Commits, files and lines in words, in that order; `records` is absent for a planned Task, which has none. */
+export function numbers(task: WebTask): [string, string, string] {
+    const work = task.work;
+    const records = task.records ?? (task.state === "planned" ? 0 : null);
+    const unread = work ? "unknown" : "not read yet";
+    const commits = records === null ? "commits unknown"
+        : plural(records, "commit") + (work?.unrecorded ? ", " + work.unrecorded + " not recorded" : "");
+    const files = work?.files == null || work.unsaved == null ? "files " + unread
+        : work.unsaved ? plural(work.files, "committed file") + ", " + work.unsaved + " uncommitted"
+            : plural(work.files, "file");
+    const lines = work?.added == null || work.removed == null ? "lines " + unread
+        : work.added + " lines added, " + work.removed + " removed";
+    return [commits, files, lines];
+}
+
+/** Why a push has no command; empty for the own identity. */
+export const IDENTITY: Record<PushIdentity, string> = {
+    same: "", author: "Other author", committer: "Other committer", both: "Other author and committer",
+    unknown: "Check Git identity",
+};
+
+export const TOOLS: Record<AgentTool, string> = {
+    claude: "Claude Code", codex: "Codex", grok: "Grok", agy: "AGY (Antigravity)",
+};
+
+/** Marked Tasks, at most as many as in the present viewer. */
+export const FOCUS_LIMIT = 20;
+export function toggled(marked: string[], id: string): string[] {
+    if (marked.includes(id)) return marked.filter(other => other !== id);
+    return marked.length < FOCUS_LIMIT ? [...marked, id] : marked;
+}
+
+const WORDS: Partial<Record<Unavailable, string>> = {
+    votes: "review votes", findings: "review findings", "review-states": "review states",
+    "needs-owner": "what waits for you besides pushes", postponed: "postponed Tasks", "work-item": "the work item",
+    "stale-claim": "stale claims", author: "the author's name",
+};
 /** What the server names as not available, in words; a name without own words stands as it is. */
 export const unavailable = (ids: Unavailable[]) => ids.map(id => WORDS[id] ?? id).join(", ");
-
-const TOOLS: [string, string, RegExp][] = [
-    ["claude", "Claude Code", /^(claude|opus|sonnet|haiku|fable)\b/i], ["codex", "Codex", /^(codex|gpt)\b/i],
-    ["grok", "Grok", /^grok\b/i], ["agy", "AGY (Antigravity)", /^(agy|gemini)\b/i],
-];
-/** The sign an agent's name stands for, as in the present viewer; unknown names have none. */
-export const toolOf = (name: string) => TOOLS.find(([, , names]) => names.test(name));
 
 /** The light of a repository line. */
 export function repoTone(repo: WebRepository): "bad" | "local" | "pending" | "clean" {

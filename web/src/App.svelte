@@ -7,6 +7,7 @@
     import { entries, groups, ORDERS, rowKey, unavailable, type Order } from "./model.ts";
     import Repos from "./Repos.svelte";
     import Row from "./Row.svelte";
+    import Waits from "./Waits.svelte";
 
     const ORDER_KEY = "stw-overview-order";
     const remembered = (): Order => {
@@ -79,14 +80,7 @@
 {#if !overview}
     {#if !trouble}<p class="side-note" role="status">Reading…</p>{/if}
 {:else}
-    <section class="waits">
-        <Fold id="waits" title="Waits for you">
-            <details class="side-note">
-                <summary>Some data is not available yet</summary>
-                <p>stw records none of this for Tasks: {unavailable(overview.unavailable)}.</p>
-            </details>
-        </Fold>
-    </section>
+    <Waits repos={overview.repositories} />
     <Fold id="work" title="Active Work · {work.length}">
         {#snippet extra()}
             <div class="side-order" role="group" aria-label="Order of the active work">
@@ -121,7 +115,7 @@
     <Fold id="repos" title="Repositories" count={overview.repositories.length}>
         <Repos repos={overview.repositories} />
     </Fold>
-    <p class="side-note version">stw {overview.version}</p>
+    <p class="side-note version">stw {overview.version}. Not shown yet: {unavailable(overview.unavailable)}.</p>
 {/if}
     {#snippet failed(error)}
         <p class="side-note wait-warning" role="alert">This page cannot show the answer of stw serve: {String(error)}</p>

@@ -132,10 +132,6 @@ fn the_overview_has_version_repositories_and_tasks_and_changes_nothing() {
         .as_array()
         .unwrap()
         .contains(&"needs-owner".into()));
-    assert!(found["unavailable"]
-        .as_array()
-        .unwrap()
-        .contains(&"focus".into()));
     for id in found["unavailable"].as_array().unwrap() {
         let id = id.as_str().unwrap();
         assert!(
@@ -161,7 +157,7 @@ fn the_overview_has_version_repositories_and_tasks_and_changes_nothing() {
             .unwrap()
             .clone()
     };
-    assert_eq!(task(&planned)["state"], "created");
+    assert_eq!(task(&planned)["state"], "planned");
     assert!(task(&planned)["holder"].is_null());
     let folder_name = task(&started)["worktree"].as_str().unwrap().to_owned();
     assert!(
@@ -171,7 +167,7 @@ fn the_overview_has_version_repositories_and_tasks_and_changes_nothing() {
     let active = task(&started);
     assert_eq!(
         (&active["state"], &active["holder"], &active["stream"]),
-        (&"active".into(), &"starter".into(), &"main".into())
+        (&"not-started".into(), &"starter".into(), &"main".into())
     );
     for task in repo["tasks"].as_array().unwrap() {
         let short = task["short"].as_str().unwrap();
@@ -369,4 +365,185 @@ fn two_clones_of_one_repository_are_told_apart() {
     let keys: std::collections::BTreeSet<_> =
         repos.iter().map(|r| r["key"].as_str().unwrap()).collect();
     assert_eq!(keys.len(), 3, "{found}");
+}
+
+/// The answer once every Task has its numbers.
+fn counted(server: &Server) -> serde_json::Value {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let found = server.overview();
+        let tasks = found["repositories"][0]["tasks"].as_array().unwrap();
+        if tasks.iter().all(|task| !task["work"].is_null()) {
+            return found;
+        }
+        assert!(Instant::now() < end, "{found}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn task_of<'a>(found: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
+    let tasks = found["repositories"][0]["tasks"].as_array().unwrap();
+    tasks.iter().find(|task| task["id"] == id).unwrap()
+}
+
+/// A started Task and its checkout.
+fn started(dir: &PathBuf, title: &str, actor: &str) -> (String, PathBuf) {
+    let id = stw(dir, &["task", "create", title]);
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(dir)
+        .env("STW_ACTOR", actor)
+        .args(["task", "start", &id])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let out = String::from_utf8(out.stdout).unwrap();
+    (id, PathBuf::from(out.trim().split_once("  ").unwrap().1))
+}
+
+fn record(worktree: &PathBuf, actor: &str, file: &str, message: &str) {
+    git(worktree, &["add", file]);
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(worktree)
+        .env("STW_ACTOR", actor)
+        .args(["commit", "-m", message, file])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
+#[test]
+fn files_and_lines_from_the_base_to_the_checkout_each_file_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    std::fs::write(one.join("kept"), "a\nb\nc\n").unwrap();
+    git(&one, &["add", "kept"]);
+    git(&one, &["commit", "-q", "-m", "kept"]);
+    stw(&one, &["init"]);
+    let planned = stw(&one, &["task", "create", "planned"]);
+    let (id, worktree) = started(&one, "work", "starter");
+    std::fs::write(worktree.join("saved"), "1\n2\n").unwrap();
+    record(&worktree, "starter", "saved", "saved");
+    std::fs::write(worktree.join("both"), "1\n").unwrap();
+    record(&worktree, "starter", "both", "both");
+    std::fs::write(worktree.join("both"), "1\n2\n").unwrap();
+    std::fs::write(worktree.join("kept"), "a\n").unwrap();
+    std::fs::write(worktree.join("new"), "1\n2\n3\n").unwrap();
+    std::fs::write(worktree.join("binary"), b"\0\x01").unwrap();
+    let index = std::fs::read(one.join(".git/index")).ok();
+    let server = Server::start(&[&one]);
+    let found = counted(&server);
+    // saved: committed; both, kept, new, binary: not committed. +2 +2 +3 lines, -2 of `kept`.
+    assert_eq!(
+        task_of(&found, &id)["work"],
+        serde_json::json!({"files": 1, "unsaved": 4, "added": 7, "removed": 2, "unrecorded": 0}),
+        "{found}"
+    );
+    assert_eq!(
+        task_of(&found, &planned)["work"],
+        serde_json::json!({"files": 0, "unsaved": 0, "added": 0, "removed": 0, "unrecorded": 0})
+    );
+    assert_eq!(std::fs::read(one.join(".git/index")).ok(), index);
+}
+
+#[test]
+fn the_states_of_a_task_from_its_records_checkout_and_stream() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    stw(&one, &["init"]);
+    let (fresh, _) = started(&one, "fresh", "starter");
+    let (dirty, dirty_tree) = started(&one, "dirty", "starter");
+    std::fs::write(dirty_tree.join("file"), "x\n").unwrap();
+    let (ahead, ahead_tree) = started(&one, "ahead", "starter");
+    git(
+        &ahead_tree,
+        &["commit", "-q", "--allow-empty", "-m", "by hand"],
+    );
+    let (working, working_tree) = started(&one, "working", "starter");
+    std::fs::write(working_tree.join("file"), "w\n").unwrap();
+    record(&working_tree, "starter", "file", "work");
+    let (landed, landed_tree) = started(&one, "landed", "starter");
+    std::fs::write(landed_tree.join("landed"), "l\n").unwrap();
+    record(&landed_tree, "starter", "landed", "landed");
+    let tip = git(&landed_tree, &["rev-parse", "HEAD"]);
+    git(&one, &["merge", "-q", "--ff-only", &tip]);
+    let server = Server::start(&[&one]);
+    let found = counted(&server);
+    for (id, state) in [
+        (&fresh, "not-started"),
+        (&dirty, "in-work"),
+        (&ahead, "unsaved"),
+        (&working, "in-work"),
+        (&landed, "on-stream"),
+    ] {
+        assert_eq!(task_of(&found, id)["state"], state, "{found}");
+    }
+    assert!(task_of(&found, &landed)["since"].is_null());
+}
+
+#[test]
+fn the_tools_of_author_and_holder_and_no_guess() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    stw(&one, &["init"]);
+    let (named, _) = started(&one, "named", "codex-md-b");
+    let (unnamed, unnamed_tree) = started(&one, "unnamed", "terra-md-b");
+    let (silent, silent_tree) = started(&one, "silent", "terra");
+    std::fs::write(unnamed_tree.join("file"), "a\n").unwrap();
+    let trailer = "work\n\nCo-Authored-By: Claude X <noreply@anthropic.com>";
+    record(&unnamed_tree, "terra-md-b", "file", trailer);
+    std::fs::write(silent_tree.join("file"), "b\n").unwrap();
+    let trailer = "work\n\nCo-Authored-By: Somebody <someone@example.test>";
+    record(&silent_tree, "terra", "file", trailer);
+    let server = Server::start(&[&one]);
+    let found = server.overview();
+    let tools = |id: &str| {
+        let task = task_of(&found, id);
+        (task["author"].clone(), task["tool"].clone())
+    };
+    let none = serde_json::Value::Null;
+    assert_eq!(tools(&named), (none.clone(), "codex".into()));
+    assert_eq!(tools(&unnamed), ("claude".into(), "claude".into()));
+    assert_eq!(tools(&silent), (none.clone(), none));
+}
+
+#[test]
+fn unpushed_commits_wait_with_a_command_for_the_own_identity_only() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    let bare = temp.path().join("origin.git");
+    git(&one, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+    git(&one, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    git(&one, &["push", "-q", "-u", "origin", "main"]);
+    let server = Server::start(&[&one]);
+    let push = |server: &Server| server.overview()["repositories"][0]["push"].clone();
+    assert!(push(&server).is_null());
+    git(&one, &["commit", "-q", "--allow-empty", "-m", "mine"]);
+    let waiting = push(&server);
+    assert_eq!(
+        (&waiting["count"], &waiting["identity"], &waiting["action"]),
+        (
+            &1.into(),
+            &"same".into(),
+            &"git push origin refs/heads/main:refs/heads/main".into()
+        )
+    );
+    // The pasted line does the push it names.
+    run(&one, "sh", &["-c", waiting["command"].as_str().unwrap()]);
+    assert!(push(&server).is_null());
+    let author = "Other <o@example.test>";
+    git(
+        &one,
+        &[
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "theirs",
+            "--author",
+            author,
+        ],
+    );
+    let waiting = push(&server);
+    assert_eq!(waiting["identity"], "author");
+    assert!(waiting["command"].is_null(), "{waiting}");
 }

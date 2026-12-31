@@ -1,18 +1,24 @@
-//! What the page shows, read anew for each answer.
-use crate::overview::{self, State};
+//! What the page shows, read anew for each answer; only files and lines of the Tasks come from behind it.
+use super::numbers::{Job, Numbers};
+use super::waits;
+use crate::overview::{self, Checkout, Phase, State, Tool, Work};
 use crate::task_storage::store::STATE;
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
-use stw_model::web::{Overview, TaskState, Unavailable, WebRepository, WebTask};
+use stw_model::web::{
+    AgentTool, Overview, TaskState, Unavailable, WebRepository, WebTask, WebWork,
+};
 
-const UNAVAILABLE: [Unavailable; 6] = [
+const UNAVAILABLE: [Unavailable; 8] = [
     Unavailable::Votes,
     Unavailable::Findings,
+    Unavailable::ReviewStates,
     Unavailable::NeedsOwner,
+    Unavailable::Postponed,
+    Unavailable::WorkItem,
+    Unavailable::StaleClaim,
     Unavailable::Author,
-    Unavailable::FilesAndLines,
-    Unavailable::Focus,
 ];
 
 /// The main checkout (or bare Git directory) of the repository around `dir`.
@@ -24,7 +30,7 @@ pub(super) fn root(dir: &Path) -> Option<PathBuf> {
         .ok()
 }
 
-pub(super) fn overview(roots: &[PathBuf]) -> Overview {
+pub(super) fn overview(roots: &[PathBuf], numbers: &Numbers) -> Overview {
     Overview {
         api: "v1".into(),
         version: crate::version::full(),
@@ -32,7 +38,7 @@ pub(super) fn overview(roots: &[PathBuf]) -> Overview {
         repositories: roots
             .iter()
             .zip(names(roots))
-            .map(|(root, name)| repository(root, name))
+            .map(|(root, name)| repository(root, name, numbers))
             .collect(),
     }
 }
@@ -68,7 +74,7 @@ fn names(roots: &[PathBuf]) -> Vec<String> {
         .collect()
 }
 
-fn repository(root: &Path, name: String) -> WebRepository {
+fn repository(root: &PathBuf, name: String, numbers: &Numbers) -> WebRepository {
     let key = stand_in(root);
     let mut out = WebRepository {
         key: key.clone(),
@@ -82,6 +88,7 @@ fn repository(root: &Path, name: String) -> WebRepository {
         behind: None,
         fetched_at: None,
         problem: None,
+        push: waits::push(root),
         tasks: Vec::new(),
     };
     out.registered = registered(root);
@@ -91,7 +98,9 @@ fn repository(root: &Path, name: String) -> WebRepository {
     match overview::tasks(root) {
         Ok(Some(found)) => {
             out.id = found.repository;
-            out.tasks = tasks(found.tasks);
+            let jobs = found.tasks.iter().filter_map(job).collect();
+            numbers.refresh(root, jobs);
+            out.tasks = tasks(found.tasks, |id| numbers.get(root, id));
         }
         Ok(None) => {}
         Err(why) => unread(&mut out, root, "cannot read the Tasks", why),
@@ -146,34 +155,97 @@ fn checkout(root: &Path, out: &mut WebRepository) -> crate::error::Result<()> {
     Ok(())
 }
 
-fn tasks(found: Vec<overview::Task>) -> Vec<WebTask> {
+/// A claimed Task has files to read; a planned one has changed nothing and an ended one is not shown.
+fn job(task: &overview::Task) -> Option<Job> {
+    matches!(task.state, State::Active | State::Elsewhere).then(|| Job {
+        id: task.id.clone(),
+        dir: task.worktree.clone().unwrap_or_default(),
+        checkout: task.worktree.is_some(),
+        base: task.base,
+        recorded: task.recorded,
+    })
+}
+
+fn tool(tool: Tool) -> AgentTool {
+    match tool {
+        Tool::Claude => AgentTool::Claude,
+        Tool::Codex => AgentTool::Codex,
+        Tool::Grok => AgentTool::Grok,
+        Tool::Agy => AgentTool::Agy,
+    }
+}
+
+fn state(task: &overview::Task, work: Option<Work>) -> TaskState {
+    let checkout = work.map_or_else(Checkout::default, |work| Checkout {
+        changed: [work.files, work.unsaved]
+            .iter()
+            .any(|n| n.is_some_and(|n| n > 0))
+            .then_some(true),
+        unrecorded: work.unrecorded,
+    });
+    let records = task.records.unwrap_or(0);
+    match overview::phase(task.state, records, task.on_stream, checkout) {
+        Phase::OnStream => TaskState::OnStream,
+        Phase::NotStarted => TaskState::NotStarted,
+        Phase::Unsaved => TaskState::Unsaved,
+        Phase::InWork => TaskState::InWork,
+        Phase::Planned => TaskState::Planned,
+        Phase::Elsewhere => TaskState::Elsewhere,
+        Phase::Landed => TaskState::Landed,
+        Phase::Abandoned => TaskState::Abandoned,
+        Phase::Unreadable => TaskState::Unreadable,
+    }
+}
+
+fn tasks(found: Vec<overview::Task>, work: impl Fn(&str) -> Option<Work>) -> Vec<WebTask> {
     let ids: BTreeSet<&str> = found.iter().map(|task| task.id.as_str()).collect();
     let short: Vec<String> = found.iter().map(|task| short(&ids, &task.id)).collect();
     found
         .into_iter()
         .zip(short)
-        .map(|(task, short)| WebTask {
-            id: task.id,
-            short,
-            title: task.title,
-            state: match task.state {
-                State::Created => TaskState::Created,
-                State::Active => TaskState::Active,
-                State::Elsewhere => TaskState::Elsewhere,
-                State::Landed => TaskState::Landed,
-                State::Abandoned => TaskState::Abandoned,
-                State::Unknown => TaskState::Unknown,
-            },
-            stream: task.stream,
-            holder: task.holder,
-            worktree: task
-                .worktree
-                .and_then(|path| Some(path.file_name()?.to_string_lossy().into_owned())),
-            created_at: task.created_at,
-            claimed_at: task.claimed_at,
-            since: task.since,
-            records: task.records.map(|n| n as u64),
-            activity: task.activity,
+        .map(|(task, short)| {
+            let work = match task.state {
+                State::Created => Some(overview::work(
+                    Path::new(""),
+                    false,
+                    None,
+                    None,
+                    std::time::Instant::now(),
+                )),
+                _ => work(&task.id),
+            };
+            let state = state(&task, work);
+            let held = task.holder.as_deref().and_then(Tool::of_agent);
+            WebTask {
+                author: task.author.map(tool),
+                tool: task
+                    .holder
+                    .is_some()
+                    .then(|| held.or(task.author))
+                    .flatten()
+                    .map(tool),
+                work: work.map(|work| WebWork {
+                    files: work.files,
+                    unsaved: work.unsaved,
+                    added: work.added,
+                    removed: work.removed,
+                    unrecorded: work.unrecorded,
+                }),
+                id: task.id,
+                short,
+                title: task.title,
+                state,
+                stream: task.stream,
+                holder: task.holder,
+                worktree: task
+                    .worktree
+                    .and_then(|path| Some(path.file_name()?.to_string_lossy().into_owned())),
+                created_at: task.created_at,
+                claimed_at: task.claimed_at,
+                since: task.since.filter(|_| state != TaskState::OnStream),
+                records: task.records.map(|n| n as u64),
+                activity: task.activity,
+            }
         })
         .collect()
 }

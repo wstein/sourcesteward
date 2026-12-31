@@ -147,6 +147,20 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 .side-sub > .change-cr { min-width: 20px; font-size: 12px; padding-inline: 2px; text-align: center; }
 .side-sub > .change-cr[data-earlier] { padding-inline: 1px; width: max-content; letter-spacing: -.025rem; }
 .side-sub .side-marks { min-height: 0; padding: 0; display: inline-flex; align-items: center; gap: 1px; height: 1rem; font-size: 12px; line-height: 1; }
+/* Line 3 and the star, as in live.css. */
+.side-lines, .side-files { font: .64rem ui-monospace, monospace; color: var(--muted); }
+.side-lines .add { color: var(--stat-add); }
+.side-lines .del { color: var(--stat-del); }
+.side-files { display: inline-flex; align-items: center; gap: 2px; }
+.change-unsaved { color: #944300; font-weight: 700; }
+.focus-star { display: inline-grid; place-items: center; flex: none; width: 1.5rem; height: 1.5rem; min-width: 1.5rem; padding: 0; border: 0; background: none; cursor: pointer; }
+.focus-star svg.focus-star-icon { display: block; width: 17px; height: 17px; overflow: visible; }
+.focus-star-shape { fill: none; stroke: #49615b; stroke-width: 1; stroke-linejoin: round; }
+.focus-star[aria-pressed="true"] .focus-star-shape { fill: #f5b800; stroke: #6b4e00; }
+.copy-icon { flex: none; display: inline-grid; place-content: center; width: 1rem; height: 1.5rem; min-width: 1rem; padding: 0; border: 0; background: none; color: var(--muted-ink, #49615b); vertical-align: middle; cursor: pointer; }
+.copy-icon svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.copy-icon .copy-done, .copy-icon[data-state="copied"] .copy-sheets { display: none; }
+.copy-icon[data-state="copied"] .copy-done { display: block; }
 .side-sub .change-count, .side-sub .side-files, .side-sub > .side-lines { font: 12px ui-monospace, monospace; }
 .side-sub .change-count { display: inline-flex; gap: 2px; align-items: center; color: var(--muted); }
 .side-meta .side-next, .side-meta .side-resting { flex: 0 1 auto; }

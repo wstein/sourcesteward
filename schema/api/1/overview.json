@@ -1,27 +1,103 @@
 {
   "$defs": {
-    "TaskState": {
+    "AgentTool": {
       "examples": [
-        "created",
-        "active",
-        "elsewhere",
-        "landed",
-        "abandoned",
+        "claude",
+        "codex",
+        "grok",
+        "agy"
+      ],
+      "type": "string"
+    },
+    "PushIdentity": {
+      "description": "Whose commits wait, compared with the configured identity.",
+      "examples": [
+        "same",
+        "author",
+        "committer",
+        "both",
         "unknown"
       ],
       "type": "string"
+    },
+    "TaskState": {
+      "anyOf": [
+        {
+          "examples": [
+            "not-started",
+            "in-work",
+            "planned",
+            "elsewhere",
+            "landed",
+            "abandoned",
+            "unreadable"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Every Record is on the Stream and the Task is not closed.",
+          "examples": [
+            "on-stream"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The checkout holds commits that are no Record.",
+          "examples": [
+            "unsaved"
+          ],
+          "type": "string"
+        }
+      ]
     },
     "Unavailable": {
       "description": "What the present viewer shows and no command records yet.",
       "examples": [
         "votes",
         "findings",
+        "review-states",
         "needs-owner",
-        "author",
-        "files-and-lines",
-        "focus"
+        "postponed",
+        "work-item",
+        "stale-claim",
+        "author"
       ],
       "type": "string"
+    },
+    "WebPush": {
+      "properties": {
+        "action": {
+          "description": "The push, without the path and the identity check.",
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "command": {
+          "description": "The whole line to paste, only for the own identity. The one answer that names a path of this machine.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "count": {
+          "description": "Commits of the local default branch that its upstream does not have.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "identity": {
+          "$ref": "#/$defs/PushIdentity"
+        }
+      },
+      "required": [
+        "action",
+        "branch",
+        "command",
+        "count",
+        "identity"
+      ],
+      "type": "object"
     },
     "WebRepository": {
       "properties": {
@@ -82,6 +158,16 @@
             "null"
           ]
         },
+        "push": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WebPush"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "registered": {
           "description": "Whether `stw init` has registered it.",
           "type": "boolean"
@@ -109,6 +195,7 @@
         "key",
         "name",
         "problem",
+        "push",
         "registered",
         "tasks",
         "upstream"
@@ -124,6 +211,17 @@
             "type": "integer"
           },
           "type": "array"
+        },
+        "author": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentTool"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The tool that the youngest Record with a known co-author names."
         },
         "claimed_at": {
           "format": "int64",
@@ -183,6 +281,28 @@
             "null"
           ]
         },
+        "tool": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentTool"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The tool of the holder: from its name, else from that co-author."
+        },
+        "work": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WebWork"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent while it is not read yet."
+        },
         "worktree": {
           "description": "Folder name of the checkout of the claim in this clone.",
           "type": [
@@ -193,6 +313,7 @@
       },
       "required": [
         "activity",
+        "author",
         "claimed_at",
         "created_at",
         "holder",
@@ -203,7 +324,64 @@
         "state",
         "stream",
         "title",
+        "tool",
+        "work",
         "worktree"
+      ],
+      "type": "object"
+    },
+    "WebWork": {
+      "properties": {
+        "added": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "files": {
+          "description": "Changed files that the checkout holds as committed.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "removed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "unrecorded": {
+          "description": "Commits of the checkout that are no Record yet.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "unsaved": {
+          "description": "Files that differ from the last commit, untracked included; none of them counts in `files`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "added",
+        "files",
+        "removed",
+        "unrecorded",
+        "unsaved"
       ],
       "type": "object"
     }

@@ -1,10 +1,10 @@
 <!-- One line per repository: open Tasks, branch, changed files, behind and ahead. -->
 <script lang="ts">
     import type { WebRepository } from "./api.gen.ts";
-    import { open, repoTone } from "./model.ts";
+    import { number, open, repoTone } from "./model.ts";
 
     let { repos }: { repos: WebRepository[] } = $props();
-    const number = (value: number | null) => value === null ? "–" : value > 999 ? "999+" : String(value);
+    
     const words = (repo: WebRepository) => [
         repo.name, repo.branch ?? "no branch",
         repo.upstream === null ? "No upstream" : repo.behind === null ? "Unreadable status"
@@ -16,6 +16,10 @@
     ].filter(Boolean).join(" · ");
 </script>
 
+{#snippet arrow(d: string)}
+    <svg class="side-arrow" viewBox="1 0 10 14" width="7.5" height="10.5" aria-hidden="true"><path {d} fill="none" stroke="currentColor" stroke-width="1.3" /></svg>
+{/snippet}
+
 <ul class="side-group">
     {#each repos as repo (repo.key)}
         {const count = $derived(open(repo).length)}
@@ -25,9 +29,17 @@
                 <span class={count ? "side-count" : ""}>{count || ""}</span>
                 <span class="side-light" aria-hidden="true">●</span>
                 <span class="side-branch">{repo.branch ?? ""}</span>
-                <span class="side-mark">{repo.files ? "+" + number(repo.files) : ""}</span>
-                <span class="side-behind">↓{number(repo.behind)}</span>
-                <span class="side-ahead">↑{number(repo.ahead)}</span>
+                <span class="side-mark">
+                    {#if repo.files}
+                        <svg class="side-page" viewBox="0 0 12 14" width="9" height="11" aria-hidden="true"><path d="M1 1h6l4 4v8H1z M7 1v4h4" fill="none" stroke="currentColor" stroke-width="1.3" /></svg><span class="change-unsaved">+{number(repo.files)}</span>
+                    {/if}
+                </span>
+                {#if repoTone(repo) === "bad" && repo.behind === null}
+                    <span class="side-behind">⚠︎</span><span class="side-ahead"></span>
+                {:else}
+                    <span class="side-behind">{@render arrow("M6 1v12 M2 9l4 4 4-4")}<span class="side-sync-count">{repo.upstream === null ? "–" : number(repo.behind)}</span></span>
+                    <span class="side-ahead">{@render arrow("M6 13V1 M2 5l4-4 4 4")}<span class="side-sync-count">{repo.upstream === null ? "–" : number(repo.ahead)}</span></span>
+                {/if}
             </div>
             {#if repo.problem}<span class="side-note wait-warning">{repo.problem}</span>{/if}
         </li>

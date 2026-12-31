@@ -1,23 +1,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Overview, WebRepository, WebTask } from "../src/api.gen.ts";
-import { activity, age, entries, groups, repoTone, rowKey, tone, toolOf, unavailable } from "../src/model.ts";
+import { activity, age, entries, FOCUS_LIMIT, groups, number, numbers, repoTone, rowKey, SHOWN, toggled, tone, unavailable } from "../src/model.ts";
 
 const now = 1_000_000_000;
 const task = (id: string, state: WebTask["state"], since: number | null, holder: string | null = null): WebTask => ({
     id, short: id, title: id, state, since, holder, stream: "main", worktree: null, created_at: null,
-    claimed_at: null, records: null, activity: [],
+    claimed_at: null, records: null, activity: [], author: null, tool: null, work: null,
 });
 const repo = (name: string, tasks: WebTask[]): WebRepository => ({
     key: name, id: name, name, registered: true, branch: "main", files: 0, upstream: null, ahead: null, behind: null,
-    fetched_at: null, problem: null, tasks,
+    fetched_at: null, problem: null, push: null, tasks,
 });
 const ago = (seconds: number) => now / 1000 - seconds;
 const overview: Overview = {
     api: "v1", version: "x", unavailable: [],
     repositories: [
-        repo("b", [task("1", "created", ago(10)), task("2", "active", ago(7200), "sol"), task("3", "landed", null)]),
-        repo("a", [task("4", "active", ago(60)), task("5", "elsewhere", null, "ada"), task("6", "abandoned", null)]),
+        repo("b", [task("1", "planned", ago(10)), task("2", "in-work", ago(7200), "sol"), task("3", "landed", null)]),
+        repo("a", [task("4", "on-stream", ago(60)), task("5", "elsewhere", null, "ada"), task("6", "abandoned", null)]),
     ],
 };
 const shape = (order: Parameters<typeof groups>[1]) =>
@@ -27,7 +27,7 @@ test("ended Tasks are not active work", () => {
     assert.deepEqual(entries(overview).map(e => e.task.id), ["1", "2", "4", "5"]);
 });
 test("the four orders", () => {
-    assert.deepEqual(shape("state"), [["In work", "42"], ["Elsewhere or interrupted", "5"], ["Planned", "1"]]);
+    assert.deepEqual(shape("state"), [["On main, not closed", "4"], ["In work", "2"], ["Elsewhere or interrupted", "5"], ["Planned", "1"]]);
     assert.deepEqual(shape("age"), [["Time in state", "1425"]]);
     assert.deepEqual(shape("repo"), [["a", "45"], ["b", "21"]]);
     assert.deepEqual(shape("agent"), [["ada", "5"], ["sol", "2"], ["Nobody", "14"]]);
@@ -35,11 +35,12 @@ test("the four orders", () => {
 test("ages and their colours", () => {
     assert.equal(age(null, now), "");
     assert.equal(age(ago(7200), now), "2h");
-    assert.equal(tone("active", null, now), "unknown");
-    assert.equal(tone("active", ago(3600), now), "calm");
-    assert.equal(tone("active", ago(5 * 3600), now), "warn");
-    assert.equal(tone("active", ago(9 * 3600), now), "red");
-    assert.equal(tone("created", ago(90 * 3600), now), "calm");
+    assert.equal(tone("in-work", null, now), "unknown");
+    assert.equal(tone("in-work", ago(3600), now), "calm");
+    assert.equal(tone("not-started", ago(5 * 3600), now), "warn");
+    assert.equal(tone("unsaved", ago(9 * 3600), now), "red");
+    assert.equal(tone("planned", ago(90 * 3600), now), "calm");
+    assert.equal(tone("on-stream", ago(5 * 3600), now), "calm");
 });
 test("the light of a repository", () => {
     const base = repo("a", []);
@@ -52,17 +53,10 @@ test("the light of a repository", () => {
     assert.equal(repoTone({ ...base, problem: "cannot read the checkout" }), "bad");
 });
 test("the page has the words for what is not available", () => {
-    assert.equal(unavailable(["votes", "files-and-lines", "focus"]),
-        "votes, files and lines per Task, the focus star");
-});
-test("a sign only for a known agent name", () => {
-    assert.equal(toolOf("claude-rev-ws")?.[0], "claude");
-    assert.equal(toolOf("sonnet")?.[0], "claude");
-    assert.equal(toolOf("codex")?.[0], "codex");
-    assert.equal(toolOf("sol"), undefined);
+    assert.equal(unavailable(["votes", "needs-owner"]), "review votes, what waits for you besides pushes");
 });
 test("two clones of one repository keep their own rows and groups", () => {
-    const clone = (name: string) => ({ ...repo(name, [task("1", "created", null)]), id: "one repository" });
+    const clone = (name: string) => ({ ...repo(name, [task("1", "planned", null)]), id: "one repository" });
     const list = entries({ ...overview, repositories: [clone("x"), clone("y")] });
     assert.equal(new Set(list.map(rowKey)).size, 2);
     assert.deepEqual(groups(list, "repo", now).map(group => group.title), ["x", "y"]);
@@ -75,4 +69,23 @@ test("twelve bars of five minutes on fixed clock marks, oldest first", () => {
     assert.deepEqual(activity([], clock).map(bar => bar.height), Array(12).fill(1));
     assert.deepEqual(activity(Array(30).fill(at(0)), clock + 1000).at(-1), { count: 30, height: 12 });
     assert.equal(activity([at(0)], clock + 1000).at(-1)!.height, 2);
+});
+test("each state has the badge of the present viewer, ended Tasks none", () => {
+    assert.deepEqual(Object.entries(SHOWN).map(([state, shown]) => [state, shown?.badge ?? null]), [
+        ["on-stream", "Main"], ["not-started", "Not started"], ["unsaved", "Unsav."], ["in-work", "Draft"],
+        ["planned", "Plan"], ["elsewhere", "Elsew."], ["unreadable", "?"], ["landed", null], ["abandoned", null],
+    ]);
+});
+test("numbers tell unread from unknown", () => {
+    assert.deepEqual([undefined, null, 0, 999, 1234, 12345].map(number), ["…", "?", "0", "999", "1.2k", "12k"]);
+    const work = { files: 1, unsaved: 2, added: 3, removed: null, unrecorded: 1 };
+    assert.deepEqual(numbers({ ...task("1", "unsaved", null), records: 2, work }),
+        ["2 commits, 1 not recorded", "1 committed file, 2 uncommitted", "lines unknown"]);
+    assert.deepEqual(numbers(task("1", "in-work", null)), ["commits unknown", "files not read yet", "lines not read yet"]);
+});
+test("a mark goes and comes, at most as many as the present viewer takes", () => {
+    assert.deepEqual(toggled(["a"], "a"), []);
+    assert.deepEqual(toggled(["a"], "b"), ["a", "b"]);
+    const full = Array.from({ length: FOCUS_LIMIT }, (_, n) => String(n));
+    assert.deepEqual(toggled(full, "new"), full);
 });

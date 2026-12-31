@@ -1,4 +1,5 @@
 //! The HTTP surface: GET only, for this machine's own browser only.
+use super::numbers::Numbers;
 use super::snapshot;
 use crate::error::{Error, Result};
 use axum::extract::{Request, State};
@@ -43,6 +44,7 @@ const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; conn
 struct App {
     roots: Vec<PathBuf>,
     changed: watch::Sender<u64>,
+    numbers: Numbers,
 }
 
 pub(super) fn serve(port: u16, roots: Vec<PathBuf>) -> Result<u8> {
@@ -56,9 +58,11 @@ pub(super) fn serve(port: u16, roots: Vec<PathBuf>) -> Result<u8> {
             .await
             .map_err(io)?;
         let port = listener.local_addr().map_err(io)?.port();
+        let changed = watch::Sender::new(0);
         let app = Arc::new(App {
             roots,
-            changed: watch::Sender::new(0),
+            numbers: Numbers::new(changed.clone()),
+            changed,
         });
         tokio::spawn(poll(app.clone()));
         let page = PAGE
@@ -125,7 +129,7 @@ fn refusal(port: u16, request: &Request) -> Option<StatusCode> {
 
 async fn read(app: &Arc<App>) -> Option<String> {
     let app = app.clone();
-    let read = move || serde_json::to_string(&snapshot::overview(&app.roots));
+    let read = move || serde_json::to_string(&snapshot::overview(&app.roots, &app.numbers));
     tokio::task::spawn_blocking(read).await.ok()?.ok()
 }
 
