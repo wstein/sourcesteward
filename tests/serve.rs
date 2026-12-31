@@ -218,6 +218,25 @@ fn only_get_under_its_own_names_and_from_its_own_page() {
 }
 
 #[test]
+fn the_page_comes_from_the_binary_under_the_same_guard() {
+    let temp = tempfile::tempdir().unwrap();
+    let server = Server::start(&[&repository(&temp, "one")]);
+    for (path, kind) in [
+        ("/", "text/html"),
+        ("/app.js", "text/javascript"),
+        ("/app.css", "text/css"),
+    ] {
+        let (status, head, body) = server.ask("GET", path, &[server.host()]);
+        assert_eq!(status, 200, "{path}");
+        assert!(head.contains(&format!("content-type: {kind}")), "{head}");
+        assert!(head.contains("content-security-policy:"), "{head}");
+        assert!(!body.is_empty(), "{path}");
+        let (status, _, _) = server.ask("GET", path, &["Host: attacker.example".into()]);
+        assert_eq!(status, 403, "{path}");
+    }
+}
+
+#[test]
 fn events_say_only_that_something_changed() {
     let temp = tempfile::tempdir().unwrap();
     let one = repository(&temp, "one");

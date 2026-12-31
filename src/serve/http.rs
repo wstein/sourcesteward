@@ -18,6 +18,25 @@ use tokio::sync::watch;
 /// How often the repositories are read while a page listens.
 const POLL: Duration = Duration::from_secs(5);
 
+/// The committed build of `web/`: the binary needs no file beside it, and building it needs no Node.
+const PAGE: [(&str, &str, &str); 3] = [
+    (
+        "/",
+        "text/html; charset=utf-8",
+        include_str!("../../web/dist/index.html"),
+    ),
+    (
+        "/app.js",
+        "text/javascript; charset=utf-8",
+        include_str!("../../web/dist/app.js"),
+    ),
+    (
+        "/app.css",
+        "text/css; charset=utf-8",
+        include_str!("../../web/dist/app.css"),
+    ),
+];
+
 const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; \
                    img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -42,7 +61,13 @@ pub(super) fn serve(port: u16, roots: Vec<PathBuf>) -> Result<u8> {
             changed: watch::Sender::new(0),
         });
         tokio::spawn(poll(app.clone()));
-        let router = Router::new()
+        let page = PAGE
+            .into_iter()
+            .fold(Router::new(), |router, (path, kind, body)| {
+                let answer = move || async move { ([(header::CONTENT_TYPE, kind)], body) };
+                router.route(path, get(answer))
+            });
+        let router = page
             .route("/api/v1/overview", get(overview))
             .route("/api/v1/events", get(events))
             .layer(middleware::from_fn(move |request: Request, next: Next| {

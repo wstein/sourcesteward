@@ -210,17 +210,21 @@ still applies after a rewrite, and `stw lint pr` checks the PR against the
 working rules. Use `stw watch --stream --all` for a live stream of GitHub
 activity.
 
-### Read the Tasks over HTTP
+### See the Tasks in a browser
 
 ```sh
 stw serve path/to/repo another/repo
 ```
 
-`stw serve` answers with the Tasks of the named repositories (default: the
-current one). `http://127.0.0.1:8780/api/v1/overview` holds the data, and
-`/api/v1/events` says when to read it again. It only reads: it answers GET
-requests on this machine, under the names `127.0.0.1` and `localhost`.
-Answers carry no local paths.
+`stw serve` shows the Tasks of the named repositories (default: the current
+one) at `http://127.0.0.1:8780/`: what waits for you, the open Tasks and the
+repositories. It only reads: it answers GET requests on this machine, under
+the names `127.0.0.1` and `localhost`. The data is at `/api/v1/overview`, and
+`/api/v1/events` says when to read it again. Answers carry no local paths.
+
+The page is the Svelte app in `web/`. Its build is committed, so building
+`stw` needs no Node. After a change there, run `npm ci`, `npm test`,
+`npm run check` and `npm run build` in `web/`.
 
 ## Guides
 

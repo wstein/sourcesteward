@@ -1,3 +1,4 @@
 target/
 .toolchain/
 /docs/command-reference.md
+web/node_modules/

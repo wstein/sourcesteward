@@ -48,6 +48,27 @@ fn declare(out: &mut String, name: &str, schema: &Value) {
     writeln!(out, "}}").unwrap();
 }
 
+/// `npm run build` writes the list; this holds the committed build to the committed sources.
+#[test]
+fn the_committed_page_is_built_from_these_sources() {
+    let web = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
+    let list = std::fs::read_to_string(web.join("dist/sources.sha256")).unwrap();
+    let mut listed = std::collections::BTreeSet::new();
+    for line in list.lines() {
+        let (hash, path) = line.split_once("  ").unwrap();
+        let found = stw::sha256::hex(&std::fs::read(web.join(path)).unwrap());
+        assert_eq!(found, hash, "{path} changed: run npm run build in web/");
+        listed.insert(path.to_owned());
+    }
+    for entry in std::fs::read_dir(web.join("src")).unwrap() {
+        let path = format!("src/{}", entry.unwrap().file_name().to_string_lossy());
+        assert!(
+            listed.contains(&path),
+            "{path} is new: run npm run build in web/"
+        );
+    }
+}
+
 #[test]
 fn the_types_are_current() {
     let schema = stw_model::schema::web_overview(true);

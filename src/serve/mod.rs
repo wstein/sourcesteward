@@ -1,4 +1,4 @@
-//! `stw serve`: the part of `/api/v1` the overview page needs. Reads only; loopback only.
+//! `stw serve`: the overview page and the part of `/api/v1` it needs. Reads only; loopback only.
 mod http;
 mod snapshot;
 
@@ -6,7 +6,7 @@ use crate::error::{Error, Result};
 use std::path::PathBuf;
 
 pub(crate) const HELP: &str = "\
-Serves the Tasks of the given repositories under http://127.0.0.1:PORT/api/v1. Read-only: GET requests only, and only under the
+Shows the Tasks of the given repositories on a page at http://127.0.0.1:PORT/. Read-only: GET requests only, and only under the
 names 127.0.0.1 and localhost. Stop it with Ctrl-C.";
 
 #[derive(clap::Args)]

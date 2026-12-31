@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Overview, WebRepository, WebTask } from "../src/api.gen.ts";
+import { age, entries, groups, repoTone, tone } from "../src/model.ts";
+
+const now = 1_000_000_000;
+const task = (id: string, state: WebTask["state"], since: number | null, holder: string | null = null): WebTask => ({
+    id, short: id, title: id, state, since, holder, stream: "main", worktree: null, created_at: null,
+    claimed_at: null, records: null,
+});
+const repo = (name: string, tasks: WebTask[]): WebRepository => ({
+    id: name, name, registered: true, branch: "main", files: 0, upstream: null, ahead: null, behind: null,
+    fetched_at: null, problem: null, tasks,
+});
+const ago = (seconds: number) => now / 1000 - seconds;
+const overview: Overview = {
+    api: "v1", version: "x", unavailable: [],
+    repositories: [
+        repo("b", [task("1", "created", ago(10)), task("2", "active", ago(7200), "sol"), task("3", "landed", null)]),
+        repo("a", [task("4", "active", ago(60)), task("5", "elsewhere", null, "ada"), task("6", "abandoned", null)]),
+    ],
+};
+const shape = (order: Parameters<typeof groups>[1]) =>
+    groups(entries(overview), order, now).map(group => [group.title, group.entries.map(e => e.task.id).join("")]);
+
+test("ended Tasks are not active work", () => {
+    assert.deepEqual(entries(overview).map(e => e.task.id), ["1", "2", "4", "5"]);
+});
+test("the four orders", () => {
+    assert.deepEqual(shape("state"), [["In work", "42"], ["Elsewhere or interrupted", "5"], ["Planned", "1"]]);
+    assert.deepEqual(shape("age"), [["Time in state", "1425"]]);
+    assert.deepEqual(shape("repo"), [["a", "45"], ["b", "21"]]);
+    assert.deepEqual(shape("agent"), [["ada", "5"], ["sol", "2"], ["Nobody", "14"]]);
+});
+test("ages and their colours", () => {
+    assert.equal(age(null, now), "");
+    assert.equal(age(ago(7200), now), "2h");
+    assert.equal(tone("active", null, now), "unknown");
+    assert.equal(tone("active", ago(3600), now), "calm");
+    assert.equal(tone("active", ago(5 * 3600), now), "warn");
+    assert.equal(tone("active", ago(9 * 3600), now), "red");
+    assert.equal(tone("created", ago(90 * 3600), now), "calm");
+});
+test("the light of a repository", () => {
+    const base = repo("a", []);
+    assert.equal(repoTone(base), "local");
+    const tracked = { ...base, upstream: "origin/main", ahead: 0, behind: 0 };
+    assert.equal(repoTone(tracked), "clean");
+    assert.equal(repoTone({ ...tracked, files: 1 }), "pending");
+    assert.equal(repoTone({ ...tracked, ahead: 1, behind: 1 }), "bad");
+    assert.equal(repoTone({ ...tracked, ahead: null }), "bad");
+    assert.equal(repoTone({ ...base, problem: "cannot read the checkout" }), "bad");
+});

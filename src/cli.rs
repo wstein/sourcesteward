@@ -195,7 +195,7 @@ enum Command {
     /// Changes the repository: puts back an operation that `stw undo` took back (journal)
     #[command(long_about = crate::undo::REDO_HELP)]
     Redo(crate::undo::RedoArgs),
-    /// Read-only HTTP API with the Tasks of repositories, at 127.0.0.1
+    /// A read-only page with the Tasks of repositories, at 127.0.0.1
     #[command(long_about = crate::serve::HELP)]
     Serve(crate::serve::ServeArgs),
     /// Create a new repository identity in the first clone only. Repeat to show the ID and default Stream.
