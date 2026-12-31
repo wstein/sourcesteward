@@ -239,6 +239,19 @@ fn execute(
         )
     );
     let ctx = open_place(args.place, "stw change", repository)?;
+    if matches!(&args.command, Some(ChangeCommand::Start { .. }))
+        && ctx
+            .repo
+            .try_find_reference(crate::task_storage::store::STATE)
+            .map_err(|e| Refusal::failed(e.to_string()))?
+            .is_some()
+    {
+        return Err(Refusal::usage(
+            "task-required",
+            "use stw task create TITLE --start in a V2 repository",
+            "stw task create --help",
+        ));
+    }
     let mut report = (|| match args.command {
         None => overview(&ctx, args.all, &[], None, None),
         Some(ChangeCommand::List {
