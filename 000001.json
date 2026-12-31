@@ -1,0 +1,19 @@
+{
+  "changelog": {
+    "text": "Record the review and checks used for a landing."
+  },
+  "commits": [
+    "d6d7c5f3967a5e232a14b191dafc8629c1d37a54",
+    "fec3b5c2b260f1e9f97715f2aa3777c03193e6c2",
+    "8a0ec68705961477a71c49df335b437795836418",
+    "65d45ff8cb9dee733d68d3a55cc94936fdfc83e9"
+  ],
+  "head": "d6d7c5f3967a5e232a14b191dafc8629c1d37a54",
+  "id": "HM0CE015QHEM3",
+  "review": {
+    "head": "d6d7c5f3967a5e232a14b191dafc8629c1d37a54",
+    "reviewer": "claude-rev-p1",
+    "verdict": "clear"
+  },
+  "v": 1
+}
