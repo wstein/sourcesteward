@@ -6,7 +6,7 @@ the installed binary.
 
 - [Generated command reference](https://wstein.github.io/sourcesteward/reference/) describes the commands and their flags.
 - [Review and Watch guide](docs/review-and-watch.md) describes the Watch event stream, journal, review evidence and exit status.
-- [README](README.md) explains repository selection and workspace use.
+- [Command examples](docs/examples.md#see-what-needs-attention-across-a-workspace) cover workspace status and cleanup.
 
 Preview an existing submodule update with `stw repo bump projects/demo --dry-run`.
 It fetches origin and verifies the default branch and ancestry. Check the target
