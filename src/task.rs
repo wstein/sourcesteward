@@ -52,13 +52,12 @@ fn create(input: &str, into: Option<&str>) -> Result<String> {
         Ok(Entry::Task(Task {
             id,
             title: title.into(),
-            lifecycle: Lifecycle::Planned,
+            lifecycle: Lifecycle::Open,
             target,
             items: vec![],
             base: None,
             records: None,
             predecessor: None,
-            current: None,
         }))
     })
 }

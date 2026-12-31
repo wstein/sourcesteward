@@ -112,13 +112,12 @@ fn planned_task_is_the_only_added_path() {
         Task {
             id: task.id,
             title: "example".into(),
-            lifecycle: Lifecycle::Planned,
+            lifecycle: Lifecycle::Open,
             target: Id([2; 13]),
             items: vec![],
             base: None,
             records: None,
             predecessor: None,
-            current: None
         }
     );
     let vectors: serde_json::Value =
