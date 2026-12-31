@@ -87,9 +87,28 @@ fn registered(tree: &gix::Tree<'_>) -> StoreResult<Registration> {
 }
 
 fn random_id() -> StoreResult<Id> {
+    random_id_from(std::path::Path::new("/dev/urandom"))
+}
+
+fn random_id_from(path: &std::path::Path) -> StoreResult<Id> {
     let mut bytes = [0; 13];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    std::fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut bytes))
+        .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
     Ok(Id(bytes))
+}
+
+#[cfg(test)]
+mod entropy_tests {
+    use super::*;
+
+    #[test]
+    fn missing_entropy_source_names_its_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing-entropy");
+        let error = random_id_from(&path).err().unwrap().to_string();
+        assert!(error.contains(path.to_str().unwrap()), "{error}");
+    }
 }
 
 fn open() -> Result<gix::Repository> {
