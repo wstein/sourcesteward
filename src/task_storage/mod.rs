@@ -220,12 +220,11 @@ embedded!(WorkItemRef, Oid);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u64)]
 pub enum Lifecycle {
-    Planned = 1,
-    Active,
-    Finished,
+    Open = 1,
+    // A save may happen during active work. Only finish records the author's handoff.
+    Finished = 3,
     Landed,
     Abandoned,
-    Suspended,
 }
 impl Wire for Lifecycle {
     fn value(&self) -> Value {
@@ -234,12 +233,10 @@ impl Wire for Lifecycle {
     fn parse(value: Value) -> Result<Self> {
         use Lifecycle::*;
         match u64::parse(value)? {
-            1 => Ok(Planned),
-            2 => Ok(Active),
+            1 => Ok(Open),
             3 => Ok(Finished),
             4 => Ok(Landed),
             5 => Ok(Abandoned),
-            6 => Ok(Suspended),
             _ => Err("unknown lifecycle"),
         }
     }
@@ -267,7 +264,6 @@ fields!(Task {
     8 base: Option<Oid>,
     9 records: Option<Vec<Oid>>,
     10 predecessor: Option<TaskRef>,
-    12 current: Option<Id>,
 });
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {

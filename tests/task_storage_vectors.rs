@@ -48,7 +48,7 @@ fn independent_bytes_round_trip_without_changing_their_meaning() {
     let Entry::Task(task) = object("task") else {
         panic!()
     };
-    assert_eq!(task.lifecycle, storage::Lifecycle::Suspended);
+    assert_eq!(task.lifecycle, storage::Lifecycle::Open);
     assert_eq!(task.items[0].scope, storage::Scope::Workspace(Id([5; 13])));
     assert_eq!(task.items[0].item, Id([6; 13]));
 }
@@ -159,13 +159,16 @@ fn lifecycle_codes_use_the_command_vocabulary() {
     let Entry::Task(mut task) = object("task") else {
         panic!()
     };
-    for (i, state) in [Planned, Active, Finished, Landed, Abandoned, Suspended]
-        .into_iter()
-        .enumerate()
-    {
+    for code in [2, 6] {
+        let mut bytes = valid()["task"].clone();
+        let field = bytes.windows(3).position(|w| w == [5, 1, 6]).unwrap();
+        bytes[field + 1] = code;
+        assert!(Document::read(&bytes).is_err());
+    }
+    for (code, state) in [(1, Open), (3, Finished), (4, Landed), (5, Abandoned)] {
         task.lifecycle = state;
         let bytes = Entry::Task(task.clone()).bytes().unwrap();
-        assert!(bytes.windows(2).any(|s| s == [5, (i + 1) as u8]));
+        assert!(bytes.windows(2).any(|s| s == [5, code]));
         assert_eq!(
             Document::read(&bytes).unwrap(),
             Document::Known(Entry::Task(task.clone()))
