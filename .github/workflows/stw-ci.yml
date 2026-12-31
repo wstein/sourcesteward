@@ -36,6 +36,13 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Check CI evidence logic
         run: python3 -m unittest discover -s .github/tests -p 'test_ci_evidence.py'
+      - name: Check the web page
+        working-directory: web
+        run: |
+          node --version
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          npm run check
       - name: Run locked tests
         run: cargo test --locked
 
