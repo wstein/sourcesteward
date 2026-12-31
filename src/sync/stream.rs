@@ -110,7 +110,7 @@ fn track(r: &gix::Repository, name: &str, remote: &RemoteName, tip: ObjectId) ->
     let previous = tracking.tip.map_or(PreviousValue::MustNotExist, |old| {
         PreviousValue::MustExistAndMatch(old.into())
     });
-    r.reference(full.as_str(), tip, previous, "stw pull: upstream Stream")
+    r.reference(full.as_str(), tip, previous, "pull: upstream Stream")
         .map_err(blocked)?;
     Ok(())
 }
