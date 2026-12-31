@@ -4,6 +4,7 @@ mod storage;
 
 use std::collections::BTreeMap;
 use storage::{Actor, Document, Entry, Id, Oid, RevisionRef, WorkItemRef};
+use stw::sha256;
 
 fn unhex(s: &str) -> Vec<u8> {
     assert_eq!(s.len() % 2, 0);
@@ -59,7 +60,7 @@ fn independent_bytes_round_trip_without_changing_their_meaning() {
         panic!()
     };
     assert_eq!(task.lifecycle, storage::Lifecycle::Suspended);
-    assert_eq!(task.items[0].workspace, Id([5; 13]));
+    assert_eq!(task.items[0].scope, storage::Scope::Workspace(Id([5; 13])));
     assert_eq!(task.items[0].item, Id([6; 13]));
 }
 
@@ -69,9 +70,11 @@ fn malformed_bytes_and_invalid_bindings_are_refused() {
     assert_eq!(cases.len(), 19);
     for (name, raw) in cases {
         let rejected = match name.as_str() {
-            "wi-text" | "wi-too-short" | "wi-wrong-scope-for-dayboard" => {
-                WorkItemRef::read(&raw).is_err()
-            }
+            "wi-wrong-scope-for-dayboard" => WorkItemRef::read(&raw)
+                .unwrap()
+                .dayboard(Id([5; 13]))
+                .is_err(),
+            "wi-text" | "wi-too-short" => WorkItemRef::read(&raw).is_err(),
             "digest-algorithm" => RevisionRef::read(&raw).is_err(),
             "short-oid" => Oid::read(&raw).is_err(),
             "number-collision" => {
@@ -152,4 +155,119 @@ fn unknown_versions_remain_opaque_and_known_bytes_are_strict() {
     assert!(Document::read(&[0x9f, 0xff]).is_err());
     assert!(Document::read(&[0x81; 256]).is_err());
     assert!(Document::read(&[0x5b, 255, 255, 255, 255, 255, 255, 255, 255]).is_err());
+}
+
+#[test]
+fn native_saves_need_declared_names_and_imports_preserve_absence() {
+    let Entry::Occurrence(mut row) = object("occurrence") else {
+        panic!()
+    };
+    let Entry::Occurrence(imported) = object("occurrence-import") else {
+        panic!()
+    };
+    assert_eq!(imported.saved_by, None);
+    assert_eq!(imported.saved_at, None);
+    imported
+        .check_manifest(&valid()["manifest-import"])
+        .unwrap();
+    row.saved_by = Some(Actor::Declared("  ".into()));
+    assert!(Entry::Occurrence(row.clone()).bytes().is_err());
+    row.saved_by = Some(Actor::Unknown);
+    assert!(Entry::Occurrence(row.clone()).bytes().is_err());
+    row.saved_by = Some(Actor::Declared("ana".into()));
+    row.saved_at = None;
+    assert!(Entry::Occurrence(row).bytes().is_err());
+}
+
+#[test]
+fn sets_are_sorted_on_write_but_record_order_is_never_repaired() {
+    let Entry::Task(mut task) = object("task") else {
+        panic!()
+    };
+    let mut more = task.items[0].clone();
+    more.item = Id([7; 13]);
+    task.items.push(more.clone());
+    let expected = Entry::Task(task.clone()).bytes().unwrap();
+    task.items.reverse();
+    assert_eq!(Entry::Task(task.clone()).bytes().unwrap(), expected);
+    task.items.push(more);
+    assert!(Entry::Task(task).bytes().is_err());
+    let Entry::Manifest(mut m) = object("manifest") else {
+        panic!()
+    };
+    let middle = Oid::Sha1([77; 20]);
+    m.records.insert(0, middle);
+    let links = [(middle, m.base), (m.head, middle)];
+    let parent = |oid| links.iter().find(|(id, _)| *id == oid).map(|p| p.1);
+    m.check_parents(parent).unwrap();
+    m.records.reverse();
+    assert!(m.check_parents(parent).is_err());
+    m.records = vec![m.head];
+    assert!(m.check_parents(parent).is_err());
+    let entry = Entry::Manifest(m);
+    let bytes = entry.bytes().unwrap();
+    assert!(Document::read(&bytes).is_ok());
+}
+
+#[test]
+fn both_sides_of_the_git_fixture_are_actual_commit_object_names() {
+    let data: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/task_storage/git.json")).unwrap();
+    for key in ["base", "head"] {
+        let raw = data[key].as_str().unwrap().as_bytes();
+        let oid =
+            gix::objs::compute_hash(gix::hash::Kind::Sha1, gix::objs::Kind::Commit, raw).unwrap();
+        assert_eq!(oid.to_string(), Oid::read(&valid()[key]).unwrap().hex());
+    }
+}
+
+#[test]
+fn an_unknown_schema_keeps_unknown_values_verbatim() {
+    let mut future = valid()["repo"].clone();
+    future[0] = 0xa5;
+    future[6] = 23;
+    future.extend([9, 0xf5]);
+    assert_eq!(Document::read(&future).unwrap(), Document::Opaque(&future));
+    future[6] = 1;
+    assert!(Document::read(&future).is_err());
+}
+
+#[test]
+fn work_items_distinguish_repository_scope_from_dayboard_scope() {
+    let v = valid();
+    let mut repo = v["wi-ref"].clone();
+    repo[2] = 1;
+    let item = WorkItemRef::read(&repo).unwrap();
+    assert_eq!(item.bytes(), repo);
+    assert!(item.dayboard(Id([5; 13])).is_err());
+    let board = WorkItemRef::read(&v["wi-ref"]).unwrap();
+    assert_eq!(board.dayboard(Id([5; 13])).unwrap(), Id([6; 13]));
+    assert!(board.dayboard(Id([1; 13])).is_err());
+}
+
+#[test]
+fn payloads_have_one_unambiguous_spelling_in_closed_schemas() {
+    let v = valid();
+    let mut extra = v["repo"].clone();
+    extra[0] += 1;
+    extra.extend([8, 1]);
+    assert!(Document::read(&extra).is_err());
+    let mut malformed = v["actor-name"].clone();
+    *malformed.last_mut().unwrap() = 255;
+    assert!(Actor::read(&malformed).is_err());
+    for bytes in [
+        &[0xa1, 0, 0xf6][..],
+        &[0xa1, 0, 0x7f, 0xff],
+        &[0xa1, 0, 0xc0, 0x61, b'x'],
+    ] {
+        assert!(Actor::read(bytes).is_err());
+    }
+    let Entry::Integration(mut landing) = object("integration") else {
+        panic!()
+    };
+    landing.actor = Actor::Unknown;
+    assert!(Entry::Integration(landing.clone()).bytes().is_err());
+    landing.actor = Actor::Declared("ana".into());
+    landing.members.push(landing.members[0].clone());
+    assert!(Entry::Integration(landing).bytes().is_err());
 }
