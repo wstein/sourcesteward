@@ -218,17 +218,21 @@ stw serve path/to/repo another/repo
 
 `stw serve` shows the Tasks of the named repositories (default: the current
 one) at `http://127.0.0.1:8780/`: what waits for you, the open Tasks and the
-repositories. The twelve bars on a card count what stw recorded about the Task
-in the last hour (create, start, commit); a commit made with plain `git commit`
-is seen once stw records it. A card shows
-the state of the Task, the files and lines from its base to its checkout, and
-the signs of the tools of author and holder: from the holder's name, else from
-the `Co-Authored-By` line of the youngest Record. A star marks a Task in this
-browser. Commits of a default branch that its upstream lacks wait at the top,
-with the command to push them; only that command names a path of this machine. Folders of the same name are shown with their parent folder. The
-page names what it does not have yet, the focus star among it. It only reads: it answers GET requests on this machine, under
-the names `127.0.0.1` and `localhost`. The data is at `/api/v1/overview`, and
-`/api/v1/events` says when to read it again. Apart from that command answers carry no local paths.
+repositories. Folders of the same name are shown with their parent folder.
+
+A card shows the state of the Task, the files and lines from its base to its
+checkout, and the signs of the tools of author and holder: from the holder's
+name, else from the `Co-Authored-By` line of the youngest Record. Its twelve
+bars count what stw recorded about the Task in the last hour (create, start,
+commit); a commit made with plain `git commit` is seen once stw records it. A
+star marks a Task in this browser. Commits of a default branch that its
+upstream lacks wait at the top, with the command to push them. The foot of the
+page names what it does not have yet.
+
+The page only reads: it answers GET requests on this machine, under the names
+`127.0.0.1` and `localhost`. The data is at `/api/v1/overview`, and
+`/api/v1/events` says when to read it again. Only the push command names a
+path of this machine.
 
 The page is the Svelte app in `web/`. Its build is committed, so building
 `stw` needs no Node. After a change there, run `npm ci`, `npm test`,
