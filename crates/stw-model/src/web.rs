@@ -158,6 +158,8 @@ pub enum FileKind {
     Submodule,
     /// A secret name in a checkout: not read.
     Secret,
+    /// Stored through a filter program, which is not run.
+    Filtered,
     /// Not read in time.
     Unread,
 }
@@ -188,6 +190,8 @@ pub enum LineKind {
     Context,
     Added,
     Removed,
+    /// A remark of Git about the line before.
+    Note,
 }
 
 record!(WebLine {

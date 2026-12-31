@@ -6,7 +6,7 @@ use gix::bstr::{BString, ByteSlice};
 use gix::objs::tree::EntryKind;
 use gix::ObjectId;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 /// More paths than this and the checkout stays unread.
@@ -20,8 +20,8 @@ pub(crate) type Stored = Option<(EntryKind, ObjectId)>;
 pub(crate) enum New {
     Gone,
     Object(EntryKind, ObjectId),
-    /// As the checkout holds it.
-    Disk,
+    /// As the checkout holds it, with this mode.
+    Disk(EntryKind),
 }
 
 #[derive(Debug)]
@@ -58,11 +58,12 @@ pub(crate) fn between(
     let index = repo
         .index_or_empty()
         .map_err(|why| Error::repository(why.to_string()))?;
+    let mut disk = Disk::new(repo, top)?;
     for path in candidates(repo, deadline)? {
-        if same(repo, head, top, &path)? {
+        if disk.same(head, &path)? {
             continue;
         }
-        let present = found_on_disk(top, &path)?.is_some_and(|meta| !meta.is_dir());
+        let present = disk.kind(&path, tree_entry(head, &path)?)?;
         let untracked = index.entry_by_path(path.as_bstr()).is_none()
             && head.lookup_entry(path.split_str("/"))?.is_none();
         let old = tree_entry(base, &path)?;
@@ -75,7 +76,7 @@ pub(crate) fn between(
             unsaved: true,
             untracked,
         });
-        entry.new = if present { New::Disk } else { New::Gone };
+        entry.new = present.map_or(New::Gone, New::Disk);
         entry.unsaved = true;
         entry.untracked = untracked;
     }
@@ -84,7 +85,7 @@ pub(crate) fn between(
     for entry in found.into_values() {
         let nothing = match (entry.old, entry.new) {
             (None, New::Gone) => true,
-            (Some(_), New::Disk) if entry.old_path.is_none() => same(repo, base, top, &entry.path)?,
+            (Some(_), New::Disk(_)) if entry.old_path.is_none() => disk.same(base, &entry.path)?,
             _ => false,
         };
         // It stays listed while the checkout differs from its last commit.
@@ -142,6 +143,8 @@ pub(crate) enum Content {
     /// A submodule, by its commit; or a folder, a nested repository.
     Submodule(Option<ObjectId>),
     TooLarge,
+    /// Stored through a filter program, which is not run.
+    Filtered,
 }
 
 pub(crate) enum Sides {
@@ -151,12 +154,17 @@ pub(crate) enum Sides {
     Submodule(Option<ObjectId>, Option<ObjectId>),
     /// A secret name: never read for a checkout.
     Secret,
+    Filtered,
 }
 
-/// Both sides of an entry for reading lines. With `top` this is the view of a checkout, which shows nothing of a
+/// Both sides of an entry for reading lines. With `disk` this is the view of a checkout, which shows nothing of a
 /// file with a secret name; a commit shows it, as the present viewer does.
-pub(crate) fn sides(repo: &gix::Repository, entry: &Entry, top: Option<&Path>) -> Result<Sides> {
-    if top.is_some()
+pub(crate) fn sides(
+    repo: &gix::Repository,
+    entry: &Entry,
+    disk: Option<&mut Disk<'_>>,
+) -> Result<Sides> {
+    if disk.is_some()
         && (is_sensitive(&entry.path) || entry.old_path.as_ref().is_some_and(is_sensitive))
     {
         return Ok(Sides::Secret);
@@ -165,9 +173,9 @@ pub(crate) fn sides(repo: &gix::Repository, entry: &Entry, top: Option<&Path>) -
         None => Content::Absent,
         Some((kind, id)) => stored(repo, kind, id)?,
     };
-    let new = match (entry.new, top) {
+    let new = match (entry.new, disk) {
         (New::Object(kind, id), _) => stored(repo, kind, id)?,
-        (New::Disk, Some(top)) => on_disk(top, &entry.path)?,
+        (New::Disk(_), Some(disk)) => disk.read(&entry.path)?,
         _ => Content::Absent,
     };
     let id = |content: &Content| match content {
@@ -177,10 +185,13 @@ pub(crate) fn sides(repo: &gix::Repository, entry: &Entry, top: Option<&Path>) -
     if matches!(old, Content::Submodule(_)) || matches!(new, Content::Submodule(_)) {
         return Ok(Sides::Submodule(id(&old), id(&new)));
     }
+    if matches!(new, Content::Filtered) {
+        return Ok(Sides::Filtered);
+    }
     let bytes = |content| match content {
         Content::Absent => Some(Vec::new()),
         Content::File(data) | Content::Link(data) => Some(data),
-        Content::Submodule(_) | Content::TooLarge => None,
+        Content::Submodule(_) | Content::TooLarge | Content::Filtered => None,
     };
     Ok(match (bytes(old), bytes(new)) {
         (Some(old), Some(new)) if patch_id::is_binary(&old) || patch_id::is_binary(&new) => {
@@ -229,6 +240,11 @@ pub(crate) fn is_sensitive(path: &BString) -> bool {
 fn candidates(repo: &gix::Repository, deadline: Instant) -> Result<Vec<BString>> {
     let items = repo
         .status(gix::progress::Discard)?
+        // Only the commit of a submodule: a look into its files would follow its own configuration.
+        .index_worktree_submodules(gix::status::Submodule::Given {
+            ignore: gix::submodule::config::Ignore::Dirty,
+            check_dirty: false,
+        })
         .untracked_files(gix::status::UntrackedFiles::Files)
         .tree_index_track_renames(gix::status::tree_index::TrackRenames::Disabled)
         // Pairing renames would read untracked files, secret ones among them.
@@ -240,6 +256,15 @@ fn candidates(repo: &gix::Repository, deadline: Instant) -> Result<Vec<BString>>
             return Err(Error::preflight("too much to read"));
         }
         paths.insert(item?.location().to_owned());
+    }
+    // A submodule that no `.gitmodules` names is not part of the status.
+    let index = repo
+        .index_or_empty()
+        .map_err(|why| Error::repository(why.to_string()))?;
+    for entry in index.entries() {
+        if entry.mode == gix::index::entry::Mode::COMMIT {
+            paths.insert(entry.path(&index).to_owned());
+        }
     }
     Ok(paths.into_iter().collect())
 }
@@ -284,55 +309,150 @@ fn found_on_disk(top: &Path, path: &BString) -> Result<Option<std::fs::Metadata>
         .flatten())
 }
 
-fn on_disk(top: &Path, path: &BString) -> Result<Content> {
-    let file = place(top, path)?;
-    let Some(meta) = found_on_disk(top, path)? else {
-        return Ok(Content::Absent);
-    };
-    Ok(if meta.is_symlink() {
-        let target = std::fs::read_link(&file)?;
-        let target = gix::path::into_bstr(target);
-        let target = target.map_err(|why| Error::repository(why.to_string()))?;
-        Content::Link(target.into_owned().into())
-    } else if !meta.is_file() {
-        Content::Submodule(None)
-    } else if meta.len() > BYTES {
-        Content::TooLarge
-    } else {
-        Content::File(std::fs::read(&file)?)
-    })
+/// The commit a submodule's clone in the checkout stands on; `None` where the folder holds no clone.
+fn submodule_head(dir: &Path) -> Option<ObjectId> {
+    if !dir.join(".git").exists() {
+        return None;
+    }
+    let repo = crate::repo::open_isolated(dir).ok()?;
+    repo.head_id().ok().map(|id| id.detach())
 }
 
-/// Whether the checkout holds at `path` what `tree` holds there.
-fn same(repo: &gix::Repository, tree: &gix::Tree<'_>, top: &Path, path: &BString) -> Result<bool> {
-    let entry = tree.lookup_entry(path.split_str("/"))?;
-    let meta = found_on_disk(top, path)?;
-    let (Some(entry), Some(meta)) = (&entry, &meta) else {
-        // A folder in place of nothing is no file.
-        return Ok(entry.is_none() && meta.is_none_or(|meta| meta.is_dir()));
-    };
-    Ok(match entry.mode().kind() {
-        EntryKind::Commit => meta.is_dir(),
-        kind => {
-            let executable =
-                std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o100 != 0;
-            let same_kind = match kind {
-                EntryKind::Link => meta.is_symlink(),
-                EntryKind::Blob => meta.is_file() && !executable,
-                EntryKind::BlobExecutable => meta.is_file() && executable,
-                _ => false,
-            };
-            // A file with a secret name is not opened here: a candidate of the status is taken as changed.
-            if !same_kind || meta.len() != entry.id().header()?.size() || is_sensitive(path) {
-                return Ok(false);
-            }
-            let (Content::File(data) | Content::Link(data)) = on_disk(top, path)? else {
-                // Too large to compare: take it as changed.
-                return Ok(false);
-            };
-            gix::objs::compute_hash(repo.object_hash(), gix::object::Kind::Blob, &data)
-                .map_err(|why| Error::repository(why.to_string()))?
-                == entry.object_id()
+/// The checkout, read as Git would store it: line endings and encodings converted. No filter program runs, as
+/// `repo::open` drops them; a file that names one is not compared.
+pub(crate) struct Disk<'repo> {
+    top: PathBuf,
+    repo: &'repo gix::Repository,
+    pipeline: gix::filter::Pipeline<'repo>,
+    index: gix::worktree::IndexPersistedOrInMemory,
+    attributes: gix::AttributeStack<'repo>,
+    /// `core.filemode`: whether the executable bit of the checkout means anything.
+    filemode: bool,
+}
+
+impl<'repo> Disk<'repo> {
+    pub(crate) fn new(repo: &'repo gix::Repository, top: &Path) -> Result<Self> {
+        let failed = |why: String| Error::repository(why);
+        let (pipeline, index) = repo
+            .filter_pipeline(None)
+            .map_err(|why| failed(why.to_string()))?;
+        let attributes = repo
+            .attributes_only(
+                &index,
+                gix::worktree::stack::state::attributes::Source::WorktreeThenIdMapping,
+            )
+            .map_err(|why| failed(why.to_string()))?;
+        Ok(Disk {
+            top: top.to_owned(),
+            repo,
+            pipeline,
+            index,
+            attributes,
+            filemode: repo
+                .config_snapshot()
+                .boolean("core.filemode")
+                .unwrap_or(true),
+        })
+    }
+
+    /// The mode the checkout has at `path`; `before` answers where the bit is not tracked. `None` where no file,
+    /// link or submodule is.
+    fn kind(&self, path: &BString, before: Stored) -> Result<Option<EntryKind>> {
+        let Some(meta) = found_on_disk(&self.top, path)? else {
+            return Ok(None);
+        };
+        Ok(if meta.is_symlink() {
+            Some(EntryKind::Link)
+        } else if meta.is_dir() {
+            submodule_head(&place(&self.top, path)?).map(|_| EntryKind::Commit)
+        } else if !meta.is_file() {
+            None
+        } else if !self.filemode {
+            Some(match before {
+                Some((EntryKind::BlobExecutable, _)) => EntryKind::BlobExecutable,
+                _ => EntryKind::Blob,
+            })
+        } else if std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o100 != 0 {
+            Some(EntryKind::BlobExecutable)
+        } else {
+            Some(EntryKind::Blob)
+        })
+    }
+
+    /// Whether the attributes of `path` name a filter.
+    pub(crate) fn filtered(&mut self, path: &BString) -> Result<bool> {
+        let mut found = self.attributes.selected_attribute_matches(["filter"]);
+        self.attributes
+            .at_entry(path.as_bstr(), None)?
+            .matching_attributes(&mut found);
+        let named = found
+            .iter_selected()
+            .any(|one| matches!(one.assignment.state, gix::attrs::StateRef::Value(_)));
+        Ok(named)
+    }
+
+    fn read(&mut self, path: &BString) -> Result<Content> {
+        let file = place(&self.top, path)?;
+        let Some(meta) = found_on_disk(&self.top, path)? else {
+            return Ok(Content::Absent);
+        };
+        if meta.is_symlink() {
+            let target = std::fs::read_link(&file)?;
+            let target = gix::path::into_bstr(target);
+            let target = target.map_err(|why| Error::repository(why.to_string()))?;
+            return Ok(Content::Link(target.into_owned().into()));
         }
-    })
+        if !meta.is_file() {
+            return Ok(Content::Submodule(submodule_head(&file)));
+        }
+        if meta.len() > BYTES {
+            return Ok(Content::TooLarge);
+        }
+        if self.filtered(path)? {
+            return Ok(Content::Filtered);
+        }
+        let raw = std::fs::read(&file)?;
+        let relative = gix::path::from_bstr(path.as_bstr())
+            .map_err(|why| Error::repository(why.to_string()))?;
+        let mut stored = Vec::new();
+        // A conversion that Git would refuse (`core.safecrlf`) leaves the file not compared.
+        let converted = self
+            .pipeline
+            .convert_to_git(raw.as_slice(), &relative, &self.index);
+        Ok(match converted {
+            Ok(mut out) => {
+                std::io::Read::read_to_end(&mut out, &mut stored)?;
+                Content::File(stored)
+            }
+            Err(_) => Content::Filtered,
+        })
+    }
+
+    /// Whether the checkout holds at `path` what `tree` holds there.
+    fn same(&mut self, tree: &gix::Tree<'_>, path: &BString) -> Result<bool> {
+        let entry = tree.lookup_entry(path.split_str("/"))?;
+        let meta = found_on_disk(&self.top, path)?;
+        let (Some(entry), Some(meta)) = (&entry, &meta) else {
+            // A folder in place of nothing is no file.
+            return Ok(entry.is_none() && meta.is_none_or(|meta| meta.is_dir()));
+        };
+        let kind = entry.mode().kind();
+        if kind == EntryKind::Commit {
+            // A submodule without its clone has not moved.
+            return Ok(meta.is_dir()
+                && submodule_head(&place(&self.top, path)?)
+                    .is_none_or(|head| head == entry.object_id()));
+        }
+        // A file with a secret name is not opened here: a candidate of the status is taken as changed.
+        if self.kind(path, Some((kind, entry.object_id())))? != Some(kind) || is_sensitive(path) {
+            return Ok(false);
+        }
+        let (Content::File(data) | Content::Link(data)) = self.read(path)? else {
+            // Too large or filtered to compare: take it as changed.
+            return Ok(false);
+        };
+        let hash = gix::objs::compute_hash(self.repo.object_hash(), gix::object::Kind::Blob, &data)
+            .map_err(|why| Error::repository(why.to_string()))?;
+        Ok(hash == entry.object_id())
+    }
 }

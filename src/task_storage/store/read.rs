@@ -28,6 +28,8 @@ pub struct Task {
     pub state: State,
     /// Name of the target Stream.
     pub stream: Option<String>,
+    /// The branch of the Stream.
+    pub branch: Option<String>,
     pub holder: Option<String>,
     /// The checkout of the claim in this clone.
     pub worktree: Option<PathBuf>,
@@ -154,6 +156,7 @@ fn read(
         title: None,
         state: State::Unknown,
         stream: None,
+        branch: None,
         holder: None,
         worktree: None,
         created_at: None,
@@ -176,6 +179,7 @@ fn read(
         .iter()
         .find(|stream| stream.id == task.target);
     row.stream = stream.map(|stream| stream.name.clone());
+    row.branch = stream.map(|stream| stream.branch.clone());
     row.records = task.records.as_ref().map(Vec::len);
     let records: Vec<gix::ObjectId> = (task.records.iter().flatten())
         .filter_map(|record| gix::ObjectId::from_hex(record.hex().as_bytes()).ok())

@@ -4,7 +4,7 @@ use super::numbers::Numbers;
 use super::snapshot;
 use crate::overview::{self, State};
 use crate::repo;
-use crate::task::changes::{self, Entry, New, Sides};
+use crate::task::changes::{self, Disk, Entry, New, Sides};
 use gix::bstr::ByteSlice;
 use gix::objs::tree::EntryKind;
 use gix::ObjectId;
@@ -100,12 +100,14 @@ fn files(
     top: Option<&Path>,
     deadline: Instant,
 ) -> WebFiles {
+    let mut disk = top.and_then(|top| Disk::new(repo, top).ok());
     let files = entries
         .iter()
         .take(FILES)
         .map(|entry| {
-            let sides = (Instant::now() < deadline)
-                .then(|| changes::sides(repo, entry, top).ok())
+            // Without the reader of the checkout its files are not read, a secret one never.
+            let sides = (Instant::now() < deadline && (top.is_none() || disk.is_some()))
+                .then(|| changes::sides(repo, entry, disk.as_mut()).ok())
                 .flatten();
             let counts = match &sides {
                 Some(Sides::Text(old, new)) => Some(changes::count(old, new)),
@@ -113,8 +115,8 @@ fn files(
             };
             let kind_of = |side: Option<EntryKind>| side.map(mode);
             let new_kind = match entry.new {
-                New::Object(kind, _) => Some(kind),
-                _ => None,
+                New::Object(kind, _) | New::Disk(kind) => Some(kind),
+                New::Gone => None,
             };
             let modes = (kind_of(entry.old.map(|(kind, _)| kind)), kind_of(new_kind));
             WebFile {
@@ -156,12 +158,16 @@ fn kind(sides: Option<&Sides>) -> FileKind {
         Some(Sides::Large) => FileKind::Large,
         Some(Sides::Submodule(..)) => FileKind::Submodule,
         Some(Sides::Secret) => FileKind::Secret,
+        Some(Sides::Filtered) => FileKind::Filtered,
         None => FileKind::Unread,
     }
 }
 
 fn diff(repo: &gix::Repository, entry: &Entry, top: Option<&Path>) -> WebDiff {
-    let sides = changes::sides(repo, entry, top).ok();
+    let mut disk = top.and_then(|top| Disk::new(repo, top).ok());
+    let sides = (top.is_none() || disk.is_some())
+        .then(|| changes::sides(repo, entry, disk.as_mut()).ok())
+        .flatten();
     let mut out = WebDiff {
         path: entry.path.to_str_lossy().into_owned(),
         kind: kind(sides.as_ref()),
@@ -207,7 +213,9 @@ fn lines(old: &[u8], new: &[u8], out: &mut WebDiff) {
                 out.cut = true;
                 return;
             }
+            let whole = line.ends_with(b"\n");
             let line = line.strip_suffix(b"\n").unwrap_or(line);
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
             let mut text = line.to_str_lossy().into_owned();
             if let Some((at, _)) = text.char_indices().nth(LINE) {
                 text.truncate(at);
@@ -230,6 +238,14 @@ fn lines(old: &[u8], new: &[u8], out: &mut WebDiff) {
                 new,
                 text,
             });
+            if !whole {
+                out.lines.push(WebLine {
+                    kind: LineKind::Note,
+                    old: None,
+                    new: None,
+                    text: "No newline at end of file".into(),
+                });
+            }
         }
     }
 }
@@ -299,8 +315,7 @@ fn shortened(text: &str) -> (String, bool) {
 }
 
 fn stream_tip(found: &Found) -> Option<ObjectId> {
-    let name = found.task.stream.as_deref()?;
-    repo::resolve(&found.repo, &format!("refs/heads/{name}"))
+    repo::resolve(&found.repo, found.task.branch.as_deref()?)
 }
 
 pub(super) fn task(

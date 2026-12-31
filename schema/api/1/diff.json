@@ -25,6 +25,13 @@
           "type": "string"
         },
         {
+          "description": "Stored through a filter program, which is not run.",
+          "examples": [
+            "filtered"
+          ],
+          "type": "string"
+        },
+        {
           "description": "Not read in time.",
           "examples": [
             "unread"
@@ -48,6 +55,13 @@
           "description": "The header of a hunk.",
           "examples": [
             "hunk"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A remark of Git about the line before.",
+          "examples": [
+            "note"
           ],
           "type": "string"
         }

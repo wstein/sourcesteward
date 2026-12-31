@@ -34,6 +34,13 @@
           "type": "string"
         },
         {
+          "description": "Stored through a filter program, which is not run.",
+          "examples": [
+            "filtered"
+          ],
+          "type": "string"
+        },
+        {
           "description": "Not read in time.",
           "examples": [
             "unread"

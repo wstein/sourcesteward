@@ -1,7 +1,7 @@
 //! What a Task changed, from its base to its checkout: files and lines, saved, unsaved and untracked. Reads only,
 //! starts no program, and stops at its limits with "unknown" rather than a part of the answer.
 use crate::error::{Error, Result};
-use crate::task::changes::{self, Sides};
+use crate::task::changes::{self, Disk, Sides};
 use gix::ObjectId;
 use std::path::Path;
 use std::time::Instant;
@@ -73,20 +73,32 @@ fn read(
     let unsaved = entries.iter().filter(|entry| entry.unsaved).count();
     found.files = Some((entries.len() - unsaved) as u64);
     found.unsaved = checkout.then_some(unsaved as u64);
+    let mut disk = top.map(|top| Disk::new(&repo, top)).transpose()?;
+    // Whether a file behind a filter program differs from its commit is not known.
+    if let Some(disk) = &mut disk {
+        for entry in entries.iter().filter(|entry| entry.unsaved) {
+            if disk.filtered(&entry.path)? {
+                found.unsaved = None;
+                return Ok(found);
+            }
+        }
+    }
     let (mut added, mut removed) = (0u64, 0u64);
     for entry in &entries {
         // A secret name leaves the lines unknown, here also without a checkout; a binary file has none.
         if Instant::now() >= deadline || changes::is_sensitive(&entry.path) {
             return Ok(found);
         }
-        match changes::sides(&repo, entry, top)? {
+        match changes::sides(&repo, entry, disk.as_mut())? {
             Sides::Text(old, new) => {
                 let count = changes::count(&old, &new);
                 added += count.0;
                 removed += count.1;
             }
             Sides::Binary => {}
-            Sides::Large | Sides::Secret | Sides::Submodule(..) => return Ok(found),
+            Sides::Large | Sides::Secret | Sides::Filtered | Sides::Submodule(..) => {
+                return Ok(found)
+            }
         }
     }
     found.added = Some(added);

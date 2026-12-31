@@ -3,7 +3,7 @@
 mod isolate;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -945,4 +945,320 @@ fn a_task_reads_nothing_beyond_a_link_and_bounds_its_list() {
     assert_eq!(file["kind"], "submodule", "{found}");
     let (_, diff) = server.get(&format!("{address}/commits/{commit}/diff/{at}"));
     assert!(diff["new_commit"].is_string(), "{diff}");
+}
+
+/// `git diff`'s added and removed lines of one file of the checkout against `base`.
+fn numstat(checkout: &PathBuf, base: &str, path: &str) -> (u64, u64) {
+    let out = git(checkout, &["diff", "--numstat", base, "--", path]);
+    let mut parts = out.split_whitespace().map(|n| n.parse().unwrap());
+    (parts.next().unwrap(), parts.next().unwrap())
+}
+
+#[test]
+fn no_control_or_direction_character_reaches_the_page() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    stw(&one, &["init"]);
+    let (id, tree) = started(&one, "ti\u{202e}tle", "starter");
+    let name = "od\u{202e}d";
+    std::fs::write(tree.join(name), "a\t\u{202e}b\u{1b}[31m\r\nc\u{2028}d\n").unwrap();
+    git(&tree, &["add", name]);
+    let message = "su\u{202e}bject\n\nbo\u{200f}dy\tkept\nsecond line";
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&tree)
+        .env("STW_ACTOR", "starter")
+        .args(["commit", "-m", message, name])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let server = Server::start(&[&one]);
+    let address = server.task(&id);
+    let (_, page) = server.get(&address);
+    let commit = format!(
+        "{address}/commits/{}",
+        page["records"][0]["id"].as_str().unwrap()
+    );
+    let (at, _) = file_of(&page["files"], "od\u{fffd}d");
+    let diff = server.get(&format!("{address}/diff/{at}")).1;
+    assert_eq!(
+        texts(&diff, "added"),
+        ["a\t\u{fffd}b\u{fffd}[31m", "c\u{fffd}d"]
+    );
+    let found = server.get(&commit).1;
+    assert_eq!(
+        found["message"],
+        "su\u{fffd}bject\n\nbo\u{fffd}dy\tkept\nsecond line\n"
+    );
+    assert_eq!(page["records"][0]["subject"], "su\u{fffd}bject");
+    assert_eq!(page["task"]["title"], "ti\u{fffd}tle");
+    for answer in [&server.overview(), &page, &found, &diff] {
+        let text = answer.to_string();
+        let bad = |c: char| {
+            matches!(c, '\u{80}'..='\u{9f}' | '\u{61c}' | '\u{200e}' | '\u{200f}'
+                | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{7f}')
+        };
+        assert!(
+            !text.chars().any(bad) && !text.contains("\\u001b"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn an_uncommitted_change_of_mode_or_type_is_named() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    std::fs::write(one.join("run"), "x\n").unwrap();
+    std::fs::write(one.join("linked"), "x\n").unwrap();
+    git(&one, &["add", "."]);
+    git(&one, &["commit", "-q", "-m", "files"]);
+    stw(&one, &["init"]);
+    let (id, tree) = started(&one, "modes", "starter");
+    std::fs::set_permissions(tree.join("run"), PermissionsExt::from_mode(0o755)).unwrap();
+    std::fs::remove_file(tree.join("linked")).unwrap();
+    std::os::unix::fs::symlink("run", tree.join("linked")).unwrap();
+    let server = Server::start(&[&one]);
+    let (_, page) = server.get(&server.task(&id));
+    let run = file_of(&page["files"], "run").1;
+    assert_eq!(run["mode"], "100644 → 100755", "{page}");
+    assert_eq!(
+        file_of(&page["files"], "linked").1["mode"],
+        "100644 → 120000"
+    );
+}
+
+#[test]
+fn numbers_are_those_of_git_diff_and_no_filter_program_starts() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    std::fs::write(
+        one.join(".gitattributes"),
+        "*.bat text eol=crlf\n*.dat filter=demo\n",
+    )
+    .unwrap();
+    std::fs::write(one.join("run.bat"), "a\r\nb\r\nc\r\n").unwrap();
+    std::fs::write(one.join("plain.txt"), "a\nb\nc\n").unwrap();
+    std::fs::write(one.join("big.dat"), "a\n").unwrap();
+    git(&one, &["add", "."]);
+    git(&one, &["commit", "-q", "-m", "files"]);
+    git(&one, &["config", "core.autocrlf", "true"]);
+    stw(&one, &["init"]);
+    let (id, tree) = started(&one, "eol", "starter");
+    let marker = temp.path().join("started");
+    let program = format!("touch {} && cat", marker.display());
+    git(&one, &["config", "filter.demo.clean", &program]);
+    git(&one, &["config", "filter.demo.smudge", &program]);
+    std::fs::write(tree.join("run.bat"), "a\r\nB\r\nc\r\n").unwrap();
+    std::fs::write(tree.join("plain.txt"), "a\r\nB\r\nc\r\n").unwrap();
+    let base = git(&tree, &["rev-parse", "HEAD"]);
+    let server = Server::start(&[&one]);
+    let found = counted(&server);
+    let (added, removed) = (
+        numstat(&tree, &base, "run.bat"),
+        numstat(&tree, &base, "plain.txt"),
+    );
+    assert_eq!((added, removed), ((1, 1), (1, 1)));
+    assert_eq!(
+        task_of(&found, &id)["work"],
+        serde_json::json!({"files": 0, "unsaved": 2, "added": 2, "removed": 2, "unrecorded": 0})
+    );
+    let address = server.task(&id);
+    let (_, page) = server.get(&address);
+    for name in ["run.bat", "plain.txt"] {
+        let (at, file) = file_of(&page["files"], name);
+        assert_eq!(
+            (&file["added"], &file["removed"]),
+            (&1.into(), &1.into()),
+            "{page}"
+        );
+        let diff = server.get(&format!("{address}/diff/{at}")).1;
+        assert_eq!(texts(&diff, "added"), ["B"], "{diff}");
+    }
+
+    // A file that needs a program is not compared, and the numbers say that they do not know.
+    std::fs::write(tree.join("big.dat"), "another\n").unwrap();
+    let (_, page) = server.get(&address);
+    let (_, file) = file_of(&page["files"], "big.dat");
+    assert_eq!(
+        (&file["kind"], &file["added"]),
+        (&"filtered".into(), &serde_json::Value::Null)
+    );
+    assert!(page["task"]["work"]["added"].is_null() && page["task"]["work"]["unsaved"].is_null());
+    assert!(!marker.exists(), "a filter program ran");
+}
+
+#[test]
+fn a_missing_final_newline_is_said() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    std::fs::write(one.join("n"), "n1\nn2\n").unwrap();
+    git(&one, &["add", "n"]);
+    git(&one, &["commit", "-q", "-m", "n"]);
+    stw(&one, &["init"]);
+    let (id, tree) = started(&one, "end", "starter");
+    std::fs::write(tree.join("n"), "n1\nn2").unwrap();
+    let server = Server::start(&[&one]);
+    let address = server.task(&id);
+    let diff = server.get(&format!("{address}/diff/0")).1;
+    assert_eq!(
+        texts(&diff, "note"),
+        ["No newline at end of file"],
+        "{diff}"
+    );
+}
+
+#[test]
+fn a_merge_as_base_and_an_uncommitted_submodule_move() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    let sub = repository(&temp, "one/sub");
+    let old = git(&sub, &["rev-parse", "HEAD"]);
+    let link = format!("160000,{old},sub");
+    git(&one, &["update-index", "--add", "--cacheinfo", &link]);
+    git(&one, &["commit", "-q", "-m", "add sub"]);
+    git(&one, &["checkout", "-q", "-b", "side"]);
+    std::fs::write(one.join("side"), "s\n").unwrap();
+    git(&one, &["add", "side"]);
+    git(&one, &["commit", "-q", "-m", "side"]);
+    git(&one, &["checkout", "-q", "main"]);
+    git(&one, &["merge", "-q", "--no-ff", "-m", "a merge", "side"]);
+    stw(&one, &["init"]);
+    let (id, tree) = started(&one, "merged base", "starter");
+    let clone = tree.join("sub");
+    let _ = std::fs::remove_dir(&clone);
+    git(
+        &one,
+        &[
+            "clone",
+            "-q",
+            sub.to_str().unwrap(),
+            clone.to_str().unwrap(),
+        ],
+    );
+    git(
+        &clone,
+        &[
+            "-c",
+            "user.name=E",
+            "-c",
+            "user.email=e@example.test",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "moved",
+        ],
+    );
+    let new = git(&clone, &["rev-parse", "HEAD"]);
+
+    let server = Server::start(&[&one]);
+    let address = server.task(&id);
+    let (_, page) = server.get(&address);
+    assert_eq!(page["base"]["subject"], "a merge", "{page}");
+    assert_eq!(page["base"]["files"], 1, "against its first parent");
+    let (at, file) = file_of(&page["files"], "sub");
+    assert_eq!(
+        (&file["kind"], &file["unsaved"]),
+        (&"submodule".into(), &true.into())
+    );
+    let diff = server.get(&format!("{address}/diff/{at}")).1;
+    assert_eq!(
+        (&diff["old_commit"], &diff["new_commit"]),
+        (&old.into(), &new.into()),
+        "{diff}"
+    );
+}
+
+/// Publish one file of the metadata tree, as no command of this version can.
+fn put(repo: &Path, temp: &Path, path: &str, data: &[u8]) {
+    let index = temp.join("index");
+    let run = |args: &[&str], input: &[u8]| {
+        let mut child = Command::new("git")
+            .current_dir(repo)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    run(&["read-tree", "refs/stw/v2/state"], b"");
+    let blob = run(&["hash-object", "-w", "--stdin"], data);
+    run(
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("100644,{blob},{path}"),
+        ],
+        b"",
+    );
+    let written = run(&["write-tree"], b"");
+    let commit = run(
+        &[
+            "commit-tree",
+            &written,
+            "-p",
+            "refs/stw/v2/state",
+            "-m",
+            "x",
+        ],
+        b"",
+    );
+    run(&["update-ref", "refs/stw/v2/state", &commit], b"");
+}
+
+#[test]
+fn a_landed_and_an_unreadable_task_open() {
+    use stw::task_storage::{Document, Entry, Lifecycle};
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    stw(&one, &["init"]);
+    let (landed, tree) = started(&one, "done", "starter");
+    std::fs::write(tree.join("a"), "a\n").unwrap();
+    record(&tree, "starter", "a", "feat: a");
+    let broken = stw(&one, &["task", "create", "broken"]);
+    let path = |id: &str| format!("tasks/{}/{id}.cbor", &id[..2]);
+    let spec = format!("refs/stw/v2/state:{}", path(&landed));
+    let raw = Command::new("git")
+        .current_dir(&one)
+        .args(["cat-file", "blob", &spec])
+        .output()
+        .unwrap()
+        .stdout;
+    let Entry::Task(mut task) = Document::read(&raw).unwrap().entry().unwrap().clone() else {
+        panic!("not a Task");
+    };
+    task.lifecycle = Lifecycle::Landed;
+    put(
+        &one,
+        temp.path(),
+        &path(&landed),
+        &Entry::Task(task).bytes().unwrap(),
+    );
+    put(&one, temp.path(), &path(&broken), b"not an object");
+
+    let server = Server::start(&[&one]);
+    let (status, page) = server.get(&server.task(&landed));
+    assert_eq!(
+        (status, &page["task"]["state"]),
+        (200, &"landed".into()),
+        "{page}"
+    );
+    assert_eq!(page["records"][0]["subject"], "feat: a");
+    assert_eq!(file_of(&page["files"], "a").1["status"], "added");
+    let (status, page) = server.get(&server.task(&broken));
+    assert_eq!(
+        (status, &page["task"]["state"]),
+        (200, &"unreadable".into()),
+        "{page}"
+    );
+    for absent in ["base", "files", "records", "checkout", "unrecorded"] {
+        assert!(page[absent].is_null(), "{absent}: {page}");
+    }
 }
