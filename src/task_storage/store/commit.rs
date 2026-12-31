@@ -164,7 +164,34 @@ fn sequence(
     }
 }
 
-/// Only a recorded undo of this Task can shorten the sequence without a reset warning.
+/// A journaled undo is already effective when Git adds replacement commits.
+fn after_undo<'a>(
+    repo: &gix::Repository,
+    top: &Path,
+    id: &str,
+    mut previous: &'a [Oid],
+    base: Oid,
+) -> Result<&'a [Oid]> {
+    let history = crate::journal::list(repo).map_err(refusal)?;
+    while let Some((last, rest)) = previous.split_last() {
+        let from = last.hex();
+        let to = rest.last().copied().unwrap_or(base).hex();
+        if !history.iter().any(|op| {
+            op.change == id
+                && op.is_head()
+                && !op.undone_by.is_empty()
+                && op.worktree == crate::output::p2s(top)
+                && op
+                    .completed()
+                    .any(|e| e.before.as_ref() == Some(&to) && e.after.as_ref() == Some(&from))
+        }) {
+            break;
+        }
+        previous = rest;
+    }
+    Ok(previous)
+}
+
 fn reconcile(
     repo: &gix::Repository,
     top: &Path,
@@ -174,68 +201,53 @@ fn reconcile(
     base: Oid,
     new_base: Oid,
 ) -> Result<()> {
-    if base == new_base && records.starts_with(previous) {
+    let head = records.last().copied().unwrap_or(new_base);
+    if head == previous.last().copied().unwrap_or(base) {
         return Ok(());
     }
-    if records.len() < previous.len() {
-        let old_head = previous.last().copied().unwrap_or(base);
-        let new_head = records.last().copied().unwrap_or(new_base);
-        if !records.is_empty()
-            && repo.find_commit(object(old_head)?)?.tree_id()?
-                == repo.find_commit(object(new_head)?)?.tree_id()?
-        {
-            return Ok(());
-        }
-        let mut current = previous;
-        let history = crate::journal::list(repo).map_err(refusal)?;
-        while current.len() > records.len() {
-            let from = current.last().unwrap().hex();
-            current = &current[..current.len() - 1];
-            let to = current.last().copied().unwrap_or(base).hex();
-            if !history.iter().any(|op| {
-                op.change == id
-                    && op.is_head()
-                    && !op.undone_by.is_empty()
-                    && op.worktree == crate::output::p2s(top)
-                    && op
-                        .completed()
-                        .any(|e| e.before.as_ref() == Some(&to) && e.after.as_ref() == Some(&from))
-            }) {
-                let lost = old_head.hex();
-                return Err(Error::preflight(format!(
-                    "Git reset shortened this Task. Previous HEAD: {lost}. Restore it with git reset --soft {lost}. To finish a squash, recover the original tree with git restore --source={lost} --staged -- :/ and run git commit -m squash. Back up staged work first."
-                )));
-            }
-        }
-        if current == records {
-            return Ok(());
-        }
+    let previous = after_undo(repo, top, id, previous, base)?;
+    let old_head = previous.last().copied().unwrap_or(base);
+    if head == old_head {
+        return Ok(());
     }
-    // A replacement line rooted at the same base could belong to another checkout.
-    // Require a continuous local amend/rebase trace from the recorded tip.
-    let mut cursor = previous.last().copied().unwrap_or(base);
+    let squash = records.len() < previous.len()
+        && !records.is_empty()
+        && repo.find_commit(object(old_head)?)?.tree_id()?
+            == repo.find_commit(object(head)?)?.tree_id()?;
+    if records.len() < previous.len() && !squash {
+        let lost = old_head.hex();
+        return Err(Error::preflight(format!(
+            "Git reset shortened this Task. Previous HEAD: {lost}. Restore it with git reset --soft {lost}. To finish a squash, recover the original tree with git restore --source={lost} --staged -- :/ and run git commit -m squash. Back up staged work first."
+        )));
+    }
+    // Read HEAD in this linked worktree. A linear history alone does not prove that
+    // this checkout made the commits: a plain checkout of a foreign tip is linear too.
     let reference = repo.find_reference("HEAD")?;
     let mut log = reference.log_iter();
-    if let Some(lines) = log.all()? {
+    let mut cursor = head;
+    if let Some(lines) = log.rev()? {
         for line in lines {
             let line = line.map_err(refusal)?;
-            if oid(line.previous_oid())? != cursor {
-                continue;
+            if oid(line.new_oid)? != cursor {
+                break;
             }
-            if line.message.starts_with(b"commit (amend):")
-                || line.message.starts_with(b"rebase (")
-                || line.message.starts_with(b"commit:")
-            {
-                cursor = oid(line.new_oid())?;
+            let prior = oid(line.previous_oid)?;
+            let produced = line.message.starts_with(b"commit:")
+                || line.message.starts_with(b"commit (amend):")
+                || line.message.starts_with(b"rebase (");
+            let squash_reset = squash
+                && line.message.starts_with(b"reset:")
+                && (prior == old_head && (cursor == base || previous.contains(&cursor)));
+            if !produced && !squash_reset {
+                break;
             }
+            if prior == old_head {
+                return Ok(());
+            }
+            cursor = prior;
         }
     }
-    if Some(&cursor) != records.last() {
-        return Err(Error::preflight(
-            "ambiguous Git rewrite: restore the Task history",
-        ));
-    }
-    Ok(())
+    Err(Error::preflight(format!("the worktree HEAD reflog cannot confirm this Git history. Check git reflog show HEAD and ask the Task owner before continuing. Last Task HEAD: {}",old_head.hex())))
 }
 
 impl Active {
