@@ -76,6 +76,98 @@ pub enum State {
     Unknown,
 }
 
+/// What every surface shows a Task as. This enum and `phase` are the one place where that is derived; a new state
+/// (finished, the review states) adds a variant here, and the compiler names what has to follow.
+///
+/// Precedence, the first that holds, as in the previous viewer: landed or abandoned as stored; unreadable; planned;
+/// on its Stream and not closed; started elsewhere; unsaved; not started; in work. The previous viewer puts "your turn"
+/// and "postponed" behind "on its Stream", and then "review not read", "ready to land", "in review" and "fix" before
+/// "in work"; those facts are not stored yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    /// Every Record is on the Stream and the Task is not closed.
+    OnStream,
+    /// No Record and nothing changed in its checkout.
+    NotStarted,
+    /// The checkout holds commits that are no Record.
+    Unsaved,
+    InWork,
+    Planned,
+    /// Claimed, and this clone has no checkout for the claim.
+    Elsewhere,
+    Landed,
+    Abandoned,
+    Unreadable,
+}
+
+/// What the checkout of a Task tells; absent values are not read.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Checkout {
+    /// Whether a file differs from the base.
+    pub changed: Option<bool>,
+    pub unrecorded: Option<u64>,
+}
+
+pub fn phase(state: State, records: usize, on_stream: bool, checkout: Checkout) -> Phase {
+    let on_stream = records > 0 && on_stream;
+    let unrecorded = checkout.unrecorded.unwrap_or(0) > 0;
+    match state {
+        State::Landed => Phase::Landed,
+        State::Abandoned => Phase::Abandoned,
+        State::Unknown => Phase::Unreadable,
+        State::Created => Phase::Planned,
+        State::Active | State::Elsewhere if on_stream => Phase::OnStream,
+        State::Elsewhere => Phase::Elsewhere,
+        State::Active if unrecorded => Phase::Unsaved,
+        State::Active if records == 0 && checkout.changed != Some(true) => Phase::NotStarted,
+        State::Active => Phase::InWork,
+    }
+}
+
+/// The tool an agent works with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tool {
+    Claude,
+    Codex,
+    Grok,
+    Agy,
+}
+
+impl Tool {
+    /// From the start of an agent's name; a name that says none stays without one.
+    pub fn of_agent(name: &str) -> Option<Self> {
+        let first = name
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .next()?
+            .to_ascii_lowercase();
+        match first.as_str() {
+            "claude" | "opus" | "sonnet" | "haiku" | "fable" => Some(Self::Claude),
+            "codex" | "gpt" => Some(Self::Codex),
+            "grok" => Some(Self::Grok),
+            "agy" | "gemini" => Some(Self::Agy),
+            _ => None,
+        }
+    }
+
+    /// From the `Co-Authored-By` lines of a commit message, by the address that the tool signs with.
+    pub fn of_message(message: &str) -> Option<Self> {
+        message.lines().rev().find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            if !key.eq_ignore_ascii_case("co-authored-by") {
+                return None;
+            }
+            let value = value.trim_end().to_ascii_lowercase();
+            if value.ends_with("<noreply@anthropic.com>") {
+                Some(Self::Claude)
+            } else if value.ends_with("<noreply@openai.com>") {
+                Some(Self::Codex)
+            } else {
+                None
+            }
+        })
+    }
+}
+
 /// `claim` is absent without a claim, and otherwise says whether this clone has its checkout.
 pub fn state(life: Life, has_base: bool, claim: Option<bool>) -> State {
     match (life, has_base, claim) {
@@ -85,5 +177,40 @@ pub fn state(life: Life, has_base: bool, claim: Option<bool>) -> State {
         (Life::Open, true, Some(true)) => State::Active,
         (Life::Open, true, Some(false)) => State::Elsewhere,
         (Life::Open, ..) => State::Unknown,
+    }
+}
+
+#[cfg(test)]
+mod phase_tests {
+    use super::*;
+
+    #[test]
+    fn the_first_state_that_holds() {
+        let dirty = Checkout {
+            changed: Some(true),
+            unrecorded: Some(0),
+        };
+        let ahead = Checkout {
+            changed: Some(true),
+            unrecorded: Some(2),
+        };
+        let unread = Checkout::default();
+        for (state, records, on_stream, checkout, expected) in [
+            (State::Active, 0, false, unread, Phase::NotStarted),
+            (State::Active, 0, true, unread, Phase::NotStarted),
+            (State::Active, 0, false, dirty, Phase::InWork),
+            (State::Active, 1, false, unread, Phase::InWork),
+            (State::Active, 0, false, ahead, Phase::Unsaved),
+            (State::Active, 1, false, ahead, Phase::Unsaved),
+            (State::Active, 1, true, ahead, Phase::OnStream),
+            (State::Elsewhere, 1, true, unread, Phase::OnStream),
+            (State::Elsewhere, 1, false, unread, Phase::Elsewhere),
+            (State::Created, 0, false, unread, Phase::Planned),
+            (State::Landed, 1, true, unread, Phase::Landed),
+            (State::Abandoned, 1, true, unread, Phase::Abandoned),
+            (State::Unknown, 1, true, unread, Phase::Unreadable),
+        ] {
+            assert_eq!(phase(state, records, on_stream, checkout), expected);
+        }
     }
 }

@@ -1,6 +1,7 @@
 //! Plan and start Tasks on registered Streams.
 pub(crate) mod checkout;
 pub(crate) mod domain;
+pub(crate) mod work;
 use crate::error::{Error, Result};
 use crate::task_storage::{store, Entry, Lifecycle, Task};
 use serde_json::json;

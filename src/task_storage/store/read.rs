@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 pub use crate::task::domain::State;
+use crate::task::domain::Tool;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Overview {
@@ -36,6 +37,14 @@ pub struct Task {
     /// when a checkout was lost or a Task ended.
     pub since: Option<i64>,
     pub records: Option<usize>,
+    /// The commit the Task started from.
+    pub base: Option<gix::ObjectId>,
+    /// The last Record, else the base.
+    pub recorded: Option<gix::ObjectId>,
+    /// Whether every Record, at least one, is on the local Stream.
+    pub on_stream: bool,
+    /// The tool that the youngest Record with a known co-author names.
+    pub author: Option<Tool>,
     /// When stw recorded something about the Task in the last hour, oldest first. Each recorded step counts once.
     /// Reviews and messages join this list when they are stored.
     pub activity: Vec<i64>,
@@ -147,17 +156,34 @@ fn read(
         claimed_at: None,
         since: None,
         records: None,
+        base: None,
+        recorded: None,
+        on_stream: false,
+        author: None,
         activity: Vec::new(),
     };
     let Some(task) = stored(tree, id, path) else {
         return row;
     };
-    row.stream = registration
+    let stream = registration
         .streams
         .iter()
-        .find(|stream| stream.id == task.target)
-        .map(|stream| stream.name.clone());
+        .find(|stream| stream.id == task.target);
+    row.stream = stream.map(|stream| stream.name.clone());
     row.records = task.records.as_ref().map(Vec::len);
+    let records: Vec<gix::ObjectId> = (task.records.iter().flatten())
+        .filter_map(|record| gix::ObjectId::from_hex(record.hex().as_bytes()).ok())
+        .collect();
+    row.base = (task.base).and_then(|base| gix::ObjectId::from_hex(base.hex().as_bytes()).ok());
+    row.recorded = records.last().copied().or(row.base);
+    row.author = author(repo, &records);
+    row.on_stream = stream
+        .and_then(|stream| crate::repo::resolve(repo, &stream.branch))
+        .is_some_and(|tip| {
+            !records.is_empty()
+                && (records.iter().rev())
+                    .all(|record| crate::repo::is_ancestor(repo, *record, tip).unwrap_or(false))
+        });
     let has_base = task.base.is_some();
     row.title = Some(task.title);
     let life = match task.lifecycle {
@@ -183,6 +209,15 @@ fn read(
         row.since = row.claimed_at;
     }
     row
+}
+
+/// From the youngest Record that names a known co-author; the newest fifty are asked.
+fn author(repo: &gix::Repository, records: &[gix::ObjectId]) -> Option<Tool> {
+    records.iter().rev().take(50).find_map(|record| {
+        let commit = repo.find_commit(*record).ok()?;
+        let message = commit.message_raw().ok()?.to_string();
+        Tool::of_message(&message)
+    })
 }
 
 #[derive(Default)]
