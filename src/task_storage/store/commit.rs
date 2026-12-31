@@ -302,7 +302,7 @@ fn sequence(
     previous: &[Oid],
 ) -> Result<(Oid, Vec<Oid>)> {
     let empty_task = previous.is_empty();
-    let replayed = replayed_base(repo, head, previous, tips)?;
+    let replay_anchor = replayed_base(repo, head, previous, tips)?;
     let foreign = foreign_records(repo, tree, path)?;
     let mut records = Vec::new();
     let stop = above_stream(
@@ -310,12 +310,12 @@ fn sequence(
         head,
         object(base)?,
         tips,
-        replayed.map(object).transpose()?,
+        replay_anchor.map(object).transpose()?,
         |cursor| {
             let current = oid(cursor)?;
             if foreign.contains(&current) {
                 return Err(Error::preflight(format!(
-                    "commit {cursor} belongs to another Task"
+                    "Record {cursor} belongs to another Task"
                 )));
             }
             records.push(current);
@@ -327,14 +327,56 @@ fn sequence(
     if current == base {
         return Ok((base, records));
     }
+    if empty_task && records.is_empty() && local_unassigned(repo, head, object(base)?)? {
+        return Err(Error::preflight(
+            "this worktree made an unassigned Record now on the Stream; inspect git reflog show HEAD before continuing",
+        ));
+    }
+    if !records.is_empty()
+        && records.len() < previous.len()
+        && crate::repo::is_ancestor(repo, object(previous[0])?, stop)?
+    {
+        return Err(Error::preflight(format!(
+            "Record {} is partially integrated; the saved Record sequence is retained. The Stream contains intervening work. Inspect git status and preserve current work with git branch backup-task HEAD; from a clean checkout run git checkout --detach {} then stw task finish",
+            previous[0].hex(), recorded.hex()
+        )));
+    }
     if (records.is_empty() && !empty_task) || !crate::repo::is_ancestor(repo, object(base)?, stop)?
     {
         return Err(Error::preflight(format!(
-            "Stream checkout or fast-forward at {stop}; saved Task tip is {}. Preserve HEAD with git branch NAME HEAD, then use git checkout --detach {} to return to the saved Task tip. Inspect git status before continuing.",
+            "cannot establish Task ownership at {stop}; saved Task tip is {}. Preserve HEAD with git branch NAME HEAD, then use git checkout --detach {} to return to the saved Task tip. Inspect git status and git reflog show HEAD before continuing.",
             recorded.hex(), recorded.hex()
         )));
     }
     Ok((current, records))
+}
+
+/// A contiguous chain of local Git writes is evidence of unassigned work, not a Stream update.
+fn local_unassigned(repo: &gix::Repository, head: ObjectId, base: ObjectId) -> Result<bool> {
+    let reference = repo.find_reference("HEAD")?;
+    let mut log = reference.log_iter();
+    let Some(lines) = log.rev()? else {
+        return Ok(false);
+    };
+    let mut cursor = head;
+    for line in lines {
+        let line = line.map_err(refusal)?;
+        if line.new_oid != cursor || !line.message.starts_with(b"commit:") {
+            return Ok(false);
+        }
+        let commit = repo.find_commit(cursor)?;
+        let mut parents = commit.parent_ids();
+        if parents.next().map(|id| id.detach()) != Some(line.previous_oid)
+            || parents.next().is_some()
+        {
+            return Ok(false);
+        }
+        if line.previous_oid == base {
+            return Ok(true);
+        }
+        cursor = line.previous_oid;
+    }
+    Ok(false)
 }
 
 /// The one rule for where a Task's work starts below `head`: at its base, or at the first commit that is already on

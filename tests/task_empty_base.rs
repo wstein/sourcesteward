@@ -319,7 +319,7 @@ fn empty_task_refuses_a_tip_below_its_original_base() {
     r.git(&["checkout", "--detach", &before_base]);
     std::fs::write(r.0.join("file"), "work").unwrap();
     r.git(&["add", "file"]);
-    r.refuse_tip("Stream checkout or fast-forward");
+    r.refuse_tip("cannot establish Task ownership");
 }
 
 #[test]
