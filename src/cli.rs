@@ -195,6 +195,12 @@ enum Command {
     /// Changes the repository: puts back an operation that `stw undo` took back (journal)
     #[command(long_about = crate::undo::REDO_HELP)]
     Redo(crate::undo::RedoArgs),
+    /// Register the current Git branch as the default Stream. Repeat to print the repository ID.
+    Init {
+        /// Print a machine-readable result.
+        #[arg(long)]
+        json: bool,
+    },
     /// Plan work in a repository with registered Streams
     Task {
         #[command(subcommand)]
@@ -315,6 +321,7 @@ fn git_command_label(command: &Command) -> &'static str {
         Command::Repo(repo_cmd::Action::Attach(_)) => "repo attach",
         Command::Repo(_) => "repo bump",
         Command::Worktree { .. } => "worktree",
+        Command::Init { .. } => "init",
         Command::Task { .. } => "task",
         Command::Change(_) => "change",
         Command::Edits(_) => "edits",
@@ -476,6 +483,9 @@ fn run(command: Command) -> Result<u8> {
         Command::Redo(args) => Ok(crate::undo::run_redo(args, |root, name| {
             Ok(selected_repo(root, Some(name))?.path)
         })),
+        Command::Init { json } => {
+            crate::task::report("init", json, crate::task_storage::store::init())
+        }
         Command::Task { command } => crate::task::run(command),
         Command::Change(args) => run_change(args),
         Command::Edits(args) => Ok(crate::change::edits::run(args, |root, name| {
