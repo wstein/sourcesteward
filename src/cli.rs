@@ -362,6 +362,7 @@ fn git_command_label(command: &Command) -> &'static str {
         Command::Remove(_) => "remove",
         Command::Rename(_) => "rename",
         Command::Copy(_) => "copy",
+        Command::Record(record_cmd::RecordAction::Copy(_)) => "record copy",
         Command::Record(record_cmd::RecordAction::Show(_)) => "record show",
         Command::Record(record_cmd::RecordAction::Commit(_)) | Command::Commit(_) => {
             "record commit"
@@ -437,6 +438,7 @@ fn run(command: Command) -> Result<u8> {
         Command::Remove(args) => files_cmd::remove(args),
         Command::Rename(args) => files_cmd::pair(args, true),
         Command::Copy(args) => files_cmd::pair(args, false),
+        Command::Record(record_cmd::RecordAction::Copy(args)) => record_cmd::copy(args),
         Command::Record(record_cmd::RecordAction::Show(args)) => record_cmd::show(args),
         Command::Record(record_cmd::RecordAction::Commit(args)) | Command::Commit(args) => {
             record_cmd::commit(args, false)

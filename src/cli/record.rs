@@ -12,6 +12,9 @@ pub(super) const AMEND_HELP: &str =
 
 #[derive(clap::Subcommand)]
 pub(super) enum RecordAction {
+    /// Apply a Record to the active Task for further editing
+    #[command(after_help = super::EXIT_CODES)]
+    Copy(CopyArgs),
     /// Show a Record by its OID
     #[command(after_help = super::EXIT_CODES)]
     Show(ShowArgs),
@@ -184,4 +187,44 @@ pub(super) fn commit(args: CommitArgs, amend: bool) -> Result<u8> {
         plan_sum: args.plan_sum,
     };
     Ok(record_store::record(&cwd, ask, args.json))
+}
+
+#[derive(clap::Args)]
+pub(super) struct CopyArgs {
+    /// Record OID, full or a unique prefix
+    oid: String,
+    /// Apply to files without creating a Record or a Revision
+    #[arg(long, required = true, action=clap::ArgAction::SetTrue)]
+    no_commit: bool,
+    /// Print one JSON object instead of text
+    #[arg(long)]
+    json: bool,
+}
+
+pub(super) fn copy(args: CopyArgs) -> Result<u8> {
+    super::files_cmd::report_failure("record copy", args.json, apply(args))
+}
+
+fn apply(args: CopyArgs) -> Result<u8> {
+    let source = crate::record::show::read(&args.oid)?;
+    let source = gix::ObjectId::from_hex(source.oid.as_bytes())?;
+    let checkout = git::Checkout::open(&std::env::current_dir()?, true, true)?;
+    let tree = crate::record::copy::apply(&checkout, source)?;
+    if args.json {
+        use stw_model::{Envelope, Outcome};
+        crate::output::print_report(&Envelope {
+            schema_version: 5,
+            command: "record copy".into(),
+            outcome: Outcome::Done,
+            data: Some(serde_json::json!({"source":source.to_string(),"tree":tree.to_string()})),
+            writes: vec!["worktree".into(), "index".into()],
+            operation: None,
+            next: vec![],
+            notices: vec![],
+            error: None,
+        });
+    } else {
+        println!("applied {source} to the worktree; edit the files and run stw commit");
+    }
+    Ok(crate::error::exit::OK)
 }
