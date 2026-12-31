@@ -83,10 +83,33 @@ pub(crate) fn active(
         .records
         .as_ref()
         .ok_or_else(|| Error::preflight("missing Task records"))?;
-    let recorded = previous.last().copied().unwrap_or(base);
-    let anchor = replay_anchor(repo, head, recorded, tip, &stream.name)?;
-    let (new_base, records) = sequence(repo, &tree, &path, head, base, anchor)?;
-    reconcile(repo, top, id, previous, &records, base, new_base)?;
+    // Before the first Record, moving onto this Stream or its configured
+    // tracking ref advances the Task base rather than claiming Stream work.
+    let advance_empty = if previous.is_empty()
+        && oid(head)? != base
+        && crate::repo::is_ancestor(repo, object(base)?, head)?
+    {
+        if crate::repo::is_ancestor(repo, head, tip)? {
+            true
+        } else {
+            let tracking = crate::repo::upstream_of(repo, &stream.name);
+            match (tracking.full, tracking.tip) {
+                (Some(_), Some(remote)) => crate::repo::is_ancestor(repo, head, remote)?,
+                _ => false,
+            }
+        }
+    } else {
+        false
+    };
+    let (new_base, records) = if advance_empty {
+        (oid(head)?, Vec::new())
+    } else {
+        let recorded = previous.last().copied().unwrap_or(base);
+        let anchor = replay_anchor(repo, head, recorded, tip, &stream.name)?;
+        let (new_base, records) = sequence(repo, &tree, &path, head, base, anchor)?;
+        reconcile(repo, top, id, previous, &records, base, new_base)?;
+        (new_base, records)
+    };
     task.base = Some(new_base);
     task.records = Some(records);
     Ok(Active {
