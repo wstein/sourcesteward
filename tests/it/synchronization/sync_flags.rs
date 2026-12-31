@@ -443,7 +443,7 @@ impl S {
 }
 
 #[test]
-fn a_gitlink_update_refuses_dirty_submodule_with_an_empty_module_path() {
+fn a_gitlink_update_keeps_dirty_child_content_even_with_an_invalid_modules_declaration() {
     let s = sub_setup();
     // An empty path in an unrelated declaration makes the ordinary submodule status constructor fail.
     let modules = s.ws.join(".gitmodules");
@@ -472,13 +472,13 @@ fn a_gitlink_update_refuses_dirty_submodule_with_an_empty_module_path() {
         gix::status::Submodule::AsConfigured { check_dirty: true }
     )
     .is_err());
-    let err = stw::sync::fast_forward::fast_forward(&repo, target.parse().unwrap(), "origin/main")
-        .unwrap_err();
-    assert!(
-        matches!(err, stw::sync::fast_forward::FfError::Overlap(ref paths) if paths == &["c"]),
-        "{err:?}"
+    stw::sync::fast_forward::fast_forward(&repo, target.parse().unwrap(), "origin/main").unwrap();
+    assert_eq!(s.w.git(&s.ws, &["rev-parse", "HEAD"]), target);
+    assert_ne!(s.super_state(), before);
+    assert_eq!(
+        s.w.git(&s.ws, &["ls-files", "--stage", "c"]),
+        format!("160000 {} 0\tc", s.c2)
     );
-    assert_eq!(s.super_state(), before);
     assert_eq!(s.head(), s.c1);
     assert_eq!(
         std::fs::read_to_string(s.c.join("c.txt")).unwrap(),

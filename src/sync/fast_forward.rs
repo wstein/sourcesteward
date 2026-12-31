@@ -402,49 +402,23 @@ fn advance(
     if !overlap.is_empty() {
         return Err(FfError::Overlap(overlap));
     }
-    let gitlinks: Vec<_> = changes
-        .iter()
-        .filter(|change| change.old.is_some_and(|(mode, _)| mode.is_commit()))
-        .filter_map(|change| {
-            index
-                .entry_by_path(change.path.as_bstr())
-                .map(|entry| (change.path.as_bstr(), entry))
-        })
-        .collect();
-    if !gitlinks.is_empty() {
-        use gix::status::plumbing::index_as_worktree::traits::SubmoduleStatus;
-        let submodules = gix::status::index_worktree::BuiltinSubmoduleStatus::new(
-            repo.clone().into_sync(),
-            gix::status::Submodule::AsConfigured { check_dirty: true },
-        );
-        match submodules {
-            Ok(mut status) => {
-                for (path, entry) in gitlinks {
-                    if status
-                        .status(entry, path)
-                        .map_err(|e| FfError::Other(e.to_string()))?
-                        .is_some()
-                    {
-                        overlap.push(path.to_str_lossy().into_owned());
-                    }
-                }
-            }
-            Err(_) => {
-                // The high-level status has the fallback for invalid .gitmodules declarations.
-                let full =
-                    status::changes(repo, false).map_err(|e| FfError::Other(e.to_string()))?;
-                overlap.extend(
-                    full.paths
-                        .iter()
-                        .filter(|path| touched.contains(path.as_bstr()))
-                        .map(|path| path.to_str_lossy().into_owned()),
-                );
-            }
+    // A changed or removed gitlink moves only the superproject index. Its child
+    // checkout may already follow its own Stream or contain independent edits.
+    for c in &changes {
+        let was_link = c.old.is_some_and(|(mode, _)| mode.is_commit());
+        let becomes_link = c.new.is_some_and(|(mode, _)| mode.is_commit());
+        if c.old.is_some() && c.new.is_some() && was_link != becomes_link {
+            return Err(FfError::Unsupported(format!(
+                "{} changes between a file and a submodule",
+                c.path.to_str_lossy()
+            )));
         }
-        if !overlap.is_empty() {
-            overlap.sort();
-            overlap.dedup();
-            return Err(FfError::Overlap(overlap));
+        if was_link {
+            let item = index.entry_by_path(c.path.as_bstr());
+            if !item.is_some_and(|e| e.mode.is_submodule() && Some(e.id) == c.old.map(|(_, id)| id))
+            {
+                return Err(FfError::Overlap(vec![c.path.to_str_lossy().into_owned()]));
+            }
         }
     }
     // 3. untracked files (or a file where a directory is needed) in the way of added files
@@ -572,7 +546,10 @@ fn advance(
             .map_err(|e| FfError::Other(format!("checkout: {e}")))?;
         }
         // deletions in the working tree
-        for c in changes.iter().filter(|c| c.new.is_none()) {
+        for c in changes
+            .iter()
+            .filter(|c| c.new.is_none() && !c.old.is_some_and(|(mode, _)| mode.is_commit()))
+        {
             let full = workdir.join(rel_path(c.path.as_bstr())?);
             match std::fs::remove_file(&full) {
                 Ok(()) => {}
@@ -592,10 +569,10 @@ fn advance(
                 dir = d.parent().map(|p| p.to_path_buf());
             }
         }
-        // a new submodule leaves an empty directory, like git does
+        // Leave an empty directory for a new submodule. Never create or move a checkout on a pin change.
         for c in changes
             .iter()
-            .filter(|c| c.new.as_ref().is_some_and(|(m, _)| m.is_commit()))
+            .filter(|c| c.old.is_none() && c.new.as_ref().is_some_and(|(m, _)| m.is_commit()))
         {
             let dir = workdir.join(rel_path(c.path.as_bstr())?);
             std::fs::create_dir_all(&dir)

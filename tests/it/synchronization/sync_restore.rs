@@ -801,17 +801,17 @@ fn setup_with_raised_gitlink() -> J {
 }
 
 #[test]
-fn advancing_the_submodule_first_leaves_a_gitlink_change_that_sync_refuses_to_overwrite() {
+fn advancing_the_submodule_first_allows_the_superproject_to_follow() {
     let j = setup_with_raised_gitlink();
     let (code, v, err) = j.w.stw(&j.ws, &["--repo", "sub"]);
     assert_eq!(code, 0, "{v} {err}");
     assert_eq!(j.tip(&j.sub), j.sub_new);
 
     let (code, v, err) = j.w.stw(&j.ws, &["--repo", "ws"]);
-    assert_eq!(code, 1, "{v} {err}");
-    let root = repo(&v, "ws");
-    assert_eq!(root["error"], "local changes would be overwritten: sub");
-    assert_eq!(j.tip(&j.ws), j.ws_old);
+    assert_eq!(code, 0, "{v} {err}");
+    assert_eq!(j.tip(&j.ws), j.tip(&j.ws_up));
+    assert_eq!(j.tip(&j.sub), j.sub_new);
+    assert_eq!(j.w.git(&j.ws, &["status", "--porcelain"]), "");
 }
 
 #[test]
