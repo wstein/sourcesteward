@@ -34,7 +34,12 @@ pub(super) fn guard(r: &gix::Repository, apply: bool) -> Result<(), String> {
             return Err(refusal(&path));
         }
     }
-    let Some(current) = r.head().map_err(|e| e.to_string())?.id().map(|id| id.detach()) else {
+    let Some(current) = r
+        .head()
+        .map_err(|e| e.to_string())?
+        .id()
+        .map(|id| id.detach())
+    else {
         return Ok(());
     };
     let head = current.to_string();
