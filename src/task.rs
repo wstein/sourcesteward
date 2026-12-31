@@ -1,5 +1,6 @@
-//! Plan work without claiming it or checking out files.
-mod domain;
+//! Plan and start Tasks on registered Streams.
+pub(crate) mod checkout;
+pub(crate) mod domain;
 use crate::error::{Error, Result};
 use crate::task_storage::{store, Entry, Lifecycle, Task};
 use serde_json::json;
@@ -7,6 +8,9 @@ use serde_json::json;
 #[derive(clap::Subcommand)]
 pub(crate) enum Action {
     /// Claim a planned Task and check out its current Stream tip in a new detached worktree.
+    ///
+    /// The checkout is a sibling of the repository. Set STW_TASK_WORKTREES to an
+    /// absolute directory to put new checkouts there.
     Start {
         id: String,
         #[arg(long)]

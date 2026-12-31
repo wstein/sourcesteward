@@ -2476,7 +2476,9 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw task start`
 
 ```text
-Claim a planned Task and check out its current Stream tip in a new detached worktree
+Claim a planned Task and check out its current Stream tip in a new detached worktree.
+
+The checkout is a sibling of the repository. Set STW_TASK_WORKTREES to an absolute directory to put new checkouts there.
 
 Usage: stw task start [OPTIONS] <ID>
 

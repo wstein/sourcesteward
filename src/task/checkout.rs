@@ -1,0 +1,108 @@
+//! Local Task worktrees. Only this clone knows the checkout path.
+use crate::error::{Error, Result};
+use crate::git_runner::{self, Hex40, Op, WorktreeOp};
+use std::path::{Path, PathBuf};
+
+const MARKER: &str = "stw-task-binding";
+
+pub(crate) fn local(repo: &gix::Repository, id: &str, generation: &str) -> Option<PathBuf> {
+    let expected = format!("{id} {generation}");
+    repo.worktrees().ok()?.into_iter().find_map(|wt| {
+        let binding = std::fs::read_to_string(wt.git_dir().join(MARKER)).ok()?;
+        if binding != expected {
+            return None;
+        }
+        let path = wt.base().ok()?;
+        let actual = crate::repo::open_isolated(&path).ok()?;
+        (actual.git_dir().canonicalize().ok()? == wt.git_dir().canonicalize().ok()?).then_some(path)
+    })
+}
+
+pub(crate) struct Checkout {
+    root: PathBuf,
+    pub path: String,
+}
+
+impl Checkout {
+    pub fn add(repo: &gix::Repository, id: &str, generation: &str, base: &str) -> Result<Self> {
+        let git_dir = repo.common_dir().canonicalize()?;
+        let root = match crate::repo::worktrees::main_work_tree(repo) {
+            Some(path) => path,
+            None if repo.is_bare() => git_dir.clone(),
+            None => return Err(Error::preflight("cannot locate the main checkout")),
+        };
+        let dir = std::env::var_os("STW_TASK_WORKTREES")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| root.parent().unwrap_or(&root).to_owned());
+        if !dir.is_absolute() {
+            return Err(Error::preflight(
+                "STW_TASK_WORKTREES needs an absolute directory",
+            ));
+        }
+        if dir.is_symlink() {
+            return Err(Error::preflight("refusing a symlinked worktree directory"));
+        }
+        if dir.starts_with(&git_dir) {
+            return Err(Error::preflight(
+                "keep Task checkouts outside the Git directory",
+            ));
+        }
+        std::fs::create_dir_all(&dir)?;
+        let dir = dir.canonicalize()?;
+        if dir.starts_with(&git_dir) {
+            return Err(Error::preflight(
+                "keep Task checkouts outside the Git directory",
+            ));
+        }
+        if dir == root.join(".worktrees") {
+            if let Some(item) = crate::tidy_apply::ensure_worktrees_excluded(repo) {
+                if item.action == "failed" {
+                    return Err(Error::repository(item.reason));
+                }
+            }
+        }
+        let target = dir.join(format!("{id}-{generation}"));
+        let path = target
+            .to_str()
+            .ok_or_else(|| Error::preflight("expected a UTF-8 worktree path"))?
+            .to_owned();
+        let base = Hex40::parse(base).ok_or_else(|| Error::preflight("expected SHA-1"))?;
+        std::fs::create_dir(&target)?;
+        if let Err(e) = git_runner::shared().run(
+            &root,
+            Op::Worktree(WorktreeOp::AddWorktree {
+                path: path.clone(),
+                base,
+                checkout: true,
+            }),
+        ) {
+            let _ = std::fs::remove_dir(&target);
+            return Err(Error::repository(format!("git worktree add: {e}")));
+        }
+        let checkout = Self { root, path };
+        if let Err(e) = checkout.bind(id, generation) {
+            checkout.remove()?;
+            return Err(e);
+        }
+        Ok(checkout)
+    }
+
+    fn bind(&self, id: &str, generation: &str) -> Result<()> {
+        let linked = crate::repo::open_isolated(Path::new(&self.path))?;
+        std::fs::write(linked.git_dir().join(MARKER), format!("{id} {generation}"))?;
+        Ok(())
+    }
+
+    pub fn remove(&self) -> Result<()> {
+        git_runner::shared()
+            .run(
+                &self.root,
+                Op::Worktree(WorktreeOp::RemoveWorktree {
+                    path: self.path.clone(),
+                    force: false,
+                }),
+            )
+            .map_err(|e| Error::repository(format!("start failed; inspect {}: {e}", self.path)))?;
+        Ok(())
+    }
+}
