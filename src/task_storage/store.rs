@@ -205,6 +205,7 @@ fn check_remotes(repo: &gix::Repository) -> Result<Vec<String>> {
     for remote in repo.remote_names().iter() {
         let name = RemoteName::parse(std::str::from_utf8(remote.as_slice()).map_err(refusal)?)
             .ok_or_else(|| Error::preflight("cannot verify remote name"))?;
+        eprintln!("checking remote {remote} for repository identity");
         match git_runner::shared().run(&root, Op::RemoteState(name)) {
             Ok(out) if !out.stdout.is_empty() => {
                 return Err(Error::preflight(format!(
