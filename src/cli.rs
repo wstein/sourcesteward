@@ -195,6 +195,11 @@ enum Command {
     /// Changes the repository: puts back an operation that `stw undo` took back (journal)
     #[command(long_about = crate::undo::REDO_HELP)]
     Redo(crate::undo::RedoArgs),
+    /// Plan work in a repository with registered Streams
+    Task {
+        #[command(subcommand)]
+        command: crate::task::Action,
+    },
     /// Reads the open changes: a change is the unit of work instead of a branch
     #[command(long_about = "Reads the open changes (no subcommand): a change is the unit of work instead of a branch.\n`start`, `save`, `repair`, `publish`, `land`, `abandon` and `reopen` write.", after_help = crate::change::HELP)]
     Change(crate::change::ChangeArgs),
@@ -310,6 +315,7 @@ fn git_command_label(command: &Command) -> &'static str {
         Command::Repo(repo_cmd::Action::Attach(_)) => "repo attach",
         Command::Repo(_) => "repo bump",
         Command::Worktree { .. } => "worktree",
+        Command::Task { .. } => "task",
         Command::Change(_) => "change",
         Command::Edits(_) => "edits",
         Command::Add(_) => "add",
@@ -470,6 +476,7 @@ fn run(command: Command) -> Result<u8> {
         Command::Redo(args) => Ok(crate::undo::run_redo(args, |root, name| {
             Ok(selected_repo(root, Some(name))?.path)
         })),
+        Command::Task { command } => crate::task::run(command),
         Command::Change(args) => run_change(args),
         Command::Edits(args) => Ok(crate::change::edits::run(args, |root, name| {
             Ok(selected_repo(root, Some(name))?.path)

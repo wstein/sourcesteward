@@ -32,6 +32,7 @@ Commands:
   oplog        The op log: ref changes (timeline), rewrites of a commit (evolog), undo of one branch and the opt-in git hooks that write it
   undo         Changes the repository: takes back an operation of sync, tidy, restack or change absorb (journal; `redo` puts it back)
   redo         Changes the repository: puts back an operation that `stw undo` took back (journal)
+  task         Plan work in a repository with registered Streams
   change       Reads the open changes: a change is the unit of work instead of a branch
   edits        Inspect, restore or drop edits kept aside by autostash
   doctor       Check local record integrity (read-only)
@@ -2425,6 +2426,45 @@ Options:
 
       --root <PATH>
           Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw task`
+
+```text
+Plan work in a repository with registered Streams
+
+Usage: stw task <COMMAND>
+
+Commands:
+  create  Create a planned Task and print its ID. Leave the worktree and author claim for start
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw task create`
+
+```text
+Create a planned Task and print its ID. Leave the worktree and author claim for start
+
+Usage: stw task create [OPTIONS] <TITLE>
+
+Arguments:
+  <TITLE>
+
+
+Options:
+      --into <INTO>
+          Registered Stream name. Defaults to the repository's configured Stream
 
   -h, --help
           Print help (see a summary with '-h')
