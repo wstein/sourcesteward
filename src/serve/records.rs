@@ -193,10 +193,14 @@ impl Graph {
     /// Of a commit of the order: whether a Stream with one of these `heads` holds it, where that is known.
     fn on_stream(&self, heads: &HashSet<ObjectId>) -> impl Fn(&ObjectId) -> Option<bool> {
         let (reached, complete) = self.reach(heads.iter().copied());
+        // Off the Streams is proven for a commit only if it follows every head that did not read to its end.
         let later = if complete {
             HashSet::new()
         } else {
-            self.after(heads)
+            let open: Vec<ObjectId> = (heads.iter().copied())
+                .filter(|head| !self.reach(std::iter::once(*head)).1)
+                .collect();
+            self.after_all(&open)
         };
         move |id| {
             if reached.contains(id) {
@@ -207,19 +211,27 @@ impl Graph {
         }
     }
 
-    /// Of the order: the commits that follow one of `tips`, which can therefore not be among what those reach.
-    fn after(&self, tips: &HashSet<ObjectId>) -> HashSet<ObjectId> {
-        let mut found = HashSet::new();
+    /// Of the order: the commits that follow every one of `tips`, which can therefore not be among what any of them
+    /// reaches. None where the tips are more than can be told apart at once.
+    fn after_all(&self, tips: &[ObjectId]) -> HashSet<ObjectId> {
+        if tips.len() > 64 {
+            return HashSet::new();
+        }
+        let every = u64::MAX >> (64 - tips.len().max(1));
+        // Per commit, one bit for each tip that it follows.
+        let mut follows: HashMap<ObjectId, u64> = HashMap::new();
         for id in self.order.iter().rev() {
-            let parents = &self.commits[id].parents;
-            if parents
-                .iter()
-                .any(|parent| tips.contains(parent) || found.contains(parent))
-            {
-                found.insert(*id);
+            let bits = (self.commits[id].parents.iter()).fold(0, |bits, parent| {
+                let own = tips.iter().position(|tip| tip == parent);
+                bits | own.map_or(0, |at| 1 << at) | follows.get(parent).copied().unwrap_or(0)
+            });
+            if bits != 0 {
+                follows.insert(*id, bits);
             }
         }
-        found
+        (follows.into_iter())
+            .filter_map(|(id, bits)| (bits == every).then_some(id))
+            .collect()
     }
 }
 
@@ -772,6 +784,9 @@ mod tests {
         assert_eq!(on(&ahead), Some(false));
         assert_eq!(on(&main[1]), None);
         assert_eq!(on(&beside), None);
+        // A second Stream that is not read to its end: following the first one alone proves nothing.
+        let on = graph.on_stream(&HashSet::from([main[5], beside]));
+        assert_eq!((on(&ahead), on(&beside)), (None, Some(true)));
         // With the whole Stream read, what it does not hold is known to be off it.
         graph.most = None;
         graph.made_for = None;
