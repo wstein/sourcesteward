@@ -30,7 +30,7 @@ export const portion = (shown: number, total: number) => Math.min(total, shown +
 export function note(page: WebTaskPage): string {
     if (page.task.finished_by) return "Finished. The Records are shown.";
     switch (page.task.state) {
-        case "finished": return "Finished. The Records are shown.";
+        case "finished": case "finished-on-stream": return "Finished. The Records are shown.";
         case "planned": return "Planned: not started, so it has no Records and no files yet.";
         case "unreadable": return "This Task cannot be read by this version. Nothing is known about its content.";
         case "elsewhere": return "Claimed, with no checkout here: only what the Records hold is shown; work that is not "

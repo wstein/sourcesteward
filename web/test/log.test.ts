@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Overview, WebRepository, WebTask } from "../src/api.gen.ts";
 import { NO_FILTER, date, dayTime, log, onDemand, rows, withEnds, type LogTask } from "../src/log.ts";
+import { open } from "../src/model.ts";
 import { formatLog, parseLog } from "../src/route.ts";
 
 const task = (id: string, state: WebTask["state"], more: Partial<LogTask> = {}): LogTask => ({
@@ -29,7 +30,7 @@ const ids = (filter: { q?: string; state?: string; since?: string; until?: strin
     log(overview, parseLog("#tasks&" + new URLSearchParams(filter))!)
         .map(group => [group.key, group.entries.map(e => e.task.id).join(" ")]);
 
-test("the three groups, newest first; a Task on the Stream and not closed is open", () => {
+test("the three groups, newest first; a Task on the Stream and not finished is open", () => {
     assert.deepEqual(ids({}), [["open", "A2 A1 B2"], ["history", "A3 B1"], ["abandoned", "A4"]]);
 });
 test("the day of a row is its end, else its youngest Record, else its creation", () => {
@@ -109,4 +110,13 @@ test("only a day that exists filters", () => {
     const days = (since: string, until: string) => { const found = parseLog("#tasks&since=" + since + "&until=" + until)!; return [found.since, found.until]; };
     assert.deepEqual(days("2026-13-45", "2026-02-30"), ["", ""]);
     assert.deepEqual(days("2026-02-28", "2028-02-29"), ["2026-02-28", "2028-02-29"]);
+});
+
+test("a finished Task whose Records are on the Stream is History and no active work", () => {
+    const done: Overview = { ...overview, repositories: [repo("a", [task("F2", "finished-on-stream"), task("O1", "on-stream"), task("F1", "finished")])] };
+    assert.deepEqual(open(done.repositories[0]).map(t => t.id), ["O1", "F1"]);
+    const found = log(done, NO_FILTER);
+    assert.deepEqual(found.map(group => [group.key, group.entries.map(e => e.task.id)]), [["open", ["O1"]], ["history", ["F1", "F2"]]]);
+    const ids = (state: "on-stream" | "finished" | "open") => log(done, { ...NO_FILTER, state }).flatMap(g => g.entries.map(e => e.task.id)).sort();
+    assert.deepEqual([ids("on-stream"), ids("finished"), ids("open")], [["F2", "O1"], ["F1", "F2"], []]);
 });

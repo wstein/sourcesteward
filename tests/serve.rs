@@ -244,7 +244,7 @@ fn finished_tasks_are_shown_and_stream_takes_precedence() {
             &git(&worktree, &["rev-parse", "HEAD"]),
         ],
     );
-    assert_eq!(task(&server.overview())["state"], "on-stream");
+    assert_eq!(task(&server.overview())["state"], "finished-on-stream");
     let landed = task(&self::counted(&server));
     assert_eq!(landed["work"]["unsaved"], 0, "{landed}");
     assert_eq!(landed["work"]["unassigned"], 0, "{landed}");
@@ -1785,4 +1785,55 @@ fn the_records_of_a_repository_show_streams_tags_tasks_and_one_record() {
     assert_eq!(get(&format!("/{}", "0".repeat(40))).0, 404);
     assert_eq!(get("/nonsense").0, 404);
     assert_eq!(server.get("/api/v1/records/local-0000").0, 404);
+}
+
+#[test]
+fn a_finished_task_is_done_once_all_its_records_are_on_the_stream() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    stw(&one, &["init"]);
+    let task = |title: &str, records: &[&str]| {
+        let (id, tree) = started(&one, title, "starter");
+        for file in records {
+            write_record(&tree, "starter", file);
+        }
+        (id, tree)
+    };
+    let onto_stream = |tree: &PathBuf, at: &str| {
+        let id = git(tree, &["rev-parse", at]);
+        git(&one, &["merge", "-q", "--no-edit", &id]);
+    };
+    let finish = |tree: &PathBuf| {
+        let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(tree)
+            .env("STW_ACTOR", "starter")
+            .args(["task", "finish", "--save"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    // Finished and on the Stream; on the Stream and not finished; finished and half there.
+    let (done, done_tree) = task("done", &["a"]);
+    finish(&done_tree);
+    onto_stream(&done_tree, "HEAD");
+    let (open, open_tree) = task("open", &["b"]);
+    onto_stream(&open_tree, "HEAD");
+    let (half, half_tree) = task("half", &["c", "d"]);
+    finish(&half_tree);
+    onto_stream(&half_tree, "HEAD~1");
+    let (waiting, waiting_tree) = task("waiting", &["e"]);
+    finish(&waiting_tree);
+
+    let server = Server::start(&[&one]);
+    let found = counted(&server);
+    let state = |id: &str| task_of(&found, id)["state"].clone();
+    assert_eq!(state(&done), "finished-on-stream", "{found}");
+    assert_eq!(state(&open), "on-stream", "{found}");
+    assert_eq!(state(&half), "finished", "{found}");
+    assert_eq!(state(&waiting), "finished", "{found}");
+    assert!(server.get("/api/v1/ends").1["ends"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|end| end["task"] == done));
 }

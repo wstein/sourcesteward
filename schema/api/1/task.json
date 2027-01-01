@@ -75,7 +75,7 @@
           "type": "string"
         },
         {
-          "description": "Every Record is on the Stream and the Task is not closed.",
+          "description": "Every Record is on the Stream and the Task is not finished.",
           "examples": [
             "on-stream"
           ],
@@ -92,6 +92,13 @@
           "description": "The checkout holds Records not assigned to the Task.",
           "examples": [
             "unsaved"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Finished with every Record on the Stream: done, though no landing is recorded.",
+          "examples": [
+            "finished-on-stream"
           ],
           "type": "string"
         }

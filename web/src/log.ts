@@ -11,10 +11,10 @@ export const NO_FILTER: Filter = { q: "", state: "", since: "", until: "" };
 export type LogGroup = "open" | "history" | "abandoned";
 const GROUP_TITLES: Record<LogGroup, string> = { open: "Open", history: "History", abandoned: "Abandoned" };
 
-interface Logged { group: LogGroup; state: LogState; badge: string; label: string; tone: string }
+interface Logged { group: LogGroup; state: LogState; also?: LogState; badge: string; label: string; tone: string; hint?: string }
 const active = (state: TaskState, filter: LogState = "open"): Logged => {
-    const { badge, label, tone } = SHOWN[state]!;
-    return { group: "open", state: filter, badge, label, tone };
+    const { badge, label, tone, hint } = SHOWN[state]!;
+    return { group: "open", state: filter, badge, label, tone, hint };
 };
 
 /** Exhaustive: a new state does not build without its line here. */
@@ -28,6 +28,7 @@ export const LOGGED: Record<TaskState, Logged> = {
     elsewhere: active("elsewhere"),
     unreadable: active("unreadable"),
     finished: { group: "history", state: "finished", badge: "Finished", label: "Finished", tone: "neutral" },
+    "finished-on-stream": { group: "history", state: "on-stream", also: "finished", badge: "On Stream", label: "Finished, on Stream", tone: "neutral" },
     landed: { group: "history", state: "landed", badge: "Landed", label: "Landed", tone: "ready" },
     abandoned: { group: "abandoned", state: "abandoned", badge: "Abandoned", label: "Abandoned", tone: "neutral" },
 };
@@ -55,7 +56,8 @@ export const dayTime = (task: LogTask): number | null =>
     (ended(task) ? task.ended_at : null) ?? task.record_at ?? task.created_at;
 
 function matches(task: WebTask, filter: Filter): boolean {
-    if (filter.state && LOGGED[task.state].state !== filter.state) return false;
+    const { state, also } = LOGGED[task.state];
+    if (filter.state && state !== filter.state && also !== filter.state) return false;
     if (filter.since || filter.until) {
         const at = dayTime(task);
         if (at === null || (filter.since && date(at) < filter.since) || (filter.until && date(at) > filter.until))

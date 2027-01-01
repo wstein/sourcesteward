@@ -5,7 +5,7 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum TaskState {
-    /// Every Record is on the Stream and the Task is not closed.
+    /// Every Record is on the Stream and the Task is not finished.
     OnStream,
     NotStarted,
     /// No Record, and the checkout is not read yet or cannot be read.
@@ -16,6 +16,8 @@ pub enum TaskState {
     Planned,
     Elsewhere,
     Finished,
+    /// Finished with every Record on the Stream: done, though no landing is recorded.
+    FinishedOnStream,
     Landed,
     Abandoned,
     Unreadable,

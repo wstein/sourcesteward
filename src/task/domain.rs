@@ -82,12 +82,12 @@ pub enum State {
 /// (finished, the review states) adds a variant here, and the compiler names what has to follow.
 ///
 /// Precedence, the first that holds, as in the previous viewer: landed or abandoned as stored; unreadable; planned;
-/// on its Stream and not closed; started elsewhere; unsaved; not started; in work. The previous viewer puts "your turn"
+/// on its Stream and not finished; started elsewhere; unsaved; not started; in work. The previous viewer puts "your turn"
 /// and "postponed" behind "on its Stream", and then "review not read", "ready to land", "in review" and "fix" before
 /// "in work"; those facts are not stored yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
-    /// Every Record is on the Stream and the Task is not closed.
+    /// Every Record is on the Stream and the Task is not finished.
     OnStream,
     /// No Record and nothing changed in its checkout.
     NotStarted,
@@ -99,6 +99,8 @@ pub enum Phase {
     Planned,
     /// Claimed, and this clone has no checkout for the claim.
     Elsewhere,
+    /// Finished with every Record on the Stream: done, though no landing is recorded.
+    FinishedOnStream,
     Finished,
     Landed,
     Abandoned,
@@ -121,7 +123,8 @@ pub fn phase(state: State, records: usize, on_stream: bool, checkout: Checkout) 
         State::Abandoned => Phase::Abandoned,
         State::Unknown => Phase::Unreadable,
         State::Created => Phase::Planned,
-        State::Finished if on_stream => Phase::OnStream,
+        // Nothing is left to do: finished, and every Record is on the Stream. No landing is claimed.
+        State::Finished if on_stream => Phase::FinishedOnStream,
         State::Finished => Phase::Finished,
         State::Active | State::Elsewhere if on_stream => Phase::OnStream,
         State::Elsewhere => Phase::Elsewhere,
@@ -218,7 +221,7 @@ mod phase_tests {
             (State::Active, 1, true, ahead, Phase::OnStream),
             (State::Elsewhere, 1, true, unread, Phase::OnStream),
             (State::Elsewhere, 1, false, unread, Phase::Elsewhere),
-            (State::Finished, 1, true, unread, Phase::OnStream),
+            (State::Finished, 1, true, unread, Phase::FinishedOnStream),
             (State::Finished, 1, false, ahead, Phase::Finished),
             (State::Created, 0, false, unread, Phase::Planned),
             (State::Landed, 1, true, unread, Phase::Landed),

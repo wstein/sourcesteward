@@ -6,17 +6,19 @@ export const ORDERS: [Order, string][] = [["state", "State"], ["age", "Age"], ["
 
 /** The groups of open work in the order of the present viewer; those it does not have come after "In work". */
 export const GROUPS = [
-    ["main", "On main, not closed"], ["work", "In work"], ["elsewhere", "Elsewhere or interrupted"],
+    ["main", "On main, not finished"], ["work", "In work"], ["elsewhere", "Elsewhere or interrupted"],
     ["planned", "Planned"], ["unreadable", "Not readable"],
 ] as const;
 export type GroupKey = (typeof GROUPS)[number][0];
-export interface Shown { group: GroupKey; badge: string; label: string; tone: string }
+/** `hint` says what is to be done, where the label alone does not. */
+export interface Shown { group: GroupKey; badge: string; label: string; tone: string; hint?: string }
 const shown = (group: GroupKey, badge: string, label: string, tone: string): Shown => ({ group, badge, label, tone });
 
 /** Words and colour of each state the server derives. Exhaustive: a new state does not build without its line here;
  * `null` is not active work. */
 export const SHOWN: Record<TaskState, Shown | null> = {
-    "on-stream": shown("main", "Main", "On main, not closed", "neutral"),
+    "on-stream": { ...shown("main", "Main", "On main, not finished", "neutral"),
+        hint: "The Records are on main, but the Task is not finished: run stw task finish or go on working." },
     "not-started": shown("work", "Not started", "Not started · no Records of its own and a clean worktree", "draft"),
     unsaved: shown("work", "Unsav.", "Unsaved · Records not assigned yet", "neutral"),
     "in-work": shown("work", "Open", "Open · in work", "neutral"),
@@ -25,6 +27,7 @@ export const SHOWN: Record<TaskState, Shown | null> = {
     planned: shown("planned", "Plan", "Planned · not started", "neutral"),
     elsewhere: shown("elsewhere", "Elsew.", "Elsewhere or interrupted · claimed, no checkout here", "waiting"),
     unreadable: shown("unreadable", "?", "Not readable", "neutral"),
+    "finished-on-stream": null,
     landed: null,
     abandoned: null,
 };

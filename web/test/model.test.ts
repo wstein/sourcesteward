@@ -32,7 +32,7 @@ test("ended Tasks are not active work", () => {
     assert.deepEqual(entries(overview).map(e => e.task.id), ["1", "2", "4", "5"]);
 });
 test("the four orders", () => {
-    assert.deepEqual(shape("state"), [["On main, not closed", "4"], ["In work", "2"], ["Elsewhere or interrupted", "5"], ["Planned", "1"]]);
+    assert.deepEqual(shape("state"), [["On main, not finished", "4"], ["In work", "2"], ["Elsewhere or interrupted", "5"], ["Planned", "1"]]);
     assert.deepEqual(shape("age"), [["Time in state", "1425"]]);
     assert.deepEqual(shape("repo"), [["a", "45"], ["b", "21"]]);
     assert.deepEqual(shape("agent"), [["Other agent", "25"], ["Nobody", "14"]]);
@@ -79,7 +79,7 @@ test("each state has the badge of the present viewer, ended Tasks none", () => {
     assert.deepEqual(Object.entries(SHOWN).map(([state, shown]) => [state, shown?.badge ?? null]), [
         ["on-stream", "Main"], ["not-started", "Not started"], ["unsaved", "Unsav."], ["in-work", "Open"], ["finished", "Finished"],
         ["unread", "…"],
-        ["planned", "Plan"], ["elsewhere", "Elsew."], ["unreadable", "?"], ["landed", null], ["abandoned", null],
+        ["planned", "Plan"], ["elsewhere", "Elsew."], ["unreadable", "?"], ["finished-on-stream", null], ["landed", null], ["abandoned", null],
     ]);
 });
 test("numbers tell unread from unknown", () => {
@@ -121,4 +121,8 @@ test("the name of the page stands in one place", async () => {
     const files = [new URL("../index.html", import.meta.url), ...readdirSync(src).map(name => new URL(name, src))];
     const found = files.reduce((all, file) => all + readFileSync(file, "utf8").split("STW Monitor").length - 1, 0);
     assert.equal(found, 1);
+});
+
+test("a Task on the Stream that is not finished says what to do", () => {
+    assert.equal(SHOWN["on-stream"]!.hint, "The Records are on main, but the Task is not finished: run stw task finish or go on working.");
 });

@@ -38,7 +38,8 @@
 
     const task = $derived(page?.task);
     const badge = $derived(task ? SHOWN[task.state] : null);
-    const word = $derived(badge?.label ?? (task?.state === "landed" ? "Landed" : "Abandoned"));
+    const word = $derived(badge?.label ?? (task?.state === "landed" ? "Landed"
+        : task?.state === "finished-on-stream" ? "Finished, on Stream " + task.stream : "Abandoned"));
     const colour = $derived(series(route.task));
     const unsaved = $derived(page?.files?.files.filter(file => file.unsaved) ?? []);
     const TABS: Tab[] = ["records", "files"];
@@ -78,7 +79,7 @@
     <header class="task-head" style:--series-hue={colour.hue} style:--series-lightness="{colour.lightness}%">
         <h1><span class="change-id" data-series title={task.id}>{task.short}</span><Copy value={task.id} label="Copy Task ID" />{task.title ?? "Not readable"}</h1>
         <p class="task-facts">
-            <span class="change-review-badge" data-status-tone={badge?.tone ?? "neutral"} title={word}>{word}</span>
+            <span class="change-review-badge" data-status-tone={badge?.tone ?? "neutral"} title={badge?.hint ?? word}>{word}</span>
             {#if task.work}
                 {const said = $derived(numbers(task))}
                 <span class="task-count" title={said.join(", ")}>
