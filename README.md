@@ -107,8 +107,10 @@ flowchart LR
 
 ## Quick Start
 
-**Target workflow · partly implemented.** This example assumes a repository with a registered
-Stream. Only the lines marked `on main` are available in development builds. The author gives
+**Target workflow · partly implemented.** Use a disposable Git repository with an upstream.
+In its first clone, run `stw init` on `main` to register the default Stream.
+For a repository already registered elsewhere, see `stw init --help` before using another clone.
+Only the steps below marked `on main` are available in development builds. The author gives
 the saved Revision to an independent reviewer. The coordinator lands the approved Task.
 
 ```sh

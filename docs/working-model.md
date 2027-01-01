@@ -8,8 +8,10 @@ in disposable repositories only. See the [glossary](glossary.md) for the terms u
 ## Tasks on main
 
 A Task groups the Records of one unit of work. Its target Stream names the history where
-the work belongs. In a disposable repository with a registered Stream and an upstream,
-the author can run the following commands on a development build.
+the work belongs. Use a disposable Git repository with an upstream.
+In its first clone, run `stw init` on `main` to register the default Stream.
+For a repository already registered elsewhere, see `stw init --help` before using another clone.
+The author can then run these commands on a development build.
 
 ```sh
 stw pull --recursive
