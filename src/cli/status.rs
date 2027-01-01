@@ -1,5 +1,7 @@
 //! CLI arguments, help and handlers for status.
 use super::*;
+#[path = "status_local.rs"]
+pub(super) mod local;
 
 #[derive(Args)]
 pub(super) struct StatusArgs {
@@ -188,7 +190,7 @@ pub(super) fn run_status(a: StatusArgs) -> Result<u8> {
         && a.icons.is_none()
         && a.depth.is_none()
         && a.limit.is_none();
-    if a.files || (local && crate::record::git::in_task()) {
+    if a.files || (local && local::applies()) {
         return files_cmd::report_failure(
             "status",
             a.common.json,

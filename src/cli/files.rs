@@ -321,22 +321,25 @@ pub(super) fn status(json: bool) -> crate::error::Result<u8> {
         .and_then(|repo| repo.workdir().map(std::path::Path::to_owned))
         .ok_or_else(|| crate::error::Error::usage("expected a Git worktree"))?
         .canonicalize()?;
-    let files = GitFiles::new(top).changes(&[])?;
+    let files = GitFiles::new(top.clone()).changes(&[])?;
+    let mut data = serde_json::json!({});
+    super::status_cmd::local::describe(&top, json, &mut data)?;
     let mut items = Vec::new();
     for file in files {
         let kind = domain::status(&file);
         let path = git::shown(&file.path);
         if !json {
-            println!("{kind} {path}");
+            println!("{kind} {}", crate::status::escape_for_text(&path));
         }
         items.push(serde_json::json!({"path":path,"status":kind}));
     }
     if json {
+        data["files"] = items.into();
         crate::output::print_report(&Envelope {
             schema_version: 5,
             command: "status".into(),
             outcome: Outcome::Shown,
-            data: Some(serde_json::json!({"files":items})),
+            data: Some(data),
             writes: vec![],
             operation: None,
             next: vec![],
