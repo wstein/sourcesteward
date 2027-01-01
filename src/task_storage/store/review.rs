@@ -961,9 +961,19 @@ pub(crate) fn finish(
         ));
     }
     let id = random_id().map_err(failure)?;
+    let mut pinned_session = None;
     for attempt in 0..32 {
         let old = private_tip(repo)?;
         let rows = history(repo, old)?;
+        if pinned_session.is_some_and(|session| {
+            rows.iter().any(|row| {
+                row.session == session && matches!(row.payload, ReviewPayload::Vote { .. })
+            })
+        }) {
+            return Err(Error::preflight(
+                "the selected review session was already finished",
+            ));
+        }
         let selected = revision
             .map(|reference| subject(repo, reference))
             .transpose()?;
@@ -1046,6 +1056,7 @@ pub(crate) fn finish(
             .iter()
             .filter(|row| {
                 matches!(row.payload, ReviewPayload::Start { .. })
+                    && pinned_session.is_none_or(|session| row.session == session)
                     && row.actor == Actor::Declared(actor.into())
                     && selected.as_ref().map_or(true, |saved| {
                         row.repository == saved.repository
@@ -1066,6 +1077,7 @@ pub(crate) fn finish(
                 ))
             }
         };
+        pinned_session = Some(start.session);
         let revision = format!("{}/{}", key(start.task), start.number);
         let subject = subject(repo, &revision)?;
         let ReviewPayload::Start { head, .. } = start.payload else {

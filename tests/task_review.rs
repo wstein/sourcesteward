@@ -2708,6 +2708,129 @@ fn v10_retry_releases_only_the_binding_after_a_failed_release() {
     assert!(checkout.is_dir());
 }
 
+#[cfg(unix)]
+#[test]
+fn v10_concurrent_retry_cannot_vote_in_a_new_session() {
+    use std::process::{Child, Stdio};
+    use std::time::{Duration, Instant};
+    struct Paused(Option<Child>);
+    impl Drop for Paused {
+        fn drop(&mut self) {
+            if let Some(child) = self.0.as_mut() {
+                unsafe {
+                    libc::kill(child.id() as i32, libc::SIGCONT);
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let lock = f.root.join(".git/refs/stw/v2/private-review.lock");
+    let held = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&lock)
+        .unwrap();
+    let count = || {
+        f.git(&f.root, &["count-objects"])
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+    };
+    let before = count();
+    let child = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&f.root)
+        .env("STW_ACTOR", "reviewer")
+        .args(["review", "finish", "--changes", "-m", "Reviewed", "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut paused = Paused(Some(child));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut ready = false;
+    while Instant::now() < deadline {
+        if count() >= before + 4 {
+            ready = true;
+            break;
+        }
+        if paused.0.as_mut().unwrap().try_wait().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut stopped = false;
+    if ready {
+        let pid = paused.0.as_ref().unwrap().id() as i32;
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let mut status = 0;
+            let waited =
+                unsafe { libc::waitpid(pid, &mut status, libc::WUNTRACED | libc::WNOHANG) };
+            if waited == pid {
+                stopped = libc::WIFSTOPPED(status);
+                break;
+            }
+            if waited < 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    drop(held);
+    std::fs::remove_file(&lock).unwrap();
+    assert!(ready && stopped, "vote did not stop at its ref update");
+    let first: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--changes", "-m", "Reviewed", "--json"],
+    ))
+    .unwrap();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let before_retry = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    assert_eq!(
+        unsafe { libc::kill(paused.0.as_ref().unwrap().id() as i32, libc::SIGCONT) },
+        0
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut exited = false;
+    while Instant::now() < deadline {
+        if paused.0.as_mut().unwrap().try_wait().unwrap().is_some() {
+            exited = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if !exited {
+        let _ = paused.0.as_mut().unwrap().kill();
+    }
+    let result = paused.0.take().unwrap().wait_with_output().unwrap();
+    assert!(exited, "vote timed out: {result:?}");
+    if result.status.success() {
+        let retry: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(retry["id"], first["id"]);
+    } else {
+        assert_eq!(result.status.code(), Some(2), "{result:?}");
+    }
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before_retry
+    );
+}
+
 #[test]
 fn v10a_failed_vote_append_keeps_the_review_checkout() {
     let f = Fixture::saved();
