@@ -1965,10 +1965,57 @@ fn a_finished_task_whose_records_are_copied_or_none_is_done() {
             git(tree, &["rev-parse", "HEAD"]),
         ]
     };
+    // The Stream grows by many Records before the copies and after them.
+    let branch = git(&one, &["symbolic-ref", "HEAD"]);
+    let grow = |many: u32, from: &str| {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let mut stream = String::new();
+        for n in 0..many {
+            stream += &format!(
+                "commit {branch}\ncommitter t <t@example.invalid> {now} +0000\ndata 1\nm\n"
+            );
+            if n == 0 {
+                stream += &format!("from {branch}^0\n");
+            }
+            stream += &format!("M 100644 inline z\ndata <<END\n{from} {n}\nEND\n\n");
+        }
+        let mut import = Command::new("git")
+            .current_dir(&one)
+            .args(["fast-import", "--quiet"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(&mut import.stdin.take().unwrap(), stream.as_bytes()).unwrap();
+        assert!(import.wait().unwrap().success());
+        git(&one, &["reset", "-q", "--hard"]);
+    };
+    grow(1100, "before");
     let [a, b] = records(&copied_tree);
     git(&one, &["cherry-pick", &a, &b]);
-    let [c, _] = records(&half_tree);
+    let [c, d] = records(&half_tree);
     git(&one, &["cherry-pick", &c]);
+    // The author and the date of the missing Record alone do not make a copy.
+    let author = git(&one, &["show", "-s", "--format=%an <%ae>", &d]);
+    let date = git(&one, &["show", "-s", "--format=%ad", "--date=raw", &d]);
+    std::fs::write(one.join("d"), "other\n").unwrap();
+    git(&one, &["add", "d"]);
+    git(
+        &one,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            "other",
+            "--author",
+            &author,
+            "--date",
+            &date,
+        ],
+    );
+    grow(1100, "after");
 
     let server = Server::start(&[&one]);
     let found = counted(&server);
@@ -1979,6 +2026,33 @@ fn a_finished_task_whose_records_are_copied_or_none_is_done() {
     assert_eq!(task(&half)["copied"], false, "{found}");
     assert_eq!(task(&none)["state"], "finished", "{found}");
     assert_eq!(task(&none)["records"], 0, "{found}");
+
+    // What came after is read on the next look: the missing Record arrives as a copy.
+    git(&one, &["rm", "-q", "d"]);
+    git(&one, &["commit", "-q", "-m", "without d"]);
+    git(&one, &["cherry-pick", &d]);
+    // The page shows the last figures until it has counted again.
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let found = counted(&server);
+        if task_of(&found, &half)["state"] == "finished-on-stream" {
+            break;
+        }
+        assert!(Instant::now() < end, "{found}");
+        std::thread::sleep(Duration::from_millis(500));
+    }
+
+    // The Stream is set back behind that copy: it is read anew.
+    git(&one, &["reset", "-q", "--hard", "HEAD~1"]);
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let found = counted(&server);
+        if task_of(&found, &half)["state"] == "finished" {
+            break;
+        }
+        assert!(Instant::now() < end, "{found}");
+        std::thread::sleep(Duration::from_millis(500));
+    }
 }
 
 #[test]

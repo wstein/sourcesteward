@@ -33,6 +33,17 @@ struct Known {
     read: HashMap<PathBuf, Instant>,
 }
 
+impl Known {
+    /// Whether the numbers shown for the Task changed.
+    fn keep(&mut self, at: (PathBuf, String), found: Work, deadline: Instant) -> bool {
+        let before = self.work.get(&at).copied();
+        let late = Instant::now() >= deadline;
+        let shown = crate::task::work::settle(before, found, late);
+        self.work.insert(at, shown);
+        before != Some(shown)
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Numbers {
     known: Arc<Mutex<Known>>,
@@ -53,9 +64,9 @@ impl Numbers {
     }
 
     /// A number read on the spot, for the page of one Task.
-    pub(super) fn put(&self, root: &PathBuf, id: &str, work: Work) {
+    pub(super) fn put(&self, root: &PathBuf, id: &str, work: Work, deadline: Instant) {
         if let Ok(mut known) = self.known.lock() {
-            known.work.insert((root.clone(), id.to_owned()), work);
+            known.keep((root.clone(), id.to_owned()), work, deadline);
         }
     }
 
@@ -106,7 +117,7 @@ impl Numbers {
                 let Ok(mut known) = this.known.lock() else {
                     return;
                 };
-                if known.work.insert((root.clone(), job.id), found) != Some(found) {
+                if known.keep((root.clone(), job.id), found, deadline) {
                     drop(known);
                     this.changed.send_modify(|n| *n += 1);
                 }

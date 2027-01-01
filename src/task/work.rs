@@ -9,7 +9,7 @@ pub(crate) use crate::task_storage::store::commit::Own;
 use crate::task_storage::store::read::Task;
 use gix::ObjectId;
 use std::collections::{BTreeMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -55,6 +55,14 @@ pub fn work(
     read(dir, checkout, task, base, recorded, others, deadline).unwrap_or_default()
 }
 
+/// What to show after a count: one that ran out of time does not take back what an earlier one saw on the Stream.
+pub(crate) fn settle(before: Option<Work>, found: Work, late: bool) -> Work {
+    match before {
+        Some(before) if late && before.on_stream && !found.on_stream => before,
+        _ => found,
+    }
+}
+
 /// The commits of a checkout that are the Task's own work, by the rule of `stw task commit`.
 pub(crate) fn own(
     repo: &gix::Repository,
@@ -75,11 +83,10 @@ pub(crate) fn own(
     }
 }
 
-/// The most commits of a Stream in which copies are looked for.
-const ABOVE: usize = 1000;
-
-/// Whether the Stream holds, above the base of the Task, a commit with the patch ID of each Record. A merge has
-/// none, and what cannot be read or lies too far back counts as not there.
+/// Whether the Stream holds, above the base of the Task, a commit with the patch ID of each Record. A copy keeps
+/// the author and the author date, as cherry-pick, rebase and `stw record copy` do: only such a commit is compared,
+/// so the whole way to the base is read at little cost. A merge has no patch ID, and what cannot be read counts as
+/// not there.
 fn copies(repo: &gix::Repository, task: &Task, base: ObjectId, deadline: Instant) -> bool {
     let Some(tip) = (task.branch.as_deref()).and_then(|branch| crate::repo::resolve(repo, branch))
     else {
@@ -99,29 +106,69 @@ fn copies(repo: &gix::Repository, task: &Task, base: ObjectId, deadline: Instant
         known.insert(id, found);
         found
     };
-    let Some(mut wanted) = (task.history.iter())
-        .map(|record| patch(*record))
-        .collect::<Option<HashSet<_>>>()
-        .filter(|wanted| !wanted.is_empty())
-    else {
+    let written = |id: ObjectId| {
+        let commit = repo.find_commit(id).ok()?;
+        let author = commit.author().ok()?;
+        Some((
+            author.name.to_vec(),
+            author.email.to_vec(),
+            author.seconds(),
+        ))
+    };
+    let mut authors = HashSet::new();
+    let mut wanted = HashSet::new();
+    for record in &task.history {
+        let (Some(author), Some(found)) = (written(*record), patch(*record)) else {
+            return false;
+        };
+        authors.insert(author);
+        wanted.insert(found);
+    }
+    let Some(last) = task.history.last().copied() else {
         return false;
     };
-    let Ok(walk) = repo.rev_walk([tip]).with_hidden([base]).all() else {
+    // Per repository and youngest Record: the tip of the Stream up to which it was read and the Records still missing
+    // there. The same tip is not read again, and of a Stream that only grew only the new commits: a copy that was
+    // found stays. A Stream that was set back is read anew.
+    type Read = BTreeMap<(PathBuf, ObjectId, ObjectId), (ObjectId, HashSet<ObjectId>)>;
+    static READ: Mutex<Read> = Mutex::new(BTreeMap::new());
+    let key = (repo.common_dir().to_owned(), base, last);
+    let mut hidden = vec![base];
+    let before = (READ.lock().ok()).and_then(|read| read.get(&key).cloned());
+    if let Some((seen, missing)) = before {
+        if seen == tip {
+            return missing.is_empty();
+        }
+        if crate::repo::is_ancestor(repo, seen, tip).unwrap_or(false) {
+            hidden.push(seen);
+            wanted = missing;
+        }
+    }
+    let Ok(walk) = repo.rev_walk([tip]).with_hidden(hidden).all() else {
         return false;
     };
-    for info in walk.take(ABOVE) {
+    for info in walk {
+        if wanted.is_empty() {
+            break;
+        }
         let Ok(info) = info else { return false };
         if Instant::now() >= deadline {
             return false;
         }
-        if let Some(found) = patch(info.id) {
-            wanted.remove(&found);
-            if wanted.is_empty() {
-                return true;
+        if written(info.id).is_some_and(|author| authors.contains(&author)) {
+            if let Some(found) = patch(info.id) {
+                wanted.remove(&found);
             }
         }
     }
-    false
+    let found = wanted.is_empty();
+    if let Ok(mut read) = READ.lock() {
+        if read.len() >= 1000 {
+            read.clear();
+        }
+        read.insert(key, (tip, wanted));
+    }
+    found
 }
 
 fn read(
@@ -203,4 +250,23 @@ fn read(
     found.added = Some(added);
     found.removed = Some(removed);
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_count_out_of_time_keeps_what_was_seen_on_the_stream() {
+        let seen = Work {
+            on_stream: true,
+            copied: true,
+            ..Work::default()
+        };
+        let none = Work::default();
+        assert_eq!(settle(Some(seen), none, true), seen);
+        assert_eq!(settle(Some(seen), none, false), none);
+        assert_eq!(settle(Some(none), seen, true), seen);
+        assert_eq!(settle(None, none, true), none);
+    }
 }

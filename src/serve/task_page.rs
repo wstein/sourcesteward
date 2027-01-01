@@ -519,6 +519,7 @@ pub(super) fn task(
             &found.root,
             id,
             overview::work(&job.dir, job.checkout, &job.task, &job.others, deadline),
+            deadline,
         );
     }
     let head = snapshot::repository(&found.root, found.name.clone(), numbers)
