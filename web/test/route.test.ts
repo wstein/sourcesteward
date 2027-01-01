@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { address, format, formatRecords, parse, parseRecords, records, switched } from "../src/route.ts";
-import { lanes } from "../src/graph.ts";
+import { beyond, joined, lanes } from "../src/graph.ts";
 import { ago, clock, dayTitle, figure, mark, note, pairs, portion, unified, usable } from "../src/task.ts";
 import { markdown } from "../src/markdown.ts";
 
@@ -166,4 +166,14 @@ test("the Stream keeps the left lane, also below newer Records of Tasks and acro
     assert.ok([found[0], found[1]].every(lane => lane.lines.every(line => line.from !== 0 && line.to !== 0)));
     // Below it, the Stream goes straight down to its first Record.
     for (const lane of found.slice(3)) assert.ok(lane.lines.some(line => line.from === 0 && line.to === 0));
+});
+
+test("a Record that a later piece repeats is listed once", () => {
+    assert.deepEqual(joined([{ id: "a" }, { id: "b" }], [{ id: "b" }, { id: "c" }]).map(row => row.id), ["a", "b", "c"]);
+});
+
+test("a list says when it does not reach the beginning of the history", () => {
+    assert.equal(beyond({ cut: false, shallow: false }), "");
+    assert.match(beyond({ cut: false, shallow: true }), /not in this clone/);
+    assert.match(beyond({ cut: true, shallow: true }), /longer than is read/);
 });

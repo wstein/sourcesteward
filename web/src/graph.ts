@@ -36,7 +36,7 @@ export function lanes(rows: readonly { id: string; parents: readonly string[] }[
             let to = nth === 0 ? col : open.indexOf(parent);
             if (to < 0) to = free();
             open[to] = parent;
-            // A merged line takes the colour of the commit it leads to, which is the merged one.
+            // Every line a row starts has that row's colour, the one to a merged commit too.
             owner[to] = index;
             lines.push({ from: col, to, half: "bottom", of: index });
         });
@@ -45,4 +45,16 @@ export function lanes(rows: readonly { id: string; parents: readonly string[] }[
         while (open.length > kept && open[open.length - 1] === null) open.pop();
         return { col, lines, width };
     });
+}
+
+/** The rows of another piece of the list behind those already there. A Record that arrived in between moves the rows,
+ * so a piece can begin with one that is listed. */
+export function joined<Row extends { id: string }>(rows: readonly Row[], more: readonly Row[]): Row[] {
+    const listed = new Set(rows.map(row => row.id));
+    return [...rows, ...more.filter(row => !listed.has(row.id))];
+}
+
+/** What a list that is not the whole history says about what is not in it. */
+export function beyond(found: { cut: boolean; shallow: boolean }): string {
+    return found.cut ? "The history is longer than is read." : found.shallow ? "Older Records are not in this clone." : "";
 }

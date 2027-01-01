@@ -1,10 +1,16 @@
 <!-- The Records of a repository as a graph, by day, as the Commits page of the present viewer. -->
+<script module lang="ts">
+    // Where the list was left, so that Back from a Record returns there with the same rows.
+    const kept = { query: "", limit: 0, y: 0, opened: "" };
+</script>
+
 <script lang="ts">
+    import { tick, untrack } from "svelte";
     import type { WebRecords, WebRecordRow } from "./api.gen.ts";
     import Commit from "./Commit.svelte";
     import Copy from "./Copy.svelte";
     import { counted, countWhenSeen } from "./counts.svelte.ts";
-    import { lanes, type Lane } from "./graph.ts";
+    import { beyond, joined, lanes, type Lane } from "./graph.ts";
     import { number, series, TOOLS } from "./model.ts";
     import { formatRecords, type RecordsRoute } from "./route.ts";
     import Sheet from "./Sheet.svelte";
@@ -16,8 +22,6 @@
     const STEP = 200;
     let found = $state.raw<WebRecords | null>(null);
     let trouble = $state("");
-    let limit = $state(STEP);
-    let opened = $state("");
 
     const midnight = (text: string, days: number) => {
         const date = new Date(text + "T00:00:00");
@@ -32,23 +36,41 @@
         return "/api/v1/records/" + at.repo + "?" + wanted;
     });
 
+    // Only as the list appears: it returns to where it was left.
+    let returning = untrack(() => kept.query === query);
+    let limit = $state(returning ? Math.max(STEP, kept.limit) : STEP);
+    let opened = $state(returning ? kept.opened : "");
+    $effect(() => {
+        const leave = () => { if (found) Object.assign(kept, { query, limit, y: scrollY, opened }); };
+        addEventListener("scroll", leave, { passive: true });
+        addEventListener("click", leave, { capture: true });
+        return () => { removeEventListener("scroll", leave); removeEventListener("click", leave, { capture: true }); };
+    });
+
     $effect(() => {
         const from = query, most = limit, _ = version;
         let stale = false;
         // The answer comes in pieces of at most 500 rows.
         (async () => {
             let all: WebRecords | null = null;
+            let start = 0;
             do {
-                const start: number = all?.records.length ?? 0;
                 const answer = await fetch(from + "&from=" + start + "&limit=" + Math.min(500, most - start), { cache: "no-store" });
                 if (!answer.ok) throw new Error(answer.status === 404 ? "This repository is not here." : "Could not read the Records.");
                 const part: WebRecords = await answer.json();
                 if (stale) return;
-                all = all ? { ...part, records: [...all.records, ...part.records] } : part;
+                const listed: WebRecordRow[] = (all as WebRecords | null)?.records ?? [];
+                all = { ...part, records: joined(listed, part.records) };
+                start += part.records.length;
                 if (!part.records.length) break;
-            } while (all.records.length < Math.min(most, all.total));
+            } while (start < Math.min(most, all.total));
             found = all;
             trouble = "";
+            if (returning) {
+                returning = false;
+                await tick();
+                scrollTo(0, kept.y);
+            }
         })().catch(error => { if (!stale) trouble = error.message; });
         return () => { stale = true; };
     });
@@ -114,10 +136,11 @@
 {:else}
     <div class="records" style:--graph="{width}px">
         <h1 class="sr-only">Records of {found.name}</h1>
-        <p class="records-explained">{explained}</p>
+        <p class="records-explained">{explained} {beyond(found)}</p>
+        {#if found.problem}<p class="side-note wait-warning" role="status">{found.problem}: their Records carry no Task or are missing.</p>{/if}
         <ul class="record-rows">
             {#each found.uncommitted as work (work.task.id)}
-                {#each [work.files ? "Uncommitted · " + work.files + " file" + (work.files === 1 ? "" : "s") : "", work.unassigned ? "Not assigned to this Task yet (" + work.unassigned + ")" : ""].filter(Boolean) as words (words)}
+                {#each [work.files === null ? "Uncommitted files are not read" : work.files ? "Uncommitted · " + work.files + " file" + (work.files === 1 ? "" : "s") : "", work.unassigned ? "Not assigned to this Task yet (" + work.unassigned + ")" : ""].filter(Boolean) as words (words)}
                     <li class="record-row record-open">
                         <span class="record-time"></span><span class="record-graph"></span>
                         <span class="record-head"><span class="record-subject">{words}</span></span>
@@ -194,8 +217,10 @@
         </ul>
         {#if found.records.length < found.total}
             <button type="button" onclick={() => { limit += STEP; }}>Older Records ({found.total - found.records.length})</button>
+        {:else if beyond(found)}
+            <p class="side-note">{beyond(found)}</p>
         {:else if found.total && !filtered}
-            <p class="side-note">{found.cut ? "The history is longer than is read." : "Beginning of history."}</p>
+            <p class="side-note">Beginning of history.</p>
         {/if}
         <ul class="record-legend" aria-label="Legend">
             <li><svg width="12" height="12" aria-hidden="true"><rect class="record-node" x="2" y="2" width="8" height="8" /></svg>On a Stream</li>
