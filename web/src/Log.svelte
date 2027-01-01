@@ -9,6 +9,7 @@
     import { number, numbers, partial, people, series } from "./model.ts";
     import { format, address } from "./route.ts";
     import Signs from "./Signs.svelte";
+    import Subject from "./Subject.svelte";
 
     let { overview, filter }: { overview: Overview; filter: Filter } = $props();
 
@@ -83,7 +84,7 @@
                             <span class="log-time" title={at === null ? "Time unknown" : new Date(at * 1000).toLocaleString()}>{clock(at)}</span>
                                 <span class="log-head">
                                     <span class="change-id" data-series data-closed={task.state === "abandoned"}>{task.short}</span>
-                                    <a class="log-title" href={format({ repo: entry.repo.key, task: task.id, tab: "records", commit: null })} title={title + "\nStream " + (task.stream ?? "unknown")}>{title}</a>
+                                    <a class="log-title" href={format({ repo: entry.repo.key, task: task.id, tab: "records", commit: null })} title={title + "\nStream " + (task.stream ?? "unknown")}><Subject {title} /></a>
                                     <Copy value={task.id} label="Copy the Task ID" />
                                 </span>
                                 {#if several}<span class="log-repo" title={entry.repo.name}>{entry.repo.name}</span>{/if}

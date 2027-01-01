@@ -276,6 +276,15 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
   .log-row .focus-star { order: -1; }
   .log-time { padding-inline-start: .25rem; }
   .log-person { margin-inline-start: auto; }
+/* A title with its convention prefix: the kind by colour and the words, a break also bold. */
+.kind { font-style: italic; -webkit-text-stroke: 0; font-weight: 400; color: var(--muted); }
+.kind[data-kind="fix"] { color: #a82a20; }
+.kind[data-kind="feat"] { color: #2b6a45; }
+.kind[data-kind="docs"] { color: #2a5784; }
+.kind[data-kind="test"] { color: #6b3fa0; }
+.kind[data-kind="perf"] { color: #7a4f00; }
+.kind[data-breaking] { font-weight: 700; }
+
 }
 
 /* The overview on the left, the Task beside it. */

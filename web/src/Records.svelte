@@ -14,6 +14,7 @@
     import { number, series, TOOLS } from "./model.ts";
     import { formatRecords, type RecordsRoute } from "./route.ts";
     import Sheet from "./Sheet.svelte";
+    import Subject from "./Subject.svelte";
     import { clock, day, dayTitle, stamp } from "./task.ts";
 
     let { at, version, onjumps }:
@@ -176,7 +177,7 @@
                     <span class="record-head">
                         <button type="button" class="chevron" aria-expanded={opened === row.id} aria-label="Preview {row.id.slice(0, 7)}" onclick={() => { opened = opened === row.id ? "" : row.id; }}>{opened === row.id ? "⌄" : "›"}</button>
                         <a class="record-id" href={record(row.id)}><code>{row.id.slice(0, 7)}</code></a>
-                        <a class="record-subject" href={record(row.id)} title={row.subject}>{row.subject}</a>
+                        <a class="record-subject" href={record(row.id)} title={row.subject}><Subject title={row.subject} /></a>
                         {#each row.labels as label (label.kind + label.name)}<span class="record-label" data-kind={label.kind} title={label.kind}>{label.name}</span>{/each}
                         <Copy value={row.id} label="Copy the Record ID" />
                     </span>
