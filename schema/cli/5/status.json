@@ -795,6 +795,12 @@
         "id": {
           "type": "string"
         },
+        "info": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "records": {
           "items": {
             "type": "string"
@@ -847,6 +853,12 @@
             "array",
             "null"
           ]
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -856,6 +868,7 @@
         "head",
         "holder",
         "id",
+        "info",
         "records",
         "review_impact",
         "rewritten_records",
@@ -863,7 +876,8 @@
         "stream",
         "stream_tip",
         "title",
-        "unrecorded"
+        "unrecorded",
+        "warnings"
       ],
       "type": "object"
     },

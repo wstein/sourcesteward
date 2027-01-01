@@ -88,7 +88,7 @@ fn standalone_status_shows_tasks_records_and_files_without_writing() {
         assert_eq!(stale["data"]["task"]["stream_tip"], tip);
         assert_eq!(stale["data"]["task"]["base"], planned["base"]);
         assert_eq!(stale["data"]["task"]["blockers"], serde_json::json!([]));
-        assert!(stale["data"]["task"]["facts"]
+        assert!(stale["data"]["task"]["info"]
             .to_string()
             .contains("Task base differs from Stream tip"));
         assert_eq!(before, git(&["show-ref"]));
@@ -152,20 +152,20 @@ fn check_head_change(change: HistoryChange<'_>) {
         let head = git(&["-C", top, "rev-parse", "HEAD"]);
         let status: Value = serde_json::from_str(&run(cwd, &["status", "--json"])).unwrap();
         let text = run(cwd, &["st"]);
-        let other = |args: &[&str]| {
+        let invoke = |actor: &str, args: &[&str]| {
             Command::new(env!("CARGO_BIN_EXE_stw"))
                 .current_dir(cwd)
-                .env("STW_ACTOR", "observer")
+                .env("STW_ACTOR", actor)
                 .env_remove("STW_ROOT")
                 .args(args)
                 .output()
                 .unwrap()
         };
-        let observed = other(&["status", "--json"]);
+        let observed = invoke("observer", &["status", "--json"]);
         assert!(observed.status.success(), "{observed:?}");
         let report: Value = serde_json::from_slice(&observed.stdout).unwrap();
         assert_eq!(report, status);
-        let visible = other(&["st"]);
+        let visible = invoke("observer", &["st"]);
         assert!(visible.status.success(), "{visible:?}");
         assert_eq!(visible.stdout, text.as_bytes());
         let task = &status["data"]["task"];
@@ -181,6 +181,23 @@ fn check_head_change(change: HistoryChange<'_>) {
         match change {
             HistoryChange::Checkout(_, warning, action) => {
                 assert!(task["blockers"].to_string().contains(warning), "{status}");
+                assert!(
+                    task["blockers"][0]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("stw task finish:"),
+                    "{status}"
+                );
+                assert!(text.contains("Blocked: stw task finish:"), "{text}");
+                let refused = invoke("starter", &["task", "finish"]);
+                assert!(!refused.status.success(), "{refused:?}");
+                let why = String::from_utf8_lossy(&refused.stderr);
+                assert!(
+                    why.contains("detached")
+                        || why.contains("shortened")
+                        || why.contains("missing"),
+                    "{why}"
+                );
                 assert!(
                     status["next"][0]["command"]
                         .as_str()
@@ -198,7 +215,7 @@ fn check_head_change(change: HistoryChange<'_>) {
                 assert!(!text.contains("shortened"), "{text}");
                 assert!(text.contains("undone"), "{text}");
                 assert_eq!(task["undone_records"], serde_json::json!([saved]));
-                assert!(!other(&["add", "two"]).status.success());
+                assert!(!invoke("observer", &["add", "two"]).status.success());
             }
         }
         assert_eq!(before, git(&["show-ref"]));
@@ -297,8 +314,8 @@ fn stream_movement_integration_and_plain_git_commits_are_facts() {
             assert_eq!(before, git(&["show-ref"]));
             run(cwd, &["task", "finish", "--save"]);
             if status["blockers"] != serde_json::json!([])
-                || !status["facts"].to_string().contains(fact)
-                || !text.contains(fact)
+                || !status["info"].to_string().contains(fact)
+                || !text.contains(&format!("Info: {fact}"))
                 || text.contains("Blocked:")
             {
                 failures.push(format!("{fact}: {text} {report}"));

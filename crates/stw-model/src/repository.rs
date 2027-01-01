@@ -344,5 +344,7 @@ pub struct CurrentTask {
     pub unrecorded: Option<Vec<String>>,
     pub rewritten_records: Option<usize>,
     pub review_impact: Option<String>,
+    pub info: Vec<String>,
+    pub warnings: Vec<String>,
     pub blockers: Vec<String>,
 }

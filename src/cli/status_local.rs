@@ -135,7 +135,9 @@ pub(in crate::cli) fn describe(
     let mut blockers = Vec::new();
     let mut next = None;
     if let Some(saved) = shortened_tip(&checkout, top, task, head)? {
-        blockers.push(format!("Task history shortened before saved tip {saved}"));
+        blockers.push(format!(
+            "stw task finish: Task history shortened before saved tip {saved}"
+        ));
         next = Some(stw_model::Next {
             command: "git reflog show HEAD".into(),
             why: format!("Inspect the checkout history. Preserve any work before returning to saved tip {saved} with git checkout --detach {saved} in a clean worktree."),
@@ -146,7 +148,7 @@ pub(in crate::cli) fn describe(
         let branch =
             repo::branch_short(name.as_ref()).unwrap_or_else(|| name.as_bstr().to_string());
         blockers.push(format!(
-            "HEAD is attached to {branch}; Task finish requires a detached HEAD"
+            "stw task finish: HEAD is attached to {branch}; detach HEAD to finish"
         ));
         next.get_or_insert_with(|| stw_model::Next {
             command: "git checkout --detach".into(),
@@ -154,19 +156,22 @@ pub(in crate::cli) fn describe(
         });
     }
     if tip.is_none() {
-        blockers.push("Stream tip unavailable".into());
+        blockers.push("stw task finish: Stream tip unavailable".into());
     }
-    if base.is_none() {
-        blockers.push("cannot identify Task work".into());
+    let on_stream = work.as_ref().is_some_and(|own| own.on_stream) || task.on_stream;
+    let mut warnings = Vec::new();
+    if base.is_none() && !on_stream {
+        warnings.push("cannot distinguish Task work from other commits");
     }
+    let mut info = Vec::new();
     if tip.is_some() && base.is_some() && base != tip {
-        blockers.push("Task base differs from Stream tip".into());
+        info.push("Task base differs from Stream tip");
     }
-    if work.as_ref().is_some_and(|own| own.on_stream) || task.on_stream {
-        blockers.push("Records already on the Stream".into());
+    if on_stream {
+        info.push("Records already on the Stream");
     }
     if unrecorded.is_some_and(|ids| !ids.is_empty()) {
-        blockers.push("unrecorded commits".into());
+        info.push("unrecorded commits");
     }
     if json {
         let mut detail = row(task);
@@ -178,6 +183,8 @@ pub(in crate::cli) fn describe(
         detail["rewritten_records"] = json!(rewritten);
         // No native review evidence is available in this storage version.
         detail["review_impact"] = Value::Null;
+        detail["info"] = json!(info);
+        detail["warnings"] = json!(warnings);
         detail["blockers"] = json!(blockers);
         data["task"] = detail;
     } else {
@@ -208,6 +215,12 @@ pub(in crate::cli) fn describe(
         }
         for id in unrecorded.into_iter().flatten() {
             println!("Unrecorded {id}");
+        }
+        for fact in info {
+            println!("Info: {fact}");
+        }
+        for warning in warnings {
+            println!("Warning: {warning}");
         }
         for reason in blockers {
             println!("Blocked: {}", escape_for_text(&reason));
