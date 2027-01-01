@@ -7016,3 +7016,34 @@ fn landing_without_review_and_legacy_landing_have_distinct_evidence() {
     let text = String::from_utf8_lossy(&output.stdout);
     assert_eq!(text.matches("not recorded").count(), 2, "{text}");
 }
+
+#[test]
+fn empty_change_is_not_a_parent_of_an_unrelated_change() {
+    let fx = fixture();
+    let (empty, empty_worktree) = start(&fx.path);
+    let saved_empty = change(&empty_worktree, &["save", &empty], 0);
+    assert!(saved_empty["data"]["items"][0]["changes"][0]["patch_set"].is_null());
+    let shown = change(&fx.path, &["show", &empty], 0);
+    assert_eq!(shown["data"]["change"]["patch_sets"], json!([]));
+    let (id, _, head) = saved(&fx.path);
+    assert_ne!(empty, id);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let reason = fx.path.join("review-reason");
+    fs::write(&reason, "Reviewed exact patch").unwrap();
+    review(
+        &fx.path,
+        "sol-1",
+        &[
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    let result = review(&fx.path, "terra-1", &["check", &id], 0);
+    assert_eq!(result["head"], head);
+}
