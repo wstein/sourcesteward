@@ -7,7 +7,7 @@
     import Files from "./Files.svelte";
     import Markdown from "./Markdown.svelte";
     import { number, numbers, partial, people, series, SHOWN } from "./model.ts";
-    import { address, format, type Route, type Tab } from "./route.ts";
+    import { address, format, type Route, type Tab, formatRecords, records as graph } from "./route.ts";
     import Sheet from "./Sheet.svelte";
     import Signs from "./Signs.svelte";
     import { ago, note, usable, when } from "./task.ts";
@@ -91,7 +91,7 @@
             <span class="side-person" title={people(task)}><Signs {task} words={people(task)} /><span>{task.holder ?? task.finished_by ?? "nobody"}</span></span>
         </p>
         <p class="task-place">
-            Stream <code>{task.stream ?? "unknown"}</code> · Base
+            <a href={formatRecords({ ...graph(route.repo), show: "all", q: task.id })}>Open in Records</a> · Stream <code>{task.stream ?? "unknown"}</code> · Base
             {#if page.base}
                 <a href={format({ ...route, tab: "records", commit: page.base.id })}><code>{page.base.id.slice(0, 7)}</code></a> {page.base.subject}
             {:else}{planned ? "none yet" : "unknown"}{/if}

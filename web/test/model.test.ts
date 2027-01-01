@@ -58,7 +58,7 @@ test("the light of a repository", () => {
     assert.equal(repoTone({ ...base, problem: "cannot read the checkout" }), "bad");
 });
 test("the page has the words for what is not available", () => {
-    assert.equal(unavailable(["votes", "needs-owner"]), "review votes, what waits for you besides pushes");
+    assert.equal(unavailable(["votes", "needs-owner"]), "review votes, what is your turn besides pushes");
 });
 test("two clones of one repository keep their own rows and groups", () => {
     const clone = (name: string) => ({ ...repo(name, [task("1", "planned", null)]), id: "one repository" });

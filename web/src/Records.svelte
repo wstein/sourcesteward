@@ -90,7 +90,9 @@
     <div class="records" style:--graph="{width}px">
         <h1 class="sr-only">Records of {found.name}</h1>
         {#if found.streams.length}
+            {const head = $derived(found.records.find(row => row.labels.some(label => label.kind === "head")))}
             <p class="records-go">Go to
+                {#if head}<a class="record-label" data-kind="head" href={record(head.id)}>HEAD</a>{/if}
                 {#each found.streams as stream (stream.name)}<a class="record-label" data-kind="stream" href={record(stream.record)}>{stream.name}</a>{/each}
             </p>
         {/if}

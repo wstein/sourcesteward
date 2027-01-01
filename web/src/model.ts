@@ -190,7 +190,7 @@ export function toggled(marked: string[], id: string): string[] {
 
 const WORDS: Partial<Record<Unavailable, string>> = {
     votes: "review votes", findings: "review findings", "review-states": "review states",
-    "needs-owner": "what waits for you besides pushes", postponed: "postponed Tasks", "work-item": "the work item",
+    "needs-owner": "what is your turn besides pushes", postponed: "postponed Tasks", "work-item": "the work item",
     "stale-claim": "stale claims", author: "the author's name",
 };
 /** What the server names as not available, in words; a name without own words stands as it is. */
