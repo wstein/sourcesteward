@@ -954,6 +954,47 @@ local metadata and do not affect review votes, phase, landing, commit trailers
 or publishing. `--dry-run` previews additions and removals, and repeated
 identical actions do not write another fact.
 
+## Local Task events: `stw watch --tasks`
+
+Start the watcher once in a registered Git repository. This first run prints a
+`task-snapshot` with the current State commit. Use the same state directory
+from the main checkout or a Task checkout on subsequent runs.
+
+```bash
+stw watch --tasks --once
+stw watch --tasks --until-event task-finished --timeout 5m
+stw watch --tasks --stream --human
+```
+
+`--once` reads all steps since the last poll. `--stream` and `--until-event`
+poll every two seconds by default. A wait ends after printing the cycle that
+contains the requested event, or exits 4 on timeout. Use `--task ID` to select
+a full Task ID, repeat it to select several, and `--until-event KIND:ID` to
+wait for a particular Task in that selection. Waits match new events. The
+first snapshot skips earlier history. Use `--baseline` to start again at the
+current tip. JSON Lines is the default and `--json` selects it explicitly.
+
+| Event | When it is reported |
+| --- | --- |
+| `task-created` | A new Task appears. |
+| `task-started` | A checkout acquires the claim of an unclaimed Task. |
+| `task-holder-changed` | The claim changes hands, appears or is released. |
+| `task-finished` | The Task has verified Finish evidence and no claim. |
+| `task-saved` | A saved revision receives a new number. |
+| `task-landed` | The Task enters the landed state. |
+
+`data.details.task` gives the full ID. `state` identifies the metadata commit.
+`holder` and `previous_holder` name the claim holders on each side, or are null
+without a claim. A save includes its `revision` number. The same event has the
+same `data.id` across runs. Use it to deduplicate output after an interruption.
+
+The watcher follows the first parent of each commit of `refs/stw/v2/state`.
+A Task can start and finish between two polls and both steps are reported.
+A Record alone is no Finish. If a replacement history no longer includes
+the saved State, the watcher stops and keeps its cursor. Inspect the history
+before using `--baseline`. The watcher reads local objects and writes only
+its state directory. Each Task selection has its own default directory.
+
 ## Local Change events: `stw watch --changes`
 
 `stw watch --changes` reports what happens to the local Changes of the
