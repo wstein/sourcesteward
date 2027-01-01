@@ -66,13 +66,18 @@ impl Numbers {
         task: &overview::Task,
         others: &HashSet<gix::ObjectId>,
     ) -> Option<Work> {
-        let at = (root.to_owned(), task.base?, task.recorded?);
+        let (Some(base), Some(recorded)) = (task.base, task.recorded) else {
+            // Never started: it has changed nothing, and there is nothing to keep.
+            return Some(overview::work(root, false, task, others, Instant::now()));
+        };
+        let at = (root.to_owned(), base, recorded);
         if let Some(found) = self.known.lock().ok()?.ended.get(&at) {
             return Some(*found);
         }
         let deadline = Instant::now() + BUDGET;
         let found = overview::work(root, false, task, others, deadline);
-        if Instant::now() < deadline {
+        // Nothing read at all, as with a missing object: the object may come back, so it is asked for again.
+        if Instant::now() < deadline && found != Work::default() {
             let mut known = self.known.lock().ok()?;
             if known.ended.len() >= ENDED {
                 known.ended.clear();

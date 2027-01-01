@@ -1681,3 +1681,43 @@ fn with_only_the_first_record_on_the_stream_not_all_records_are_there() {
     let (_, page) = server.get(&server.task(&id));
     assert_eq!(page["sync"]["records_apart"], true, "{page}");
 }
+
+/// Give a Task of the repository another lifecycle.
+fn abandon(temp: &Path, dir: &PathBuf, id: &str) {
+    use stw::task_storage::{Document, Entry, Lifecycle};
+    let path = format!("tasks/{}/{id}.cbor", &id[..2]);
+    let raw = Command::new("git")
+        .current_dir(dir)
+        .args(["cat-file", "blob", &format!("refs/stw/v2/state:{path}")])
+        .output()
+        .unwrap()
+        .stdout;
+    let Entry::Task(mut task) = Document::read(&raw).unwrap().entry().unwrap().clone() else {
+        panic!("not a Task");
+    };
+    task.lifecycle = Lifecycle::Abandoned;
+    put(dir, temp, &path, &Entry::Task(task).bytes().unwrap());
+}
+
+#[test]
+fn an_ended_task_without_a_base_has_zeros_and_only_a_read_count_is_kept() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    stw(&one, &["init"]);
+    let planned = stw(&one, &["task", "create", "never started"]);
+    abandon(temp.path(), &one, &planned);
+    let (ended, tree) = started(&one, "done", "starter");
+    write_record(&tree, "starter", "a");
+    abandon(temp.path(), &one, &ended);
+    let blob = git(&tree, &["rev-parse", "HEAD:a"]);
+    let object = one.join(".git/objects").join(&blob[..2]).join(&blob[2..]);
+    let aside = temp.path().join("aside");
+    let server = Server::start(&[&one]);
+    let numbers = |id: &str| server.get(&format!("{}/numbers", server.task(id)));
+    let (status, none) = numbers(&planned);
+    assert_eq!((status, &none["files"]), (200, &0.into()), "{none}");
+    std::fs::rename(&object, &aside).unwrap();
+    assert!(numbers(&ended).1["added"].is_null());
+    std::fs::rename(&aside, &object).unwrap();
+    assert_eq!(numbers(&ended).1["added"], 1);
+}
