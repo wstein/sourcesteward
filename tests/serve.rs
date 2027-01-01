@@ -2005,14 +2005,7 @@ fn a_finished_task_whose_records_are_copied_or_none_is_done() {
     git(
         &one,
         &[
-            "commit",
-            "-q",
-            "-m",
-            "other",
-            "--author",
-            &author,
-            "--date",
-            &date,
+            "commit", "-q", "-m", "other", "--author", &author, "--date", &date,
         ],
     );
     grow(1100, "after");
@@ -2026,6 +2019,16 @@ fn a_finished_task_whose_records_are_copied_or_none_is_done() {
     assert_eq!(task(&half)["copied"], false, "{found}");
     assert_eq!(task(&none)["state"], "finished", "{found}");
     assert_eq!(task(&none)["records"], 0, "{found}");
+
+    // Counting again with the Stream unchanged says the same; the page counts anew after a few seconds.
+    let end = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < end {
+        let found = counted(&server);
+        let state = |id: &str| task_of(&found, id)["state"].clone();
+        assert_eq!(state(&copied), "finished-on-stream", "{found}");
+        assert_eq!(state(&half), "finished", "{found}");
+        std::thread::sleep(Duration::from_millis(500));
+    }
 
     // What came after is read on the next look: the missing Record arrives as a copy.
     git(&one, &["rm", "-q", "d"]);

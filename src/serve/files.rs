@@ -176,36 +176,24 @@ fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::ffi::OsStrExt;
+    use gix::objs::tree::{Entry, EntryKind};
 
     #[test]
     fn a_list_says_what_it_leaves_out() {
         let temp = tempfile::tempdir().unwrap();
-        let dir = temp.path();
-        let git = |args: &[&str]| {
-            let out = std::process::Command::new("git")
-                .current_dir(dir)
-                .args(["-c", "core.hooksPath=/dev/null"])
-                .args(args)
-                .env("HOME", dir)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env("GIT_AUTHOR_NAME", "Test")
-                .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
-                .env("GIT_COMMITTER_NAME", "Test")
-                .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{args:?}: {out:?}");
-        };
-        git(&["init", "-q"]);
-        for name in [&b"a"[..], b"b", b"c", b"t\tab", b"bad\xff"] {
-            std::fs::write(dir.join(std::ffi::OsStr::from_bytes(name)), "x").unwrap();
-        }
-        git(&["add", "-A"]);
-        git(&["commit", "-qm", "files"]);
-        let repo = gix::open(dir).unwrap();
-        let root = repo.head_commit().unwrap().tree_id().unwrap().detach();
+        gix::init(temp.path()).unwrap();
+        let repo = crate::repo::open(temp.path()).unwrap();
+        let blob = repo.write_blob("x").unwrap().detach();
+        // The names of a tree stand in their order.
+        let entries = [&b"a"[..], b"b", b"bad\xff", b"c", b"t\tab"]
+            .map(|name| Entry {
+                mode: EntryKind::Blob.into(),
+                filename: name.into(),
+                oid: blob,
+            })
+            .to_vec();
+        let tree = gix::objs::Tree { entries };
+        let root = repo.write_object(&tree).unwrap().detach();
         let listed = |most| {
             let mut out = WebTree {
                 api: "v1".into(),
