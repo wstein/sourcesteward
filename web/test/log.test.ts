@@ -54,7 +54,7 @@ test("the text filter reads title, ID, holder and the youngest Record", () => {
     assert.deepEqual(ids({ q: "bc123" }), []);
 });
 test("the state filter", () => {
-    assert.deepEqual(ids({ state: "open" }), [["open", "A1 B2"]]);
+    assert.deepEqual(ids({ state: "open" }), [["open", "A2 A1 B2"]]);
     assert.deepEqual(ids({ state: "on-stream" }), [["open", "A2"]]);
     assert.deepEqual(ids({ state: "landed" }), [["history", "A3 B1"]]);
     assert.deepEqual(ids({ state: "abandoned" }), [["abandoned", "A4"]]);
@@ -118,7 +118,7 @@ test("a finished Task whose Records are on the Stream is History and no active w
     const found = log(done, NO_FILTER);
     assert.deepEqual(found.map(group => [group.key, group.entries.map(e => e.task.id)]), [["open", ["F1", "O1"]], ["history", ["F2"]]]);
     const ids = (state: "on-stream" | "finished" | "open") => log(done, { ...NO_FILTER, state }).flatMap(g => g.entries.map(e => e.task.id)).sort();
-    assert.deepEqual([ids("on-stream"), ids("finished"), ids("open")], [["F2", "O1"], ["F1", "F2"], []]);
+    assert.deepEqual([ids("on-stream"), ids("finished"), ids("open")], [["F2", "O1"], ["F1", "F2"], ["F1", "O1"]]);
 });
 
 test("a finished Task stands under History only once no work of it is off the Stream", () => {
@@ -128,6 +128,18 @@ test("a finished Task stands under History only once no work of it is off the St
     ])] }, NO_FILTER);
     assert.deepEqual(found.map(group => [group.key, group.entries.map(e => e.task.id).join(" ")]),
         [["open", "F1 F2"], ["history", "F3 F4"]]);
+});
+
+test("the filter Open keeps the rows of the heading Open; Finished and On Stream keep theirs", () => {
+    const some = { ...overview, repositories: [repo("a", [
+        task("F1", "finished", { records: 2 }), task("F3", "finished", { records: 0 }),
+        task("F4", "finished-on-stream", { records: 2 }), task("M1", "on-stream"), task("P1", "planned"),
+    ])] };
+    const kept = (state: "open" | "finished" | "on-stream") =>
+        log(some, { ...NO_FILTER, state }).flatMap(group => group.entries.map(e => e.task.id)).sort().join(" ");
+    assert.equal(kept("open"), "F1 M1 P1");
+    assert.equal(kept("finished"), "F1 F3 F4");
+    assert.equal(kept("on-stream"), "F4 M1");
 });
 
 test("copies are named at the Record of a row and on the page of an ended Task", () => {

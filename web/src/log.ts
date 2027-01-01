@@ -71,7 +71,9 @@ export const dayTime = (task: LogTask): number | null =>
 
 function matches(task: WebTask, filter: Filter): boolean {
     const { state, also } = LOGGED[task.state];
-    if (filter.state && state !== filter.state && also !== filter.state) return false;
+    // "Open" is what stands under the heading Open; the other states name rows of their own.
+    if (filter.state === "open" ? groupOf(task) !== "open"
+        : filter.state && state !== filter.state && also !== filter.state) return false;
     if (filter.since || filter.until) {
         const at = dayTime(task);
         if (at === null || (filter.since && date(at) < filter.since) || (filter.until && date(at) > filter.until))
