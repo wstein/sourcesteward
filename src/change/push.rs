@@ -144,6 +144,56 @@ impl WorkspaceSettings {
     }
 }
 
+/// A private destination needs an exact checkout and effective remote URL in the settings.
+/// Unreadable settings or ambiguous URLs remain unknown.
+pub(crate) fn private_destination(path: &Path, remote: &str, override_file: Option<&Path>) -> bool {
+    let Some(remote) = git_runner::RemoteName::parse(remote) else {
+        return false;
+    };
+    let Ok(ctx) = Ctx::open(path) else {
+        return false;
+    };
+    let repos = [RepoRef {
+        name: String::new(),
+        path: ctx.main.clone(),
+    }];
+    let Ok(settings) = WorkspaceSettings::read(override_file, &repos) else {
+        return false;
+    };
+    if settings.repositories.is_empty() {
+        return false;
+    }
+    let read = |push| {
+        git_runner::shared()
+            .run(
+                &ctx.top,
+                Op::RemoteUrls {
+                    remote: remote.clone(),
+                    push,
+                },
+            )
+            .ok()
+            .map(|out| out.stdout)
+    };
+    let (Some(fetch), Some(push)) = (read(false), read(true)) else {
+        return false;
+    };
+    if fetch != push
+        || fetch.is_empty()
+        || fetch
+            .split(|b| *b == b'\n')
+            .filter(|line| !line.is_empty())
+            .count()
+            != 1
+    {
+        return false;
+    }
+    let Ok(url) = std::str::from_utf8(&fetch) else {
+        return false;
+    };
+    settings.is_private(&ctx, url.trim_end_matches('\n'))
+}
+
 fn retry_all(args: &PushArgs) -> String {
     let mut command = String::from("stw push --all --root PATH");
     if args.dry_run {
@@ -206,9 +256,68 @@ pub(crate) fn run(
         let settings = if args.data {
             WorkspaceSettings::read(args.workspace_settings.as_deref(), &repos)?
         } else {
-            WorkspaceSettings::default()
+            // An unreadable default cannot prove a private destination.
+            WorkspaceSettings::read(None, &repos).unwrap_or_default()
         };
         repos.sort_by_key(|r| std::cmp::Reverse(r.path.components().count()));
+        // Check every selected repository before the first transfer, including --all.
+        for r in &repos {
+            let mut ctx = Ctx::open(&r.path)?;
+            ctx.repo = repo::open_original_objects(&ctx.top)?;
+            if crate::task_storage::store::review::private_tip(&ctx.repo)
+                .map_err(|_| Refusal::failed("cannot verify private review isolation"))?
+                .is_none()
+            {
+                continue;
+            }
+            let (remote, url) = origin_refs(&ctx.top)?;
+            if settings.is_private(&ctx, &url) {
+                continue;
+            }
+            let (branch, old) = default_branch(&ctx, &remote)?;
+            let tip = ctx.reference(&branch)?.ok_or_else(|| {
+                Refusal::new(
+                    "missing-branch",
+                    format!("{}: missing {branch}", r.name),
+                    "stw status",
+                )
+            })?;
+            let mut outgoing = Vec::new();
+            if let Some(old) = old {
+                if old != tip && !repo::is_ancestor(&ctx.repo, tip, old)? {
+                    outgoing.push(tip);
+                }
+            } else {
+                outgoing.push(tip);
+            }
+            if args.data {
+                for (category, id) in data::list(&ctx, None)? {
+                    if !data::is_public(&category) {
+                        continue;
+                    }
+                    let name = data::record_ref(&category, &id)?;
+                    let tip = ctx
+                        .reference(&name)?
+                        .ok_or_else(|| Refusal::failed("cannot verify private review isolation"))?;
+                    let old = remote
+                        .get(&name)
+                        .map(|id| gix::ObjectId::from_hex(id.as_bytes()))
+                        .transpose()?;
+                    if old != Some(tip) {
+                        outgoing.push(tip);
+                    }
+                }
+            }
+            if crate::task_storage::store::review::private_outgoing(&ctx.repo, &outgoing)
+                .map_err(|_| Refusal::failed("cannot verify private review isolation"))?
+            {
+                return Err(Refusal::new(
+                    "refused",
+                    "private review data would be transmitted",
+                    "stw review --help",
+                ));
+            }
+        }
         let mut available = BTreeMap::new();
         for r in repos {
             let mut ctx = Ctx::open(&r.path)?;
@@ -407,7 +516,7 @@ pub(crate) fn run(
                 }
                 if !commits.is_empty() {
                     git_runner::shared()
-                        .run(
+                        .run_with_settings(
                             &ctx.top,
                             Op::PushFastForward {
                                 remote: RemoteName::parse("origin").unwrap(),
@@ -416,8 +525,16 @@ pub(crate) fn run(
                                 new: Hex40::parse(&tip.to_string())
                                     .ok_or_else(|| Refusal::failed("invalid tip"))?,
                             },
+                            args.workspace_settings.as_deref(),
                         )
-                        .map_err(|e| Refusal::failed(format!("{}: {e}", r.name)))?;
+                        .map_err(|e| match e {
+                            git_runner::GitError::PrivateReview => Refusal::new(
+                                "refused",
+                                "private review data would be transmitted",
+                                "stw review --help",
+                            ),
+                            _ => Refusal::failed(format!("{}: {e}", r.name)),
+                        })?;
                     if report.writes.is_empty() {
                         report.writes.push("remote-refs");
                     }
@@ -431,7 +548,12 @@ pub(crate) fn run(
                     ));
                 }
                 if !outgoing.is_empty() {
-                    let updates = data::push(&ctx, "origin", &outgoing)?;
+                    let updates = data::push(
+                        &ctx,
+                        "origin",
+                        &outgoing,
+                        args.workspace_settings.as_deref(),
+                    )?;
                     if !updates.is_empty() && report.writes.is_empty() {
                         report.writes.push("remote-refs");
                     }

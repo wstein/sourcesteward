@@ -213,7 +213,47 @@ pub(super) fn check_destination_before_save(
             checked_branch(ctx, &cid, branch, &remote)?;
         }
     }
-    check_destination(ctx, &cid, branch, &remote)
+    check_destination(ctx, &cid, branch, &remote)?;
+    if crate::task_storage::store::review::private_tip(&ctx.repo)
+        .map_err(|_| Refusal::failed("cannot verify private review isolation"))?
+        .is_none()
+    {
+        return Ok(());
+    }
+    let place = close::place(ctx, &change)?;
+    let mut heads = work_heads(ctx, &change)?;
+    heads.push(change.head);
+    if let Some((_, admin)) = place.here() {
+        if let Some(head) = ctx.head_of(admin)?.0 {
+            heads.push(head);
+        }
+    }
+    heads.sort();
+    heads.dedup();
+    for head in heads {
+        check_private_head(ctx, &remote, head)?;
+    }
+    Ok(())
+}
+
+fn check_private_head(ctx: &Ctx, remote: &str, head: ObjectId) -> Result<()> {
+    let Some(remote) = RemoteName::parse(remote) else {
+        return Ok(());
+    };
+    let op = Op::PublishBranch {
+        remote,
+        branch: BranchRef::parse("refs/heads/stw-review-check").expect("valid branch"),
+        new: hex(head)?,
+        expected: None,
+    };
+    git_runner::check_private_review_transfer(&ctx.top, &op, None).map_err(|error| match error {
+        GitError::PrivateReview => Refusal::new(
+            "refused",
+            "private review data would be transmitted",
+            "stw review --help",
+        ),
+        _ => Refusal::failed("cannot verify private review isolation"),
+    })
 }
 
 /// Check pure input and local configuration before taking the Change lock.
@@ -294,6 +334,7 @@ pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         };
         (update, tip)
     };
+    check_private_head(ctx, &remote, tip)?;
     let last = change.published();
     let last_of = |key: &str| {
         last.as_ref()

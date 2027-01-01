@@ -188,6 +188,28 @@ pub fn apply(
         t.pr,
         crate::topic::plan_path_word(file)
     );
+    if mode == Mode::Run || mode == Mode::DryRun {
+        let op = Op::PushFastForward {
+            remote: RemoteName::parse("origin").expect("valid remote"),
+            branch: BranchRef::parse(TARGET_REF).expect("valid target"),
+            new: Hex40::parse(&t.head).expect("checked in target"),
+        };
+        git_runner::check_private_review_transfer(&t.dir, &op, None).map_err(
+            |error| match error {
+                git_runner::GitError::PrivateReview => Stop::refused(
+                    "refused",
+                    "private review data would be transmitted",
+                    again.clone(),
+                ),
+                _ => Stop::new(
+                    "read-failed",
+                    "cannot verify private review isolation",
+                    again.clone(),
+                    exit::FAILED,
+                ),
+            },
+        )?;
+    }
     if mode == Mode::Resume || mode == Mode::ResumeDryRun {
         return resume(
             client,

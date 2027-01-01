@@ -341,6 +341,7 @@ pub(super) fn push(
     ctx: &Ctx,
     remote: &str,
     records: &[(String, gix::ObjectId)],
+    settings: Option<&std::path::Path>,
 ) -> Result<Vec<String>> {
     let remote = remote_name(remote)?;
     let mut refs = Vec::new();
@@ -351,7 +352,7 @@ pub(super) fn push(
     if refs.is_empty() {
         return Ok(Vec::new());
     }
-    match git_runner::shared().run(&ctx.top, Op::DataPush { remote, refs }) {
+    match git_runner::shared().run_with_settings(&ctx.top, Op::DataPush { remote, refs }, settings) {
         Ok(out) => {
             // `--porcelain`: "<flag>\t<from>:<to>\t<summary>"; a new ref is `*`, a fast-forward is a blank
             let mut sent: Vec<String> = String::from_utf8_lossy(&out.stdout)
@@ -370,6 +371,7 @@ pub(super) fn push(
             format!("the remote holds a record that is not an ancestor of yours; nothing was sent: {stderr}"),
             "stw data fetch",
         )),
+        Err(GitError::PrivateReview) => Err(Refusal::new("refused", "private review data would be transmitted", "stw review --help")),
         Err(error) => Err(Refusal::failed(format!("push of the data store: {error}"))),
     }
 }

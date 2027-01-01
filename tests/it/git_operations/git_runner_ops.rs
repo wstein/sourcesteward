@@ -339,6 +339,13 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         (Op::FetchPullHead { pr: 1 }, Version(2, 30, 0)),
         (data_fetch(), Version(2, 31, 0)),
         (Op::OriginUrls { push: true }, Version(2, 30, 0)),
+        (
+            Op::RemoteUrls {
+                remote: stw::git_runner::RemoteName::parse("team").unwrap(),
+                push: true,
+            },
+            Version(2, 30, 0),
+        ),
         (Op::OriginRefs, Version(2, 30, 0)),
         (
             Op::StreamTip {
@@ -466,6 +473,7 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         | Op::DataFetch { .. }
         | Op::Clone { .. }
         | Op::OriginUrls { .. }
+        | Op::RemoteUrls { .. }
         | Op::OriginRefs
         | Op::RemoteState(_)
         | Op::StreamTip { .. }

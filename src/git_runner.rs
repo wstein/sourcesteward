@@ -492,6 +492,11 @@ pub enum Op {
     OriginUrls {
         push: bool,
     },
+    /// Read all effective fetch or push URLs of one named remote.
+    RemoteUrls {
+        remote: RemoteName,
+        push: bool,
+    },
     /// `git push --atomic <remote> <new>:<ref>...` for public records (`stw push --data`): fast-forward only, never
     /// forced and without a lease, so the remote refuses a record that is not a descendant of its own. No tags,
     /// no submodules, no signing.
@@ -984,6 +989,7 @@ impl Op {
             | Op::FetchPullHead { .. }
             | Op::UpdateBranchCas { .. }
             | Op::OriginUrls { .. }
+            | Op::RemoteUrls { .. }
             | Op::RemoteState(_)
             | Op::StreamTip { .. }
             | Op::StreamObject { .. }
@@ -1167,6 +1173,13 @@ impl Op {
             }
             Op::OriginUrls { push: true } => v(&["remote", "get-url", "--all", "--push", "origin"]),
             Op::OriginUrls { push: false } => v(&["remote", "get-url", "--all", "origin"]),
+            Op::RemoteUrls { remote, push: true } => {
+                v(&["remote", "get-url", "--all", "--push", remote.as_str()])
+            }
+            Op::RemoteUrls {
+                remote,
+                push: false,
+            } => v(&["remote", "get-url", "--all", remote.as_str()]),
             Op::StreamTip { remote, branch } => v(&[
                 "ls-remote",
                 "--refs",
@@ -1449,6 +1462,7 @@ impl Op {
             | Op::DataFetch { .. }
             | Op::Clone { .. }
             | Op::OriginUrls { .. }
+            | Op::RemoteUrls { .. }
             | Op::RemoteState(_)
             | Op::StreamTip { .. }
             | Op::StreamObject { .. }
@@ -1555,6 +1569,7 @@ impl Op {
             | Op::DataFetch { .. }
             | Op::Clone { .. }
             | Op::OriginUrls { .. }
+            | Op::RemoteUrls { .. }
             | Op::RemoteState(_)
             | Op::StreamTip { .. }
             | Op::StreamObject { .. }
@@ -1785,6 +1800,8 @@ pub enum GitError {
     Spawn(String),
     /// The repository path was refused (empty, relative, missing, not a directory, not a repository).
     Repo(String),
+    /// An outgoing Git graph contains local private review data.
+    PrivateReview,
     /// The repository's own config (local or worktree scope) names a key that makes git run a command.
     /// The key is lower-case, as `section.subsection.key`. The same key in the user's config is allowed.
     Refused {
@@ -1812,6 +1829,7 @@ impl GitError {
             GitError::IncompleteOutput { .. } => "incomplete-output",
             GitError::Spawn(_) => "spawn",
             GitError::Repo(_) => "repository",
+            GitError::PrivateReview => "private-review",
             GitError::Refused { .. } => "refused-config",
             GitError::Argument(_) => "argument",
             GitError::Transport { .. } => "transport",
@@ -1888,6 +1906,7 @@ impl std::fmt::Display for GitError {
             }
             GitError::Spawn(m) => write!(f, "git could not be started: {m}"),
             GitError::Repo(m) => write!(f, "repository path refused: {m}"),
+            GitError::PrivateReview => f.write_str("private review data would be transmitted"),
             GitError::Argument(m) => write!(f, "invalid argument: {m}"),
             GitError::Transport { scheme } => write!(
                 f,
@@ -1979,6 +1998,63 @@ impl From<GitError> for VersionFailure {
 }
 
 static SHARED: OnceLock<Runner> = OnceLock::new();
+
+/// Check the exact object roots again immediately before invoking a transport.
+pub(crate) fn check_private_review_transfer(
+    repo: &Path,
+    op: &Op,
+    settings: Option<&Path>,
+) -> std::result::Result<(), GitError> {
+    let (remote, ids): (&RemoteName, Vec<Hex40>) = match op {
+        Op::PublishBranch { remote, new, .. } | Op::PushFastForward { remote, new, .. } => {
+            (remote, vec![*new])
+        }
+        Op::DataPush { remote, refs } => (remote, refs.iter().map(|(_, id)| *id).collect()),
+        _ => return Ok(()),
+    };
+    let repository = crate::repo::open_original_objects(repo)
+        .map_err(|_| GitError::Repo("cannot verify private review isolation".into()))?;
+    let roots = ids
+        .iter()
+        .map(|id| gix::ObjectId::from_hex(id.as_str().as_bytes()))
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|_| GitError::Repo("cannot verify private review isolation".into()))?;
+    let private = crate::task_storage::store::review::private_outgoing(&repository, &roots)
+        .map_err(|_| GitError::Repo("cannot verify private review isolation".into()))?;
+    if private && !crate::change::push::private_destination(repo, remote.as_str(), settings) {
+        return Err(GitError::PrivateReview);
+    }
+    Ok(())
+}
+
+/// Hold the same lock used by Git to update the private review ref until the
+/// transport exits, so a new private event cannot appear after inspection.
+fn lock_private_review_for_transfer(
+    repo: &Path,
+    op: &Op,
+) -> std::result::Result<Option<gix::lock::Marker>, GitError> {
+    if !matches!(
+        op,
+        Op::PublishBranch { .. } | Op::PushFastForward { .. } | Op::DataPush { .. }
+    ) {
+        return Ok(None);
+    }
+    let repository = crate::repo::open_original_objects(repo)
+        .map_err(|_| GitError::Repo("cannot verify private review isolation".into()))?;
+    let common = repository
+        .common_dir()
+        .canonicalize()
+        .map_err(|_| GitError::Repo("cannot acquire private review lock".into()))?;
+    let reference = common.join("refs/stw/v2/private-review");
+    let marker = gix::lock::Marker::acquire_to_hold_resource(
+        reference,
+        gix::lock::acquire::Fail::AfterDurationWithBackoff(Duration::from_millis(500)),
+        Some(common),
+        Default::default(),
+    )
+    .map_err(|_| GitError::Repo("private review lock is busy or unavailable".into()))?;
+    Ok(Some(marker))
+}
 
 /// The runner of this process: environment snapshot taken once, version checked once per run.
 pub fn shared() -> &'static Runner {
@@ -2187,8 +2263,10 @@ impl Runner {
         let mut v: Vec<OsString> = vec!["-C".into(), repo.as_os_str().to_owned()];
         // An absorbed submodule can outlive its checkout. For read-only origin inspection
         // inside its administrative directory, do not chdir into a removed core.worktree.
-        if matches!(op, Op::OriginRefs | Op::OriginUrls { .. })
-            && repo.join("HEAD").is_file()
+        if matches!(
+            op,
+            Op::OriginRefs | Op::OriginUrls { .. } | Op::RemoteUrls { .. }
+        ) && repo.join("HEAD").is_file()
             && repo.join("objects").is_dir()
             && !repo.join(".git").exists()
         {
@@ -2366,7 +2444,7 @@ impl Runner {
         op: Op,
         input: Option<&[u8]>,
     ) -> std::result::Result<Output, GitError> {
-        self.run_limited(repo, op, input, None, WorktreeEol::Fixed)
+        self.run_limited(repo, op, input, None, WorktreeEol::Fixed, None)
     }
 
     /// `run` that stops git after `timeout` when that is shorter than the limit of the operation. The group
@@ -2377,7 +2455,7 @@ impl Runner {
         op: Op,
         timeout: Duration,
     ) -> std::result::Result<Output, GitError> {
-        self.run_limited(repo, op, None, Some(timeout), WorktreeEol::Fixed)
+        self.run_limited(repo, op, None, Some(timeout), WorktreeEol::Fixed, None)
     }
 
     pub(crate) fn run_sync_pin(
@@ -2385,7 +2463,14 @@ impl Runner {
         repo: &Path,
         op: WorktreeOp,
     ) -> std::result::Result<Output, GitError> {
-        self.run_limited(repo, Op::Worktree(op), None, None, WorktreeEol::Checkout)
+        self.run_limited(
+            repo,
+            Op::Worktree(op),
+            None,
+            None,
+            WorktreeEol::Checkout,
+            None,
+        )
     }
 
     /// `run_sync_pin` with bytes on the standard input.
@@ -2396,7 +2481,16 @@ impl Runner {
         input: &[u8],
     ) -> std::result::Result<Output, GitError> {
         let op = Op::Worktree(op);
-        self.run_limited(repo, op, Some(input), None, WorktreeEol::Checkout)
+        self.run_limited(repo, op, Some(input), None, WorktreeEol::Checkout, None)
+    }
+
+    pub(crate) fn run_with_settings(
+        &self,
+        repo: &Path,
+        op: Op,
+        settings: Option<&Path>,
+    ) -> std::result::Result<Output, GitError> {
+        self.run_limited(repo, op, None, None, WorktreeEol::Fixed, settings)
     }
 
     fn run_limited(
@@ -2406,8 +2500,11 @@ impl Runner {
         input: Option<&[u8]>,
         within: Option<Duration>,
         eol: WorktreeEol,
+        settings: Option<&Path>,
     ) -> std::result::Result<Output, GitError> {
         let argv = self.argv_for(repo, op.clone(), eol)?;
+        let _private_review_lock = lock_private_review_for_transfer(repo, &op)?;
+        check_private_review_transfer(repo, &op, settings)?;
         let exe = self.find_git().ok_or(GitError::NotFound)?;
         // `within` covers the version read too
         let end = within.and_then(|within| Instant::now().checked_add(within));
@@ -2464,6 +2561,7 @@ impl Runner {
                     None,
                     budget,
                     WorktreeEol::Fixed,
+                    None,
                 )?;
                 Ok(())
             })?;
@@ -2534,6 +2632,7 @@ impl Runner {
             | Op::DataFetch { .. }
             | Op::Clone { .. }
             | Op::OriginUrls { .. }
+            | Op::RemoteUrls { .. }
             | Op::RemoteState(_)
             | Op::StreamTip { .. }
             | Op::StreamObject { .. }
@@ -2962,6 +3061,7 @@ fn refuse_local_command_config(repo: &Path, op: &Op) -> std::result::Result<(), 
         op,
         Op::PublishBranch { .. }
             | Op::OriginUrls { .. }
+            | Op::RemoteUrls { .. }
             | Op::RemoteState(_)
             | Op::StreamTip { .. }
             | Op::StreamObject { .. }
