@@ -46,8 +46,11 @@ been proven.
    `git diff --cached` and `git diff`. Compare the incoming paths with your
    backup. Never restore a path that contains your own staged or unstaged work.
    Only for an incoming path verified to have no edits of your own, run
-   `git restore --source=HEAD --staged --worktree -- PATH`, replacing `PATH`
-   with that path. Repeat only for paths individually checked this way. For a
+   `git --literal-pathspecs restore --source=HEAD --staged --worktree -- 'PATH'`,
+   replacing `'PATH'` with the shell-quoted path. For example, use
+   `'invoice[1].txt'` for that literal filename; an apostrophe in a name needs
+   shell quoting too, as in `'owner'\''s.txt'`. Repeat only for paths
+   individually checked this way. For a
    path deleted in HEAD, first verify it has no work of yours; after the backup,
    use `git rm --cached -f --ignore-unmatch -- PATH` and move any remaining
    file to the backup. Do not remove a directory or nested checkout this way.

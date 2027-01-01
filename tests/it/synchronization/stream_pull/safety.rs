@@ -506,7 +506,7 @@ fn an_interrupted_move_follows_the_checkout_and_clean_recovery_is_final() {
                 let why = f.refuse(command);
                 assert!(
                     why.contains("interrupted")
-                        && why.contains("git restore")
+                        && why.contains("git --literal-pathspecs restore")
                         && why.contains("file")
                         && !why.contains("unrelated"),
                     "{why}"
@@ -610,7 +610,7 @@ fn a_long_interrupted_path_list_keeps_the_complete_recovery_advice() {
         "{paths}"
     );
     assert!(
-        message.contains("git restore --source=HEAD --staged --worktree"),
+        message.contains("git --literal-pathspecs restore --source=HEAD --staged --worktree"),
         "{message}"
     );
     assert!(
@@ -783,8 +783,9 @@ fn interrupted_pathspec(command: &str, deleted: bool) {
             )
             .is_empty());
     } else {
-        assert!(guide
-            .contains("git --literal-pathspecs restore --source=HEAD --staged --worktree -- PATH"));
+        assert!(guide.contains(
+            "git --literal-pathspecs restore --source=HEAD --staged --worktree -- 'PATH'"
+        ));
         f.w.git(
             &f.local,
             &[
