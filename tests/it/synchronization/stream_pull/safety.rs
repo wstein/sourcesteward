@@ -761,20 +761,25 @@ fn interrupted_pathspec(command: &str, deleted: bool) {
     let retry = f.refuse(command);
     assert!(retry.contains("git --literal-pathspecs restore"), "{retry}");
     let guide = include_str!("../../../../docs/status-and-sync.md");
+    let run_recipe = |recipe: &str| {
+        assert!(recipe.contains("'PATH'"), "{recipe}");
+        let recipe = recipe.replace("'PATH'", "'invoice[1].txt'");
+        let output = Command::new("sh")
+            .fixture_env_clear()
+            .env("HOME", &f.w.home)
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .current_dir(&f.local)
+            .args(["-c", &recipe])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{recipe}: {output:?}");
+    };
     if deleted {
-        assert!(guide.contains("git --literal-pathspecs rm --cached -f --ignore-unmatch -- 'PATH'"));
-        f.w.git(
-            &f.local,
-            &[
-                "--literal-pathspecs",
-                "rm",
-                "--cached",
-                "-f",
-                "--ignore-unmatch",
-                "--",
-                "invoice[1].txt",
-            ],
-        );
+        let recipe = guide
+            .split('`')
+            .find(|text| text.starts_with("git --literal-pathspecs rm --cached"))
+            .expect(guide);
+        run_recipe(recipe);
         assert!(f
             .w
             .git(
@@ -783,21 +788,13 @@ fn interrupted_pathspec(command: &str, deleted: bool) {
             )
             .is_empty());
     } else {
-        assert!(guide.contains(
-            "git --literal-pathspecs restore --source=HEAD --staged --worktree -- 'PATH'"
-        ));
-        f.w.git(
-            &f.local,
-            &[
-                "--literal-pathspecs",
-                "restore",
-                "--source=HEAD",
-                "--staged",
-                "--worktree",
-                "--",
-                "invoice[1].txt",
-            ],
-        );
+        let recipe = retry
+            .split_once("run git --literal-pathspecs restore")
+            .and_then(|(_, tail)| tail.split_once(" with its shell-quoted path"))
+            .map(|(tail, _)| format!("git --literal-pathspecs restore{tail}"))
+            .expect(&retry);
+        assert!(guide.contains(&recipe), "{guide}");
+        run_recipe(&recipe);
         assert_eq!(
             std::fs::read(f.local.join("invoice[1].txt")).unwrap(),
             b"incoming\n"
