@@ -1761,6 +1761,86 @@ fn confirmation_without_a_proven_binding_cannot_close_a_finding() {
     );
 }
 
+fn assert_unverified_confirmation_is_refused(case: &str) {
+    let (f, finding, _) = f04_active_fix();
+    f.run(
+        &f.author,
+        "author",
+        &["review", "address", &finding, "--commit", "HEAD"],
+    );
+    let address = f.event(3);
+    let saved: serde_json::Value =
+        serde_json::from_str(&f.run(&f.author, "author", &["task", "finish", "--save", "--json"]))
+            .unwrap();
+    let next = saved["result"].as_str().unwrap();
+    assert_ne!(next, f.revision);
+    let start = match case {
+        "old-session" => f.event(1),
+        "author" | "closed-session" => {
+            let actor = if case == "author" {
+                "author"
+            } else {
+                "reviewer-next"
+            };
+            f.run(&f.root, actor, &["review", "start", next, "--no-worktree"]);
+            let start = f.event(4);
+            if case == "closed-session" {
+                f.run(
+                    &f.root,
+                    actor,
+                    &["review", "finish", "--changes", "-m", "needs work"],
+                );
+            }
+            start
+        }
+        _ => panic!("unknown case"),
+    };
+    let stw::task_storage::ReviewPayload::Address {
+        finding, record, ..
+    } = address.payload
+    else {
+        unreachable!()
+    };
+    let mut confirmation = start;
+    confirmation.id = stw::task_storage::Id([84; 13]);
+    confirmation.payload = stw::task_storage::ReviewPayload::Confirmation {
+        finding,
+        address: address.id,
+        record,
+    };
+    append_synthetic_review_event(&f, confirmation);
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let result = f.stw(&f.root, "observer", &["review", "status", next, "--json"]);
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("cannot verify finding confirmation"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+}
+
+#[test]
+fn f08_author_confirmation_is_not_trusted_without_independence_evidence() {
+    assert_unverified_confirmation_is_refused("author");
+}
+
+#[test]
+fn f08a_confirmation_from_old_revision_is_not_trusted() {
+    assert_unverified_confirmation_is_refused("old-session");
+}
+
+#[test]
+fn f08b_confirmation_after_session_end_is_not_trusted() {
+    assert_unverified_confirmation_is_refused("closed-session");
+}
+
 #[test]
 fn f01_comment_defaults_to_info_on_pinned_line() {
     let (f, finding) = finding_fixture(None);
