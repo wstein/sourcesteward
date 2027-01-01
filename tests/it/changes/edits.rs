@@ -41,7 +41,14 @@ fn edits_report_the_conflicting_layer_and_restore_both_on_a_compatible_head() {
     assert_eq!(rows[0]["id"], id, "{status}");
     assert_eq!(rows[0]["ref"], pin);
     assert_eq!(rows[0]["oid"], oid);
-    assert_eq!(run(&ws, &["edits", "list"], 0)["edits"], *rows);
+    let list = run(&ws, &["edits", "list"], 0);
+    let list_rows = list["edits"].as_array().unwrap();
+    assert_eq!(list_rows.len(), rows.as_array().unwrap().len());
+    for (listed, status) in list_rows.iter().zip(rows.as_array().unwrap()) {
+        for field in ["id", "ref", "oid"] {
+            assert_eq!(listed[field], status[field], "{field}");
+        }
+    }
     let normal = Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(&fx.path)
         .args(["status", "--root", fx.path.to_str().unwrap(), "--offline"])

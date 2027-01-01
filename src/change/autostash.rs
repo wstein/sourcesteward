@@ -420,11 +420,16 @@ fn merge_plan(
 }
 
 /// Loose files matter only where restoring a saved layer would write or remove a path.
-pub(super) fn restore_conflicts(ctx: &Ctx, item: Move<'_>, oid: ObjectId) -> Result<Vec<String>> {
-    let (mut conflicts, changed) = merge_plan(ctx, oid, item.old)?;
+pub(super) fn restore_conflicts(
+    ctx: &Ctx,
+    item: Move<'_>,
+    oid: ObjectId,
+) -> Result<(Vec<String>, Vec<String>)> {
+    let (conflicts, changed) = merge_plan(ctx, oid, item.old)?;
     if !conflicts.is_empty() {
-        return Ok(conflicts);
+        return Ok((conflicts, Vec::new()));
     }
+    let mut loose_conflicts = Vec::new();
     let checkout = crate::repo::open(item.ws)?;
     let ignore_case = checkout.config_snapshot().boolean("core.ignorecase") == Some(true);
     for ignored in [false, true] {
@@ -434,13 +439,13 @@ pub(super) fn restore_conflicts(ctx: &Ctx, item: Move<'_>, oid: ObjectId) -> Res
                 .iter()
                 .any(|target| paths_overlap(path, target, ignore_case))
             {
-                conflicts.push(String::from_utf8_lossy(path).into_owned());
+                loose_conflicts.push(String::from_utf8_lossy(path).into_owned());
             }
         }
     }
-    conflicts.sort();
-    conflicts.dedup();
-    Ok(conflicts)
+    loose_conflicts.sort();
+    loose_conflicts.dedup();
+    Ok((conflicts, loose_conflicts))
 }
 
 fn paths_overlap(a: &[u8], b: &[u8], ignore_case: bool) -> bool {
@@ -467,7 +472,8 @@ pub(super) fn restore_pin(ctx: &Ctx, item: Move<'_>, name: &str) -> Result<()> {
         new: oid,
         ..
     } = item;
-    let conflicts = restore_conflicts(ctx, item, oid)?;
+    let (merge_conflicts, loose_conflicts) = restore_conflicts(ctx, item, oid)?;
+    let conflicts = [merge_conflicts, loose_conflicts].concat();
     if !conflicts.is_empty() {
         return Err(Refusal::new(
             "untracked-in-the-way",

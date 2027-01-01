@@ -285,7 +285,8 @@ fn apply(ctx: &Ctx, name: &str, dry: bool) -> Result<Report> {
         old: head,
         new: oid,
     };
-    let conflicts = autostash::restore_conflicts(ctx, item, oid)?;
+    let (merge_conflicts, loose_conflicts) = autostash::restore_conflicts(ctx, item, oid)?;
+    let conflicts = [merge_conflicts, loose_conflicts.clone()].concat();
     let _ = writeln!(report.text, "{} at {head}", ws.display());
     for path in &conflicts {
         let _ = writeln!(report.text, "conflicting file: {path}");
@@ -296,7 +297,11 @@ fn apply(ctx: &Ctx, name: &str, dry: bool) -> Result<Report> {
     }
     if !conflicts.is_empty() {
         return Err(Refusal::new(
-            "edits-conflict",
+            if loose_conflicts.is_empty() {
+                "edits-conflict"
+            } else {
+                "untracked-in-the-way"
+            },
             report.text.trim_end(),
             "stw edits list",
         ));
