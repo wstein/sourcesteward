@@ -7,6 +7,8 @@
 <script lang="ts">
     import { tick, untrack } from "svelte";
     import type { WebRecords, WebRecordRow } from "./api.gen.ts";
+    import Chip from "./Chip.svelte";
+    import { fit } from "./labels.ts";
     import Commit from "./Commit.svelte";
     import Copy from "./Copy.svelte";
     import { counted, countWhenSeen } from "./counts.svelte.ts";
@@ -94,7 +96,12 @@
     const graph: Lane[] = $derived(!found ? [] : filtered ? found.records.map(() => ({ col: 0, lines: [], width: 1 })) : lanes(found.records, found.streams[0]?.record));
     // Further lanes lie on the last one drawn.
     const MOST = $derived(lanesDrawn(narrow));
-    const ROW = $derived(narrow ? 46 : 28);
+    // Two lines as soon as the columns no longer fit beside each other; the same width as on the page of Tasks.
+    let room = $state(0);
+    // The same limits as on the Tasks page, so that the chip stands at one place.
+    const two = $derived(room > 0 && room < 600);
+    const tight = $derived(!two && room > 0 && room < 840);
+    const ROW = $derived(two ? 46 : 28);
     const width = $derived(Math.min(MOST, Math.max(1, ...graph.map(lane => lane.width))) * COL + 6);
     const { x, path, arrow, shared } = $derived(drawing(ROW, MOST));
     const bundles = $derived(graph.some(lane => lane.lines.some(line => shared(lane, line))));
@@ -123,7 +130,7 @@
 {#if !found}
     {#if !trouble}<p class="side-note" role="status">Reading Records…</p>{/if}
 {:else}
-    <div class="records" style:--graph="{width}px">
+    <div class="records" style:--graph="{width}px" data-two={two || undefined} data-tight={tight || undefined} bind:clientWidth={room}>
         <h1 class="sr-only">Records of {found.name}</h1>
         <p class="records-explained">{explained} {beyond(found)}</p>
         {#if found.problem}<p class="side-note wait-warning" role="status">{found.problem}: their Records carry no Task or are missing.</p>{/if}
@@ -133,8 +140,8 @@
                     <li class="record-row record-open">
                         <span class="record-time"></span><span class="record-graph"></span>
                         <span class="record-head"><span class="record-subject">{words}</span></span>
-                        <span class="record-task"><a class="change-id" data-series style:--series-hue={chip(work.task.id).hue} style:--series-lightness="{chip(work.task.id).lightness}%" title={work.task.title ?? "Not readable"} href="#task={at.repo}/{work.task.id}">{work.task.short}</a></span>
-                        <span class="record-files"></span><span class="record-lines"></span><span class="record-author"></span>
+                        <span class="record-task"><Chip id={work.task.id} short={work.task.short} title={work.task.title ?? "Not readable"} href="#task={at.repo}/{work.task.id}" /></span>
+                        {#if !two}<span class="record-files"></span><span class="record-lines"></span><span class="record-author"></span>{/if}
                     </li>
                 {/each}
             {/each}
@@ -174,21 +181,47 @@
                         {/if}
                         {#if row.tip || here}<circle class="record-dot" data-series={row.task ? "" : undefined} style={hue(row.task)} cx={x(lane.col)} cy={ROW / 2} r="1.8" />{/if}
                     </svg>
+                    {#snippet ident()}
+                        <Copy value={row.id} label="Copy the Record ID"><a class="record-id" href={record(row.id)}><code>{row.id.slice(0, 7)}</code></a></Copy>
+                    {/snippet}
+                    {#snippet subject()}<a class="record-subject" href={record(row.id)} title={row.subject}><Subject title={row.subject} /></a>{/snippet}
+                    {#snippet labels()}
+                        <!-- The title gives way first, down to about these widths; then the labels are counted. -->
+                        {const taken = $derived(two
+                            ? room - (room > 480 ? 48 : 0) - width - 102 - Math.min(70, row.subject.length * 7)
+                            : room - 40 - width - 70 - 54 - 77 - (tight ? 45 : 123) - 106 - Math.min(140, row.subject.length * 7.5))}
+                        {const found = $derived(fit(row.labels, taken))}
+                        {#each found.shown as label (label.kind + label.name)}
+                            {#if label.kind === "head"}<span class="record-label" data-kind={label.kind} title={label.kind}>{label.name}</span>
+                            {:else}<Copy value={label.name} label="Copy the name {label.name}"><span class="record-label" data-kind={label.kind} title={label.kind}>{label.name}</span></Copy>{/if}
+                        {/each}
+                        {#if found.rest.length}
+                            {const names = $derived(found.rest.map(label => label.name).join(", "))}
+                            <span class="record-label record-rest" title={names}>+{found.rest.length}<span class="sr-only">: {names}</span></span>
+                        {/if}
+                    {/snippet}
+                    {#snippet files()}<span class="record-files" title="Changed files"><Sheet />{number(work?.files)}</span>{/snippet}
+                    {#snippet lines()}<span class="record-lines" title="Lines against the first parent">{#if work?.added === 0 && work.removed === 0}+/−0{:else}<span class="add">+{number(work?.added)}</span>/<span class="del">−{number(work?.removed)}</span>{/if}</span>{/snippet}
                     <span class="record-head">
                         <button type="button" class="chevron" aria-expanded={opened === row.id} aria-label="Preview {row.id.slice(0, 7)}" onclick={() => { opened = opened === row.id ? "" : row.id; }}>{opened === row.id ? "⌄" : "›"}</button>
-                        <a class="record-id" href={record(row.id)}><code>{row.id.slice(0, 7)}</code></a>
-                        <a class="record-subject" href={record(row.id)} title={row.subject}><Subject title={row.subject} /></a>
-                        {#each row.labels as label (label.kind + label.name)}<span class="record-label" data-kind={label.kind} title={label.kind}>{label.name}</span>{/each}
-                        <Copy value={row.id} label="Copy the Record ID" />
+                        {#if two}
+                            <span class="record-two">
+                                <span class="record-first">{@render subject()}{@render labels()}</span>
+                                <span class="record-second">{@render ident()}{@render files()}{@render lines()}</span>
+                            </span>
+                        {:else}
+                            {@render ident()}{@render subject()}{@render labels()}
+                        {/if}
                     </span>
                     <span class="record-task">
                         {#if row.unassigned}<span class="sr-only">Not assigned to this Task yet</span>{/if}
                         {#if row.task?.abandoned}<span class="record-abandoned" title="Abandoned Task" aria-label="Abandoned Task">✕</span>{/if}
-                        {#if row.task}<a class="change-id" data-abandoned={row.task.abandoned || undefined} data-series style:--series-hue={chip(row.task.id).hue} style:--series-lightness="{chip(row.task.id).lightness}%" title={row.task.title ?? "Not readable"} href="#task={at.repo}/{row.task.id}">{row.task.short}</a>{/if}
+                        {#if row.task}<Chip id={row.task.id} short={row.task.short} abandoned={row.task.abandoned} title={row.task.title ?? "Not readable"} href="#task={at.repo}/{row.task.id}" />{/if}
                     </span>
-                    <span class="record-files" title="Changed files"><Sheet />{number(work?.files)}</span>
-                    <span class="record-lines" title="Lines against the first parent">{#if work?.added === 0 && work.removed === 0}+/−0{:else}<span class="add">+{number(work?.added)}</span>/<span class="del">−{number(work?.removed)}</span>{/if}</span>
-                    <span class="record-author">{#if row.tool}<span class="side-author claim-tool" data-tool={row.tool} title={TOOLS[row.tool]}></span>{/if}<span>{row.author}</span></span>
+                    {#if !two}
+                        {@render files()}{@render lines()}
+                        <span class="record-author" title={row.author}>{#if row.tool}<span class="side-author claim-tool" data-tool={row.tool} title={TOOLS[row.tool]}></span>{/if}<span>{row.author}</span></span>
+                    {/if}
                 </li>
                 {#if opened === row.id}
                     <li class="record-preview">

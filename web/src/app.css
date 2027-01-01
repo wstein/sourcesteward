@@ -233,7 +233,16 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 /* The Task log: one grid for all rows, so that the number columns are as wide as their widest value and the title
    takes what is left. */
 .log { container: log / inline-size; }
-.log-grid { --repo: ; --record: max-content; --lines: max-content; display: grid; grid-template-columns: 3rem minmax(0, 1fr) var(--repo) max-content var(--record) max-content max-content var(--lines) max-content 1.5rem; column-gap: .5rem; }
+/* The columns from the chip on are as wide here as in the list of Records, so that the chip stands at one place. */
+:root { --col-time: 2.5rem; --col-task: 4.4rem; --col-files: 3.4rem; --col-lines: 4.8rem; --col-who: 7.7rem; }
+/* The middle width, one line still: the names beside the signs are only read out and in the tooltip. */
+:is(.log, .records)[data-tight] { --col-task: 4.4rem; --col-files: 3.3rem; --col-lines: 4.8rem; --col-who: 2.8rem; }
+/* Without a pointer the sign stands beside the chip and the column holds both. */
+@media (hover: none) { :root, :is(.log, .records)[data-tight] { --col-task: 6rem; } }
+.log[data-tight] .log-person > span:last-child, .records[data-tight] .record-author > span:not(.claim-tool) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.log[data-tight] .log-row > :not(.log-time, .log-task), .records[data-tight] .record-row > span:not(.record-time, .record-graph, .record-task) { padding-inline-start: .25rem; }
+.log[data-tight] .log-person, .records[data-tight] .record-author { position: relative; }
+.log-grid { --repo: ; display: grid; grid-template-columns: var(--col-time) minmax(0, 1fr) var(--repo) max-content 1.5rem max-content var(--col-task) var(--col-files) var(--col-lines) var(--col-who); }
 .log[data-several] .log-grid { --repo: max-content; }
 .log-grid section, .log-rows { display: contents; }
 .log h2, .log-day, .log-wide { grid-column: 1 / -1; }
@@ -241,50 +250,43 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 #task .log h2 button.fold { border: 0; background: none; padding: .15rem 0; font-weight: 700; }
 .log-day { grid-column-start: 2; list-style: none; padding: .45rem 0 .1rem; color: var(--muted); font-size: .8rem; font-weight: 700; border-bottom: 1px solid var(--line); }
 /* The time stands before the lined and tinted part of a row. */
-.log-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: 1.9rem; white-space: nowrap; background: linear-gradient(var(--line), var(--line)) right bottom / calc(100% - 3rem) 1px no-repeat, linear-gradient(to right, transparent 3rem, var(--series-rest) 0); }
-.log-row:hover, .log-row:focus-within { background: linear-gradient(var(--line), var(--line)) right bottom / calc(100% - 3rem) 1px no-repeat, linear-gradient(to right, transparent 3rem, var(--series-hover) 0); }
+.log-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: 1.9rem; white-space: nowrap; background: linear-gradient(var(--line), var(--line)) right bottom / calc(100% - var(--col-time)) 1px no-repeat, linear-gradient(to right, transparent var(--col-time), var(--series-rest) 0); }
+.log-row:hover, .log-row:focus-within { background: linear-gradient(var(--line), var(--line)) right bottom / calc(100% - var(--col-time)) 1px no-repeat, linear-gradient(to right, transparent var(--col-time), var(--series-hover) 0); }
 .log-row > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .log-time { color: var(--muted); font-size: .8rem; }
-.log-head { display: flex; align-items: center; gap: .4rem; padding-inline-start: .25rem; }
-.log-head .change-id { flex: none; min-width: 3.4rem; }
-.log-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); text-decoration: none; }
+.log-row > :not(.log-time) { padding-inline-start: .35rem; }
+.log-head { display: flex; align-items: center; gap: .5rem; }
+.log-record { display: flex; align-items: center; flex: none; min-width: 7ch; padding: 0; font: .82rem ui-monospace, monospace; color: var(--muted); }
+.log-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); text-decoration: none; font-weight: 500; -webkit-text-stroke: .3px currentColor; }
 .log-title:hover { text-decoration: underline; }
-#task .log button.copy-icon { padding: 0 .1rem; opacity: 0; }
-#task .log .log-row:is(:hover, :focus-within) button.copy-icon { opacity: 1; }
-.log-repo { color: var(--muted); max-width: 6rem; }
-.log-record { display: flex; align-items: center; font-size: .75rem; }
+.log-record a.record-id { color: var(--muted); text-decoration: underline; }
+.log[data-tight] .log-repo { max-width: 4.5rem; }
+.log-repo { color: var(--muted); max-width: 6rem; overflow: hidden; text-overflow: ellipsis; }
+.log-task, .record-task { display: flex; align-items: center; }
+.log-row > .log-task { padding-inline-start: .75rem; }
+.log-task .change-id { min-width: 3.4rem; text-align: center; }
 .log-count, .log-files, .log-lines { text-align: end; font-variant-numeric: tabular-nums; font-size: .8rem; }
 .log-count svg, .log-files svg { vertical-align: -1px; margin-inline-end: .15rem; color: var(--muted); }
-.log-person { display: flex; align-items: center; gap: .3rem; font-size: .75rem; }
-.log-person > span:last-child { max-width: 8rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.log-person { display: flex; align-items: center; justify-content: end; gap: .3rem; font-size: .75rem; }
+.log-person > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #task .log button.focus-star { border: 0; background: none; padding: 0; }
-/* The lesser parts give way before the title, as in the present viewer. */
-@container log (max-width: 52rem) {
-  .log-person > span:last-child { display: none; }
+/* Two lines where the columns do not fit: title and state above, chip, Record, numbers and who below. */
+.log[data-two] .log-grid { display: block; }
+.log[data-two] .log-row { display: grid; grid-template-columns: 3rem minmax(0, 1fr) 1.6rem; padding-block: .2rem; }
+.log-two { display: flex; flex-direction: column; gap: .15rem; }
+.log-first { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.log-second { display: flex; align-items: center; column-gap: .35rem; min-width: 0; }
+.log-second > * { flex: none; }
+.log-second > .log-task { min-width: 3.9rem; }
+.log-second > .log-person { flex: 1 1 0; min-width: 0; justify-content: start; }
+.log-second > .log-repo { flex: 0 1 auto; }
+.log { container-type: inline-size; }
+@container log (max-width: 30rem) {
+  .log-second > .log-record { display: none; }
+  /* Where the repository is named, the name beside the signs is only read out. */
+  .log[data-several] .log-second .log-person > span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
-/* A repository column takes its room from the lesser parts, not from the title. */
-@container log (max-width: 64rem) {
-  .log[data-several] .log-person > span:last-child { display: none; }
-}
-@container log (max-width: 52rem) {
-  .log[data-several] .log-grid { --record: ; }
-  .log[data-several] .log-record { display: none; }
-}
-@container log (max-width: 46rem) {
-  .log-grid { --lines: ; }
-  .log-lines { display: none; }
-}
-@container log (max-width: 40rem) {
-  .log-grid { --record: ; }
-  .log-record { display: none; }
-}
-@container log (max-width: 34rem) {
-  .log-grid { display: block; }
-  .log-row { display: flex; flex-wrap: wrap; position: relative; column-gap: .4rem; padding-block: .2rem; background: var(--series-rest); border-bottom: 1px solid var(--line); }
-  .log-head { order: -1; flex: 1 1 calc(100% - 2.2rem); }
-  .log-row .focus-star { order: -1; }
-  .log-time { padding-inline-start: .25rem; }
-  .log-person { margin-inline-start: auto; }
+
 /* A title with its convention prefix: the kind by colour and the words, a break also bold. */
 .kind { font-style: italic; -webkit-text-stroke: 0; font-weight: 400; color: var(--muted); }
 .kind[data-kind="fix"] { color: #a82a20; }
@@ -461,11 +463,11 @@ button.side-repo-name[aria-pressed="true"] > span:first-child { font-weight: 700
 .records-go { margin-inline-start: .5rem; }
 .records-explained { margin: 0 0 .5rem; color: var(--muted); }
 /* One set of columns for all rows: each as wide as its widest content, the rest for the subject. */
-.record-rows { list-style: none; margin: 0 0 .75rem; padding: 0; display: grid; grid-template-columns: 3rem var(--graph) minmax(0, 1fr) repeat(4, max-content); }
+.record-rows { list-style: none; margin: 0 0 .75rem; padding: 0; display: grid; grid-template-columns: var(--col-time) var(--graph) minmax(0, 1fr) var(--col-task) var(--col-files) var(--col-lines) var(--col-who); }
 .record-rows > li { grid-column: 1 / -1; }
 .record-row, .record-day { display: grid; grid-template-columns: subgrid; align-items: stretch; }
 .record-row { height: 28px; }
-.record-row > span { display: flex; align-items: center; border-top: 1px solid var(--line); min-width: 0; padding-inline-start: .4rem; }
+.record-row > span { display: flex; align-items: center; border-top: 1px solid var(--line); min-width: 0; padding-inline-start: .35rem; }
 .record-day { height: 30px; font-weight: 600; }
 .record-date { grid-column: 3 / -1; align-self: end; padding-inline-start: .4rem; border-bottom: 1px solid var(--line); }
 .record-row > span.record-time { border-top: 0; font-size: .85em; color: var(--muted); padding: 0; }
@@ -486,24 +488,30 @@ button.side-repo-name[aria-pressed="true"] > span:first-child { font-weight: 700
 .record-row[data-head] > span:not(.record-graph) { background: var(--commit-bg); }
 .record-open { font-style: italic; }
 .record-abandoned { color: var(--error); }
-.record-row .change-id[data-abandoned] { border-style: dashed; background: none; margin-inline-start: .3rem; }
-.record-head { gap: .5rem; white-space: nowrap; }
+.record-row .change-id[data-abandoned] { border-style: dashed; background: none; }
+.record-row > span.record-task { position: relative; padding-inline-start: .75rem; }
+.record-task .change-id { min-width: 3.4rem; text-align: center; }
+.record-task .record-abandoned { position: absolute; left: .1rem; }
+.record-head { gap: .5rem; white-space: nowrap; overflow: hidden; }
+.record-head .copyable:not(:has(.record-id)), .record-rest { flex: none; }
+.record-head .record-label { flex: none; max-width: 12rem; overflow: hidden; text-overflow: ellipsis; }
 .record-rows a { color: inherit; text-decoration: none; }
+/* An ID keeps its width in a narrow row; only the title is cut. */
+.copyable:has(.record-id) { flex: none; }
 .record-rows a.record-id, #task .record-page .task-place a { color: var(--muted); text-decoration: underline; }
 .record-rows a.record-subject:hover { text-decoration: underline; }
-.record-subject { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.record-subject { overflow: hidden; text-overflow: ellipsis; min-width: 0; font-weight: 500; -webkit-text-stroke: .3px currentColor; }
+.record-head .record-id code { font-size: .82rem; }
 #task .record-row .chevron { background: none; border: 0; cursor: pointer; padding: 0 .15rem; font: inherit; color: var(--muted); }
-#task .record-row button.copy-icon { padding: 0 .1rem; opacity: 0; }
-#task .record-row:is(:hover, :focus-within) button.copy-icon { opacity: 1; }
 .record-label { font-size: .75em; border: 1px solid var(--line); border-radius: .3rem; padding: 0 .35rem; white-space: nowrap; }
 .record-label[data-kind="head"] { background: #3d7a52; color: #fff; border-color: #3d7a52; }
 .record-label[data-kind="stream"] { background: var(--quiet-bg); }
 .record-label[data-kind="branch"] { color: var(--muted); }
 .record-label[data-kind="tag"] { background: #f4ecd0; }
-.record-task, .record-files, .record-lines, .record-author { justify-content: end; }
+.record-files, .record-lines, .record-author { justify-content: end; }
 .record-files { gap: .2rem; font-size: .85em; }
 .record-lines { font-size: .85em; font-family: ui-monospace, monospace; white-space: nowrap; }
-.record-author { gap: .3rem; white-space: nowrap; max-width: 9rem; }
+.record-author { gap: .3rem; white-space: nowrap; }
 .record-author > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .record-preview { display: grid; grid-template-columns: subgrid; }
 .record-preview > svg { height: 100%; }
@@ -512,20 +520,18 @@ button.side-repo-name[aria-pressed="true"] > span:first-child { font-weight: 700
 .record-back a, #task .side-note a { color: var(--ink); }
 .record-legend { list-style: none; display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; margin: .5rem 0 0; padding: .35rem .6rem; border: 1px solid var(--line); border-radius: .45rem; font-size: .85em; }
 .record-legend li { display: flex; align-items: center; gap: .35rem; }
-@media (max-width: 1100px) {
-    .record-rows { grid-template-columns: 3rem var(--graph) minmax(0, 1fr) repeat(3, max-content); }
-    .record-row > span.record-author { display: none; }
-}
+/* Two lines where the columns do not fit: prefix and title above, ID, numbers and labels below. */
+.records[data-two] .record-rows { grid-template-columns: 3rem var(--graph) minmax(0, 1fr) var(--col-task); }
+.records[data-two] .record-row { height: 46px; }
+.records[data-two] .record-date { grid-column: 3 / -1; }
+.record-two { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.record-first, .record-second { display: flex; align-items: center; gap: .5rem; min-width: 0; overflow: hidden; }
+.record-second { font-weight: 400; }
+.record-second > span:not(.copyable) { display: inline-flex; align-items: center; gap: .2rem; }
 @media (max-width: 700px) {
-    .record-rows { grid-template-columns: var(--graph) minmax(0, 1fr) max-content; }
-    .record-row { height: 46px; }
-    .record-row > span.record-time, .record-row > span.record-files, .record-row > span.record-lines, .record-day > span:first-child { display: none; }
-    .record-date { grid-column: 2 / -1; }
-    .record-head { flex-wrap: nowrap; white-space: normal; }
-    .record-subject { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.2; }
-    .record-head .record-id, .record-head .record-label:not([data-kind="head"], [data-kind="stream"]) { display: none; }
-    .record-preview > span:first-child { display: none; }
-    .record-preview > :not(span, svg) { grid-column: 2 / -1; }
+    .records[data-two] .record-rows { grid-template-columns: var(--graph) minmax(0, 1fr) var(--col-task); }
+    .records[data-two] .record-row > span.record-time, .records[data-two] .record-day > span:first-child, .records[data-two] .record-preview > span:first-child { display: none; }
+    .records[data-two] .record-date, .records[data-two] .record-preview > :not(span, svg) { grid-column: 2 / -1; }
 }
 .log-copies { margin-inline-start: .25rem; font-size: .75rem; color: var(--muted); }
 
