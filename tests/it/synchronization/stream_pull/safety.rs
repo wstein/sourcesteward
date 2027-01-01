@@ -888,6 +888,18 @@ fn an_undo_pin_never_follows_a_reused_worktree_registration() {
         &["for-each-ref", "--format=%(refname) %(objectname)"],
     );
     let before_file = std::fs::read(fresh.join("stable")).unwrap();
+    let owner = pin.split('/').nth(3).unwrap();
+    let recovery = format!("stw change recover {owner} {pin}");
+    let list = f.invoke(&fresh, &["edits", "list", "--json"]);
+    let list: serde_json::Value = serde_json::from_slice(&list.stdout).unwrap();
+    let row = list["edits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["ref"] == pin)
+        .unwrap();
+    assert_eq!(row["origin"], "unverified", "{list}");
+    assert_eq!(row["recovery"], recovery, "{list}");
     for args in [
         vec!["edits", "restore", &pin, "--dry-run", "--json"],
         vec!["edits", "restore", &pin, "--json"],
@@ -909,4 +921,14 @@ fn an_undo_pin_never_follows_a_reused_worktree_registration() {
             before_refs
         );
     }
+    let recovered = f.invoke(&fresh, &["change", "recover", owner, &pin, "--json"]);
+    assert!(recovered.status.success(), "{recovered:?}");
+    let recovered: serde_json::Value = serde_json::from_slice(&recovered.stdout).unwrap();
+    let recovered = PathBuf::from(recovered["data"]["items"][0]["worktree"].as_str().unwrap());
+    assert_eq!(
+        std::fs::read(recovered.join("stable")).unwrap(),
+        b"original edits\n"
+    );
+    assert_eq!(std::fs::read(fresh.join("stable")).unwrap(), before_file);
+    assert_eq!(f.w.git(&fresh, &["rev-parse", &pin]), oid);
 }

@@ -422,7 +422,7 @@ fn sync_pin_restore_respects_the_linked_checkout_lock_and_checkout_line_endings(
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     let recovered: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let recovered = PathBuf::from(recovered["worktree"].as_str().unwrap());
+    let recovered = PathBuf::from(recovered["data"]["items"][0]["worktree"].as_str().unwrap());
     assert_eq!(d.w.git(&recovered, &["show", ":base.txt"]), "staged");
     assert_eq!(
         std::fs::read(recovered.join("base.txt")).unwrap(),
@@ -1455,6 +1455,19 @@ fn a_sync_pin_never_follows_a_reused_worktree_registration() {
         !text.contains(&format!("stw edits restore {pin}")),
         "{text}"
     );
+    let owner = pin.split('/').nth(3).unwrap();
+    let recovery = format!("stw change recover {owner} {pin}");
+    assert!(text.contains(&recovery), "{text}");
+    let list = invoke(&["edits", "list", "--json"]);
+    let list: serde_json::Value = serde_json::from_slice(&list.stdout).unwrap();
+    let row = list["edits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["ref"] == pin)
+        .unwrap();
+    assert_eq!(row["origin"], "unverified", "{list}");
+    assert_eq!(row["recovery"], recovery, "{list}");
     for args in [
         vec!["edits", "restore", &pin, "--dry-run", "--json"],
         vec!["edits", "restore", &pin, "--json"],
@@ -1476,4 +1489,14 @@ fn a_sync_pin_never_follows_a_reused_worktree_registration() {
             before_refs
         );
     }
+    let recovered = invoke(&["change", "recover", owner, &pin, "--json"]);
+    assert!(recovered.status.success(), "{recovered:?}");
+    let recovered: serde_json::Value = serde_json::from_slice(&recovered.stdout).unwrap();
+    let recovered = PathBuf::from(recovered["data"]["items"][0]["worktree"].as_str().unwrap());
+    assert_eq!(
+        std::fs::read(recovered.join("base.txt")).unwrap(),
+        b"original edits\n"
+    );
+    assert_eq!(std::fs::read(fresh.join("base.txt")).unwrap(), before_file);
+    assert_eq!(d.w.git(&fresh, &["rev-parse", &pin]), oid);
 }

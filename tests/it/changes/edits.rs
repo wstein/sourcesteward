@@ -161,7 +161,7 @@ fn edits_restore_an_undo_pin_only_in_its_branch_checkout() {
         &["change", "recover", "undo-6272616e6368", pin],
         0,
     );
-    let recovered = Path::new(recovered["worktree"].as_str().unwrap());
+    let recovered = Path::new(recovered["data"]["items"][0]["worktree"].as_str().unwrap());
     assert_eq!(read(recovered, "keep"), "undo edits\n");
     assert_eq!(read(&ws, "keep"), "k\n");
     assert_eq!(read(&fx.path, "keep"), "k\n");
@@ -255,7 +255,7 @@ fn restore_linked_pin_from_each_checkout(operation: &str) {
             assert_eq!(read(&owner, "keep"), "k\n");
         }
         let recovered = run(from, &["change", "recover", &owner_id, &pin], 0);
-        let recovered = Path::new(recovered["worktree"].as_str().unwrap());
+        let recovered = Path::new(recovered["data"]["items"][0]["worktree"].as_str().unwrap());
         assert_eq!(git(recovered, &["show", ":keep"]), "saved staged");
         assert_eq!(
             std::fs::read(recovered.join("keep")).unwrap(),
