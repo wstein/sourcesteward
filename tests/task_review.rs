@@ -1771,6 +1771,44 @@ fn f09_finder_withdraws_own_finding_with_reason() {
 }
 
 #[test]
+fn f09b_withdrawn_finding_cannot_be_withdrawn_again() {
+    let (f, finding) = finding_fixture(Some("--blocking"));
+    let id = finding["id"].as_str().unwrap();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "resolve", id, "--withdrawn", "--note", "First"],
+    );
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let output = f.stw(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "resolve",
+            id,
+            "--withdrawn",
+            "--note",
+            "Again",
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("already withdrawn"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+}
+
+#[test]
 fn f10_a_second_finding_is_a_separate_event() {
     let (f, first) = finding_fixture(Some("--blocking"));
     f.run(
