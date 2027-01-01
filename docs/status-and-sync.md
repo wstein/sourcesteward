@@ -88,8 +88,11 @@ Unrelated untracked and ignored files stay in place. You can run it from any wor
 
 Edits put aside by stw are called **Preserved Edits**. Each is a native Git stash object held by a
 private `refs/stw/autostash/` ref, not an entry on the shared Git stash stack. `git stash clear` does
-not drop that ref. Neither untracked nor ignored
-files are put aside: keep them with the checkout and move one only if it blocks recovery. Git commands
+not drop that ref. The temporary ref made for automatic carry is visible in `stw edits list` while it
+exists. After a successful automatic restore, stw removes that temporary ref itself. If a ref remains
+after an interruption or failed restore, an explicit `stw edits restore` leaves it in place until an
+explicit drop such as `stw edits drop`. Neither untracked nor ignored files are put aside: keep
+them with the checkout and move one only if it blocks recovery. Git commands
 that copy broadly need separate care: `git push --mirror` can publish private recovery refs, and
 `git clone --mirror` or a clone by a local path can carry private recovery data into the clone.
 For a conflict with the new tip, use `stw change recover ID REF` to inspect both layers in a separate
