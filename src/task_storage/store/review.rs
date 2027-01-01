@@ -68,6 +68,14 @@ pub(crate) fn matches_task(repo: &gix::Repository, reference: &str) -> Result<bo
 
 /// Pin one state tree and verify all links and Record parents before starting a review.
 pub(crate) fn subject(repo: &gix::Repository, reference: &str) -> Result<Subject> {
+    subject_at(repo, reference, None)
+}
+
+fn subject_at(
+    repo: &gix::Repository,
+    reference: &str,
+    pinned: Option<gix::ObjectId>,
+) -> Result<Subject> {
     let (prefix, number) = reference
         .split_once('/')
         .ok_or_else(|| Error::preflight("name a saved Task Revision as TASK/NUMBER"))?;
@@ -88,9 +96,12 @@ pub(crate) fn subject(repo: &gix::Repository, reference: &str) -> Result<Subject
     if number == 0 {
         return Err(Error::preflight("expected a positive Revision number"));
     }
-    let state = snapshot(repo)
-        .map_err(failure)?
-        .ok_or_else(|| Error::preflight("run stw init first"))?;
+    let state = match pinned {
+        Some(state) => state,
+        None => snapshot(repo)
+            .map_err(failure)?
+            .ok_or_else(|| Error::preflight("run stw init first"))?,
+    };
     let tree = repo
         .find_commit(state)
         .map_err(failure)?
@@ -389,6 +400,22 @@ fn history(
     repo: &gix::Repository,
     tip: Option<gix::ObjectId>,
 ) -> Result<Vec<crate::task_storage::ReviewEvent>> {
+    history_with_state(repo, tip, None)
+}
+
+fn history_at(
+    repo: &gix::Repository,
+    tip: Option<gix::ObjectId>,
+    state: gix::ObjectId,
+) -> Result<Vec<crate::task_storage::ReviewEvent>> {
+    history_with_state(repo, tip, Some(state))
+}
+
+fn history_with_state(
+    repo: &gix::Repository,
+    tip: Option<gix::ObjectId>,
+    pinned: Option<gix::ObjectId>,
+) -> Result<Vec<crate::task_storage::ReviewEvent>> {
     use gix::objs::Kind;
     use std::collections::BTreeSet;
     let Some(tip) = tip else {
@@ -465,9 +492,12 @@ fn history(
         return Err(Error::repository("empty private review history"));
     }
     verify_history_parents(repo, tip, &event_blobs, &rows)?;
-    let state = snapshot(repo)
-        .map_err(failure)?
-        .ok_or_else(|| Error::repository("private review history has no repository state"))?;
+    let state = match pinned {
+        Some(state) => state,
+        None => snapshot(repo)
+            .map_err(failure)?
+            .ok_or_else(|| Error::repository("private review history has no repository state"))?,
+    };
     let tree = repo
         .find_commit(state)
         .map_err(failure)?
@@ -484,7 +514,7 @@ fn history(
         let address = (event.task, event.number);
         if !subjects.contains_key(&address) {
             let reference = format!("{}/{}", key(event.task), event.number);
-            let saved = subject(repo, &reference).map_err(|_| {
+            let saved = subject_at(repo, &reference, Some(state)).map_err(|_| {
                 Error::repository("cannot verify saved Revision for private review event")
             })?;
             subjects.insert(address, saved);
@@ -1482,12 +1512,53 @@ pub(crate) fn withdraw_finding(
     ))
 }
 
+struct AddressEvidence {
+    state: gix::ObjectId,
+    task: Id,
+    predecessor: Option<crate::task_storage::TaskRef>,
+    record: Oid,
+}
+
+fn address_evidence(
+    repo: &gix::Repository,
+    top: &std::path::Path,
+    actor: &str,
+    revision: &str,
+) -> Result<AddressEvidence> {
+    let task = crate::task_storage::store::commit::binding(repo)?;
+    let head = repo.head_id()?.detach();
+    let active = crate::task_storage::store::commit::inspect(repo, top, &task, head, actor)?;
+    let record = repo
+        .rev_parse_single(format!("{revision}^{{commit}}").as_str())
+        .map_err(|_| Error::preflight("expected a readable Record"))?
+        .detach();
+    let record = Oid::Sha1(record.as_slice().try_into().map_err(failure)?);
+    let (state, task, predecessor) = active.review_record(repo, record)?;
+    Ok(AddressEvidence {
+        state,
+        task,
+        predecessor,
+        record,
+    })
+}
+
 pub(crate) fn address(
     repo: &gix::Repository,
     top: &std::path::Path,
     actor: &str,
     target: &str,
     revision: &str,
+) -> Result<Reply> {
+    address_with_evidence(repo, top, actor, target, revision, address_evidence)
+}
+
+fn address_with_evidence(
+    repo: &gix::Repository,
+    top: &std::path::Path,
+    actor: &str,
+    target: &str,
+    revision: &str,
+    mut inspect: impl FnMut(&gix::Repository, &std::path::Path, &str, &str) -> Result<AddressEvidence>,
 ) -> Result<Reply> {
     use crate::task_storage::{ReviewEvent, ReviewPayload};
     if target.len() < 4
@@ -1500,7 +1571,10 @@ pub(crate) fn address(
     let id = random_id().map_err(failure)?;
     for attempt in 0..32 {
         let old = private_tip(repo)?;
-        let rows = history(repo, old)?;
+        let pinned = snapshot(repo)
+            .map_err(failure)?
+            .ok_or_else(|| Error::preflight("run stw init first"))?;
+        let rows = history_at(repo, old, pinned)?;
         let matches: Vec<_> = rows
             .iter()
             .filter(|row| {
@@ -1516,15 +1590,15 @@ pub(crate) fn address(
         if rows.iter().any(|row| matches!(row.payload, ReviewPayload::WithdrawFinding { finding, .. } if finding == parent.id)) {
             return Err(Error::preflight("finding is withdrawn"));
         }
-        let task = crate::task_storage::store::commit::binding(repo)?;
-        let head = repo.head_id()?.detach();
-        let active = crate::task_storage::store::commit::inspect(repo, top, &task, head, actor)?;
-        let record = repo
-            .rev_parse_single(format!("{revision}^{{commit}}").as_str())
-            .map_err(|_| Error::preflight("expected a readable Record"))?
-            .detach();
-        let oid = crate::task_storage::Oid::Sha1(record.as_slice().try_into().map_err(failure)?);
-        let (state, fix_task, predecessor) = active.review_record(repo, oid)?;
+        let AddressEvidence {
+            state,
+            task: fix_task,
+            predecessor,
+            record: oid,
+        } = inspect(repo, top, actor, revision)?;
+        if state != pinned {
+            return Err(Error::preflight("Task state moved before the review event"));
+        }
         let follows_finding = predecessor.as_ref().is_some_and(|before| {
             before.repository == parent.repository && before.task == parent.task
         });
@@ -2340,6 +2414,204 @@ mod state_verify_tests {
         let objects = loose_object_count(&repo);
         assert!(publish(&repo, Some(review), 2, &address_event(None)).is_err());
         assert_eq!(private_tip(&repo).unwrap(), Some(review));
+        assert_eq!(loose_object_count(&repo), objects);
+    }
+    #[test]
+    fn history_reads_all_subjects_from_its_pinned_state() {
+        use crate::task_storage::{
+            Actor, Id, Lifecycle, Manifest, Number, Occurrence, Oid, Origin, Provenance,
+            Repository, ReviewEvent, ReviewPayload, Stream, Task,
+        };
+        let (_dir, repo, old, _, _) = repo();
+        let base = commit(&repo, "base");
+        let base_oid = Oid::Sha1(base.as_slice().try_into().unwrap());
+        let repository = Id([11; 13]);
+        let stream = Id([12; 13]);
+        let task = Id([13; 13]);
+        let occurrence = Id([14; 13]);
+        let session = Id([15; 13]);
+        let manifest = Manifest {
+            repository,
+            task,
+            base: base_oid,
+            head: base_oid,
+            records: vec![],
+            dependencies: vec![],
+            target: stream,
+            authorship: vec![],
+            origin: Origin::Native,
+        };
+        let revision = manifest.revision().unwrap();
+        let digest: String = revision.digest.iter().map(|b| format!("{b:02x}")).collect();
+        let occurrence_record = Occurrence {
+            id: occurrence,
+            task,
+            revision: revision.clone(),
+            previous: None,
+            provenance: Provenance {
+                kind: 1,
+                evidence: Id([16; 13]),
+            },
+            saved_at: Some(1),
+            saved_by: Some(Actor::Declared("author".into())),
+        };
+        let task_name = key(task);
+        let mut edit = repo.empty_tree().edit().unwrap();
+        let mut put = |path: &str, data: &[u8]| {
+            edit.upsert(path, EntryKind::Blob, repo.write_blob(data).unwrap())
+                .unwrap();
+        };
+        put("layout.cbor", LAYOUT);
+        put(
+            "repository.cbor",
+            &Entry::Repository(Repository {
+                id: repository,
+                default_stream: Some(stream),
+            })
+            .bytes()
+            .unwrap(),
+        );
+        put(
+            &format!("streams/{}/{}.cbor", &key(stream)[..2], key(stream)),
+            &Entry::Stream(Stream {
+                id: stream,
+                name: "main".into(),
+                branch: "refs/heads/main".into(),
+            })
+            .bytes()
+            .unwrap(),
+        );
+        put(
+            &format!("tasks/{}/{}.cbor", &task_name[..2], task_name),
+            &Entry::Task(Task {
+                id: task,
+                title: "test".into(),
+                lifecycle: Lifecycle::Open,
+                target: stream,
+                items: vec![],
+                base: Some(base_oid),
+                records: Some(vec![]),
+                predecessor: None,
+            })
+            .bytes()
+            .unwrap(),
+        );
+        put(
+            &format!("revisions/{task_name}/numbers/1.cbor"),
+            &Entry::Number(Number {
+                task,
+                number: 1,
+                occurrence,
+            })
+            .bytes()
+            .unwrap(),
+        );
+        put(
+            &format!("revisions/{task_name}/occurrences/{}.cbor", key(occurrence)),
+            &Entry::Occurrence(occurrence_record).bytes().unwrap(),
+        );
+        put(
+            &format!("revisions/{task_name}/manifests/{digest}.cbor"),
+            &Entry::Manifest(manifest).bytes().unwrap(),
+        );
+        let tree = edit.write().unwrap();
+        let state = repo
+            .new_commit("fixture State", tree, None::<gix::ObjectId>)
+            .unwrap()
+            .id;
+        repo.reference(
+            STATE,
+            state,
+            PreviousValue::MustExistAndMatch(old.into()),
+            "fixture",
+        )
+        .unwrap();
+        let event = ReviewEvent {
+            id: session,
+            session,
+            repository,
+            task,
+            occurrence,
+            revision,
+            actor: Actor::Declared("reviewer".into()),
+            recorded_at: 1,
+            number: 1,
+            payload: ReviewPayload::Start {
+                head: base_oid,
+                checkout: None,
+                delta: None,
+            },
+        };
+        assert!(publish(&repo, None, 1, &event).unwrap());
+        let tip = private_tip(&repo).unwrap();
+        assert_eq!(history(&repo, tip).unwrap().len(), 1);
+        let unrelated = commit(&repo, "different State");
+        repo.reference(
+            STATE,
+            unrelated,
+            PreviousValue::MustExistAndMatch(state.into()),
+            "moved",
+        )
+        .unwrap();
+        let objects = loose_object_count(&repo);
+        assert!(history(&repo, tip).is_err());
+        let pinned = history_at(&repo, tip, state).unwrap();
+        assert_eq!(pinned, vec![event.clone()]);
+        assert_eq!(snapshot(&repo).unwrap(), Some(unrelated));
+        assert_eq!(loose_object_count(&repo), objects);
+
+        repo.reference(
+            STATE,
+            state,
+            PreviousValue::MustExistAndMatch(unrelated.into()),
+            "restore fixture",
+        )
+        .unwrap();
+        let mut finding = event;
+        finding.id = Id([17; 13]);
+        finding.payload = ReviewPayload::Finding {
+            classification: 3,
+            text: "Fix this".into(),
+            file: None,
+            line: None,
+        };
+        assert!(publish(&repo, tip, 2, &finding).unwrap());
+        let review_before = private_tip(&repo).unwrap();
+        let state_tree = repo.find_commit(state).unwrap().tree_id().unwrap().detach();
+        let moved = repo
+            .new_commit("concurrent State", state_tree, Some(state))
+            .unwrap()
+            .id;
+        let objects = loose_object_count(&repo);
+        let result = address_with_evidence(
+            &repo,
+            _dir.path(),
+            "author",
+            &key(finding.id),
+            "HEAD",
+            |repo, _, _, _| {
+                repo.reference(
+                    STATE,
+                    moved,
+                    PreviousValue::MustExistAndMatch(state.into()),
+                    "other writer",
+                )
+                .map_err(failure)?;
+                Ok(AddressEvidence {
+                    state: moved,
+                    task,
+                    predecessor: None,
+                    record: base_oid,
+                })
+            },
+        );
+        let error = match result {
+            Ok(_) => panic!("a moved State was accepted"),
+            Err(error) => error,
+        };
+        assert!(error.to_string().contains("state moved"), "{error}");
+        assert_eq!(snapshot(&repo).unwrap(), Some(moved));
+        assert_eq!(private_tip(&repo).unwrap(), review_before);
         assert_eq!(loose_object_count(&repo), objects);
     }
 }
