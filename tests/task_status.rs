@@ -74,7 +74,12 @@ fn standalone_status_shows_tasks_records_and_files_without_writing() {
         assert_eq!(status["data"]["task"]["holder"], "starter");
         assert_eq!(status["data"]["task"]["base"], planned["base"]);
         assert_eq!(status["data"]["task"]["stream_tip"], planned["base"]);
-        assert_eq!(status["data"]["task"]["blockers"], serde_json::json!([]));
+        let refusals = &status["data"]["task"]["blockers"];
+        assert!(
+            refusals.to_string().contains("local changes remain"),
+            "{status}"
+        );
+        assert!(refusals.to_string().contains("Untracked files"), "{status}");
         let local = run(path, &["status"]);
         for part in [head.trim(), "untracked two", "status task"] {
             assert!(local.contains(part), "{local}");
@@ -87,7 +92,7 @@ fn standalone_status_shows_tasks_records_and_files_without_writing() {
         let stale: Value = serde_json::from_str(&run(path, &["status", "--json"])).unwrap();
         assert_eq!(stale["data"]["task"]["stream_tip"], tip);
         assert_eq!(stale["data"]["task"]["base"], planned["base"]);
-        assert_eq!(stale["data"]["task"]["blockers"], serde_json::json!([]));
+        assert_eq!(stale["data"]["task"]["blockers"], *refusals, "{stale}");
         assert!(stale["data"]["task"]["info"]
             .to_string()
             .contains("Task base differs from Stream tip"));
@@ -164,10 +169,23 @@ fn check_head_change(change: HistoryChange<'_>) {
         let observed = invoke("observer", &["status", "--json"]);
         assert!(observed.status.success(), "{observed:?}");
         let report: Value = serde_json::from_slice(&observed.stdout).unwrap();
-        assert_eq!(report, status);
+        // The journal and ownership facts are shared. Permission to act is personal.
+        let mut observed = report.clone();
+        observed["data"]["task"]["blockers"] = status["data"]["task"]["blockers"].clone();
+        assert_eq!(observed, status);
+        assert!(report["data"]["task"]["blockers"]
+            .to_string()
+            .contains("stw commit"));
         let visible = invoke("observer", &["st"]);
         assert!(visible.status.success(), "{visible:?}");
-        assert_eq!(visible.stdout, text.as_bytes());
+        let visible = String::from_utf8(visible.stdout).unwrap();
+        let facts = |s: &str| {
+            s.lines()
+                .filter(|l| !l.starts_with("Blocked: "))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(facts(&visible), facts(&text));
         let task = &status["data"]["task"];
         if head != saved {
             assert_eq!(task["rewritten_records"], 0, "{status}");
@@ -213,7 +231,10 @@ fn check_head_change(change: HistoryChange<'_>) {
                 }
             }
             HistoryChange::Undo => {
-                assert_eq!(task["blockers"], serde_json::json!([]));
+                assert!(!task["blockers"].to_string().contains("shortened"));
+                assert!(task["blockers"]
+                    .to_string()
+                    .contains("local changes remain"));
                 assert_eq!(status["next"], serde_json::json!([]));
                 assert!(!text.contains("shortened"), "{text}");
                 assert!(text.contains("undone"), "{text}");
@@ -316,10 +337,10 @@ fn stream_movement_integration_and_plain_git_commits_are_facts() {
             let text = run(cwd, &["status"]);
             assert_eq!(before, git(&["show-ref"]));
             run(cwd, &["task", "finish", "--save"]);
-            if status["blockers"] != serde_json::json!([])
+            if status["blockers"].to_string().contains("stw task finish")
                 || !status["info"].to_string().contains(fact)
                 || !text.contains(&format!("Info: {fact}"))
-                || text.contains("Blocked:")
+                || text.contains("Blocked: Cannot run stw task finish:")
             {
                 failures.push(format!("{fact}: {text} {report}"));
             }
@@ -466,5 +487,325 @@ fn local_text_quotes_control_characters_but_json_keeps_the_path() {
         assert!(!text.contains(name), "{text:?}");
         let report: Value = serde_json::from_str(&run(root, &["st", "--json"])).unwrap();
         assert_eq!(report["data"]["files"][0]["path"], name);
+    });
+}
+
+fn git_bytes(
+    root: &std::path::Path,
+) -> std::collections::BTreeMap<std::path::PathBuf, (std::time::SystemTime, Vec<u8>)> {
+    let mut result = std::collections::BTreeMap::new();
+    let mut dirs = vec![root.join(".git")];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let meta = path.symlink_metadata().unwrap();
+            let bytes = if meta.is_dir() {
+                dirs.push(path.clone());
+                Vec::new()
+            } else if meta.is_symlink() {
+                std::fs::read_link(&path)
+                    .unwrap()
+                    .as_os_str()
+                    .as_encoded_bytes()
+                    .to_vec()
+            } else {
+                std::fs::read(&path).unwrap()
+            };
+            result.insert(
+                path.strip_prefix(root).unwrap().to_owned(),
+                (meta.modified().unwrap(), bytes),
+            );
+        }
+    }
+    result
+}
+
+fn assert_admin_unchanged(
+    root: &std::path::Path,
+    before: &std::collections::BTreeMap<std::path::PathBuf, (std::time::SystemTime, Vec<u8>)>,
+) {
+    let after = git_bytes(root);
+    let different: std::collections::BTreeSet<_> = before
+        .keys()
+        .chain(after.keys())
+        .filter(|p| before.get(*p) != after.get(*p))
+        .collect();
+    assert!(different.is_empty(), "status touched {different:?}");
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Situation {
+    Ready,
+    Drift,
+    OnStream,
+    PlainGit,
+    Marker(&'static str),
+    Conflict,
+    Dropped,
+    DroppedAndReplaced,
+    ReplayedWithoutFirst,
+    MergedStream,
+    StreamOnly,
+    Unrelated,
+    Foreign,
+    OtherActor,
+    NoActor,
+    Attached,
+    MissingStream,
+    Unborn,
+    Local,
+    Untracked,
+    EmptyTask,
+}
+
+fn parity(situation: Situation, finish: bool) {
+    fixture(|root, git, run| {
+        use Situation::*;
+        run(root, &["init"]);
+        let start = |title: &str| {
+            let planned: Value =
+                serde_json::from_str(&run(root, &["task", "create", title, "--start", "--json"]))
+                    .unwrap();
+            planned["worktree"].as_str().unwrap().to_owned()
+        };
+        let path = start("table");
+        let cwd = std::path::Path::new(&path);
+        if situation != EmptyTask {
+            for name in ["one", "two"] {
+                std::fs::write(cwd.join(name), name).unwrap();
+                run(cwd, &["add", name]);
+                run(cwd, &["commit", "-m", name]);
+            }
+        }
+        let here = |args: &[&str]| {
+            let mut cmd = vec!["-C", path.as_str()];
+            cmd.extend_from_slice(args);
+            git(&cmd)
+        };
+        let admin = std::path::PathBuf::from(here(&["rev-parse", "--absolute-git-dir"]));
+        match situation {
+            Marker(name) => {
+                let marker = admin.join(name);
+                if matches!(name, "rebase-merge" | "rebase-apply" | "sequencer") {
+                    std::fs::create_dir(marker).unwrap();
+                } else {
+                    std::fs::write(marker, format!("{}\n", git(&["rev-parse", "main"]))).unwrap();
+                }
+            }
+            Conflict => {
+                std::fs::write(root.join("one"), "clash").unwrap();
+                git(&["add", "one"]);
+                git(&["commit", "-m", "conflict"]);
+                let merge = Command::new("git")
+                    .current_dir(cwd)
+                    .args(["merge", "main"])
+                    .output()
+                    .unwrap();
+                assert!(!merge.status.success(), "{merge:?}");
+                assert!(here(&["ls-files", "-u"]).contains("one"));
+            }
+            Drift => {
+                git(&["commit", "--allow-empty", "-m", "advance"]);
+            }
+            OnStream => {
+                git(&["merge", "--ff-only", &here(&["rev-parse", "HEAD"])]);
+            }
+            PlainGit => {
+                here(&["commit", "--allow-empty", "-m", "native"]);
+            }
+            Dropped => {
+                here(&["checkout", "--detach", "HEAD~1"]);
+            }
+            DroppedAndReplaced => {
+                here(&["reset", "--hard", "HEAD~1"]);
+                here(&["commit", "--allow-empty", "-m", "different"]);
+            }
+            ReplayedWithoutFirst => {
+                here(&["rebase", "--onto", "HEAD~2", "HEAD~1"]);
+            }
+            MergedStream => {
+                git(&["commit", "--allow-empty", "-m", "advance"]);
+                here(&["merge", "-m", "merge", "main"]);
+            }
+            StreamOnly => {
+                git(&["commit", "--allow-empty", "-m", "advance"]);
+                here(&["checkout", "--detach", "main"]);
+            }
+            Unrelated => {
+                let other = git(&["commit-tree", "HEAD^{tree}", "-m", "unrelated"]);
+                here(&["checkout", "--detach", &other]);
+            }
+            Foreign => {
+                let owner = start("owner");
+                let dir = std::path::Path::new(&owner);
+                std::fs::write(dir.join("foreign"), "different").unwrap();
+                run(dir, &["add", "foreign"]);
+                run(dir, &["commit", "-m", "foreign"]);
+                here(&[
+                    "checkout",
+                    "--detach",
+                    &git(&["-C", &owner, "rev-parse", "HEAD"]),
+                ]);
+            }
+            Attached => {
+                here(&["checkout", "-b", "side"]);
+            }
+            MissingStream => {
+                git(&["update-ref", "-d", "refs/heads/main"]);
+            }
+            Unborn => {
+                here(&["symbolic-ref", "HEAD", "refs/heads/nonexistent"]);
+            }
+            Local => {
+                std::fs::write(cwd.join("one"), "modified").unwrap();
+            }
+            Untracked => {
+                std::fs::write(cwd.join("new"), "untracked").unwrap();
+            }
+            _ => {}
+        }
+        if !finish && !matches!(situation, Untracked | Conflict | Unborn | Local) {
+            std::fs::write(cwd.join("to-commit"), "tracked").unwrap();
+            here(&["add", "to-commit"]);
+        }
+        let invoke = |args: &[&str]| {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_stw"));
+            command
+                .current_dir(cwd)
+                .env_remove("STW_ROOT")
+                .env_remove("STW_AGENT")
+                .args(args);
+            match situation {
+                OtherActor => {
+                    command.env("STW_ACTOR", "observer");
+                }
+                NoActor => {
+                    command.env_remove("STW_ACTOR");
+                }
+                _ => {
+                    command.env("STW_ACTOR", "starter");
+                }
+            }
+            command.output().unwrap()
+        };
+        let before = git_bytes(root);
+        let text = invoke(&["status"]);
+        let report = invoke(&["st", "--json"]);
+        assert_admin_unchanged(root, &before);
+        assert!(
+            text.status.success() && report.status.success(),
+            "{text:?} {report:?}"
+        );
+        let rendered = String::from_utf8(text.stdout).unwrap();
+        let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+        let blockers = data["data"]["task"]["blockers"].as_array().unwrap();
+        let (op, action): (&str, &[&str]) = if finish {
+            ("stw task finish", &["task", "finish", "--save"])
+        } else {
+            ("stw commit", &["commit", "-m", "next"])
+        };
+        let actual = invoke(action);
+        let expected = match situation {
+            Ready | Drift | OnStream | PlainGit => true,
+            Local | EmptyTask => !finish,
+            _ => false,
+        };
+        assert_eq!(
+            actual.status.success(),
+            expected,
+            "{situation:?} {op} {actual:?}"
+        );
+        let prefix = format!("Cannot run {op}:");
+        let refused = blockers
+            .iter()
+            .any(|message| message.as_str().unwrap().starts_with(&prefix));
+        assert_eq!(
+            refused,
+            !actual.status.success(),
+            "{situation:?} {op} {rendered} {actual:?}"
+        );
+        assert_eq!(
+            rendered.contains(&format!("Blocked: {prefix}")),
+            refused,
+            "{situation:?} {op} {rendered}"
+        );
+        if situation == Local {
+            assert!(rendered.contains("stw commit"), "{rendered}");
+        }
+        if situation == Unborn {
+            assert!(data["data"]["task"]["head"].is_null(), "{data}");
+        }
+    });
+}
+
+#[test]
+fn status_and_both_writers_agree_about_history_operations_and_ownership() {
+    use Situation::*;
+    for situation in [
+        Ready,
+        Drift,
+        OnStream,
+        PlainGit,
+        Local,
+        Untracked,
+        EmptyTask,
+        Attached,
+        Dropped,
+        MissingStream,
+        Unborn,
+        Marker("MERGE_HEAD"),
+        Marker("CHERRY_PICK_HEAD"),
+        Marker("REVERT_HEAD"),
+        Marker("BISECT_LOG"),
+        Marker("rebase-merge"),
+        Marker("rebase-apply"),
+        Marker("sequencer"),
+        Conflict,
+        DroppedAndReplaced,
+        ReplayedWithoutFirst,
+        MergedStream,
+        StreamOnly,
+        Unrelated,
+        Foreign,
+        OtherActor,
+        NoActor,
+    ] {
+        for finish in [true, false] {
+            parity(situation, finish);
+        }
+    }
+}
+
+#[test]
+fn finish_checks_again_after_a_different_process_attaches_head() {
+    fixture(|root, git, run| {
+        run(root, &["init"]);
+        let planned: Value =
+            serde_json::from_str(&run(root, &["task", "create", "race", "--start", "--json"]))
+                .unwrap();
+        let top = planned["worktree"].as_str().unwrap();
+        let path = std::path::Path::new(top);
+        std::fs::write(path.join("one"), "tracked").unwrap();
+        run(path, &["add", "one"]);
+        run(path, &["commit", "-m", "one"]);
+        let before: Value = serde_json::from_str(&run(path, &["status", "--json"])).unwrap();
+        assert!(!before["data"]["task"]["blockers"]
+            .to_string()
+            .contains("stw task finish"));
+        git(&["-C", top, "checkout", "-b", "side"]);
+        let refs = git(&["show-ref"]);
+        let finish = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(path)
+            .env("STW_ACTOR", "starter")
+            .env_remove("STW_ROOT")
+            .args(["task", "finish", "--save"])
+            .output()
+            .unwrap();
+        assert!(!finish.status.success(), "{finish:?}");
+        assert!(
+            String::from_utf8_lossy(&finish.stderr).contains("detached"),
+            "{finish:?}"
+        );
+        assert_eq!(refs, git(&["show-ref"]));
     });
 }

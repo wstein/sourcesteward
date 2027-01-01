@@ -97,6 +97,7 @@ fn history<'a>(
 
 pub(in crate::cli) fn describe(
     top: &Path,
+    files: &[crate::record::domain::File],
     json: bool,
     data: &mut Value,
 ) -> Result<Option<stw_model::Next>> {
@@ -125,7 +126,7 @@ pub(in crate::cli) fn describe(
     }
     let Some(task) = current else { return Ok(None) };
     let checkout = repo::open(top)?;
-    let head = checkout.head_id()?.detach();
+    let head = checkout.head()?.id().map(|id| id.detach());
     let tip = task
         .branch
         .as_deref()
@@ -137,36 +138,47 @@ pub(in crate::cli) fn describe(
         .collect();
     let work = task
         .base
-        .map(|base| crate::task::work::own(&checkout, task, head, base, &others));
+        .zip(head)
+        .map(|(base, head)| crate::task::work::own(&checkout, task, head, base, &others));
     let base = work.as_ref().and_then(|w| w.base);
     let unrecorded = work.as_ref().and_then(|w| w.unassigned.as_ref());
-    let records = history(&checkout, top, task, head)?;
+    let records = match head {
+        Some(id) => history(&checkout, top, task, id)?,
+        None => History::default(),
+    };
     let rewritten = work.as_ref().and_then(|own| own.rewritten);
     let mut blockers = Vec::new();
     let mut next = None;
+    let available = crate::change::native_task::readiness(top, files).unwrap_or_else(|error| {
+        crate::change::native_task::Readiness {
+            finish: Some(error.to_string()),
+            commit: Some(error.to_string()),
+        }
+    });
+    let branch = checkout.head_name()?.map(|name| {
+        repo::branch_short(name.as_ref()).unwrap_or_else(|| name.as_bstr().to_string())
+    });
+    for (command, refused) in [
+        ("stw task finish", available.finish),
+        ("stw commit", available.commit),
+    ] {
+        let Some(reason) = refused else { continue };
+        let mut line = format!("Cannot run {command}: {reason}");
+        if let Some(name) = &branch {
+            line.push_str(&format!(" (attached to {name})"));
+        }
+        blockers.push(line);
+    }
     if let Some(saved) = records.shortened {
-        blockers.push(format!(
-            "Cannot run stw task finish: Task history shortened before saved tip {saved}"
-        ));
         next = Some(stw_model::Next {
             command: "git reflog show HEAD".into(),
             why: format!("Inspect the checkout history. Preserve any work before returning to saved tip {saved} with git checkout --detach {saved} in a clean worktree."),
         });
-    }
-    // Peeling HEAD alone loses whether Git would move a branch on commit.
-    if let Some(name) = checkout.head_name()? {
-        let branch =
-            repo::branch_short(name.as_ref()).unwrap_or_else(|| name.as_bstr().to_string());
-        blockers.push(format!(
-            "Cannot run stw task finish: HEAD is attached to {branch}; detach HEAD to finish"
-        ));
-        next.get_or_insert_with(|| stw_model::Next {
+    } else if let (Some(_), Some(id)) = (branch, head) {
+        next = Some(stw_model::Next {
             command: "git checkout --detach".into(),
-            why: format!("Detach at the current commit {head} and leave the branch in place."),
+            why: format!("Detach at the current commit {id} and leave the branch in place."),
         });
-    }
-    if tip.is_none() {
-        blockers.push("Cannot run stw task finish: Stream tip unavailable".into());
     }
     let on_stream = work.as_ref().is_some_and(|own| own.on_stream) || task.on_stream;
     let mut warnings = Vec::new();
@@ -185,7 +197,7 @@ pub(in crate::cli) fn describe(
     }
     if json {
         let mut detail = row(task);
-        detail["head"] = json!(head.to_string());
+        detail["head"] = json!(head.map(|id| id.to_string()));
         detail["checkout_base"] = json!(base.map(|id| id.to_string()));
         detail["stream_tip"] = json!(tip.map(|id| id.to_string()));
         detail["unrecorded"] =

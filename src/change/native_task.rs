@@ -23,6 +23,48 @@ fn head(ctx: &Ctx, admin: &Path) -> Result<gix::ObjectId> {
     })
 }
 
+fn clean(repo: &gix::Repository) -> Result<()> {
+    let changes = crate::status::changes(repo, true)?;
+    if changes.staged + changes.unstaged + changes.untracked + changes.conflicts != 0 {
+        return Err(Error::preflight(
+            "local changes remain; use stw commit or leave the Task active",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) struct Readiness {
+    pub finish: Option<String>,
+    pub commit: Option<String>,
+}
+
+/// A snapshot of the two commands, never a permit. In particular, do not
+/// acquire a lock, recover a journal or construct a commit index here.
+pub(crate) fn readiness(top: &Path, files: &[crate::record::domain::File]) -> Result<Readiness> {
+    use crate::record::{domain, refusals};
+    let ctx = Ctx::open_for_status(top).map_err(|e| Error::preflight(e.message))?;
+    let admin = ctx.repo.git_dir().canonicalize().map_err(refusal)?;
+    let id = native::binding(&ctx.repo)?;
+    let head = trailer::detached_head(&ctx, &admin).map_err(|e| Error::preflight(e.message))?;
+    let actor = super::claim::claim_agent(None)?;
+    let task = native::inspect(&ctx.repo, &ctx.top, &id, head, &actor);
+    let finish = clean(&ctx.repo).and_then(|_| {
+        task.as_ref()
+            .map_err(refusal)?
+            .can_finish(&ctx.repo, head, false)
+            .map(|_| ())
+    });
+    let commit = task.and_then(|_| {
+        domain::selected(files, &domain::Request::default())
+            .map(|_| ())
+            .map_err(|(why, names)| Error::preflight(refusals::unready(why, &names, false).message))
+    });
+    Ok(Readiness {
+        finish: finish.err().map(|e| e.to_string()),
+        commit: commit.err().map(|e| e.to_string()),
+    })
+}
+
 pub(crate) fn finish(cwd: &Path, no_change: bool) -> Result<String> {
     let ctx = Ctx::open(cwd).map_err(|e| Error::preflight(e.message))?;
     if !ctx
@@ -69,12 +111,7 @@ pub(crate) fn finish(cwd: &Path, no_change: bool) -> Result<String> {
     crate::record::publish::recover(&ctx.top, &admin).map_err(|e| Error::preflight(e.message))?;
     let locks = locks::Locks::acquire(&admin, &binding)?;
     let head = head(&ctx, &admin)?;
-    let changes = crate::status::changes(&ctx.repo, true)?;
-    if changes.staged + changes.unstaged + changes.untracked + changes.conflicts != 0 {
-        return Err(Error::preflight(
-            "local changes remain; use stw commit or leave the Task active",
-        ));
-    }
+    clean(&ctx.repo)?;
     let active = native::active(&ctx.repo, &ctx.top, &id, head)?;
     #[cfg(debug_assertions)]
     test_gate("STW_TEST_FINISH_GATE", &id)?;
