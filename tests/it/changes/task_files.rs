@@ -1339,3 +1339,54 @@ fn j9wb_same_patch_with_different_source_does_not_prove_a_plain_cherry_pick() {
         "keep me"
     );
 }
+
+fn continue_after_only_copy(bridge: bool) {
+    let mut r = Repo::new();
+    r.file("base", "base");
+    r.git(&["add", "base"]);
+    r.git(&["commit", "-m", "base"]);
+    let main = r.0.clone();
+    let task = r.run(&["task", "create", "only copy"]);
+    let doc: serde_json::Value =
+        serde_json::from_str(&r.run(&["task", "start", &task, "--json"])).unwrap();
+    if bridge {
+        r.file("bridge", "bridge");
+        r.git(&["add", "bridge"]);
+        r.git(&["commit", "-m", "bridge"]);
+    }
+    r.file("source", "source");
+    r.git(&["add", "source"]);
+    r.git(&["commit", "-m", "source"]);
+    let source = r.git(&["rev-parse", "HEAD"]);
+    r.0 = doc["worktree"].as_str().unwrap().into();
+    r.run(&["record", "copy", &source]);
+    let copied = r.git(&["rev-parse", "HEAD"]);
+    if bridge {
+        assert_ne!(copied, source);
+    }
+    let worktree = r.0.clone();
+    r.0 = main;
+    r.file("later", "later");
+    r.git(&["add", "later"]);
+    r.git(&["commit", "-m", "later"]);
+    let tip = r.git(&["rev-parse", "HEAD"]);
+    r.0 = worktree;
+    r.git(&["rebase", "main"]);
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), tip);
+    r.file("new", "new");
+    r.run(&["add", "new"]);
+    r.run(&["commit", "-m", "new"]);
+    assert_eq!(r.git(&["rev-parse", "HEAD^"]), tip);
+    r.run(&["task", "finish"]);
+    assert_eq!(r.git(&["rev-list", "--count", "main..HEAD"]), "1");
+}
+
+#[test]
+fn j9wb_only_copy_directly_above_the_base() {
+    continue_after_only_copy(false);
+}
+
+#[test]
+fn j9wb_only_copy_with_a_different_parent() {
+    continue_after_only_copy(true);
+}

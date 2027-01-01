@@ -324,7 +324,9 @@ fn direct_record_step(
 ) -> Result<bool> {
     if message.starts_with(b"commit (amend):")
         || replay_step(message).is_some_and(|step| {
-            step.starts_with(b"fixup):") || step.starts_with(b"squash):") || step.starts_with(b"reword):")
+            step.starts_with(b"fixup):")
+                || step.starts_with(b"squash):")
+                || step.starts_with(b"reword):")
         })
     {
         Ok(parents_of(repo, before)? == parents_of(repo, after)?)
@@ -593,7 +595,7 @@ fn integrated_copy_sources(
         };
         let mut candidate = None;
         for source in sources {
-            if source == record
+            if (source == record && explicit.is_none())
                 || !on_stream(repo, source, tips)?
                 || !crate::repo::is_ancestor(repo, source, head)?
                 || crate::patch_id::commit_patch_key(repo, source)?.as_ref() != Some(&patch)
@@ -679,9 +681,8 @@ fn sequence(
         start,
         tips,
         &|id| {
-            trail.made.contains(&id)
-                || saved.contains(&id)
-                || (picked.contains(&id) && !integrated_sources.contains(&id))
+            !integrated_sources.contains(&id)
+                && (trail.made.contains(&id) || saved.contains(&id) || picked.contains(&id))
         },
         |id| {
             if let Some(owner) = foreign.get(&oid(id)?) {
@@ -694,7 +695,7 @@ fn sequence(
         },
     )?;
     found.reverse();
-    if found.is_empty() {
+    if found.is_empty() && integrated.is_empty() {
         if let Some(first) = previous.first() {
             return Err(Error::preflight(format!(
                 "Record {} is not represented in the Task sequence; cannot establish Task ownership. Saved Task tip: {}. Preserve HEAD with git branch NAME HEAD, then use git checkout --detach {} to return to the saved Task tip. Inspect git reflog show HEAD before continuing.",
@@ -755,6 +756,7 @@ fn sequence(
     // Own work that landed below other commits of the Stream would be left out.
     for id in trail.made.iter().rev() {
         if !found.contains(id)
+            && !integrated.contains_key(id)
             && !trail.next.contains_key(id)
             && on_stream(repo, *id, tips)?
             && !crate::repo::is_ancestor(repo, *id, start)?
@@ -950,9 +952,15 @@ fn produces(message: &[u8]) -> bool {
         && (message.starts_with(b"commit:")
             || message.starts_with(b"commit (amend):")
             || replay_step(message).is_some_and(|step| {
-                [b"pick):".as_slice(), b"continue):", b"fixup):", b"squash):", b"reword):"]
-                    .iter()
-                    .any(|action| step.starts_with(action))
+                [
+                    b"pick):".as_slice(),
+                    b"continue):",
+                    b"fixup):",
+                    b"squash):",
+                    b"reword):",
+                ]
+                .iter()
+                .any(|action| step.starts_with(action))
             })
             || message.starts_with(b"cherry-pick:")
             || message.starts_with(b"revert:")
