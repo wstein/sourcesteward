@@ -1211,11 +1211,13 @@ Usage: stw review <COMMAND>
 
 Commands:
   carry-over  May the review of a pull request head be carried over to a rewritten head? Prints the `Carried-over:` line for a yes; posts nothing
-  start       Open a local review request for a saved Change patch set
+  start       Start a review for a saved Change patch set or Task Revision
   post        Record review votes for an exact local patch-set head and notify the request owner
-  comment     Record an inline finding on the saved Git tree and notify the request owner
+  comment     Record a finding or reply on a saved review
+  finish      Record a direct vote on a local Task review session
+  withdraw    Withdraw your own direct vote, preserving the original event
   resolve     Resolve, skip, withdraw or reopen a finding
-  status      Read saved patch sets and their reviews
+  status      Read reviews for saved Change patch sets or Task Revisions
   inbox       Read the attention items for this agent
   check       Check local submission requirements without updating refs
   carry       Carry a trusted local review over a proven trivial rebase
@@ -1280,13 +1282,13 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw review start`
 
 ```text
-Open a local review request for a saved Change patch set
+Start a review for a saved Change patch set or Task Revision
 
 Usage: stw review start [OPTIONS] [CHANGE]
 
 Arguments:
   [CHANGE]
-          Change ID or a unique prefix [default: the Change of the current worktree]
+          Change ID or saved Task Revision [default: the Change of the current worktree]
 
 Options:
       --changelog <TEXT>
@@ -1307,10 +1309,10 @@ Options:
           Optional display label (overrides STW_MODEL)
 
       --json
-          Print JSON (v2 for successful post and comment, v1 otherwise)
+          Print JSON (Change post/comment: v2; other Change output: v1)
 
       --base <BASE>
-          Revision the review compares against [default: the base recorded for the patch set]
+          Comparison base: a Git revision for a Change (default: saved base) or an earlier TASK/N for a Task
 
       --expect-head <EXPECT_HEAD>
           Require this exact current saved head and an exact --base
@@ -1320,6 +1322,9 @@ Options:
 
       --ps <PS>
           Number of the patch set to review [default: the current one]
+
+      --no-worktree
+          Start a native Task review without creating a checkout
 
       --wip
           Open the request as work in progress: the claim stays with the author
@@ -1363,7 +1368,7 @@ Options:
           Optional display label (overrides STW_MODEL)
 
       --json
-          Print JSON (v2 for successful post and comment, v1 otherwise)
+          Print JSON (Change post/comment: v2; other Change output: v1)
 
       --head <HEAD>
           Patch-set address (ID/2) or full lower-case SHA of the head being voted on
@@ -1386,9 +1391,15 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw review comment`
 
 ```text
-Record an inline finding on the saved Git tree and notify the request owner
+Record a finding or reply on a saved review
 
-Usage: stw review comment [OPTIONS] --head <HEAD> --file <FILE> --line <LINE> --severity <SEVERITY> --text <TEXT>
+A Change finding requires --head, --file, --line, --severity and --text. A Task finding uses positional text and an optional --revision.
+
+Usage: stw review comment [OPTIONS] [FINDING]
+
+Arguments:
+  [FINDING]
+          Local Task review finding
 
 Options:
   -C <PATH>
@@ -1403,7 +1414,7 @@ Options:
           Optional display label (overrides STW_MODEL)
 
       --json
-          Print JSON (v2 for successful post and comment, v1 otherwise)
+          Print JSON (Change post/comment: v2; other Change output: v1)
 
       --head <HEAD>
           Patch-set address (ID/2) or full SHA of the head the finding is for
@@ -1425,6 +1436,96 @@ Options:
       --reply-to <REPLY_TO>
           ID of the finding this one answers
 
+      --revision <REVISION>
+          Select an open Task review by its saved Revision
+
+      --nit
+          Mark the finding as a nit
+
+      --blocking
+          Mark the finding as blocking
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw review finish`
+
+```text
+Record a direct vote on a local Task review session
+
+Usage: stw review finish [OPTIONS] --message <MESSAGE>
+
+Options:
+  -C <PATH>
+          Repository or worktree directory
+
+          [default: .]
+
+      --as <AGENT>
+          Agent ID (overrides STW_ACTOR)
+
+      --model <MODEL>
+          Optional display label (overrides STW_MODEL)
+
+      --json
+          Print JSON (Change post/comment: v2; other Change output: v1)
+
+      --revision <REVISION>
+          Select an open Task review by its saved Revision
+
+      --clear
+          Record +2
+
+      --changes
+          Record -1
+
+      --abstain
+          Record 0
+
+      --vote <VOTE>
+          Record an explicit value from -2 to +2
+
+  -m, --message <MESSAGE>
+          Reason for this vote
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw review withdraw`
+
+```text
+Withdraw your own direct vote, preserving the original event
+
+Usage: stw review withdraw [OPTIONS] --message <MESSAGE> <VOTE>
+
+Arguments:
+  <VOTE>
+          Vote ID or unique prefix
+
+Options:
+  -C <PATH>
+          Repository or worktree directory
+
+          [default: .]
+
+      --as <AGENT>
+          Agent ID (overrides STW_ACTOR)
+
+      --model <MODEL>
+          Optional display label (overrides STW_MODEL)
+
+      --json
+          Print JSON (Change post/comment: v2; other Change output: v1)
+
+  -m, --message <MESSAGE>
+          Reason for withdrawing the vote
+
   -h, --help
           Print help (see a summary with '-h')
 
@@ -1436,7 +1537,9 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```text
 Resolve, skip, withdraw or reopen a finding
 
-Usage: stw review resolve [OPTIONS] --head <HEAD> <ID>
+Change findings require --head. A Task finder can withdraw with --withdrawn and --note.
+
+Usage: stw review resolve [OPTIONS] <ID>
 
 Arguments:
   <ID>
@@ -1455,7 +1558,7 @@ Options:
           Optional display label (overrides STW_MODEL)
 
       --json
-          Print JSON (v2 for successful post and comment, v1 otherwise)
+          Print JSON (Change post/comment: v2; other Change output: v1)
 
       --head <HEAD>
           Patch-set address (ID/2) or full SHA of the head the finding belongs to
@@ -1492,13 +1595,13 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw review status`
 
 ```text
-Read saved patch sets and their reviews
+Read reviews for saved Change patch sets or Task Revisions
 
 Usage: stw review status [OPTIONS] [CHANGE]
 
 Arguments:
   [CHANGE]
-          Change ID or a unique prefix [default: the Change of the current worktree]
+          Change ID or saved Task Revision [default: the Change of the current worktree]
 
 Options:
   -C <PATH>
@@ -1513,7 +1616,7 @@ Options:
           Optional display label (overrides STW_MODEL)
 
       --json
-          Print JSON (v2 for successful post and comment, v1 otherwise)
+          Print JSON (Change post/comment: v2; other Change output: v1)
 
       --all
           Show the reviews of all Changes
@@ -1544,7 +1647,7 @@ Options:
           Optional display label (overrides STW_MODEL)
 
       --json
-          Print JSON (v2 for successful post and comment, v1 otherwise)
+          Print JSON (Change post/comment: v2; other Change output: v1)
 
       --all
           Also discover active reviews assigned to other reviewers
@@ -1579,7 +1682,7 @@ Options:
           Optional display label (overrides STW_MODEL)
 
       --json
-          Print JSON (v2 for successful post and comment, v1 otherwise)
+          Print JSON (Change post/comment: v2; other Change output: v1)
 
   -h, --help
           Print help (see a summary with '-h')
@@ -1607,7 +1710,7 @@ Options:
           Optional display label (overrides STW_MODEL)
 
       --json
-          Print JSON (v2 for successful post and comment, v1 otherwise)
+          Print JSON (Change post/comment: v2; other Change output: v1)
 
       --from <FROM>
           Full SHA of the reviewed patch-set head the CLEAR comes from
@@ -1651,7 +1754,7 @@ Options:
           Optional display label (overrides STW_MODEL)
 
       --json
-          Print JSON (v2 for successful post and comment, v1 otherwise)
+          Print JSON (Change post/comment: v2; other Change output: v1)
 
       --note <NOTE>
           Why the review request is given up (at most 2000 characters)
@@ -1684,7 +1787,7 @@ Options:
           Optional display label (overrides STW_MODEL)
 
       --json
-          Print JSON (v2 for successful post and comment, v1 otherwise)
+          Print JSON (Change post/comment: v2; other Change output: v1)
 
       --plan
           Show what would be deleted and write nothing (the default)

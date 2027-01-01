@@ -1,0 +1,1644 @@
+//! Private review subjects are resolved only from an immutable saved occurrence.
+use super::*;
+use crate::task_storage::{Actor, Manifest, Number, Occurrence, Oid, RevisionRef, Task};
+
+pub(crate) struct Subject {
+    pub(crate) repository: Id,
+    pub(crate) task: Id,
+    pub(crate) task_name: String,
+    pub(crate) number: u64,
+    pub(crate) occurrence: Id,
+    previous: Option<Id>,
+    pub(crate) revision: RevisionRef,
+    pub(crate) manifest: Manifest,
+    target_branch: String,
+    newer_work: bool,
+    newer_saved: bool,
+}
+
+/// Determine whether the address names a native Task, without interpreting a
+/// damaged Task or Revision as an old-style Change.
+pub(crate) fn matches_task(repo: &gix::Repository, reference: &str) -> Result<bool> {
+    let Some((prefix, _)) = reference.split_once('/') else {
+        return Ok(false);
+    };
+    if prefix.len() < 4
+        || !prefix
+            .bytes()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+    {
+        return Ok(false);
+    }
+    let Some(state) = snapshot(repo).map_err(failure)? else {
+        return Ok(false);
+    };
+    let tree = repo
+        .find_commit(state)
+        .map_err(failure)?
+        .tree()
+        .map_err(failure)?;
+    let Some(tasks) = tree.lookup_entry_by_path("tasks").map_err(failure)? else {
+        return Ok(false);
+    };
+    let tasks = tasks
+        .object()
+        .map_err(failure)?
+        .try_into_tree()
+        .map_err(failure)?;
+    for shard in tasks.iter() {
+        let shard = shard
+            .map_err(failure)?
+            .object()
+            .map_err(failure)?
+            .try_into_tree()
+            .map_err(failure)?;
+        for entry in shard.iter() {
+            let entry = entry.map_err(failure)?;
+            let name = entry.filename().to_string();
+            if name
+                .strip_suffix(".cbor")
+                .is_some_and(|id| id.starts_with(prefix))
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Pin one state tree and verify all links and Record parents before starting a review.
+pub(crate) fn subject(repo: &gix::Repository, reference: &str) -> Result<Subject> {
+    let (prefix, number) = reference
+        .split_once('/')
+        .ok_or_else(|| Error::preflight("name a saved Task Revision as TASK/NUMBER"))?;
+    if !(4..=21).contains(&prefix.len())
+        || !prefix
+            .bytes()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        || number.is_empty()
+        || (number.len() > 1 && number.starts_with('0'))
+    {
+        return Err(Error::preflight(
+            "expected a Task ID and a positive Revision number",
+        ));
+    }
+    let number: u64 = number
+        .parse()
+        .map_err(|_| Error::preflight("expected a positive Revision number"))?;
+    if number == 0 {
+        return Err(Error::preflight("expected a positive Revision number"));
+    }
+    let state = snapshot(repo)
+        .map_err(failure)?
+        .ok_or_else(|| Error::preflight("run stw init first"))?;
+    let tree = repo
+        .find_commit(state)
+        .map_err(failure)?
+        .tree()
+        .map_err(failure)?;
+    let registration = registered(&tree).map_err(failure)?;
+    let tasks = tree
+        .lookup_entry_by_path("tasks")
+        .map_err(failure)?
+        .ok_or_else(|| Error::preflight("no matching Task"))?
+        .object()
+        .map_err(failure)?
+        .try_into_tree()
+        .map_err(failure)?;
+    let mut ids = Vec::new();
+    for shard in tasks.iter() {
+        let shard = shard.map_err(failure)?;
+        let directory = shard
+            .object()
+            .map_err(failure)?
+            .try_into_tree()
+            .map_err(failure)?;
+        for entry in directory.iter() {
+            let entry = entry.map_err(failure)?;
+            let filename = entry.filename().to_string();
+            if let Some(id) = filename.strip_suffix(".cbor") {
+                if id.starts_with(prefix) {
+                    ids.push(id.to_owned());
+                }
+            }
+        }
+    }
+    let task_name = match ids.as_slice() {
+        [one] => one.clone(),
+        [] => return Err(Error::preflight(format!("no Task matches {prefix}"))),
+        _ => {
+            return Err(Error::preflight(format!(
+                "Task prefix {prefix} is ambiguous; name the full Task ID"
+            )))
+        }
+    };
+    let task_data = blob(
+        &tree,
+        &format!("tasks/{}/{task_name}.cbor", &task_name[..2]),
+    )
+    .map_err(failure)?;
+    let task_doc = Document::read(&task_data).map_err(failure)?;
+    let Entry::Task(Task {
+        id,
+        target,
+        base,
+        records,
+        ..
+    }) = task_doc.entry().map_err(failure)?
+    else {
+        return Err(Error::repository("invalid Task record"));
+    };
+    if key(*id) != task_name || !registration.streams.iter().any(|s| s.id == *target) {
+        return Err(Error::repository("Task identity or Stream does not match"));
+    }
+    let prefix = format!("revisions/{task_name}");
+    let number_path = format!("{prefix}/numbers/{number}.cbor");
+    if tree
+        .lookup_entry_by_path(number_path.as_str())
+        .map_err(failure)?
+        .is_none()
+    {
+        return Err(Error::preflight(format!("no saved Revision {task_name}/{number}; if the Task is finished, run stw task save {task_name}")));
+    }
+    let number_data = blob(&tree, &number_path).map_err(failure)?;
+    let number_doc = Document::read(&number_data).map_err(failure)?;
+    let Entry::Number(Number {
+        task,
+        number: stored_number,
+        occurrence,
+    }) = number_doc.entry().map_err(failure)?
+    else {
+        return Err(Error::repository("invalid Revision number"));
+    };
+    if *task != *id || *stored_number != number {
+        return Err(Error::repository("Revision number does not match Task"));
+    }
+    let occurrence_data = blob(
+        &tree,
+        &format!("{prefix}/occurrences/{}.cbor", key(*occurrence)),
+    )
+    .map_err(failure)?;
+    let occurrence_doc = Document::read(&occurrence_data).map_err(failure)?;
+    let Entry::Occurrence(Occurrence {
+        id: occurrence_id,
+        task,
+        revision,
+        ..
+    }) = occurrence_doc.entry().map_err(failure)?
+    else {
+        return Err(Error::repository("invalid Revision occurrence"));
+    };
+    if *occurrence_id != *occurrence || *task != *id || revision.task != *id {
+        return Err(Error::repository("Revision occurrence does not match Task"));
+    }
+    let digest: String = revision.digest.iter().map(|b| format!("{b:02x}")).collect();
+    let manifest_data =
+        blob(&tree, &format!("{prefix}/manifests/{digest}.cbor")).map_err(failure)?;
+    let Entry::Occurrence(occ) = occurrence_doc.entry().map_err(failure)? else {
+        unreachable!()
+    };
+    occ.check_manifest(&manifest_data).map_err(failure)?;
+    let manifest_doc = Document::read(&manifest_data).map_err(failure)?;
+    let Entry::Manifest(manifest) = manifest_doc.entry().map_err(failure)? else {
+        return Err(Error::repository("invalid Revision manifest"));
+    };
+    let target_branch = registration
+        .streams
+        .iter()
+        .find(|stream| stream.id == *target)
+        .ok_or_else(|| Error::repository("Revision Stream is not registered"))?
+        .branch
+        .clone();
+    if manifest.repository != registration.repository
+        || manifest.task != *id
+        || manifest.target != *target
+    {
+        return Err(Error::repository(
+            "Revision manifest does not match repository, Task or Stream",
+        ));
+    }
+    let newer_work =
+        *base != Some(manifest.base) || records.as_deref() != Some(manifest.records.as_slice());
+    let newer_saved = if let Some(next) = number.checked_add(1) {
+        tree.lookup_entry_by_path(format!("revisions/{task_name}/numbers/{next}.cbor"))
+            .map_err(failure)?
+            .is_some()
+    } else {
+        false
+    };
+    manifest
+        .check_parents(|record| {
+            let oid = gix::ObjectId::from_hex(record.hex().as_bytes()).ok()?;
+            let commit = repo.find_commit(oid).ok()?;
+            let mut parents = commit.parent_ids();
+            let parent = parents.next()?.detach();
+            if parents.next().is_some() {
+                return None;
+            }
+            Some(Oid::Sha1(parent.as_slice().try_into().ok()?))
+        })
+        .map_err(failure)?;
+    repo.find_commit(gix::ObjectId::from_hex(manifest.head.hex().as_bytes()).map_err(failure)?)
+        .map_err(failure)?;
+    Ok(Subject {
+        repository: registration.repository,
+        task: *id,
+        task_name,
+        number,
+        occurrence: *occurrence,
+        previous: occ.previous,
+        revision: revision.clone(),
+        manifest: manifest.clone(),
+        target_branch,
+        newer_work,
+        newer_saved,
+    })
+}
+
+/// Review events are never stored in the shared State tree.
+const PRIVATE_REVIEW: &str = "refs/stw/v2/private-review";
+const MAX_EVENTS: usize = 4096;
+const MAX_EVENT_BYTES: u64 = 16 * 1024;
+
+pub(crate) fn private_tip(repo: &gix::Repository) -> Result<Option<gix::ObjectId>> {
+    match repo.try_find_reference(PRIVATE_REVIEW).map_err(failure)? {
+        None => Ok(None),
+        Some(reference) => reference
+            .try_id()
+            .map(|id| Some(id.detach()))
+            .ok_or_else(|| Error::repository("private review reference is symbolic")),
+    }
+}
+
+/// Bound the exact Git object graph; gitlinks refer to other repositories and are not sent here.
+fn object_graph(
+    repo: &gix::Repository,
+    roots: &[gix::ObjectId],
+) -> Result<std::collections::BTreeSet<gix::ObjectId>> {
+    let mut pending = roots.to_vec();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut metadata_bytes = 0u64;
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        if seen.len() > 1_000_000 {
+            return Err(Error::repository(
+                "cannot verify private review isolation: object limit",
+            ));
+        }
+        let header = repo
+            .find_header(id)
+            .map_err(|_| Error::repository("cannot verify private review isolation"))?;
+        if header.kind() == gix::object::Kind::Blob {
+            continue;
+        }
+        metadata_bytes = metadata_bytes.checked_add(header.size()).ok_or_else(|| {
+            Error::repository("cannot verify private review isolation: size limit")
+        })?;
+        if metadata_bytes > 512 * 1024 * 1024 {
+            return Err(Error::repository(
+                "cannot verify private review isolation: size limit",
+            ));
+        }
+        let object = repo
+            .find_object(id)
+            .map_err(|_| Error::repository("cannot verify private review isolation"))?;
+        match object.kind {
+            gix::object::Kind::Blob => unreachable!(),
+            gix::object::Kind::Commit => {
+                let commit = object
+                    .try_into_commit()
+                    .map_err(|_| Error::repository("cannot verify private review isolation"))?;
+                pending.push(
+                    commit
+                        .tree_id()
+                        .map_err(|_| Error::repository("cannot verify private review isolation"))?
+                        .detach(),
+                );
+                pending.extend(commit.parent_ids().map(|id| id.detach()));
+            }
+            gix::object::Kind::Tree => {
+                let tree = object
+                    .try_into_tree()
+                    .map_err(|_| Error::repository("cannot verify private review isolation"))?;
+                for entry in tree.iter() {
+                    let entry = entry
+                        .map_err(|_| Error::repository("cannot verify private review isolation"))?;
+                    if !entry.mode().is_commit() {
+                        pending.push(entry.oid().to_owned());
+                    }
+                }
+            }
+            gix::object::Kind::Tag => {
+                let tag = object
+                    .try_into_tag()
+                    .map_err(|_| Error::repository("cannot verify private review isolation"))?;
+                pending.push(
+                    tag.target_id()
+                        .map_err(|_| Error::repository("cannot verify private review isolation"))?
+                        .detach(),
+                );
+            }
+        }
+    }
+    Ok(seen)
+}
+
+/// True if an outgoing graph needs any object in the private review graph.
+pub(crate) fn private_outgoing(repo: &gix::Repository, outgoing: &[gix::ObjectId]) -> Result<bool> {
+    let Some(tip) = private_tip(repo)? else {
+        return Ok(false);
+    };
+    if outgoing.is_empty() {
+        return Ok(false);
+    }
+    let private = object_graph(repo, &[tip])?;
+    let sent = object_graph(repo, outgoing)?;
+    Ok(private.intersection(&sent).next().is_some())
+}
+
+/// Verify that the comparison occurrence is on this Task's earlier saved chain.
+fn verify_delta(repo: &gix::Repository, saved: &Subject, delta: Id) -> Result<()> {
+    let mut number = saved.number;
+    let mut previous = saved.previous;
+    while number > 1 {
+        let Some(expected) = previous else { break };
+        number -= 1;
+        let reference = format!("{}/{}", saved.task_name, number);
+        let earlier = subject(repo, &reference)
+            .map_err(|_| Error::repository("cannot verify delta Revision history"))?;
+        if earlier.repository != saved.repository
+            || earlier.task != saved.task
+            || earlier.occurrence != expected
+        {
+            return Err(Error::repository("invalid delta Revision history"));
+        }
+        if expected == delta {
+            return Ok(());
+        }
+        previous = earlier.previous;
+    }
+    Err(Error::repository(
+        "delta does not identify an earlier saved occurrence",
+    ))
+}
+
+/// A malformed or incomplete private history is never treated as an empty one.
+fn history(
+    repo: &gix::Repository,
+    tip: Option<gix::ObjectId>,
+) -> Result<Vec<crate::task_storage::ReviewEvent>> {
+    use gix::objs::Kind;
+    use std::collections::BTreeSet;
+    let Some(tip) = tip else {
+        return Ok(Vec::new());
+    };
+    let header = repo.find_header(tip).map_err(failure)?;
+    if header.kind() != Kind::Commit || header.size() > MAX_EVENT_BYTES {
+        return Err(Error::repository("invalid private review history"));
+    }
+    let tree = repo
+        .find_commit(tip)
+        .map_err(failure)?
+        .tree()
+        .map_err(failure)?;
+    let mut roots = tree.iter();
+    let Some(root) = roots.next() else {
+        return Err(Error::repository("empty private review history"));
+    };
+    let root = root.map_err(failure)?;
+    if root.filename() != "events"
+        || root.mode().kind() != EntryKind::Tree
+        || roots.next().is_some()
+    {
+        return Err(Error::repository("invalid private review history tree"));
+    }
+    let header = repo.find_header(root.oid()).map_err(failure)?;
+    if header.kind() != Kind::Tree || header.size() > (MAX_EVENTS as u64) * 128 {
+        return Err(Error::repository(
+            "private review history exceeds its read limit",
+        ));
+    }
+    let directory = root
+        .object()
+        .map_err(failure)?
+        .try_into_tree()
+        .map_err(failure)?;
+    let mut rows = Vec::new();
+    let mut event_blobs = Vec::new();
+    let mut ids = BTreeSet::new();
+    for entry in directory.iter() {
+        let entry = entry.map_err(failure)?;
+        let sequence = rows.len() + 1;
+        if sequence > MAX_EVENTS
+            || entry.filename().to_string() != format!("{sequence:020}.cbor")
+            || entry.mode().kind() != EntryKind::Blob
+        {
+            return Err(Error::repository(
+                "invalid or oversized private review history",
+            ));
+        }
+        let header = repo.find_header(entry.oid()).map_err(failure)?;
+        if header.kind() != Kind::Blob || header.size() > MAX_EVENT_BYTES {
+            return Err(Error::repository(
+                "invalid or oversized private review event",
+            ));
+        }
+        let data = &entry
+            .object()
+            .map_err(failure)?
+            .try_into_blob()
+            .map_err(failure)?
+            .data;
+        let Document::Known(Entry::ReviewEvent(event)) = Document::read(data).map_err(failure)?
+        else {
+            return Err(Error::repository("unsupported private review event"));
+        };
+        if !ids.insert(event.id) {
+            return Err(Error::repository("duplicate private review event"));
+        }
+        event_blobs.push(entry.oid().to_owned());
+        rows.push(event);
+    }
+    if rows.is_empty() {
+        return Err(Error::repository("empty private review history"));
+    }
+    verify_history_parents(repo, tip, &event_blobs)?;
+    let state = snapshot(repo)
+        .map_err(failure)?
+        .ok_or_else(|| Error::repository("private review history has no repository state"))?;
+    let tree = repo
+        .find_commit(state)
+        .map_err(failure)?
+        .tree()
+        .map_err(failure)?;
+    let repository = registered(&tree).map_err(failure)?.repository;
+    if rows.iter().any(|event| event.repository != repository) {
+        return Err(Error::repository(
+            "private review event has a different repository",
+        ));
+    }
+    let mut subjects = std::collections::BTreeMap::new();
+    for event in &rows {
+        let address = (event.task, event.number);
+        if !subjects.contains_key(&address) {
+            let reference = format!("{}/{}", key(event.task), event.number);
+            let saved = subject(repo, &reference).map_err(|_| {
+                Error::repository("cannot verify saved Revision for private review event")
+            })?;
+            subjects.insert(address, saved);
+        }
+        let saved = subjects.get(&address).expect("subject was inserted");
+        if saved.repository != event.repository
+            || saved.occurrence != event.occurrence
+            || saved.revision != event.revision
+        {
+            return Err(Error::repository(
+                "private review event does not match its saved Revision",
+            ));
+        }
+        if let crate::task_storage::ReviewPayload::Start { head, delta, .. } = &event.payload {
+            if *head != saved.manifest.head {
+                return Err(Error::repository(
+                    "private review start does not match its saved Revision",
+                ));
+            }
+            if let Some(delta) = delta {
+                verify_delta(repo, saved, *delta)?;
+            }
+        }
+    }
+    let mut sessions = std::collections::BTreeMap::new();
+    let mut findings = std::collections::BTreeMap::new();
+    let mut withdrawn = BTreeSet::new();
+    let mut votes = std::collections::BTreeMap::new();
+    let mut withdrawn_votes = BTreeSet::new();
+    let mut finished = BTreeSet::new();
+    for event in &rows {
+        match &event.payload {
+            crate::task_storage::ReviewPayload::Start { .. } => {
+                if sessions.insert(event.session, event).is_some() {
+                    return Err(Error::repository("duplicate review session"));
+                }
+            }
+            crate::task_storage::ReviewPayload::Finding { .. } => {
+                let start: &&crate::task_storage::ReviewEvent = sessions
+                    .get(&event.session)
+                    .ok_or_else(|| Error::repository("finding has no review session"))?;
+                if finished.contains(&event.session)
+                    || event.repository != start.repository
+                    || event.task != start.task
+                    || event.occurrence != start.occurrence
+                    || event.revision != start.revision
+                    || event.number != start.number
+                    || event.actor != start.actor
+                {
+                    return Err(Error::repository(
+                        "finding does not match its review session",
+                    ));
+                }
+                findings.insert(event.id, event);
+            }
+            crate::task_storage::ReviewPayload::Reply { finding, .. } => {
+                let parent: &&crate::task_storage::ReviewEvent = findings
+                    .get(finding)
+                    .ok_or_else(|| Error::repository("reply has no original finding"))?;
+                if event.session != parent.session
+                    || event.repository != parent.repository
+                    || event.task != parent.task
+                    || event.occurrence != parent.occurrence
+                    || event.revision != parent.revision
+                    || event.number != parent.number
+                {
+                    return Err(Error::repository("reply does not match its finding"));
+                }
+            }
+            crate::task_storage::ReviewPayload::WithdrawFinding { finding, .. } => {
+                let parent: &&crate::task_storage::ReviewEvent = findings
+                    .get(finding)
+                    .ok_or_else(|| Error::repository("withdrawal has no original finding"))?;
+                if event.session != parent.session
+                    || event.repository != parent.repository
+                    || event.task != parent.task
+                    || event.occurrence != parent.occurrence
+                    || event.revision != parent.revision
+                    || event.number != parent.number
+                    || event.actor != parent.actor
+                    || !withdrawn.insert(*finding)
+                {
+                    return Err(Error::repository("invalid finding withdrawal"));
+                }
+            }
+            crate::task_storage::ReviewPayload::Vote { .. } => {
+                let start: &&crate::task_storage::ReviewEvent = sessions
+                    .get(&event.session)
+                    .ok_or_else(|| Error::repository("vote has no review session"))?;
+                if event.repository != start.repository
+                    || event.task != start.task
+                    || event.occurrence != start.occurrence
+                    || event.revision != start.revision
+                    || event.number != start.number
+                    || event.actor != start.actor
+                    || !finished.insert(event.session)
+                {
+                    return Err(Error::repository("invalid review vote session"));
+                }
+                votes.insert(event.id, event);
+            }
+            crate::task_storage::ReviewPayload::WithdrawVote { vote, .. } => {
+                let parent: &&crate::task_storage::ReviewEvent = votes
+                    .get(vote)
+                    .ok_or_else(|| Error::repository("withdrawal has no original vote"))?;
+                if event.session != parent.session
+                    || event.repository != parent.repository
+                    || event.task != parent.task
+                    || event.occurrence != parent.occurrence
+                    || event.revision != parent.revision
+                    || event.number != parent.number
+                    || event.actor != parent.actor
+                    || !withdrawn_votes.insert(*vote)
+                {
+                    return Err(Error::repository("invalid vote withdrawal"));
+                }
+            }
+        }
+    }
+    Ok(rows)
+}
+
+/// Every first-parent tree must contain exactly the corresponding immutable prefix.
+fn verify_history_parents(
+    repo: &gix::Repository,
+    tip: gix::ObjectId,
+    event_blobs: &[gix::ObjectId],
+) -> Result<()> {
+    use gix::objs::Kind;
+    // Bound object work even for a crafted chain; valid MAX_EVENTS SHA-1 trees
+    // fit well below this cap.
+    const MAX_TREE_BYTES: u64 = 1024 * 1024 * 1024;
+    let mut bytes = 0u64;
+    let mut current = tip;
+    for count in (1..=event_blobs.len()).rev() {
+        let commit = repo.find_commit(current).map_err(failure)?;
+        let parents: Vec<_> = commit.parent_ids().take(2).map(|id| id.detach()).collect();
+        if count == 1 {
+            if !parents.is_empty() {
+                return Err(Error::repository(
+                    "invalid private review history parent chain",
+                ));
+            }
+            break;
+        }
+        if parents.len() != 1 {
+            return Err(Error::repository(
+                "invalid private review history parent chain",
+            ));
+        }
+        current = parents[0];
+        let header = repo.find_header(current).map_err(failure)?;
+        if header.kind() != Kind::Commit || header.size() > MAX_EVENT_BYTES {
+            return Err(Error::repository("invalid private review history parent"));
+        }
+        let tree = repo
+            .find_commit(current)
+            .map_err(failure)?
+            .tree()
+            .map_err(failure)?;
+        let mut roots = tree.iter();
+        let root = roots
+            .next()
+            .ok_or_else(|| Error::repository("invalid private review history parent tree"))?
+            .map_err(failure)?;
+        if root.filename() != "events"
+            || root.mode().kind() != EntryKind::Tree
+            || roots.next().is_some()
+        {
+            return Err(Error::repository(
+                "invalid private review history parent tree",
+            ));
+        }
+        let header = repo.find_header(root.oid()).map_err(failure)?;
+        if header.kind() != Kind::Tree || header.size() > (MAX_EVENTS as u64) * 128 {
+            return Err(Error::repository(
+                "invalid private review history parent tree",
+            ));
+        }
+        bytes = bytes.checked_add(header.size()).ok_or_else(|| {
+            Error::repository("private review history exceeds verification limit")
+        })?;
+        if bytes > MAX_TREE_BYTES {
+            return Err(Error::repository(
+                "private review history exceeds verification limit",
+            ));
+        }
+        let directory = root
+            .object()
+            .map_err(failure)?
+            .try_into_tree()
+            .map_err(failure)?;
+        let mut seen = 0usize;
+        for entry in directory.iter() {
+            let entry = entry.map_err(failure)?;
+            if seen >= count - 1
+                || entry.filename().to_string() != format!("{:020}.cbor", seen + 1)
+                || entry.mode().kind() != EntryKind::Blob
+                || entry.oid() != event_blobs[seen].as_ref()
+            {
+                return Err(Error::repository(
+                    "private review history changed an earlier event",
+                ));
+            }
+            seen += 1;
+        }
+        if seen != count - 1 {
+            return Err(Error::repository(
+                "private review history changed an earlier event",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn publish(
+    repo: &gix::Repository,
+    old: Option<gix::ObjectId>,
+    sequence: usize,
+    event: &crate::task_storage::ReviewEvent,
+) -> Result<bool> {
+    let data = Entry::ReviewEvent(event.clone()).bytes().map_err(failure)?;
+    if data.len() as u64 > MAX_EVENT_BYTES || sequence > MAX_EVENTS {
+        return Err(Error::repository(
+            "private review history exceeds its write limit",
+        ));
+    }
+    let tree = match old {
+        Some(tip) => repo
+            .find_commit(tip)
+            .map_err(failure)?
+            .tree()
+            .map_err(failure)?,
+        None => repo.empty_tree(),
+    };
+    let path = format!("events/{sequence:020}.cbor");
+    if tree
+        .lookup_entry_by_path(path.as_str())
+        .map_err(failure)?
+        .is_some()
+    {
+        return Err(Error::repository("private review sequence already exists"));
+    }
+    let (name, email) = crate::replay::configured_user(repo)
+        .ok_or_else(|| Error::preflight("configure Git user.name and user.email"))?;
+    let signature = gix::actor::Signature {
+        name,
+        email,
+        time: gix::date::Time::now_local_or_utc(),
+    };
+    let mut time = Default::default();
+    let actor = signature.to_ref(&mut time);
+    let mut edit = tree.edit().map_err(failure)?;
+    edit.upsert(
+        path.as_str(),
+        EntryKind::Blob,
+        repo.write_blob(data).map_err(failure)?,
+    )
+    .map_err(failure)?;
+    let commit = repo
+        .new_commit_as(
+            actor,
+            actor,
+            "Record private review event",
+            edit.write().map_err(failure)?,
+            old,
+        )
+        .map_err(failure)?;
+    let expected = old.map_or(PreviousValue::MustNotExist, |id| {
+        PreviousValue::MustExistAndMatch(id.into())
+    });
+    match repo.reference(
+        PRIVATE_REVIEW,
+        commit.id,
+        expected,
+        "Record private review event",
+    ) {
+        Ok(_) => Ok(true),
+        Err(_) if private_tip(repo)? != old => Ok(false),
+        Err(error) => Err(failure(error)),
+    }
+}
+
+/// Read the Task's private history only after verifying every referenced saved subject.
+pub(crate) fn read_history(repo: &gix::Repository, reference: &str) -> Result<serde_json::Value> {
+    use crate::task_storage::ReviewPayload;
+    use serde_json::json;
+    let selected = subject(repo, reference)?;
+    let rows = history(repo, private_tip(repo)?)?;
+    let mut subjects = std::collections::BTreeMap::new();
+    let mut events = Vec::new();
+    for event in rows
+        .iter()
+        .filter(|row| row.task == selected.task && row.repository == selected.repository)
+    {
+        if !subjects.contains_key(&event.number) {
+            let reference = format!("{}/{}", selected.task_name, event.number);
+            subjects.insert(event.number, subject(repo, &reference)?);
+        }
+        let saved = subjects.get(&event.number).expect("subject was inserted");
+        if saved.occurrence != event.occurrence || saved.revision != event.revision {
+            return Err(Error::repository(
+                "review event does not match its saved Revision",
+            ));
+        }
+        let actor = match &event.actor {
+            Actor::Declared(actor) => actor,
+            Actor::Unknown => return Err(Error::repository("review event has no actor")),
+        };
+        let payload = match &event.payload {
+            ReviewPayload::Start {
+                head,
+                checkout,
+                delta,
+            } => {
+                if *head != saved.manifest.head {
+                    return Err(Error::repository(
+                        "review start does not match its saved head",
+                    ));
+                }
+                json!({"kind":"start", "head":head.hex(), "checkout":checkout.map(key), "delta":delta.map(key)})
+            }
+            ReviewPayload::Finding {
+                classification,
+                text,
+                file,
+                line,
+            } => {
+                let classification = match classification {
+                    1 => "info",
+                    2 => "nit",
+                    3 => "blocking",
+                    _ => return Err(Error::repository("invalid finding classification")),
+                };
+                json!({"kind":"finding", "classification":classification, "text":text, "file":file, "line":line})
+            }
+            ReviewPayload::Reply { finding, text } => {
+                json!({"kind":"reply", "finding":key(*finding), "text":text})
+            }
+            ReviewPayload::WithdrawFinding { finding, reason } => {
+                json!({"kind":"finding-withdrawal", "finding":key(*finding), "reason":reason})
+            }
+            ReviewPayload::Vote {
+                value,
+                reason,
+                independent,
+            } => json!({"kind":"vote", "value":value, "reason":reason, "independent":independent}),
+            ReviewPayload::WithdrawVote { vote, reason } => {
+                json!({"kind":"vote-withdrawal", "vote":key(*vote), "reason":reason})
+            }
+        };
+        let mut row = payload.as_object().expect("payload is an object").clone();
+        let manifest: String = event
+            .revision
+            .digest
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        row.insert("id".into(), json!(key(event.id)));
+        row.insert("session".into(), json!(key(event.session)));
+        row.insert("repository".into(), json!(key(event.repository)));
+        row.insert("task".into(), json!(key(event.task)));
+        row.insert("occurrence".into(), json!(key(event.occurrence)));
+        row.insert(
+            "revision".into(),
+            json!(format!("{}/{}", key(event.task), event.number)),
+        );
+        row.insert("number".into(), json!(event.number));
+        row.insert("manifest".into(), json!(manifest));
+        row.insert("actor".into(), json!(actor));
+        row.insert("time".into(), json!(event.recorded_at));
+        events.push(serde_json::Value::Object(row));
+    }
+    let manifest: String = selected
+        .revision
+        .digest
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Ok(
+        json!({"revision":format!("{}/{}", selected.task_name, selected.number), "manifest":manifest, "events":events}),
+    )
+}
+
+pub(crate) struct Started {
+    pub(crate) revision: String,
+    pub(crate) session: String,
+    pub(crate) worktree: Option<String>,
+    pub(crate) warnings: Vec<String>,
+}
+
+pub(crate) struct Finding {
+    pub(crate) id: String,
+    pub(crate) revision: String,
+    pub(crate) classification: &'static str,
+    pub(crate) file: Option<String>,
+    pub(crate) line: Option<u64>,
+}
+
+pub(crate) struct Reply {
+    pub(crate) id: String,
+    pub(crate) finding: String,
+    pub(crate) revision: String,
+}
+
+pub(crate) struct Vote {
+    pub(crate) id: String,
+    pub(crate) revision: String,
+    pub(crate) value: i64,
+    pub(crate) independent: Option<bool>,
+    pub(crate) warnings: Vec<String>,
+}
+
+fn blocks_clear(classifications: impl IntoIterator<Item = u64>, nit_limit: Option<usize>) -> bool {
+    let mut nits = 0usize;
+    for classification in classifications {
+        match classification {
+            3 => return true,
+            2 => {
+                nits += 1;
+                if nit_limit.is_some_and(|limit| nits > limit) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Append a vote with unknown independence until authorship can be established.
+pub(crate) fn finish(
+    repo: &gix::Repository,
+    actor: &str,
+    value: i64,
+    reason: &str,
+    revision: Option<&str>,
+) -> Result<Vote> {
+    use crate::task_storage::{ReviewEvent, ReviewPayload};
+    if actor == "unknown" || !crate::change::claim::valid_agent(actor) {
+        return Err(Error::preflight("set STW_ACTOR to finish a review"));
+    }
+    if !(-2..=2).contains(&value) || reason.trim().is_empty() || reason.chars().count() > 2000 {
+        return Err(Error::preflight(
+            "provide a vote from -2 to +2 and a reason",
+        ));
+    }
+    let id = random_id().map_err(failure)?;
+    for attempt in 0..32 {
+        let old = private_tip(repo)?;
+        let rows = history(repo, old)?;
+        let selected = revision
+            .map(|reference| subject(repo, reference))
+            .transpose()?;
+        let finished: std::collections::BTreeSet<_> = rows
+            .iter()
+            .filter_map(|row| {
+                matches!(row.payload, ReviewPayload::Vote { .. }).then_some(row.session)
+            })
+            .collect();
+        let matches: Vec<_> = rows
+            .iter()
+            .filter(|row| {
+                matches!(row.payload, ReviewPayload::Start { .. })
+                    && row.actor == Actor::Declared(actor.into())
+                    && selected.as_ref().map_or(true, |saved| {
+                        row.repository == saved.repository
+                            && row.task == saved.task
+                            && row.occurrence == saved.occurrence
+                            && row.revision == saved.revision
+                            && row.number == saved.number
+                    })
+                    && !finished.contains(&row.session)
+            })
+            .collect();
+        let start = match matches.as_slice() {
+            [start] => *start,
+            [] => return Err(Error::preflight("start a review session before voting")),
+            _ => {
+                return Err(Error::preflight(
+                    "multiple review sessions match; select a Revision",
+                ))
+            }
+        };
+        let revision = format!("{}/{}", key(start.task), start.number);
+        let subject = subject(repo, &revision)?;
+        let ReviewPayload::Start { head, .. } = start.payload else {
+            unreachable!()
+        };
+        if subject.repository != start.repository
+            || subject.occurrence != start.occurrence
+            || subject.revision != start.revision
+            || subject.manifest.head != head
+        {
+            return Err(Error::repository(
+                "review session no longer matches its saved Revision",
+            ));
+        }
+        let warnings = target_warnings(repo, &subject)?;
+        if value == 2 {
+            let withdrawn: std::collections::BTreeSet<_> = rows
+                .iter()
+                .filter_map(|row| match row.payload {
+                    ReviewPayload::WithdrawFinding { finding, .. } => Some(finding),
+                    _ => None,
+                })
+                .collect();
+            let classifications = rows.iter().filter_map(|row| {
+                if row.repository != start.repository
+                    || row.task != start.task
+                    || row.number > start.number
+                    || withdrawn.contains(&row.id)
+                {
+                    return None;
+                }
+                match row.payload {
+                    ReviewPayload::Finding { classification, .. } => Some(classification),
+                    _ => None,
+                }
+            });
+            if blocks_clear(classifications, None) {
+                return Err(Error::preflight("an open blocking finding prevents CLEAR"));
+            }
+        }
+        let independent = None;
+        let event = ReviewEvent {
+            id,
+            session: start.session,
+            repository: start.repository,
+            task: start.task,
+            occurrence: start.occurrence,
+            revision: start.revision.clone(),
+            actor: start.actor.clone(),
+            recorded_at: gix::date::Time::now_local_or_utc().seconds,
+            number: start.number,
+            payload: ReviewPayload::Vote {
+                value,
+                reason: reason.into(),
+                independent,
+            },
+        };
+        if publish(repo, old, rows.len() + 1, &event)? {
+            return Ok(Vote {
+                id: key(id),
+                revision,
+                value,
+                independent,
+                warnings,
+            });
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2 + attempt));
+    }
+    Err(Error::repository(
+        "another writer updated the private review history; retry",
+    ))
+}
+
+pub(crate) fn withdraw_vote(
+    repo: &gix::Repository,
+    actor: &str,
+    target: &str,
+    reason: &str,
+) -> Result<Reply> {
+    use crate::task_storage::{ReviewEvent, ReviewPayload};
+    if actor == "unknown" || !crate::change::claim::valid_agent(actor) {
+        return Err(Error::preflight("set STW_ACTOR to withdraw a vote"));
+    }
+    if reason.trim().is_empty() || reason.chars().count() > 2000 {
+        return Err(Error::preflight(
+            "provide a withdrawal reason of at most 2000 characters",
+        ));
+    }
+    if target.len() < 4
+        || !target
+            .bytes()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+    {
+        return Err(Error::preflight("expected a vote ID or unique prefix"));
+    }
+    let id = random_id().map_err(failure)?;
+    for attempt in 0..32 {
+        let old = private_tip(repo)?;
+        let rows = history(repo, old)?;
+        let matches: Vec<_> = rows
+            .iter()
+            .filter(|row| {
+                matches!(row.payload, ReviewPayload::Vote { .. }) && key(row.id).starts_with(target)
+            })
+            .collect();
+        let parent = match matches.as_slice() {
+            [parent] => *parent,
+            [] => return Err(Error::preflight("no vote matches that ID")),
+            _ => return Err(Error::preflight("vote ID is ambiguous")),
+        };
+        if parent.actor != Actor::Declared(actor.into()) {
+            return Err(Error::preflight("only the reviewer may withdraw this vote"));
+        }
+        if rows.iter().any(|row| matches!(row.payload, ReviewPayload::WithdrawVote { vote, .. } if vote == parent.id)) {
+            return Err(Error::preflight("vote is already withdrawn"));
+        }
+        let revision = format!("{}/{}", key(parent.task), parent.number);
+        let subject = subject(repo, &revision)?;
+        if subject.repository != parent.repository
+            || subject.occurrence != parent.occurrence
+            || subject.revision != parent.revision
+        {
+            return Err(Error::repository(
+                "vote no longer matches its saved Revision",
+            ));
+        }
+        let event = ReviewEvent {
+            id,
+            session: parent.session,
+            repository: parent.repository,
+            task: parent.task,
+            occurrence: parent.occurrence,
+            revision: parent.revision.clone(),
+            actor: parent.actor.clone(),
+            recorded_at: gix::date::Time::now_local_or_utc().seconds,
+            number: parent.number,
+            payload: ReviewPayload::WithdrawVote {
+                vote: parent.id,
+                reason: reason.into(),
+            },
+        };
+        if publish(repo, old, rows.len() + 1, &event)? {
+            return Ok(Reply {
+                id: key(id),
+                finding: key(parent.id),
+                revision,
+            });
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2 + attempt));
+    }
+    Err(Error::repository(
+        "another writer updated the private review history; retry",
+    ))
+}
+
+pub(crate) fn withdraw_finding(
+    repo: &gix::Repository,
+    actor: &str,
+    target: &str,
+    reason: &str,
+) -> Result<Reply> {
+    use crate::task_storage::{ReviewEvent, ReviewPayload};
+    if actor == "unknown" || !crate::change::claim::valid_agent(actor) {
+        return Err(Error::preflight("set STW_ACTOR to withdraw a finding"));
+    }
+    if reason.trim().is_empty() || reason.chars().count() > 2000 {
+        return Err(Error::preflight(
+            "provide a withdrawal reason of at most 2000 characters",
+        ));
+    }
+    if target.len() < 4
+        || !target
+            .bytes()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+    {
+        return Err(Error::preflight("expected a finding ID or unique prefix"));
+    }
+    let id = random_id().map_err(failure)?;
+    for attempt in 0..32 {
+        let old = private_tip(repo)?;
+        let rows = history(repo, old)?;
+        let matches: Vec<_> = rows
+            .iter()
+            .filter(|row| {
+                matches!(row.payload, ReviewPayload::Finding { .. })
+                    && key(row.id).starts_with(target)
+            })
+            .collect();
+        let parent = match matches.as_slice() {
+            [parent] => *parent,
+            [] => return Err(Error::preflight("no finding matches that ID")),
+            _ => return Err(Error::preflight("finding ID is ambiguous")),
+        };
+        if parent.actor != Actor::Declared(actor.into()) {
+            return Err(Error::preflight(
+                "only the finder may withdraw this finding",
+            ));
+        }
+        if rows.iter().any(|row| matches!(row.payload, ReviewPayload::WithdrawFinding { finding, .. } if finding == parent.id)) {
+            return Err(Error::preflight("finding is already withdrawn"));
+        }
+        let revision = format!("{}/{}", key(parent.task), parent.number);
+        let subject = subject(repo, &revision)?;
+        if subject.repository != parent.repository
+            || subject.occurrence != parent.occurrence
+            || subject.revision != parent.revision
+        {
+            return Err(Error::repository(
+                "finding no longer matches its saved Revision",
+            ));
+        }
+        let event = ReviewEvent {
+            id,
+            session: parent.session,
+            repository: parent.repository,
+            task: parent.task,
+            occurrence: parent.occurrence,
+            revision: parent.revision.clone(),
+            actor: parent.actor.clone(),
+            recorded_at: gix::date::Time::now_local_or_utc().seconds,
+            number: parent.number,
+            payload: ReviewPayload::WithdrawFinding {
+                finding: parent.id,
+                reason: reason.into(),
+            },
+        };
+        if publish(repo, old, rows.len() + 1, &event)? {
+            return Ok(Reply {
+                id: key(id),
+                finding: key(parent.id),
+                revision,
+            });
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2 + attempt));
+    }
+    Err(Error::repository(
+        "another writer updated the private review history; retry",
+    ))
+}
+
+pub(crate) fn reply(
+    repo: &gix::Repository,
+    actor: &str,
+    target: &str,
+    text: &str,
+) -> Result<Reply> {
+    use crate::task_storage::{ReviewEvent, ReviewPayload};
+    if actor == "unknown" || !crate::change::claim::valid_agent(actor) {
+        return Err(Error::preflight("set STW_ACTOR to reply"));
+    }
+    if text.trim().is_empty() || text.chars().count() > 2000 {
+        return Err(Error::preflight(
+            "provide a reply of at most 2000 characters",
+        ));
+    }
+    if target.len() < 4
+        || !target
+            .bytes()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+    {
+        return Err(Error::preflight("expected a finding ID or unique prefix"));
+    }
+    let id = random_id().map_err(failure)?;
+    for attempt in 0..32 {
+        let old = private_tip(repo)?;
+        let rows = history(repo, old)?;
+        let matches: Vec<_> = rows
+            .iter()
+            .filter(|row| {
+                matches!(row.payload, ReviewPayload::Finding { .. })
+                    && key(row.id).starts_with(target)
+            })
+            .collect();
+        let parent = match matches.as_slice() {
+            [parent] => *parent,
+            [] => return Err(Error::preflight("no finding matches that ID")),
+            _ => return Err(Error::preflight("finding ID is ambiguous")),
+        };
+        let revision = format!("{}/{}", key(parent.task), parent.number);
+        let subject = subject(repo, &revision)?;
+        if subject.repository != parent.repository
+            || subject.occurrence != parent.occurrence
+            || subject.revision != parent.revision
+        {
+            return Err(Error::repository(
+                "finding no longer matches its saved Revision",
+            ));
+        }
+        let event = ReviewEvent {
+            id,
+            session: parent.session,
+            repository: parent.repository,
+            task: parent.task,
+            occurrence: parent.occurrence,
+            revision: parent.revision.clone(),
+            actor: Actor::Declared(actor.into()),
+            recorded_at: gix::date::Time::now_local_or_utc().seconds,
+            number: parent.number,
+            payload: ReviewPayload::Reply {
+                finding: parent.id,
+                text: text.into(),
+            },
+        };
+        if publish(repo, old, rows.len() + 1, &event)? {
+            return Ok(Reply {
+                id: key(id),
+                finding: key(parent.id),
+                revision,
+            });
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2 + attempt));
+    }
+    Err(Error::repository(
+        "another writer updated the private review history; retry",
+    ))
+}
+
+fn check_location(repo: &gix::Repository, head: Oid, file: &str, line: u64) -> Result<()> {
+    use std::path::{Component, Path};
+    let path = Path::new(file);
+    if file.is_empty()
+        || file.len() > 4096
+        || line == 0
+        || !path
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return Err(Error::preflight(
+            "expected a relative file and positive line",
+        ));
+    }
+    let oid = gix::ObjectId::from_hex(head.hex().as_bytes()).map_err(failure)?;
+    let tree = repo
+        .find_commit(oid)
+        .map_err(failure)?
+        .tree()
+        .map_err(failure)?;
+    let entry = tree
+        .lookup_entry_by_path(path)
+        .map_err(failure)?
+        .ok_or_else(|| Error::preflight("file is absent from the reviewed Revision"))?;
+    if entry.mode().kind() != EntryKind::Blob {
+        return Err(Error::preflight("review location must name a regular file"));
+    }
+    let header = repo.find_header(entry.oid()).map_err(failure)?;
+    if header.size() > 8 * 1024 * 1024 {
+        return Err(Error::preflight(
+            "review file exceeds the location read limit",
+        ));
+    }
+    let object = entry
+        .object()
+        .map_err(failure)?
+        .try_into_blob()
+        .map_err(failure)?;
+    let content = &object.data;
+    let lines = if content.is_empty() {
+        0
+    } else {
+        content.iter().filter(|&&b| b == b'\n').count() + usize::from(!content.ends_with(b"\n"))
+    };
+    if line > lines as u64 {
+        return Err(Error::preflight("line is absent from the reviewed file"));
+    }
+    Ok(())
+}
+
+/// Append one finding only after checking the selected pinned session again.
+pub(crate) fn comment(
+    repo: &gix::Repository,
+    actor: &str,
+    text: &str,
+    classification: u64,
+    location: Option<(&str, u64)>,
+    revision: Option<&str>,
+) -> Result<Finding> {
+    use crate::task_storage::{ReviewEvent, ReviewPayload};
+    if actor == "unknown" || !crate::change::claim::valid_agent(actor) {
+        return Err(Error::preflight("set STW_ACTOR to comment"));
+    }
+    if text.trim().is_empty() || text.chars().count() > 2000 || !(1..=3).contains(&classification) {
+        return Err(Error::preflight(
+            "provide a finding of at most 2000 characters",
+        ));
+    }
+    if text.lines().any(|line| {
+        let line = line.trim_start();
+        line.starts_with("Review:") || line.starts_with("Carried-over:")
+    }) {
+        return Err(Error::preflight(
+            "finding must not contain review protocol lines",
+        ));
+    }
+    let id = random_id().map_err(failure)?;
+    for attempt in 0..32 {
+        let old = private_tip(repo)?;
+        let rows = history(repo, old)?;
+        let selected = revision
+            .map(|reference| subject(repo, reference))
+            .transpose()?;
+        let finished: std::collections::BTreeSet<_> = rows
+            .iter()
+            .filter_map(|row| {
+                matches!(row.payload, ReviewPayload::Vote { .. }).then_some(row.session)
+            })
+            .collect();
+        let matches: Vec<_> = rows
+            .iter()
+            .filter(|row| {
+                matches!(row.payload, ReviewPayload::Start { .. })
+                    && row.actor == Actor::Declared(actor.into())
+                    && selected.as_ref().map_or(true, |saved| {
+                        row.repository == saved.repository
+                            && row.task == saved.task
+                            && row.occurrence == saved.occurrence
+                            && row.revision == saved.revision
+                            && row.number == saved.number
+                    })
+                    && !finished.contains(&row.session)
+            })
+            .collect();
+        let start = match matches.as_slice() {
+            [start] => *start,
+            [] => return Err(Error::preflight("start a review session before commenting")),
+            _ => {
+                return Err(Error::preflight(
+                    "multiple review sessions match; select a Revision",
+                ))
+            }
+        };
+        let revision = format!("{}/{}", key(start.task), start.number);
+        let subject = subject(repo, &revision)?;
+        let ReviewPayload::Start { head, .. } = start.payload else {
+            unreachable!()
+        };
+        if subject.repository != start.repository
+            || subject.occurrence != start.occurrence
+            || subject.revision != start.revision
+            || subject.manifest.head != head
+        {
+            return Err(Error::repository(
+                "review session no longer matches its saved Revision",
+            ));
+        }
+        if let Some((file, line)) = location {
+            check_location(repo, head, file, line)?;
+        }
+        let event = ReviewEvent {
+            id,
+            session: start.session,
+            repository: start.repository,
+            task: start.task,
+            occurrence: start.occurrence,
+            revision: start.revision.clone(),
+            actor: start.actor.clone(),
+            recorded_at: gix::date::Time::now_local_or_utc().seconds,
+            number: start.number,
+            payload: ReviewPayload::Finding {
+                classification,
+                text: text.into(),
+                file: location.map(|(file, _)| file.into()),
+                line: location.map(|(_, line)| line),
+            },
+        };
+        if publish(repo, old, rows.len() + 1, &event)? {
+            return Ok(Finding {
+                id: key(id),
+                revision,
+                classification: match classification {
+                    1 => "info",
+                    2 => "nit",
+                    _ => "blocking",
+                },
+                file: location.map(|(file, _)| file.into()),
+                line: location.map(|(_, line)| line),
+            });
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2 + attempt));
+    }
+    Err(Error::repository(
+        "another writer updated the private review history; retry",
+    ))
+}
+
+fn target_warnings(repo: &gix::Repository, subject: &Subject) -> Result<Vec<String>> {
+    let target = repo
+        .try_find_reference(subject.target_branch.as_str())
+        .map_err(failure)?;
+    let mut warnings = match target.and_then(|reference| reference.try_id().map(|id| id.detach())) {
+        Some(oid) if oid.to_string() == subject.manifest.base.hex() => Vec::new(),
+        Some(_) => vec![format!(
+            "{} moved since this Revision was saved",
+            subject.target_branch
+        )],
+        None => vec![format!(
+            "{} cannot be verified against this Revision's base",
+            subject.target_branch
+        )],
+    };
+    if subject.newer_saved {
+        warnings.push("Task has a newer saved Revision".into());
+    }
+    if subject.newer_work {
+        warnings.push("Task has newer work that may be unsaved".into());
+    }
+    Ok(warnings)
+}
+
+/// Start or resume exactly one session without changing the author Task or its claim.
+pub(crate) fn start(
+    repo: &gix::Repository,
+    reference: &str,
+    actor: &str,
+    no_worktree: bool,
+    base: Option<&str>,
+) -> Result<Started> {
+    use crate::task_storage::{ReviewEvent, ReviewPayload};
+    if actor == "unknown" || !crate::change::claim::valid_agent(actor) {
+        return Err(Error::preflight("set STW_ACTOR to start a review"));
+    }
+    let session_id = random_id().map_err(failure)?;
+    let session_name = key(session_id);
+    let mut provisional: Option<crate::task::checkout::Checkout> = None;
+    let result = (|| {
+        for attempt in 0..32 {
+            let subject = subject(repo, reference)?;
+            let delta = if let Some(reference) = base {
+                let earlier = self::subject(repo, reference)?;
+                if earlier.repository != subject.repository || earlier.task != subject.task {
+                    return Err(Error::preflight("delta base must belong to the same Task"));
+                }
+                if earlier.number >= subject.number {
+                    return Err(Error::preflight(
+                        "delta base must be an earlier saved Revision",
+                    ));
+                }
+                verify_delta(repo, &subject, earlier.occurrence)?;
+                Some(earlier.occurrence)
+            } else {
+                None
+            };
+            let warnings = target_warnings(repo, &subject)?;
+            let old = private_tip(repo)?;
+            let rows = history(repo, old)?;
+            let finished: std::collections::BTreeSet<_> = rows
+                .iter()
+                .filter_map(|row| {
+                    matches!(row.payload, ReviewPayload::Vote { .. }).then_some(row.session)
+                })
+                .collect();
+            let matching: Vec<_> = rows
+                .iter()
+                .filter(|row| {
+                    matches!(row.payload, ReviewPayload::Start { .. })
+                        && row.repository == subject.repository
+                        && row.task == subject.task
+                        && row.occurrence == subject.occurrence
+                        && row.revision == subject.revision
+                        && row.actor == Actor::Declared(actor.into())
+                        && !finished.contains(&row.session)
+                })
+                .collect();
+            if matching.len() > 1 {
+                return Err(Error::repository("ambiguous open review sessions"));
+            }
+            if let Some(existing) = matching.first() {
+                let ReviewPayload::Start {
+                    checkout,
+                    delta: existing_delta,
+                    ..
+                } = existing.payload
+                else {
+                    return Err(Error::repository("invalid review session"));
+                };
+                if existing_delta != delta {
+                    return Err(Error::preflight(
+                        "an open review has a different comparison base",
+                    ));
+                }
+                let worktree = match checkout {
+                    None => None,
+                    Some(generation) => Some(
+                        crate::task::checkout::local(
+                            repo,
+                            &format!("review-{}", subject.task_name),
+                            &key(generation),
+                        )
+                        .ok_or_else(|| {
+                            Error::preflight(
+                                "review checkout is missing; inspect git worktree list",
+                            )
+                        })?
+                        .to_string_lossy()
+                        .into_owned(),
+                    ),
+                };
+                return Ok(Started {
+                    revision: format!("{}/{}", subject.task_name, subject.number),
+                    session: key(existing.session),
+                    worktree,
+                    warnings,
+                });
+            }
+            if !no_worktree && provisional.is_none() {
+                provisional = Some(crate::task::checkout::Checkout::add(
+                    repo,
+                    &format!("review-{}", subject.task_name),
+                    &session_name,
+                    &subject.manifest.head.hex(),
+                )?);
+            }
+            let event = ReviewEvent {
+                id: session_id,
+                session: session_id,
+                repository: subject.repository,
+                task: subject.task,
+                occurrence: subject.occurrence,
+                revision: subject.revision.clone(),
+                actor: Actor::Declared(actor.into()),
+                recorded_at: gix::date::Time::now_local_or_utc().seconds,
+                number: subject.number,
+                payload: ReviewPayload::Start {
+                    head: subject.manifest.head,
+                    checkout: provisional.as_ref().map(|_| session_id),
+                    delta,
+                },
+            };
+            if publish(repo, old, rows.len() + 1, &event)? {
+                let worktree = provisional.take().map(|checkout| checkout.path);
+                return Ok(Started {
+                    revision: format!("{}/{}", subject.task_name, subject.number),
+                    session: session_name.clone(),
+                    worktree,
+                    warnings,
+                });
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2 + attempt));
+        }
+        Err(Error::repository(
+            "another writer updated the private review history; retry",
+        ))
+    })();
+    if let Some(checkout) = provisional {
+        checkout.remove()?;
+    }
+    result
+}
+
+#[cfg(test)]
+mod clear_limit_tests {
+    use super::blocks_clear;
+
+    #[test]
+    fn v06a_limit_is_inclusive() {
+        assert!(!blocks_clear([2, 2], Some(2)));
+    }
+
+    #[test]
+    fn v06b_info_is_not_a_nit() {
+        assert!(!blocks_clear([1], Some(0)));
+    }
+
+    #[test]
+    fn v06c_above_limit_refuses_clear() {
+        assert!(blocks_clear([2, 2, 2], Some(2)));
+    }
+
+    #[test]
+    fn absent_limit_does_not_remove_blocking_finding() {
+        assert!(!blocks_clear([2, 2, 2], None));
+        assert!(blocks_clear([3], None));
+    }
+}

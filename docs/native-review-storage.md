@@ -1,0 +1,58 @@
+# Local review events
+
+Native review events use Profile 1 CBOR, global type 20 and schema 1. They are
+stored locally under `refs/stw/v2/private-review`; they are not in the shared
+Task State tree. Event files are numbered in append order beneath `events/`.
+Each new tip uses the preceding tip as its first parent and is published only
+if that tip still matches. Readers verify every first-parent tree against the
+corresponding prefix of the current event list. The flat trees make this check
+quadratic in the number of events; verification stops with an error after 1 GiB
+of parent-tree data rather than treating an incomplete history as empty.
+
+Outgoing Git object graphs are checked against the objects reachable from this
+private ref before transfer to a public or unclassified destination. This
+identifies exact Git objects, including objects reached through another ref or
+history; it cannot detect review content copied into different object bytes.
+
+The common event fields use these keys:
+
+| Key | Value |
+| --- | --- |
+| 0–2 | Profile 1, type 20, schema 1 |
+| 3 | Event ID |
+| 4 | Session ID |
+| 5–7 | Repository, Task and saved Occurrence IDs |
+| 8 | RevisionRef |
+| 9 | Declared actor |
+| 10 | Unix timestamp in seconds |
+| 11 | Event payload |
+| 12 | Saved Revision number |
+
+Payload key 0 selects the event kind. A start (1) stores the pinned Git head at
+key 1, an optional checkout generation at key 2, and an optional comparison
+Occurrence at key 3. A finding (2) stores its classification at key 1 (1 info,
+2 nit, 3 blocking), text at key 2, and optionally a file and line together at
+keys 3 and 4. A reply (3) stores the original finding ID at key 1 and text at
+key 2. A reply has its own event ID; it is not another top-level finding.
+A finding withdrawal (4) stores the original finding ID at key 1 and its reason
+at key 2. A vote (5) stores the value at key 1, the reason at key 2 and, only
+when established, independence as a Boolean at key 3. An absent independence
+field means unknown and must not be interpreted as an independent CLEAR. A vote
+withdrawal (6) stores the original vote ID at key 1 and its reason at key 2;
+it never rewrites the original vote.
+
+An event references the immutable saved Occurrence and RevisionRef; it does not
+copy the Manifest. A reader must verify those links before using an event. A
+session start identifies itself with the same event and session ID. Later events
+retain the session's subject. Unknown schema data must not be rewritten as a
+known event. The independent CBOR vectors are in `tests/task_review_codec.rs`.
+
+A reviewer can start a full review with `stw review start TASK/N` or compare
+against an earlier occurrence of the same Task with `--base TASK/M`. Add
+`--no-worktree` for a review without a checkout. When the same actor has more
+than one open session, `review comment --revision TASK/N` and
+`review finish --revision TASK/N` select the intended occurrence. The actor can
+withdraw a direct vote with `stw review withdraw VOTE -m REASON`; this appends a
+new event and leaves the original unchanged. `stw review status TASK/N --json`
+reads the Task's local private history after validating its saved bindings.
+The independence of a vote remains unknown until its authorship is established.

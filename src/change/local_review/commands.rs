@@ -27,22 +27,22 @@ pub(crate) struct Options {
     /// Optional display label (overrides STW_MODEL)
     #[arg(long, value_name = "MODEL")]
     model: Option<String>,
-    /// Print JSON (v2 for successful post and comment, v1 otherwise)
+    /// Print JSON (Change post/comment: v2; other Change output: v1)
     #[arg(long)]
     json: bool,
 }
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
-    /// Open a local review request for a saved Change patch set
+    /// Start a review for a saved Change patch set or Task Revision
     Start {
         #[command(flatten)]
         changelog: crate::change::changelog::ChangelogOptions,
         #[command(flatten)]
         options: Options,
-        /// Change ID or a unique prefix [default: the Change of the current worktree]
+        /// Change ID or saved Task Revision [default: the Change of the current worktree]
         change: Option<String>,
-        /// Revision the review compares against [default: the base recorded for the patch set]
+        /// Comparison base: a Git revision for a Change (default: saved base) or an earlier TASK/N for a Task
         #[arg(long)]
         base: Option<String>,
         /// Require this exact current saved head and an exact --base
@@ -54,6 +54,9 @@ pub(crate) enum Command {
         /// Number of the patch set to review [default: the current one]
         #[arg(long)]
         ps: Option<usize>,
+        /// Start a native Task review without creating a checkout
+        #[arg(long, requires = "change")]
+        no_worktree: bool,
         /// Open the request as work in progress: the claim stays with the author
         #[arg(long)]
         wip: bool,
@@ -83,36 +86,85 @@ pub(crate) enum Command {
         #[arg(long)]
         historical: bool,
     },
-    /// Record an inline finding on the saved Git tree and notify the request owner
+    /// Record a finding or reply on a saved review
+    ///
+    /// A Change finding requires --head, --file, --line, --severity and --text.
+    /// A Task finding uses positional text and an optional --revision.
     Comment {
         #[command(flatten)]
         options: Options,
         /// Patch-set address (ID/2) or full SHA of the head the finding is for
-        #[arg(long)]
-        head: String,
+        #[arg(long, required_unless_present = "finding")]
+        head: Option<String>,
         /// Path of the file in the saved tree
-        #[arg(long)]
-        file: String,
+        #[arg(long, required_unless_present = "finding")]
+        file: Option<String>,
         /// Line number in the new version of the file
-        #[arg(long)]
-        line: usize,
+        #[arg(long, required_unless_present = "finding")]
+        line: Option<usize>,
         /// A blocking finding keeps the Change from being approved until it is resolved
-        #[arg(long, value_parser = ["blocking", "nit", "info"])]
-        severity: String,
+        #[arg(long, required_unless_present = "finding", value_parser = ["blocking", "nit", "info"])]
+        severity: Option<String>,
         /// The finding (at most 2000 characters)
-        #[arg(long)]
-        text: String,
+        #[arg(long, required_unless_present = "finding")]
+        text: Option<String>,
         /// ID of the finding this one answers
         #[arg(long)]
         reply_to: Option<String>,
+        /// Select an open Task review by its saved Revision
+        #[arg(long, requires = "finding")]
+        revision: Option<String>,
+        /// Local Task review finding
+        finding: Option<String>,
+        /// Mark the finding as a nit
+        #[arg(long, conflicts_with = "blocking")]
+        nit: bool,
+        /// Mark the finding as blocking
+        #[arg(long, conflicts_with = "nit")]
+        blocking: bool,
+    },
+    /// Record a direct vote on a local Task review session
+    Finish {
+        #[command(flatten)]
+        options: Options,
+        /// Select an open Task review by its saved Revision
+        #[arg(long)]
+        revision: Option<String>,
+        /// Record +2
+        #[arg(long, conflicts_with_all = ["changes", "abstain", "vote"])]
+        clear: bool,
+        /// Record -1
+        #[arg(long, conflicts_with_all = ["clear", "abstain", "vote"])]
+        changes: bool,
+        /// Record 0
+        #[arg(long, conflicts_with_all = ["clear", "changes", "vote"])]
+        abstain: bool,
+        /// Record an explicit value from -2 to +2
+        #[arg(long, allow_hyphen_values = true, conflicts_with_all = ["clear", "changes", "abstain"])]
+        vote: Option<i64>,
+        /// Reason for this vote
+        #[arg(short = 'm', long)]
+        message: String,
+    },
+    /// Withdraw your own direct vote, preserving the original event
+    Withdraw {
+        #[command(flatten)]
+        options: Options,
+        /// Vote ID or unique prefix
+        vote: String,
+        /// Reason for withdrawing the vote
+        #[arg(short = 'm', long)]
+        message: String,
     },
     /// Resolve, skip, withdraw or reopen a finding
+    ///
+    /// Change findings require --head. A Task finder can withdraw with --withdrawn and --note.
     Resolve {
         #[command(flatten)]
         options: Options,
         /// Patch-set address (ID/2) or full SHA of the head the finding belongs to
         #[arg(long)]
-        head: String,
+        head: Option<String>,
         /// ID of the finding
         id: String,
         /// Mark the finding resolved; needs --by-head
@@ -139,11 +191,11 @@ pub(crate) enum Command {
         #[arg(long, default_value = "")]
         note: String,
     },
-    /// Read saved patch sets and their reviews
+    /// Read reviews for saved Change patch sets or Task Revisions
     Status {
         #[command(flatten)]
         options: Options,
-        /// Change ID or a unique prefix [default: the Change of the current worktree]
+        /// Change ID or saved Task Revision [default: the Change of the current worktree]
         #[arg(conflicts_with = "all")]
         change: Option<String>,
         /// Show the reviews of all Changes
@@ -211,6 +263,8 @@ impl Command {
             Self::Start { options, .. }
             | Self::Post { options, .. }
             | Self::Comment { options, .. }
+            | Self::Finish { options, .. }
+            | Self::Withdraw { options, .. }
             | Self::Resolve { options, .. }
             | Self::Status { options, .. }
             | Self::Inbox { options, .. }
@@ -222,6 +276,346 @@ impl Command {
     }
 
     pub(crate) fn run(self) -> u8 {
+        if let Self::Status {
+            options,
+            change: Some(reference),
+            all: false,
+        } = &self
+        {
+            if let Ok(ctx) = Ctx::open(&options.repo) {
+                let native = crate::task_storage::store::review::matches_task(&ctx.repo, reference);
+                if !matches!(&native, Ok(false)) {
+                    let result = native.and_then(|_| {
+                        let repo = crate::repo::open_for_commit(&ctx.top)?;
+                        crate::task_storage::store::review::read_history(&repo, reference)
+                    });
+                    return match result {
+                        Ok(output) => {
+                            if options.json {
+                                println!("{output}");
+                            } else {
+                                println!(
+                                    "Review history for {}",
+                                    output["revision"].as_str().unwrap_or(reference)
+                                );
+                                if let Some(events) = output["events"].as_array() {
+                                    for event in events {
+                                        println!("{event}");
+                                    }
+                                }
+                            }
+                            0
+                        }
+                        Err(error) => {
+                            if options.json {
+                                println!("{}", json!({"error":error.to_string()}));
+                            } else {
+                                eprintln!("{error}");
+                            }
+                            error.exit_code()
+                        }
+                    };
+                }
+            }
+        }
+        if let Self::Finish {
+            options,
+            revision,
+            clear,
+            changes,
+            abstain,
+            vote,
+            message,
+        } = &self
+        {
+            let result = (|| -> crate::error::Result<_> {
+                let value = if *clear {
+                    2
+                } else if *changes {
+                    -1
+                } else if *abstain {
+                    0
+                } else {
+                    vote.ok_or_else(|| crate::error::Error::usage("select a vote"))?
+                };
+                let ctx = Ctx::open(&options.repo)
+                    .map_err(|error| crate::error::Error::preflight(error.message))?;
+                let repo = crate::repo::open_for_commit(&ctx.top)?;
+                let actor = crate::change::claim::claim_agent(options.agent.as_deref())?;
+                let result = crate::task_storage::store::review::finish(
+                    &repo,
+                    &actor,
+                    value,
+                    message,
+                    revision.as_deref(),
+                )?;
+                let clear = if value == 2 {
+                    result.independent
+                } else {
+                    Some(false)
+                };
+                Ok(
+                    json!({"id":result.id,"revision":result.revision,"actor":actor,"vote":result.value,
+                    "independent":result.independent,"clear":clear,"warnings":result.warnings}),
+                )
+            })();
+            return match result {
+                Ok(output) => {
+                    if options.json {
+                        println!("{output}");
+                    } else {
+                        if let Some(warnings) = output["warnings"].as_array() {
+                            for warning in warnings {
+                                if let Some(warning) = warning.as_str() {
+                                    eprintln!("warning: {warning}");
+                                }
+                            }
+                        }
+                        println!("Review vote recorded");
+                    }
+                    0
+                }
+                Err(error) => {
+                    if options.json {
+                        println!("{}", json!({"error":error.to_string()}));
+                    } else {
+                        eprintln!("{error}");
+                    }
+                    error.exit_code()
+                }
+            };
+        }
+        if let Self::Withdraw {
+            options,
+            vote,
+            message,
+        } = &self
+        {
+            let result = (|| -> crate::error::Result<_> {
+                let ctx = Ctx::open(&options.repo)
+                    .map_err(|error| crate::error::Error::preflight(error.message))?;
+                let repo = crate::repo::open_for_commit(&ctx.top)?;
+                let actor = crate::change::claim::claim_agent(options.agent.as_deref())?;
+                crate::task_storage::store::review::withdraw_vote(&repo, &actor, vote, message)
+            })();
+            return match result {
+                Ok(withdrawal) => {
+                    if options.json {
+                        println!(
+                            "{}",
+                            json!({"id":withdrawal.id,"vote":withdrawal.finding,"revision":withdrawal.revision,"state":"withdrawn"})
+                        );
+                    } else {
+                        println!("Vote {} withdrawn", withdrawal.finding);
+                    }
+                    0
+                }
+                Err(error) => {
+                    if options.json {
+                        println!("{}", json!({"error":error.to_string()}));
+                    } else {
+                        eprintln!("{error}");
+                    }
+                    error.exit_code()
+                }
+            };
+        }
+        if let Self::Resolve {
+            options,
+            head: None,
+            id,
+            withdrawn: true,
+            note,
+            ..
+        } = &self
+        {
+            let result = (|| -> crate::error::Result<_> {
+                let ctx = Ctx::open(&options.repo)
+                    .map_err(|error| crate::error::Error::preflight(error.message))?;
+                let repo = crate::repo::open_for_commit(&ctx.top)?;
+                let actor = crate::change::claim::claim_agent(options.agent.as_deref())?;
+                crate::task_storage::store::review::withdraw_finding(&repo, &actor, id, note)
+            })();
+            return match result {
+                Ok(withdrawal) => {
+                    let output = json!({"id":withdrawal.id,"finding":withdrawal.finding,"revision":withdrawal.revision,"state":"withdrawn"});
+                    if options.json {
+                        println!("{output}");
+                    } else {
+                        println!("Finding {} withdrawn", withdrawal.finding);
+                    }
+                    0
+                }
+                Err(error) => {
+                    if options.json {
+                        println!("{}", json!({"error":error.to_string()}));
+                    } else {
+                        eprintln!("{error}");
+                    }
+                    error.exit_code()
+                }
+            };
+        }
+        if let Self::Comment {
+            options,
+            finding: Some(message),
+            revision,
+            nit,
+            blocking,
+            file,
+            line,
+            head,
+            severity,
+            text,
+            reply_to,
+            ..
+        } = &self
+        {
+            let result = (|| -> crate::error::Result<_> {
+                if head.is_some() || severity.is_some() || text.is_some() {
+                    return Err(crate::error::Error::usage(
+                        "Change review options do not apply to a Task finding",
+                    ));
+                }
+                let location = match (file.as_deref(), line) {
+                    (Some(file), Some(line)) => Some((file, *line as u64)),
+                    (None, None) => None,
+                    _ => {
+                        return Err(crate::error::Error::usage(
+                            "provide --file and --line together",
+                        ))
+                    }
+                };
+                let ctx = Ctx::open(&options.repo)
+                    .map_err(|error| crate::error::Error::preflight(error.message))?;
+                let repo = crate::repo::open_for_commit(&ctx.top)?;
+                let actor = crate::change::claim::claim_agent(options.agent.as_deref())?;
+                if let Some(target) = reply_to {
+                    if location.is_some() || revision.is_some() || *nit || *blocking {
+                        return Err(crate::error::Error::usage(
+                            "a reply cannot have a location or classification",
+                        ));
+                    }
+                    let reply =
+                        crate::task_storage::store::review::reply(&repo, &actor, target, message)?;
+                    return Ok((
+                        json!({"kind":"reply", "id":reply.id, "finding":reply.finding, "revision":reply.revision, "actor":actor}),
+                        format!("Reply {} recorded on finding {}", reply.id, reply.finding),
+                    ));
+                }
+                let finding = crate::task_storage::store::review::comment(
+                    &repo,
+                    &actor,
+                    message,
+                    if *blocking {
+                        3
+                    } else if *nit {
+                        2
+                    } else {
+                        1
+                    },
+                    location,
+                    revision.as_deref(),
+                )?;
+                let location = finding
+                    .file
+                    .as_ref()
+                    .map(|file| json!({"file":file,"line":finding.line}));
+                Ok((
+                    json!({"id":finding.id,"revision":finding.revision,"classification":finding.classification,"location":location}),
+                    format!(
+                        "Finding {} recorded for {} ({})",
+                        finding.id, finding.revision, finding.classification
+                    ),
+                ))
+            })();
+            return match result {
+                Ok((output, summary)) => {
+                    if options.json {
+                        println!("{output}");
+                    } else {
+                        println!("{summary}");
+                    }
+                    0
+                }
+                Err(error) => {
+                    if options.json {
+                        println!("{}", json!({"error":error.to_string()}));
+                    } else {
+                        eprintln!("{error}");
+                    }
+                    error.exit_code()
+                }
+            };
+        }
+        if let Self::Start {
+            options,
+            change: Some(reference),
+            no_worktree,
+            base,
+            expect_head,
+            into,
+            ps,
+            wip,
+            reviewers,
+            deliver,
+            ..
+        } = &self
+        {
+            let ctx = Ctx::open(&options.repo);
+            if let Ok(ctx) = ctx {
+                let native = crate::task_storage::store::review::matches_task(&ctx.repo, reference);
+                if *no_worktree || !matches!(&native, Ok(false)) {
+                    let result = native.and_then(|_| {
+                        if expect_head.is_some()
+                            || into.is_some()
+                            || ps.is_some()
+                            || *wip
+                            || !reviewers.is_empty()
+                            || deliver != "land"
+                        {
+                            return Err(crate::error::Error::usage(
+                                "Change review options do not apply to a Task Revision",
+                            ));
+                        }
+                        let actor = crate::change::claim::claim_agent(options.agent.as_deref())?;
+                        let repo = crate::repo::open_for_commit(&ctx.top)?;
+                        crate::task_storage::store::review::start(
+                            &repo,
+                            reference,
+                            &actor,
+                            *no_worktree,
+                            base.as_deref(),
+                        )
+                    });
+                    return match result {
+                        Ok(started) => {
+                            let output = json!({"revision":started.revision,"session":started.session,"worktree":started.worktree,"warnings":started.warnings});
+                            if options.json {
+                                println!("{output}");
+                            } else {
+                                for warning in &started.warnings {
+                                    eprintln!("warning: {warning}");
+                                }
+                                println!(
+                                    "Review {} started for {}",
+                                    started.session, started.revision
+                                );
+                            }
+                            0
+                        }
+                        Err(error) => {
+                            if options.json {
+                                println!("{}", json!({"error":error.to_string()}));
+                            } else {
+                                eprintln!("{error}");
+                            }
+                            error.exit_code()
+                        }
+                    };
+                }
+            }
+        }
         let options = self.options();
         let json = options.json;
         let wire = match &self {
@@ -327,6 +721,10 @@ impl Command {
             )
         };
         match self {
+            Self::Finish { .. } => Err(Issue::new(2, "usage", "Task review finish could not run")),
+            Self::Withdraw { .. } => {
+                Err(Issue::new(2, "usage", "Task vote withdrawal could not run"))
+            }
             Self::Start {
                 changelog,
                 change,
@@ -580,6 +978,13 @@ impl Command {
                 reply_to,
                 ..
             } => {
+                let head = head.ok_or_else(|| Issue::new(2, "usage", "--head is required"))?;
+                let file = file.ok_or_else(|| Issue::new(2, "usage", "--file is required"))?;
+                let line = line.ok_or_else(|| Issue::new(2, "usage", "--line is required"))?;
+                let severity =
+                    severity.ok_or_else(|| Issue::new(2, "usage", "--severity is required"))?;
+                let message =
+                    message.ok_or_else(|| Issue::new(2, "usage", "--text is required"))?;
                 let (subject, ps) = for_head(ctx, &head)?;
                 let prefix = format!("{}/{}#", subject.change.id, ps.number);
                 let reply_to =
@@ -630,6 +1035,7 @@ impl Command {
                 note,
                 ..
             } => {
+                let head = head.ok_or_else(|| Issue::new(2, "usage", "--head is required"))?;
                 if !(resolved || skipped || withdrawn || reopen) {
                     return Err(Issue::new(2, "usage", "select one resolution action"));
                 }

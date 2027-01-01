@@ -1,0 +1,4311 @@
+#[path = "common/isolate.rs"]
+mod isolate;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn id_key(id: stw::task_storage::Id) -> String {
+    let mut bytes = [0; 16];
+    bytes[3..].copy_from_slice(&id.0);
+    let bits = u128::from_be_bytes(bytes) | (1 << 104);
+    let alphabet = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    (0..21)
+        .rev()
+        .map(|n| alphabet[((bits >> (n * 5)) & 31) as usize] as char)
+        .collect()
+}
+
+struct Fixture {
+    root: PathBuf,
+    author: PathBuf,
+    revision: String,
+    head: String,
+    claim: String,
+    binding: Vec<u8>,
+    _dir: tempfile::TempDir,
+}
+
+impl Fixture {
+    fn event(&self, sequence: usize) -> stw::task_storage::ReviewEvent {
+        let path = format!("refs/stw/v2/private-review:events/{sequence:020}.cbor");
+        let output = Command::new("git")
+            .current_dir(&self.root)
+            .args(["show", &path])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let stw::task_storage::Document::Known(stw::task_storage::Entry::ReviewEvent(event)) =
+            stw::task_storage::Document::read(&output.stdout).unwrap()
+        else {
+            panic!("expected review event")
+        };
+        event
+    }
+    fn git(&self, dir: &Path, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    fn stw(&self, dir: &Path, actor: &str, args: &[&str]) -> std::process::Output {
+        Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(dir)
+            .env("STW_ACTOR", actor)
+            .env("STW_TASK_WORKTREES", self.root.join("worktrees"))
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    fn run(&self, dir: &Path, actor: &str, args: &[&str]) -> String {
+        let output = self.stw(dir, actor, args);
+        assert!(output.status.success(), "stw {args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    fn saved() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        std::fs::create_dir(&root).unwrap();
+        let mut f = Self {
+            root,
+            author: PathBuf::new(),
+            revision: String::new(),
+            head: String::new(),
+            claim: String::new(),
+            binding: Vec::new(),
+            _dir: dir,
+        };
+        f.git(&f.root, &["init", "-b", "main"]);
+        f.git(&f.root, &["config", "user.name", "Example"]);
+        f.git(&f.root, &["config", "user.email", "example@example.test"]);
+        std::fs::write(f.root.join("README.md"), "before\n").unwrap();
+        f.git(&f.root, &["add", "README.md"]);
+        f.git(&f.root, &["commit", "-m", "initial"]);
+        f.run(&f.root, "author", &["init"]);
+        let started: serde_json::Value = serde_json::from_str(&f.run(
+            &f.root,
+            "author",
+            &["task", "create", "review example", "--start", "--json"],
+        ))
+        .unwrap();
+        f.author = PathBuf::from(started["worktree"].as_str().unwrap());
+        std::fs::write(f.author.join("README.md"), "after\n").unwrap();
+        f.run(&f.author, "author", &["commit", "-m", "work"]);
+        f.head = f.git(&f.author, &["rev-parse", "HEAD"]);
+        let task = started["id"].as_str().unwrap();
+        f.claim = f.git(
+            &f.root,
+            &[
+                "rev-parse",
+                &format!("refs/stw/v2/state:claims/{task}.json"),
+            ],
+        );
+        let admin = f.git(&f.author, &["rev-parse", "--absolute-git-dir"]);
+        f.binding = std::fs::read(PathBuf::from(admin).join("stw-task-binding")).unwrap();
+        let finished: serde_json::Value = serde_json::from_str(&f.run(
+            &f.author,
+            "author",
+            &["task", "finish", "--save", "--json"],
+        ))
+        .unwrap();
+        f.revision = finished["result"].as_str().unwrap().to_owned();
+        f
+    }
+}
+
+#[test]
+fn s01_start_pins_saved_revision_in_a_separate_worktree() {
+    let f = Fixture::saved();
+    let before = f.git(&f.root, &["rev-parse", "main"]);
+    let output = f.stw(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--json"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["revision"], f.revision);
+    let review = PathBuf::from(result["worktree"].as_str().expect("review worktree"));
+    assert_ne!(review, f.author);
+    assert_eq!(f.git(&review, &["rev-parse", "HEAD"]), f.head);
+    assert_eq!(f.git(&f.root, &["rev-parse", "main"]), before);
+}
+
+#[test]
+fn s02_start_without_worktree_pins_the_same_revision() {
+    let f = Fixture::saved();
+    let before = f.git(&f.root, &["worktree", "list", "--porcelain"]);
+    let output = f.stw(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree", "--json"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["revision"], f.revision);
+    assert!(result["session"].as_str().is_some());
+    assert!(result["worktree"].is_null());
+    assert_eq!(f.git(&f.root, &["worktree", "list", "--porcelain"]), before);
+}
+
+#[test]
+fn s03a_moved_target_warns_without_changing_reviewed_head() {
+    let f = Fixture::saved();
+    std::fs::write(f.root.join("new.txt"), "new target\n").unwrap();
+    f.git(&f.root, &["add", "new.txt"]);
+    f.git(&f.root, &["commit", "-m", "move target"]);
+    let target = f.git(&f.root, &["rev-parse", "HEAD"]);
+    let result: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--json"],
+    ))
+    .unwrap();
+    assert_eq!(result["revision"], f.revision);
+    assert!(
+        result["warnings"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row
+                .as_str()
+                .is_some_and(|text| text.contains("refs/heads/main") && text.contains("moved")))),
+        "{result}"
+    );
+    let checkout = PathBuf::from(result["worktree"].as_str().expect("review worktree"));
+    assert_eq!(f.git(&checkout, &["rev-parse", "HEAD"]), f.head);
+    assert_eq!(f.git(&f.root, &["rev-parse", "main"]), target);
+}
+
+#[test]
+fn s03_newer_unsaved_task_records_warn_without_claim_transfer() {
+    let f = Fixture::saved();
+    let task = f.revision.split('/').next().unwrap();
+    // Reopen is not yet a command: restore only this fixture's original claim.
+    let current = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let index = f._dir.path().join("reopened-index");
+    let git_index = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&f.root)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git_index(&["read-tree", &current]);
+    git_index(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{},claims/{task}.json", f.claim),
+    ]);
+    let tree = git_index(&["write-tree"]);
+    let reopened = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &current,
+            "-m",
+            "synthetic reopened task",
+        ],
+    );
+    f.git(
+        &f.root,
+        &["update-ref", "refs/stw/v2/state", &reopened, &current],
+    );
+    let admin = f.git(&f.author, &["rev-parse", "--absolute-git-dir"]);
+    std::fs::write(PathBuf::from(admin).join("stw-task-binding"), &f.binding).unwrap();
+    let author = f.author.clone();
+    std::fs::write(author.join("README.md"), "newer work\n").unwrap();
+    f.run(&author, "author", &["commit", "-m", "newer work"]);
+    let newer = f.git(&author, &["rev-parse", "HEAD"]);
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let result: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--json"],
+    ))
+    .unwrap();
+    assert!(
+        result["warnings"].as_array().is_some_and(|rows| rows
+            .iter()
+            .any(|row| row.as_str().is_some_and(|text| text.contains("unsaved")))),
+        "{result}"
+    );
+    let checkout = PathBuf::from(result["worktree"].as_str().unwrap());
+    assert_eq!(f.git(&checkout, &["rev-parse", "HEAD"]), f.head);
+    assert_eq!(f.git(&author, &["rev-parse", "HEAD"]), newer);
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+}
+
+fn save_second_revision(f: &Fixture) -> String {
+    let task = f.revision.split('/').next().unwrap();
+    // Reopen has no CLI yet; restore this fixture's own claim and binding only.
+    let current = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let index = f._dir.path().join("second-revision-index");
+    let git_index = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&f.root)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git_index(&["read-tree", &current]);
+    git_index(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{},claims/{task}.json", f.claim),
+    ]);
+    let tree = git_index(&["write-tree"]);
+    let reopened = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &current,
+            "-m",
+            "synthetic reopened task",
+        ],
+    );
+    f.git(
+        &f.root,
+        &["update-ref", "refs/stw/v2/state", &reopened, &current],
+    );
+    let admin = f.git(&f.author, &["rev-parse", "--absolute-git-dir"]);
+    std::fs::write(PathBuf::from(admin).join("stw-task-binding"), &f.binding).unwrap();
+    std::fs::write(f.author.join("README.md"), "second revision\n").unwrap();
+    f.run(&f.author, "author", &["commit", "-m", "second revision"]);
+    let result: serde_json::Value =
+        serde_json::from_str(&f.run(&f.author, "author", &["task", "finish", "--save", "--json"]))
+            .unwrap();
+    result["result"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn s08_delta_review_pins_the_earlier_occurrence_and_current_revision() {
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "first-reviewer",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let first = f.event(1);
+    let second_revision = save_second_revision(&f);
+    assert_ne!(second_revision, f.revision);
+    let result: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "start",
+            &second_revision,
+            "--base",
+            &f.revision,
+            "--no-worktree",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(result["revision"], second_revision);
+    let second = f.event(2);
+    assert_ne!(first.occurrence, second.occurrence);
+    assert!(
+        matches!(second.payload, stw::task_storage::ReviewPayload::Start { delta: Some(id), .. } if id == first.occurrence)
+    );
+}
+
+#[test]
+fn s08a_full_review_of_second_revision_has_no_delta_base() {
+    let f = Fixture::saved();
+    let second_revision = save_second_revision(&f);
+    assert!(second_revision.ends_with("/2"), "{second_revision}");
+    let result: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "start",
+            &second_revision,
+            "--no-worktree",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(result["revision"], second_revision);
+    let event = f.event(1);
+    assert_eq!(event.number, 2);
+    assert!(matches!(
+        event.payload,
+        stw::task_storage::ReviewPayload::Start { delta: None, .. }
+    ));
+}
+
+fn assert_delta_refused_without_history(f: &Fixture, revision: &str, base: &str, message: &str) {
+    let before = f.git(
+        &f.root,
+        &[
+            "for-each-ref",
+            "--format=%(refname) %(objectname)",
+            "refs/stw/v2/private-review",
+        ],
+    );
+    let result = f.stw(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "start",
+            revision,
+            "--base",
+            base,
+            "--no-worktree",
+            "--json",
+        ],
+    );
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains(message),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(
+            &f.root,
+            &[
+                "for-each-ref",
+                "--format=%(refname) %(objectname)",
+                "refs/stw/v2/private-review"
+            ]
+        ),
+        before
+    );
+}
+
+#[test]
+fn s09_delta_requires_an_existing_base() {
+    let f = Fixture::saved();
+    let second = save_second_revision(&f);
+    let task = f.revision.split('/').next().unwrap();
+    assert_delta_refused_without_history(&f, &second, &format!("{task}/999"), "no saved Revision");
+}
+
+#[test]
+fn s09a_delta_cannot_compare_a_revision_with_itself() {
+    let f = Fixture::saved();
+    assert_delta_refused_without_history(&f, &f.revision, &f.revision, "earlier saved Revision");
+}
+
+#[test]
+fn s09b_delta_cannot_compare_against_a_newer_revision() {
+    let f = Fixture::saved();
+    let second = save_second_revision(&f);
+    assert_delta_refused_without_history(&f, &f.revision, &second, "earlier saved Revision");
+}
+
+#[test]
+fn s09c_delta_base_cannot_belong_to_another_task() {
+    let f = Fixture::saved();
+    let second = save_second_revision(&f);
+    let other: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "author",
+        &["task", "create", "other task", "--start", "--json"],
+    ))
+    .unwrap();
+    let other_worktree = PathBuf::from(other["worktree"].as_str().unwrap());
+    std::fs::write(other_worktree.join("other.txt"), "other task\n").unwrap();
+    f.run(&other_worktree, "author", &["add", "--", "other.txt"]);
+    f.run(
+        &other_worktree,
+        "author",
+        &["commit", "-m", "other task work"],
+    );
+    let other_saved: serde_json::Value = serde_json::from_str(&f.run(
+        &other_worktree,
+        "author",
+        &["task", "finish", "--save", "--json"],
+    ))
+    .unwrap();
+    let other_revision = other_saved["result"].as_str().unwrap();
+    assert!(other_revision.ends_with("/1"));
+    assert_delta_refused_without_history(&f, &second, other_revision, "same Task");
+}
+
+#[test]
+fn s04_a_moving_branch_is_not_a_saved_revision() {
+    let f = Fixture::saved();
+    let before = f.git(
+        &f.root,
+        &[
+            "for-each-ref",
+            "--format=%(refname) %(objectname)",
+            "refs/stw/v2/private-review",
+        ],
+    );
+    let worktrees = f.git(&f.root, &["worktree", "list", "--porcelain"]);
+    let output = f.stw(&f.root, "reviewer", &["review", "start", "main", "--json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(error["code"], "not-a-change");
+    assert!(
+        error["message"].as_str().unwrap().contains("in no change"),
+        "{error}"
+    );
+    let native = f.stw(
+        &f.root,
+        "reviewer",
+        &["review", "start", "main", "--no-worktree", "--json"],
+    );
+    assert_eq!(native.status.code(), Some(2), "{native:?}");
+    let error: serde_json::Value = serde_json::from_slice(&native.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("saved Task Revision"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(
+            &f.root,
+            &[
+                "for-each-ref",
+                "--format=%(refname) %(objectname)",
+                "refs/stw/v2/private-review"
+            ]
+        ),
+        before
+    );
+    assert_eq!(
+        f.git(&f.root, &["worktree", "list", "--porcelain"]),
+        worktrees
+    );
+}
+
+#[test]
+fn s04a_finished_unsaved_task_names_the_save_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("repo");
+    std::fs::create_dir(&root).unwrap();
+    let f = Fixture {
+        root,
+        author: PathBuf::new(),
+        revision: String::new(),
+        head: String::new(),
+        claim: String::new(),
+        binding: Vec::new(),
+        _dir: dir,
+    };
+    f.git(&f.root, &["init", "-b", "main"]);
+    f.git(&f.root, &["config", "user.name", "Example"]);
+    f.git(&f.root, &["config", "user.email", "example@example.test"]);
+    std::fs::write(f.root.join("README.md"), "before\n").unwrap();
+    f.git(&f.root, &["add", "README.md"]);
+    f.git(&f.root, &["commit", "-m", "initial"]);
+    f.run(&f.root, "author", &["init"]);
+    let started: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "author",
+        &["task", "create", "unsaved task", "--start", "--json"],
+    ))
+    .unwrap();
+    let task = started["id"].as_str().unwrap();
+    let worktree = PathBuf::from(started["worktree"].as_str().unwrap());
+    std::fs::write(worktree.join("README.md"), "finished\n").unwrap();
+    f.run(&worktree, "author", &["commit", "-m", "finish work"]);
+    f.run(&worktree, "author", &["task", "finish"]);
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let saved_paths = f.git(
+        &f.root,
+        &[
+            "ls-tree",
+            "-r",
+            "--name-only",
+            &state,
+            &format!("revisions/{task}"),
+        ],
+    );
+    assert!(saved_paths.is_empty(), "{saved_paths}");
+    let revision = format!("{task}/1");
+    let output = f.stw(
+        &f.root,
+        "reviewer",
+        &["review", "start", &revision, "--no-worktree", "--json"],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("stw task save {task}")),
+        "{error}"
+    );
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+    assert!(f
+        .git(
+            &f.root,
+            &[
+                "for-each-ref",
+                "--format=%(refname)",
+                "refs/stw/v2/private-review"
+            ]
+        )
+        .is_empty());
+}
+
+#[test]
+fn s04b_missing_revision_number_is_not_replaced() {
+    let f = Fixture::saved();
+    let task = f.revision.split('/').next().unwrap();
+    let before = f.git(
+        &f.root,
+        &[
+            "for-each-ref",
+            "--format=%(refname) %(objectname)",
+            "refs/stw/v2/private-review",
+        ],
+    );
+    let output = f.stw(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "start",
+            &format!("{task}/999"),
+            "--no-worktree",
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("no saved Revision"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(
+            &f.root,
+            &[
+                "for-each-ref",
+                "--format=%(refname) %(objectname)",
+                "refs/stw/v2/private-review"
+            ]
+        ),
+        before
+    );
+}
+
+#[test]
+fn s04c_ambiguous_task_prefix_requires_a_unique_reference() {
+    let f = Fixture::saved();
+    let task = f.revision.split('/').next().unwrap();
+    let prefix = &task[..4];
+    let other = format!("{prefix}{}", "Z".repeat(17));
+    assert!(other.as_str() > task);
+    let original = format!("tasks/{}/{}.cbor", &task[..2], task);
+    let duplicate = format!("tasks/{}/{}.cbor", &task[..2], other);
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let blob = f.git(&f.root, &["rev-parse", &format!("{state}:{original}")]);
+    let index = f._dir.path().join("ambiguous-task-index");
+    let indexed = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&f.root)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    indexed(&["read-tree", &state]);
+    indexed(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{blob},{duplicate}"),
+    ]);
+    let tree = indexed(&["write-tree"]);
+    let ambiguous = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &state,
+            "-m",
+            "synthetic ambiguous task prefix",
+        ],
+    );
+    f.git(
+        &f.root,
+        &["update-ref", "refs/stw/v2/state", &ambiguous, &state],
+    );
+    f.run(
+        &f.root,
+        "reviewer-a",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let output = f.stw(
+        &f.root,
+        "reviewer-b",
+        &[
+            "review",
+            "start",
+            &format!("{prefix}/1"),
+            "--no-worktree",
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains("ambiguous"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+}
+
+#[test]
+fn s06_reviewers_have_separate_sessions() {
+    let f = Fixture::saved();
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let args = ["review", "start", &f.revision, "--json"];
+    let a: serde_json::Value = serde_json::from_str(&f.run(&f.root, "reviewer-a", &args)).unwrap();
+    let b: serde_json::Value = serde_json::from_str(&f.run(&f.root, "reviewer-b", &args)).unwrap();
+    assert_ne!(a["session"], b["session"]);
+    assert_eq!(a["revision"], b["revision"]);
+    let first = PathBuf::from(a["worktree"].as_str().unwrap());
+    let second = PathBuf::from(b["worktree"].as_str().unwrap());
+    assert_ne!(first, second);
+    assert_ne!(first, f.author);
+    assert_ne!(second, f.author);
+    assert_eq!(f.git(&first, &["rev-parse", "HEAD"]), f.head);
+    assert_eq!(f.git(&second, &["rev-parse", "HEAD"]), f.head);
+    std::fs::write(first.join("not-author.txt"), "not author work\n").unwrap();
+    let denied = f.stw(&first, "reviewer-a", &["commit", "-m", "not author"]);
+    assert!(!denied.status.success(), "{denied:?}");
+    assert_eq!(f.git(&first, &["rev-parse", "HEAD"]), f.head);
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), before);
+}
+
+#[test]
+fn s10_saved_newer_revision_warns_but_finishes_the_original() {
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let start = f.event(1);
+    let second = save_second_revision(&f);
+    assert!(second.ends_with("/2"));
+    let vote: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "finish",
+            "--vote",
+            "+1",
+            "-m",
+            "Reviewed original",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(vote["revision"], f.revision);
+    assert!(
+        vote["warnings"].as_array().is_some_and(|rows| rows
+            .iter()
+            .any(|row| row.as_str().is_some_and(|text| text.contains("newer")))),
+        "{vote}"
+    );
+    let event = f.event(2);
+    assert_eq!(event.occurrence, start.occurrence);
+    assert_eq!(event.number, 1);
+    assert!(matches!(
+        event.payload,
+        stw::task_storage::ReviewPayload::Vote { value: 1, .. }
+    ));
+    f.run(
+        &f.root,
+        "reviewer-b",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let text = f.stw(
+        &f.root,
+        "reviewer-b",
+        &[
+            "review",
+            "finish",
+            "--vote",
+            "+1",
+            "-m",
+            "Reviewed original",
+        ],
+    );
+    assert!(text.status.success(), "{text:?}");
+    assert!(
+        String::from_utf8_lossy(&text.stderr).contains("newer"),
+        "{text:?}"
+    );
+    assert_eq!(f.event(4).occurrence, start.occurrence);
+}
+
+fn add_identical_occurrence(
+    f: &Fixture,
+    number_index: u64,
+    previous: stw::task_storage::Id,
+) -> String {
+    use std::io::Write;
+    use std::process::Stdio;
+    let first = f.event(1);
+    let task = f.revision.split('/').next().unwrap();
+    let path = format!("revisions/{task}/numbers/1.cbor");
+    let number = Command::new("git")
+        .current_dir(&f.root)
+        .args(["show", &format!("refs/stw/v2/state:{path}")])
+        .output()
+        .unwrap();
+    assert!(number.status.success(), "{number:?}");
+    let stw::task_storage::Document::Known(stw::task_storage::Entry::Number(mut number)) =
+        stw::task_storage::Document::read(&number.stdout).unwrap()
+    else {
+        panic!("expected number")
+    };
+    let first_key = first.occurrence;
+    assert_eq!(number.occurrence, first_key);
+    let old_name = id_key(first_key);
+    let old_path = format!("revisions/{task}/occurrences/{old_name}.cbor");
+    let occurrence = Command::new("git")
+        .current_dir(&f.root)
+        .args(["show", &format!("refs/stw/v2/state:{old_path}")])
+        .output()
+        .unwrap();
+    assert!(occurrence.status.success(), "{occurrence:?}");
+    let stw::task_storage::Document::Known(stw::task_storage::Entry::Occurrence(mut occurrence)) =
+        stw::task_storage::Document::read(&occurrence.stdout).unwrap()
+    else {
+        panic!("expected occurrence")
+    };
+    let second_id = stw::task_storage::Id([number_index as u8; 13]);
+    assert_ne!(second_id, first_key);
+    occurrence.id = second_id;
+    occurrence.previous = Some(previous);
+    number.number = number_index;
+    number.occurrence = second_id;
+    let hash_blob = |bytes: Vec<u8>| {
+        let mut child = Command::new("git")
+            .current_dir(&f.root)
+            .args(["hash-object", "-w", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(&bytes).unwrap();
+        let result = child.wait_with_output().unwrap();
+        assert!(result.status.success());
+        String::from_utf8(result.stdout).unwrap().trim().to_owned()
+    };
+    let occurrence_blob = hash_blob(
+        stw::task_storage::Entry::Occurrence(occurrence)
+            .bytes()
+            .unwrap(),
+    );
+    let number_blob = hash_blob(stw::task_storage::Entry::Number(number).bytes().unwrap());
+    let tip = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let index = f
+        ._dir
+        .path()
+        .join(format!("identical-occurrence-index-{number_index}"));
+    let indexed = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&f.root)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    indexed(&["read-tree", &tip]);
+    indexed(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!(
+            "100644,{occurrence_blob},revisions/{task}/occurrences/{}.cbor",
+            id_key(second_id)
+        ),
+    ]);
+    indexed(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{number_blob},revisions/{task}/numbers/{number_index}.cbor"),
+    ]);
+    let tree = indexed(&["write-tree"]);
+    let next = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &tip,
+            "-m",
+            "synthetic later occurrence",
+        ],
+    );
+    f.git(&f.root, &["update-ref", "refs/stw/v2/state", &next, &tip]);
+    format!("{task}/{number_index}")
+}
+
+#[test]
+fn s05_same_head_in_two_tasks_keeps_their_occurrences_separate() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let first = f.event(1);
+    let task = f.revision.split('/').next().unwrap();
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let read = |path: &str| {
+        let output = Command::new("git")
+            .current_dir(&f.root)
+            .args(["show", &format!("{state}:{path}")])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        match stw::task_storage::Document::read(&output.stdout).unwrap() {
+            stw::task_storage::Document::Known(entry) => entry,
+            _ => panic!("expected known entry"),
+        }
+    };
+    let stw::task_storage::Entry::Task(mut other_task) =
+        read(&format!("tasks/{}/{task}.cbor", &task[..2]))
+    else {
+        panic!("expected Task")
+    };
+    let digest: String = first
+        .revision
+        .digest
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let stw::task_storage::Entry::Manifest(mut other_manifest) =
+        read(&format!("revisions/{task}/manifests/{digest}.cbor"))
+    else {
+        panic!("expected manifest")
+    };
+    let stw::task_storage::Entry::Occurrence(mut other_occurrence) = read(&format!(
+        "revisions/{task}/occurrences/{}.cbor",
+        id_key(first.occurrence)
+    )) else {
+        panic!("expected occurrence")
+    };
+    let stw::task_storage::Entry::Number(mut other_number) =
+        read(&format!("revisions/{task}/numbers/1.cbor"))
+    else {
+        panic!("expected number")
+    };
+    let other_id = stw::task_storage::Id([3; 13]);
+    let other_occurrence_id = stw::task_storage::Id([4; 13]);
+    assert_ne!(other_id, first.task);
+    other_task.id = other_id;
+    other_manifest.task = other_id;
+    let other_revision = other_manifest.revision().unwrap();
+    other_occurrence.id = other_occurrence_id;
+    other_occurrence.task = other_id;
+    other_occurrence.revision = other_revision.clone();
+    other_occurrence.previous = None;
+    other_number.task = other_id;
+    other_number.occurrence = other_occurrence_id;
+    let hash_blob = |bytes: Vec<u8>| {
+        let mut child = Command::new("git")
+            .current_dir(&f.root)
+            .args(["hash-object", "-w", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(&bytes).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let other_name = id_key(other_id);
+    let other_digest: String = other_revision
+        .digest
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let blobs = [
+        (
+            format!("tasks/{}/{other_name}.cbor", &other_name[..2]),
+            hash_blob(stw::task_storage::Entry::Task(other_task).bytes().unwrap()),
+        ),
+        (
+            format!("revisions/{other_name}/manifests/{other_digest}.cbor"),
+            hash_blob(
+                stw::task_storage::Entry::Manifest(other_manifest)
+                    .bytes()
+                    .unwrap(),
+            ),
+        ),
+        (
+            format!(
+                "revisions/{other_name}/occurrences/{}.cbor",
+                id_key(other_occurrence_id)
+            ),
+            hash_blob(
+                stw::task_storage::Entry::Occurrence(other_occurrence)
+                    .bytes()
+                    .unwrap(),
+            ),
+        ),
+        (
+            format!("revisions/{other_name}/numbers/1.cbor"),
+            hash_blob(
+                stw::task_storage::Entry::Number(other_number)
+                    .bytes()
+                    .unwrap(),
+            ),
+        ),
+    ];
+    let index = f._dir.path().join("same-head-other-task-index");
+    let indexed = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&f.root)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    indexed(&["read-tree", &state]);
+    for (path, blob) in blobs {
+        indexed(&[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("100644,{blob},{path}"),
+        ]);
+    }
+    let tree = indexed(&["write-tree"]);
+    let next = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &state,
+            "-m",
+            "synthetic Task with same head",
+        ],
+    );
+    f.git(&f.root, &["update-ref", "refs/stw/v2/state", &next, &state]);
+    let reference = format!("{other_name}/1");
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &reference, "--no-worktree"],
+    );
+    let second = f.event(2);
+    assert_ne!(first.task, second.task);
+    assert_ne!(first.occurrence, second.occurrence);
+    assert!(
+        matches!((&first.payload, &second.payload), (stw::task_storage::ReviewPayload::Start { head: a, .. }, stw::task_storage::ReviewPayload::Start { head: b, .. }) if a == b)
+    );
+    let status: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "observer",
+        &["review", "status", &reference, "--json"],
+    ))
+    .unwrap();
+    assert_eq!(status["events"].as_array().unwrap().len(), 1);
+    assert_eq!(status["events"][0]["revision"], reference);
+}
+
+#[test]
+fn s05a_same_manifest_occurrences_have_separate_review_histories() {
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "reviewer-a",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let first = f.event(1);
+    add_identical_occurrence(&f, 2, first.occurrence);
+    let third = add_identical_occurrence(&f, 3, stw::task_storage::Id([2; 13]));
+    f.run(
+        &f.root,
+        "reviewer-b",
+        &["review", "start", &third, "--no-worktree"],
+    );
+    let third_start = f.event(2);
+    assert_eq!(first.revision, third_start.revision);
+    assert_ne!(first.occurrence, third_start.occurrence);
+    assert_eq!(third_start.number, 3);
+    f.run(
+        &f.root,
+        "reviewer-b",
+        &[
+            "review",
+            "comment",
+            "--file",
+            "README.md",
+            "--line",
+            "1",
+            "Third occurrence",
+        ],
+    );
+    let finding = f.event(3);
+    assert_eq!(finding.occurrence, third_start.occurrence);
+    assert_eq!(finding.number, 3);
+    assert_ne!(finding.occurrence, first.occurrence);
+}
+
+#[test]
+fn s10a_new_occurrence_with_same_manifest_still_warns_on_finish() {
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let first = f.event(1);
+    let second = add_identical_occurrence(&f, 2, first.occurrence);
+    f.run(
+        &f.root,
+        "other-reviewer",
+        &["review", "start", &second, "--no-worktree"],
+    );
+    let second_event = f.event(2);
+    assert_eq!(second_event.revision, first.revision);
+    assert_ne!(second_event.occurrence, first.occurrence);
+    let result: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "finish",
+            "--vote",
+            "+1",
+            "-m",
+            "Reviewed first",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(result["revision"], f.revision);
+    assert!(
+        result["warnings"].as_array().is_some_and(|rows| rows
+            .iter()
+            .any(|row| row.as_str().is_some_and(|text| text.contains("newer")))),
+        "{result}"
+    );
+    assert_eq!(f.event(3).occurrence, first.occurrence);
+}
+
+#[test]
+fn s06a_explicit_revision_selects_only_its_open_session() {
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let first = f.event(1);
+    let second = save_second_revision(&f);
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &second, "--no-worktree"],
+    );
+    let second_start = f.event(2);
+    let finding: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "comment",
+            "--revision",
+            &second,
+            "--file",
+            "README.md",
+            "--line",
+            "1",
+            "Second session",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(finding["revision"], second);
+    assert_eq!(f.event(3).session, second_start.session);
+    assert_ne!(f.event(3).session, first.session);
+    let vote: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "finish",
+            "--revision",
+            &second,
+            "--vote",
+            "+1",
+            "-m",
+            "Reviewed second",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(vote["revision"], second);
+    assert_eq!(f.event(4).session, second_start.session);
+}
+
+#[test]
+fn s06b_ambiguous_session_requires_explicit_revision() {
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let second = save_second_revision(&f);
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &second, "--no-worktree"],
+    );
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let comment = f.stw(
+        &f.root,
+        "reviewer",
+        &["review", "comment", "No selection", "--json"],
+    );
+    let finish = f.stw(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "finish",
+            "--vote",
+            "+1",
+            "-m",
+            "No selection",
+            "--json",
+        ],
+    );
+    assert_eq!(
+        (comment.status.code(), finish.status.code()),
+        (Some(2), Some(2)),
+        "comment={comment:?}; finish={finish:?}"
+    );
+    let error: serde_json::Value = serde_json::from_slice(&comment.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("multiple review sessions"),
+        "{error}"
+    );
+
+    let error: serde_json::Value = serde_json::from_slice(&finish.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("multiple review sessions"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+}
+
+#[test]
+fn s07_another_actor_cannot_finish_the_reviewers_session() {
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "reviewer-a",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let result = f.stw(
+        &f.root,
+        "reviewer-b",
+        &[
+            "review",
+            "finish",
+            "--changes",
+            "-m",
+            "Not my session",
+            "--json",
+        ],
+    );
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("start a review session"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+}
+
+#[test]
+fn s10a_finish_refuses_when_the_bound_manifest_is_missing() {
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let task = f.revision.split('/').next().unwrap();
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let paths = f.git(
+        &f.root,
+        &[
+            "ls-tree",
+            "-r",
+            "--name-only",
+            &state,
+            &format!("revisions/{task}/manifests"),
+        ],
+    );
+    assert_eq!(paths.lines().count(), 1, "{paths}");
+    let index = f._dir.path().join("missing-manifest-index");
+    let indexed = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&f.root)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    indexed(&["read-tree", &state]);
+    indexed(&["update-index", "--force-remove", "--", paths.trim()]);
+    let tree = indexed(&["write-tree"]);
+    let damaged = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &state,
+            "-m",
+            "synthetic missing saved manifest",
+        ],
+    );
+    f.git(
+        &f.root,
+        &["update-ref", "refs/stw/v2/state", &damaged, &state],
+    );
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let head = f.git(&f.author, &["rev-parse", "HEAD"]);
+    let output = f.stw(
+        &f.root,
+        "reviewer",
+        &[
+            "review", "finish", "--vote", "+1", "-m", "Reviewed", "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains("Revision"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+    assert_eq!(f.git(&f.author, &["rev-parse", "HEAD"]), head);
+}
+
+#[test]
+fn s11_start_resumes_the_same_open_session() {
+    let f = Fixture::saved();
+    let args = ["review", "start", &f.revision, "--json"];
+    let a = f.run(&f.root, "reviewer", &args);
+    let after_first = f.git(&f.root, &["worktree", "list", "--porcelain"]);
+    let b = f.run(&f.root, "reviewer", &args);
+    assert_eq!(a, b);
+    assert_eq!(
+        f.git(&f.root, &["worktree", "list", "--porcelain"]),
+        after_first
+    );
+    assert_eq!(
+        f.git(
+            &f.root,
+            &["rev-list", "--count", "refs/stw/v2/private-review"]
+        ),
+        "1"
+    );
+}
+
+fn finding_fixture(kind: Option<&str>) -> (Fixture, serde_json::Value) {
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree", "--json"],
+    );
+    let mut args = vec![
+        "review",
+        "comment",
+        "--file",
+        "README.md",
+        "--line",
+        "1",
+        "--json",
+    ];
+    if let Some(kind) = kind {
+        args.push(kind);
+    }
+    args.push("Check this line");
+    let result = serde_json::from_str(&f.run(&f.root, "reviewer", &args)).unwrap();
+    (f, result)
+}
+
+#[test]
+fn f01_comment_defaults_to_info_on_pinned_line() {
+    let (f, finding) = finding_fixture(None);
+    assert_eq!(finding["classification"], "info");
+    assert!(finding["id"].as_str().is_some());
+    assert_eq!(finding["revision"], f.revision);
+    assert_eq!(finding["location"]["file"], "README.md");
+    assert_eq!(finding["location"]["line"], 1);
+    assert!(
+        matches!(f.event(2).payload, stw::task_storage::ReviewPayload::Finding {
+        classification: 1, ref text, ref file, line: Some(1),
+    } if text == "Check this line" && file.as_deref() == Some("README.md"))
+    );
+    assert_eq!(
+        f.git(
+            &f.root,
+            &["rev-list", "--count", "refs/stw/v2/private-review"]
+        ),
+        "2"
+    );
+}
+
+#[test]
+fn f01a_nit_is_recorded_as_nit() {
+    let (f, finding) = finding_fixture(Some("--nit"));
+    assert_eq!(finding["classification"], "nit");
+    assert!(finding["id"].as_str().is_some());
+    assert!(matches!(
+        f.event(2).payload,
+        stw::task_storage::ReviewPayload::Finding {
+            classification: 2,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn f01b_blocking_finding_is_recorded_without_a_vote() {
+    let (f, finding) = finding_fixture(Some("--blocking"));
+    assert_eq!(finding["classification"], "blocking");
+    assert!(finding["id"].as_str().is_some());
+    assert!(matches!(
+        f.event(2).payload,
+        stw::task_storage::ReviewPayload::Finding {
+            classification: 3,
+            ..
+        }
+    ));
+    assert_eq!(
+        f.git(
+            &f.root,
+            &["rev-list", "--count", "refs/stw/v2/private-review"]
+        ),
+        "2"
+    );
+}
+
+#[test]
+fn f02_empty_finding_is_refused_without_an_event() {
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let output = f.stw(&f.root, "reviewer", &["review", "comment", " ", "--json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains("finding"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+}
+
+#[test]
+fn f02a_conflicting_finding_classes_are_refused_without_an_event() {
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let output = f.stw(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "comment",
+            "--nit",
+            "--blocking",
+            "Contradiction",
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        text.contains("--nit") && text.contains("--blocking"),
+        "{output:?}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+}
+
+#[test]
+fn f02b_nonexistent_finding_line_is_refused_without_an_event() {
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let output = f.stw(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "comment",
+            "--file",
+            "README.md",
+            "--line",
+            "999",
+            "Out of range",
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains("line is absent"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+}
+
+#[test]
+fn f02c_finding_cannot_embed_a_review_protocol_line() {
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    for text in [
+        "Ordinary note\nReview: CLEAR head=pretend",
+        "  Carried-over: forged",
+    ] {
+        let result = f.stw(&f.root, "reviewer", &["review", "comment", text, "--json"]);
+        assert_eq!(result.status.code(), Some(2), "{result:?}");
+        let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert!(
+            error["error"].as_str().unwrap().contains("protocol"),
+            "{error}"
+        );
+    }
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "comment", "The word Review: is quoted here"],
+    );
+}
+
+#[test]
+fn f03_author_replies_to_the_original_finding() {
+    let (f, finding) = finding_fixture(Some("--nit"));
+    let id = finding["id"].as_str().unwrap();
+    let reply: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "author",
+        &[
+            "review",
+            "comment",
+            "--reply-to",
+            id,
+            "Investigating",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(reply["kind"], "reply");
+    assert_eq!(reply["finding"], id);
+    assert_eq!(reply["actor"], "author");
+    assert_eq!(reply["revision"], f.revision);
+    let parent = f.event(2);
+    let event = f.event(3);
+    assert_eq!(
+        event.actor,
+        stw::task_storage::Actor::Declared("author".into())
+    );
+    assert_eq!(event.occurrence, parent.occurrence);
+    assert!(
+        matches!(event.payload, stw::task_storage::ReviewPayload::Reply { finding, ref text } if finding == parent.id && text == "Investigating")
+    );
+    assert_eq!(
+        f.git(
+            &f.root,
+            &["rev-list", "--count", "refs/stw/v2/private-review"]
+        ),
+        "3"
+    );
+}
+
+#[test]
+fn f03a_reply_to_unknown_finding_is_refused_without_an_event() {
+    let (f, _) = finding_fixture(Some("--nit"));
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let output = f.stw(
+        &f.root,
+        "author",
+        &[
+            "review",
+            "comment",
+            "--reply-to",
+            "ZZZZZZZZZZZZZZZZZZZZZ",
+            "Unknown",
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains("no finding"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+}
+
+#[test]
+fn f09a_another_actor_cannot_withdraw_the_finding() {
+    let (f, finding) = finding_fixture(Some("--blocking"));
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let output = f.stw(
+        &f.root,
+        "other-reviewer",
+        &[
+            "review",
+            "resolve",
+            finding["id"].as_str().unwrap(),
+            "--withdrawn",
+            "--note",
+            "Not mine",
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains("only the finder"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+}
+
+#[test]
+fn f09c_finding_withdrawal_requires_a_reason() {
+    let (f, finding) = finding_fixture(Some("--blocking"));
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let output = f.stw(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "resolve",
+            finding["id"].as_str().unwrap(),
+            "--withdrawn",
+            "--note",
+            " ",
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("withdrawal reason"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+}
+
+#[test]
+fn f09_finder_withdraws_own_finding_with_reason() {
+    let (f, finding) = finding_fixture(Some("--blocking"));
+    let id = finding["id"].as_str().unwrap();
+    let result: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "resolve",
+            id,
+            "--withdrawn",
+            "--note",
+            "not reproducible",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(result["finding"], id);
+    assert_eq!(result["state"], "withdrawn");
+    let finding_event = f.event(2);
+    let withdrawal_event = f.event(3);
+    assert_eq!(
+        withdrawal_event.actor,
+        stw::task_storage::Actor::Declared("reviewer".into())
+    );
+    assert!(
+        matches!(withdrawal_event.payload, stw::task_storage::ReviewPayload::WithdrawFinding { finding, ref reason } if finding == finding_event.id && reason == "not reproducible")
+    );
+    assert_eq!(
+        f.git(
+            &f.root,
+            &["rev-list", "--count", "refs/stw/v2/private-review"]
+        ),
+        "3"
+    );
+}
+
+#[test]
+fn f10_a_second_finding_is_a_separate_event() {
+    let (f, first) = finding_fixture(Some("--blocking"));
+    f.run(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "finish",
+            "--changes",
+            "-m",
+            "Needs work",
+            "--json",
+        ],
+    );
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree", "--json"],
+    );
+    let second: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "comment", "Another problem", "--json"],
+    ))
+    .unwrap();
+    assert_ne!(first["id"], second["id"]);
+    let one = f.event(2);
+    let two = f.event(5);
+    assert_ne!(one.id, two.id);
+    assert_ne!(one.session, two.session);
+    assert_eq!(one.occurrence, two.occurrence);
+    assert!(
+        matches!(two.payload, stw::task_storage::ReviewPayload::Finding { ref text, .. } if text == "Another problem")
+    );
+}
+
+fn finish_fixture(args: &[&str]) -> (Fixture, serde_json::Value) {
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree", "--json"],
+    );
+    let mut command = vec!["review", "finish"];
+    command.extend_from_slice(args);
+    command.extend_from_slice(&["-m", "Reviewed this Revision", "--json"]);
+    let result = serde_json::from_str(&f.run(&f.root, "reviewer", &command)).unwrap();
+    (f, result)
+}
+
+fn open_review_fixture() -> Fixture {
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    f
+}
+
+#[test]
+fn v04_missing_vote_has_no_implicit_verdict() {
+    let f = open_review_fixture();
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let result = f.stw(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "-m", "Reviewed", "--json"],
+    );
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains("select a vote"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+}
+
+#[test]
+fn v04a_conflicting_vote_options_are_refused() {
+    let f = open_review_fixture();
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let result = f.stw(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "finish",
+            "--clear",
+            "--changes",
+            "-m",
+            "Reviewed",
+            "--json",
+        ],
+    );
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let text = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        text.contains("--clear") && text.contains("--changes"),
+        "{result:?}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+}
+
+#[test]
+fn v04b_vote_outside_the_scale_is_refused() {
+    let f = open_review_fixture();
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let result = f.stw(
+        &f.root,
+        "reviewer",
+        &[
+            "review", "finish", "--vote", "+3", "-m", "Reviewed", "--json",
+        ],
+    );
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("vote from -2 to +2"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+}
+
+#[test]
+fn v04c_abstention_requires_a_reason() {
+    let f = open_review_fixture();
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let result = f.stw(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--abstain", "--json"],
+    );
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("--message"),
+        "{result:?}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+}
+
+#[test]
+fn v05_unresolved_earlier_blocker_still_prevents_a_positive_two() {
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "finder",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    f.run(
+        &f.root,
+        "finder",
+        &["review", "comment", "--blocking", "Still unresolved"],
+    );
+    let second = save_second_revision(&f);
+    f.run(
+        &f.root,
+        "voter",
+        &["review", "start", &second, "--no-worktree"],
+    );
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let result = f.stw(
+        &f.root,
+        "voter",
+        &[
+            "review",
+            "finish",
+            "--revision",
+            &second,
+            "--clear",
+            "-m",
+            "Reviewed",
+            "--json",
+        ],
+    );
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("blocking finding"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+}
+
+#[test]
+fn a_later_blocker_does_not_change_the_earlier_reviewed_occurrence() {
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "voter",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let first = f.event(1);
+    let second = save_second_revision(&f);
+    f.run(
+        &f.root,
+        "finder",
+        &["review", "start", &second, "--no-worktree"],
+    );
+    f.run(
+        &f.root,
+        "finder",
+        &["review", "comment", "--blocking", "Later blocker"],
+    );
+    let result: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "voter",
+        &[
+            "review",
+            "finish",
+            "--revision",
+            &f.revision,
+            "--clear",
+            "-m",
+            "Reviewed first",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(result["revision"], f.revision);
+    assert_eq!(result["vote"], 2);
+    assert_eq!(f.event(4).occurrence, first.occurrence);
+}
+
+#[cfg(unix)]
+#[test]
+fn v05a_concurrent_blocker_is_rechecked_before_a_positive_two_vote() {
+    use std::process::{Child, Stdio};
+    use std::time::{Duration, Instant};
+    struct Paused(Option<Child>);
+    impl Drop for Paused {
+        fn drop(&mut self) {
+            if let Some(child) = self.0.as_mut() {
+                // Only this test's own child is resumed and reaped on failure.
+                unsafe {
+                    libc::kill(child.id() as i32, libc::SIGCONT);
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "voter",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    f.run(
+        &f.root,
+        "finder",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let lock = f.root.join(".git/refs/stw/v2/private-review.lock");
+    let held = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&lock)
+        .unwrap();
+    let count = || {
+        f.git(&f.root, &["count-objects"])
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+    };
+    let before = count();
+    let child = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&f.root)
+        .env("STW_ACTOR", "voter")
+        .args(["review", "finish", "--clear", "-m", "Reviewed", "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut paused = Paused(Some(child));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut ready = false;
+    while Instant::now() < deadline {
+        if count() >= before + 4 {
+            ready = true;
+            break;
+        }
+        if paused.0.as_mut().unwrap().try_wait().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut stopped = false;
+    if ready {
+        let pid = paused.0.as_ref().unwrap().id() as i32;
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let mut status = 0;
+            let waited =
+                unsafe { libc::waitpid(pid, &mut status, libc::WUNTRACED | libc::WNOHANG) };
+            if waited == pid {
+                stopped = libc::WIFSTOPPED(status);
+                break;
+            }
+            if waited < 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    drop(held);
+    std::fs::remove_file(&lock).unwrap();
+    assert!(ready && stopped, "vote did not stop at its ref update");
+    f.run(
+        &f.root,
+        "finder",
+        &["review", "comment", "--blocking", "Concurrent blocker"],
+    );
+    let after_blocker = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    assert_eq!(
+        unsafe { libc::kill(paused.0.as_ref().unwrap().id() as i32, libc::SIGCONT) },
+        0
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut exited = false;
+    while Instant::now() < deadline {
+        if paused.0.as_mut().unwrap().try_wait().unwrap().is_some() {
+            exited = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if !exited {
+        let _ = paused.0.as_mut().unwrap().kill();
+    }
+    let child = paused.0.take().unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(exited, "vote timed out: {result:?}");
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("blocking finding"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        after_blocker
+    );
+    assert!(matches!(
+        f.event(3).payload,
+        stw::task_storage::ReviewPayload::Finding {
+            classification: 3,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn v06_three_nits_without_a_project_limit_allow_a_positive_two_vote() {
+    let (f, _) = finding_fixture(Some("--nit"));
+    for text in ["Second nit", "Third nit"] {
+        f.run(
+            &f.root,
+            "reviewer",
+            &[
+                "review",
+                "comment",
+                "--file",
+                "README.md",
+                "--line",
+                "1",
+                "--nit",
+                text,
+            ],
+        );
+    }
+    let vote: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--clear", "-m", "Reviewed", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(vote["vote"], 2);
+    for index in 2..=4 {
+        assert!(matches!(
+            f.event(index).payload,
+            stw::task_storage::ReviewPayload::Finding {
+                classification: 2,
+                ..
+            }
+        ));
+    }
+    assert!(matches!(
+        f.event(5).payload,
+        stw::task_storage::ReviewPayload::Vote { value: 2, .. }
+    ));
+}
+
+#[test]
+fn v02_positive_one_is_not_clear() {
+    let (f, vote) = finish_fixture(&["--vote", "+1"]);
+    assert_eq!(vote["vote"], 1);
+    assert_eq!(vote["revision"], f.revision);
+    assert_eq!(vote["clear"], false);
+    assert!(
+        matches!(f.event(2).payload, stw::task_storage::ReviewPayload::Vote { value: 1, ref reason, independent: None } if reason == "Reviewed this Revision")
+    );
+}
+
+#[test]
+fn v02a_abstention_is_zero() {
+    let (f, vote) = finish_fixture(&["--abstain"]);
+    assert_eq!(vote["vote"], 0);
+    assert_eq!(vote["revision"], f.revision);
+    assert_eq!(vote["clear"], false);
+    assert!(matches!(
+        f.event(2).payload,
+        stw::task_storage::ReviewPayload::Vote { value: 0, .. }
+    ));
+}
+
+#[test]
+fn v03_changes_records_negative_one() {
+    let (f, vote) = finish_fixture(&["--changes"]);
+    assert_eq!(vote["vote"], -1);
+    assert_eq!(vote["revision"], f.revision);
+    assert_eq!(vote["clear"], false);
+    assert!(matches!(
+        f.event(2).payload,
+        stw::task_storage::ReviewPayload::Vote { value: -1, .. }
+    ));
+}
+
+#[test]
+fn v03a_negative_two_is_preserved() {
+    let (f, vote) = finish_fixture(&["--vote=-2"]);
+    assert_eq!(vote["vote"], -2);
+    assert_eq!(vote["revision"], f.revision);
+    assert_eq!(vote["clear"], false);
+    assert!(matches!(
+        f.event(2).payload,
+        stw::task_storage::ReviewPayload::Vote { value: -2, .. }
+    ));
+}
+
+#[test]
+fn v07_author_vote_is_informative_not_independent_clear() {
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "author",
+        &["review", "start", &f.revision, "--no-worktree", "--json"],
+    );
+    let vote: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "author",
+        &["review", "finish", "--clear", "-m", "Own work", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(vote["vote"], 2);
+    assert_eq!(vote["independent"], false);
+    assert_eq!(vote["clear"], false);
+}
+
+#[test]
+fn v08_two_reviewers_record_distinct_votes_and_actors() {
+    let f = Fixture::saved();
+    for actor in ["reviewer-a", "reviewer-b"] {
+        f.run(
+            &f.root,
+            actor,
+            &["review", "start", &f.revision, "--no-worktree", "--json"],
+        );
+    }
+    let a: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer-a",
+        &["review", "finish", "--vote", "+1", "-m", "A", "--json"],
+    ))
+    .unwrap();
+    let b: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer-b",
+        &["review", "finish", "--changes", "-m", "B", "--json"],
+    ))
+    .unwrap();
+    assert_ne!(a["id"], b["id"]);
+    assert_eq!(a["actor"], "reviewer-a");
+    assert_eq!(b["actor"], "reviewer-b");
+    assert_eq!(a["vote"], 1);
+    assert_eq!(b["vote"], -1);
+    assert_eq!(a["revision"], f.revision);
+    assert_eq!(b["revision"], f.revision);
+    let first = f.event(3);
+    let second = f.event(4);
+    assert_eq!(
+        first.actor,
+        stw::task_storage::Actor::Declared("reviewer-a".into())
+    );
+    assert_eq!(
+        second.actor,
+        stw::task_storage::Actor::Declared("reviewer-b".into())
+    );
+    assert!(matches!(
+        first.payload,
+        stw::task_storage::ReviewPayload::Vote { value: 1, .. }
+    ));
+    assert!(matches!(
+        second.payload,
+        stw::task_storage::ReviewPayload::Vote { value: -1, .. }
+    ));
+}
+
+#[test]
+fn v08a_third_actor_cannot_claim_another_reviewers_voice() {
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "reviewer-a",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let result = f.stw(
+        &f.root,
+        "reviewer-b",
+        &[
+            "review",
+            "finish",
+            "--revision",
+            &f.revision,
+            "--vote",
+            "+1",
+            "-m",
+            "Not my review",
+            "--json",
+        ],
+    );
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("start a review session"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+}
+
+#[test]
+fn v10_cleanup_failure_keeps_vote_and_foreign_worktree_files() {
+    let f = Fixture::saved();
+    let start: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--json"],
+    ))
+    .unwrap();
+    let checkout = PathBuf::from(start["worktree"].as_str().unwrap());
+    std::fs::write(checkout.join("user-file.txt"), "keep this file\n").unwrap();
+    let finish: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--changes", "-m", "Reviewed", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(finish["vote"], -1);
+    assert!(matches!(
+        f.event(2).payload,
+        stw::task_storage::ReviewPayload::Vote { value: -1, .. }
+    ));
+    assert!(
+        finish["warnings"]
+            .as_array()
+            .is_some_and(
+                |rows| rows.iter().any(|row| row
+                    .as_str()
+                    .is_some_and(|text| text.contains("worktree")
+                        && text.contains(checkout.to_str().unwrap())))
+            ),
+        "{finish}"
+    );
+    assert_eq!(
+        std::fs::read(checkout.join("user-file.txt")).unwrap(),
+        b"keep this file\n"
+    );
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let _retry = f.stw(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--changes", "-m", "Reviewed", "--json"],
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+    assert_eq!(
+        std::fs::read(checkout.join("user-file.txt")).unwrap(),
+        b"keep this file\n"
+    );
+}
+
+#[test]
+fn v10_clean_review_checkout_is_removed_after_the_vote() {
+    let f = Fixture::saved();
+    let start: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--json"],
+    ))
+    .unwrap();
+    let checkout = PathBuf::from(start["worktree"].as_str().unwrap());
+    let finish: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--changes", "-m", "Reviewed", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(finish["vote"], -1);
+    assert!(matches!(
+        f.event(2).payload,
+        stw::task_storage::ReviewPayload::Vote { value: -1, .. }
+    ));
+    assert!(
+        !checkout.exists(),
+        "clean review checkout remains: {}",
+        checkout.display()
+    );
+    assert!(!f
+        .git(&f.root, &["worktree", "list", "--porcelain"])
+        .contains(checkout.to_str().unwrap()));
+}
+
+#[test]
+fn v10_ignored_user_file_prevents_cleanup() {
+    let f = Fixture::saved();
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(f.root.join(".git/info/exclude"))
+        .unwrap()
+        .write_all(b"\nartifact.cache\n")
+        .unwrap();
+    let start: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--json"],
+    ))
+    .unwrap();
+    let checkout = PathBuf::from(start["worktree"].as_str().unwrap());
+    std::fs::write(checkout.join("artifact.cache"), "keep ignored content\n").unwrap();
+    let finish: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--changes", "-m", "Reviewed", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(finish["vote"], -1);
+    assert!(
+        finish["warnings"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row
+                .as_str()
+                .is_some_and(|text| text.contains(checkout.to_str().unwrap())))),
+        "{finish}"
+    );
+    assert_eq!(
+        std::fs::read(checkout.join("artifact.cache")).unwrap(),
+        b"keep ignored content\n"
+    );
+}
+
+#[test]
+fn v10_changed_checkout_head_prevents_cleanup() {
+    let f = Fixture::saved();
+    let start: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--json"],
+    ))
+    .unwrap();
+    let checkout = PathBuf::from(start["worktree"].as_str().unwrap());
+    f.git(
+        &checkout,
+        &["commit", "--allow-empty", "-m", "reviewer work"],
+    );
+    let changed = f.git(&checkout, &["rev-parse", "HEAD"]);
+    let finish: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--changes", "-m", "Reviewed", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(finish["vote"], -1);
+    assert!(
+        finish["warnings"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row
+                .as_str()
+                .is_some_and(|text| text.contains(checkout.to_str().unwrap())))),
+        "{finish}"
+    );
+    assert_eq!(f.git(&checkout, &["rev-parse", "HEAD"]), changed);
+}
+
+#[test]
+fn v10a_failed_vote_append_keeps_the_review_checkout() {
+    let f = Fixture::saved();
+    let start: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--json"],
+    ))
+    .unwrap();
+    let checkout = PathBuf::from(start["worktree"].as_str().unwrap());
+    std::fs::write(checkout.join("user-file.txt"), "keep this file\n").unwrap();
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let worktrees = f.git(&f.root, &["worktree", "list", "--porcelain"]);
+    let lock = f.root.join(".git/refs/stw/v2/private-review.lock");
+    std::fs::write(&lock, "held by the fixture\n").unwrap();
+    let result = f.stw(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--changes", "-m", "Reviewed", "--json"],
+    );
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(
+        report["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("Could not prepare reference edit")
+                && error.contains("refs/stw/v2/private-review")),
+        "{report}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+    assert_eq!(
+        f.git(&f.root, &["worktree", "list", "--porcelain"]),
+        worktrees
+    );
+    assert_eq!(
+        std::fs::read(checkout.join("user-file.txt")).unwrap(),
+        b"keep this file\n"
+    );
+    assert_eq!(std::fs::read(&lock).unwrap(), b"held by the fixture\n");
+}
+
+#[test]
+fn v09_reviewer_withdraws_only_their_original_vote_with_reason() {
+    let f = Fixture::saved();
+    let mut votes = Vec::new();
+    for (actor, value) in [("reviewer-a", "+1"), ("reviewer-b", "-1")] {
+        f.run(
+            &f.root,
+            actor,
+            &["review", "start", &f.revision, "--no-worktree"],
+        );
+        let vote: serde_json::Value = serde_json::from_str(&f.run(
+            &f.root,
+            actor,
+            &[
+                "review", "finish", "--vote", value, "-m", "Reviewed", "--json",
+            ],
+        ))
+        .unwrap();
+        votes.push(vote["id"].as_str().unwrap().to_owned());
+    }
+    let one = f.event(2);
+    let two = f.event(4);
+    let result: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer-a",
+        &[
+            "review",
+            "withdraw",
+            &votes[0],
+            "-m",
+            "New evidence",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(result["vote"], votes[0]);
+    assert_eq!(result["revision"], f.revision);
+    assert!(result["id"].as_str().is_some());
+    assert_eq!(f.event(2), one);
+    assert_eq!(f.event(4), two);
+    assert!(
+        matches!(f.event(5).payload, stw::task_storage::ReviewPayload::WithdrawVote { vote, ref reason } if vote == one.id && reason == "New evidence")
+    );
+    assert_eq!(
+        f.git(
+            &f.root,
+            &["rev-list", "--count", "refs/stw/v2/private-review"]
+        ),
+        "5"
+    );
+}
+
+#[test]
+fn v09b_another_actor_cannot_withdraw_the_vote() {
+    let (f, vote) = finish_fixture(&["--vote", "+1"]);
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let result = f.stw(
+        &f.root,
+        "reviewer-b",
+        &[
+            "review",
+            "withdraw",
+            vote["id"].as_str().unwrap(),
+            "-m",
+            "No",
+            "--json",
+        ],
+    );
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("only the reviewer"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+}
+
+#[test]
+fn v09c_vote_cannot_be_withdrawn_twice() {
+    let (f, vote) = finish_fixture(&["--vote", "+1"]);
+    let id = vote["id"].as_str().unwrap();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "withdraw", id, "-m", "First"],
+    );
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let result = f.stw(
+        &f.root,
+        "reviewer",
+        &["review", "withdraw", id, "-m", "Again", "--json"],
+    );
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("already withdrawn"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+}
+
+#[test]
+fn v09d_vote_withdrawal_requires_a_reason() {
+    let (f, vote) = finish_fixture(&["--vote", "+1"]);
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let result = f.stw(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "withdraw",
+            vote["id"].as_str().unwrap(),
+            "-m",
+            " ",
+            "--json",
+        ],
+    );
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("withdrawal reason"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+}
+
+#[test]
+fn v09a_same_reviewer_can_vote_in_a_new_session() {
+    let (f, first) = finish_fixture(&["--vote", "+1"]);
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree", "--json"],
+    );
+    let second: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "finish",
+            "--changes",
+            "-m",
+            "New review",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert_ne!(first["id"], second["id"]);
+    let one = f.event(2);
+    let two = f.event(4);
+    assert_ne!(one.session, two.session);
+    assert_eq!(one.occurrence, two.occurrence);
+    assert!(matches!(
+        one.payload,
+        stw::task_storage::ReviewPayload::Vote { value: 1, .. }
+    ));
+    assert!(matches!(
+        two.payload,
+        stw::task_storage::ReviewPayload::Vote { value: -1, .. }
+    ));
+}
+
+#[test]
+fn a_blocker_from_another_reviewer_cannot_be_bypassed() {
+    let (f, _) = finding_fixture(Some("--blocking"));
+    f.run(
+        &f.root,
+        "reviewer-b",
+        &["review", "start", &f.revision, "--no-worktree", "--json"],
+    );
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let result = f.stw(
+        &f.root,
+        "reviewer-b",
+        &["review", "finish", "--clear", "-m", "Reviewed", "--json"],
+    );
+    assert!(!result.status.success(), "{result:?}");
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+}
+
+fn local_origin(f: &Fixture) {
+    let remote = f._dir.path().join("remote.git");
+    f.git(
+        &f.root,
+        &["init", "--bare", "-b", "main", remote.to_str().unwrap()],
+    );
+    f.git(
+        &f.root,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+}
+
+#[test]
+fn p01_private_history_reports_ordered_events_and_manifest_reference() {
+    let (f, finding) = finding_fixture(Some("--nit"));
+    let finding_id = finding["id"].as_str().unwrap();
+    f.run(
+        &f.root,
+        "author",
+        &[
+            "review",
+            "comment",
+            "--reply-to",
+            finding_id,
+            "Will investigate",
+        ],
+    );
+    let vote: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &[
+            "review", "finish", "--vote", "+1", "-m", "Reviewed", "--json",
+        ],
+    ))
+    .unwrap();
+    let vote_id = vote["id"].as_str().unwrap();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "withdraw", vote_id, "-m", "New evidence"],
+    );
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let result: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "observer",
+        &["review", "status", &f.revision, "--json"],
+    ))
+    .unwrap();
+    assert_eq!(result["revision"], f.revision);
+    assert_eq!(result["manifest"].as_str().unwrap().len(), 64);
+    let rows = result["events"].as_array().unwrap();
+    assert_eq!(rows.len(), 5);
+    assert_eq!(
+        rows.iter()
+            .map(|row| row["kind"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["start", "finding", "reply", "vote", "vote-withdrawal"]
+    );
+    for (index, row) in rows.iter().enumerate() {
+        let event = f.event(index + 1);
+        assert_eq!(row["id"].as_str().unwrap().len(), 21);
+        assert_eq!(row["revision"], f.revision);
+        assert_eq!(row["number"], 1);
+        assert_eq!(row["time"], event.recorded_at);
+        assert_eq!(row["manifest"], result["manifest"]);
+        assert!(row["occurrence"].as_str().is_some());
+    }
+    assert_eq!(rows[1]["classification"], "nit");
+    assert_eq!(rows[1]["text"], "Check this line");
+    assert_eq!(rows[2]["actor"], "author");
+    assert_eq!(rows[2]["finding"], finding_id);
+    assert_eq!(rows[3]["value"], 1);
+    assert_eq!(rows[3]["id"], vote_id);
+    assert_eq!(rows[4]["vote"], vote_id);
+    assert_eq!(rows[4]["reason"], "New evidence");
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+}
+
+#[test]
+fn p03_corrupt_history_is_unknown_and_never_treated_as_empty() {
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let tip = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let ordinary_tree = f.git(&f.root, &["rev-parse", "HEAD^{tree}"]);
+    let corrupt = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &ordinary_tree,
+            "-p",
+            &tip,
+            "-m",
+            "synthetic corrupt review tree",
+        ],
+    );
+    f.git(
+        &f.root,
+        &["update-ref", "refs/stw/v2/private-review", &corrupt, &tip],
+    );
+    let status = f.stw(
+        &f.root,
+        "observer",
+        &["review", "status", &f.revision, "--json"],
+    );
+    assert_eq!(status.status.code(), Some(1), "{status:?}");
+    let error: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("invalid private review history tree"),
+        "{error}"
+    );
+    let comment = f.stw(
+        &f.root,
+        "reviewer",
+        &["review", "comment", "Must not be written", "--json"],
+    );
+    assert_eq!(comment.status.code(), Some(1), "{comment:?}");
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        corrupt
+    );
+}
+
+fn replace_first_private_event(f: &Fixture, bytes: &[u8], name: &str) -> String {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new("git")
+        .current_dir(&f.root)
+        .args(["hash-object", "-w", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(bytes).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let blob = String::from_utf8(output.stdout).unwrap().trim().to_owned();
+    let tip = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let index = f._dir.path().join(format!("corrupt-{name}-index"));
+    let indexed = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&f.root)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    indexed(&["read-tree", &tip]);
+    indexed(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{blob},events/00000000000000000001.cbor"),
+    ]);
+    let tree = indexed(&["write-tree"]);
+    let corrupt = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &tip,
+            "-m",
+            "synthetic corrupt review event",
+        ],
+    );
+    f.git(
+        &f.root,
+        &["update-ref", "refs/stw/v2/private-review", &corrupt, &tip],
+    );
+    corrupt
+}
+
+#[test]
+fn p03_history_cannot_drop_an_earlier_event_from_its_parent() {
+    let (f, _) = finding_fixture(Some("--nit"));
+    let tip = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let previous_tree = f.git(&f.root, &["rev-parse", &format!("{tip}^1^{{tree}}")]);
+    let corrupt = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &previous_tree,
+            "-p",
+            &tip,
+            "-m",
+            "synthetic dropped review event",
+        ],
+    );
+    f.git(
+        &f.root,
+        &["update-ref", "refs/stw/v2/private-review", &corrupt, &tip],
+    );
+    let output = f.stw(
+        &f.root,
+        "observer",
+        &["review", "status", &f.revision, "--json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains("history"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        corrupt
+    );
+}
+
+#[test]
+fn p03_history_cannot_change_and_then_restore_an_earlier_event() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let (f, _) = finding_fixture(Some("--nit"));
+    f.run(&f.root, "reviewer", &["review", "comment", "Another event"]);
+    let tip = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let mut event = f.event(1);
+    event.actor = stw::task_storage::Actor::Declared("different".into());
+    let bytes = stw::task_storage::Entry::ReviewEvent(event)
+        .bytes()
+        .unwrap();
+    let mut child = Command::new("git")
+        .current_dir(&f.root)
+        .args(["hash-object", "-w", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&bytes).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let blob = String::from_utf8(output.stdout).unwrap().trim().to_owned();
+    let index = f._dir.path().join("changed-middle-index");
+    let indexed = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&f.root)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    indexed(&["read-tree", &format!("{tip}^1")]);
+    indexed(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{blob},events/00000000000000000001.cbor"),
+    ]);
+    let middle_tree = indexed(&["write-tree"]);
+    let original_first = f.git(&f.root, &["rev-parse", &format!("{tip}^1^1")]);
+    let middle = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &middle_tree,
+            "-p",
+            &original_first,
+            "-m",
+            "synthetic changed middle",
+        ],
+    );
+    let final_tree = f.git(&f.root, &["rev-parse", &format!("{tip}^{{tree}}")]);
+    let corrupt = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &final_tree,
+            "-p",
+            &middle,
+            "-m",
+            "synthetic restored tip",
+        ],
+    );
+    f.git(
+        &f.root,
+        &["update-ref", "refs/stw/v2/private-review", &corrupt, &tip],
+    );
+    let output = f.stw(
+        &f.root,
+        "observer",
+        &["review", "status", &f.revision, "--json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("history changed an earlier event"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        corrupt
+    );
+}
+
+#[test]
+fn p03a_oversized_review_event_is_not_an_empty_history() {
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let corrupt = replace_first_private_event(&f, &vec![0; 16 * 1024 + 1], "oversized");
+    let status = f.stw(
+        &f.root,
+        "observer",
+        &["review", "status", &f.revision, "--json"],
+    );
+    assert_eq!(status.status.code(), Some(1), "{status:?}");
+    let error: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("oversized private review event"),
+        "{error}"
+    );
+    let comment = f.stw(
+        &f.root,
+        "reviewer",
+        &["review", "comment", "Must not be written", "--json"],
+    );
+    assert_eq!(comment.status.code(), Some(1), "{comment:?}");
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        corrupt
+    );
+}
+
+#[test]
+fn p03b_duplicate_event_key_is_not_an_empty_history() {
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let mut bytes = stw::task_storage::Entry::ReviewEvent(f.event(1))
+        .bytes()
+        .unwrap();
+    bytes[0] += 1;
+    bytes.extend([0, 1]);
+    let corrupt = replace_first_private_event(&f, &bytes, "duplicate");
+    let status = f.stw(
+        &f.root,
+        "observer",
+        &["review", "status", &f.revision, "--json"],
+    );
+    assert_eq!(status.status.code(), Some(1), "{status:?}");
+    let error: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("duplicate or unordered map key"),
+        "{error}"
+    );
+    let comment = f.stw(
+        &f.root,
+        "reviewer",
+        &["review", "comment", "Must not be written", "--json"],
+    );
+    assert_eq!(comment.status.code(), Some(1), "{comment:?}");
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        corrupt
+    );
+}
+
+#[test]
+fn p03c_history_with_a_foreign_repository_binding_is_unknown() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let mut event = f.event(1);
+    event.repository = stw::task_storage::Id([99; 13]);
+    let bytes = stw::task_storage::Entry::ReviewEvent(event)
+        .bytes()
+        .unwrap();
+    let mut hash = Command::new("git")
+        .current_dir(&f.root)
+        .args(["hash-object", "-w", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    hash.stdin.take().unwrap().write_all(&bytes).unwrap();
+    let hash = hash.wait_with_output().unwrap();
+    assert!(hash.status.success(), "{hash:?}");
+    let blob = String::from_utf8(hash.stdout).unwrap().trim().to_owned();
+    let tip = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let index = f._dir.path().join("corrupt-review-index");
+    let indexed = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&f.root)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    indexed(&["read-tree", &tip]);
+    indexed(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{blob},events/00000000000000000001.cbor"),
+    ]);
+    let tree = indexed(&["write-tree"]);
+    let corrupt = f.git(
+        &f.root,
+        &["commit-tree", &tree, "-m", "synthetic corrupt binding"],
+    );
+    f.git(
+        &f.root,
+        &["update-ref", "refs/stw/v2/private-review", &corrupt, &tip],
+    );
+    let output = f.stw(
+        &f.root,
+        "observer",
+        &["review", "status", &f.revision, "--json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains("repository"),
+        "{error}"
+    );
+    let finish = f.stw(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--clear", "-m", "Reviewed", "--json"],
+    );
+    assert_eq!(finish.status.code(), Some(1), "{finish:?}");
+    let error: serde_json::Value = serde_json::from_slice(&finish.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains("repository"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        corrupt
+    );
+}
+
+#[test]
+fn p03c_unknown_delta_base_cannot_be_used_as_valid_history() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "reviewer-a",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let second = save_second_revision(&f);
+    f.run(
+        &f.root,
+        "reviewer-b",
+        &[
+            "review",
+            "start",
+            &second,
+            "--base",
+            &f.revision,
+            "--no-worktree",
+        ],
+    );
+    let mut event = f.event(2);
+    let stw::task_storage::ReviewPayload::Start { ref mut delta, .. } = event.payload else {
+        panic!("expected start")
+    };
+    *delta = Some(stw::task_storage::Id([99; 13]));
+    let bytes = stw::task_storage::Entry::ReviewEvent(event)
+        .bytes()
+        .unwrap();
+    let mut child = Command::new("git")
+        .current_dir(&f.root)
+        .args(["hash-object", "-w", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&bytes).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let blob = String::from_utf8(output.stdout).unwrap().trim().to_owned();
+    let tip = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let previous = f.git(&f.root, &["rev-parse", &format!("{tip}^1")]);
+    let index = f._dir.path().join("unknown-delta-index");
+    let indexed = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&f.root)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    indexed(&["read-tree", &tip]);
+    indexed(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{blob},events/00000000000000000002.cbor"),
+    ]);
+    let tree = indexed(&["write-tree"]);
+    let corrupt = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &previous,
+            "-m",
+            "synthetic unknown delta",
+        ],
+    );
+    f.git(
+        &f.root,
+        &["update-ref", "refs/stw/v2/private-review", &corrupt, &tip],
+    );
+    let status = f.stw(
+        &f.root,
+        "observer",
+        &["review", "status", &second, "--json"],
+    );
+    assert_eq!(status.status.code(), Some(1), "{status:?}");
+    let error: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains("delta"),
+        "{error}"
+    );
+    let finish = f.stw(
+        &f.root,
+        "reviewer-b",
+        &[
+            "review", "finish", "--vote", "+1", "-m", "Reviewed", "--json",
+        ],
+    );
+    assert_eq!(finish.status.code(), Some(1), "{finish:?}");
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        corrupt
+    );
+}
+
+#[test]
+fn p03c_corrupt_other_occurrence_cannot_be_bypassed_by_a_vote() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    f.run(
+        &f.root,
+        "reviewer-b",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let mut event = f.event(1);
+    event.occurrence = stw::task_storage::Id([99; 13]);
+    let bytes = stw::task_storage::Entry::ReviewEvent(event)
+        .bytes()
+        .unwrap();
+    let mut hash = Command::new("git")
+        .current_dir(&f.root)
+        .args(["hash-object", "-w", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    hash.stdin.take().unwrap().write_all(&bytes).unwrap();
+    let hash = hash.wait_with_output().unwrap();
+    assert!(hash.status.success(), "{hash:?}");
+    let blob = String::from_utf8(hash.stdout).unwrap().trim().to_owned();
+    let tip = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let index = f._dir.path().join("corrupt-review-index");
+    let indexed = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&f.root)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    indexed(&["read-tree", &tip]);
+    indexed(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{blob},events/00000000000000000001.cbor"),
+    ]);
+    let tree = indexed(&["write-tree"]);
+    indexed(&["read-tree", &format!("{tip}^1")]);
+    indexed(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{blob},events/00000000000000000001.cbor"),
+    ]);
+    let first_tree = indexed(&["write-tree"]);
+    let first_commit = f.git(
+        &f.root,
+        &["commit-tree", &first_tree, "-m", "synthetic corrupt root"],
+    );
+    let corrupt = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &first_commit,
+            "-m",
+            "synthetic corrupt binding",
+        ],
+    );
+    f.git(
+        &f.root,
+        &["update-ref", "refs/stw/v2/private-review", &corrupt, &tip],
+    );
+    let finish = f.stw(
+        &f.root,
+        "reviewer-b",
+        &["review", "finish", "--clear", "-m", "Reviewed", "--json"],
+    );
+    assert_eq!(finish.status.code(), Some(1), "{finish:?}");
+    let error: serde_json::Value = serde_json::from_slice(&finish.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains("Revision"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        corrupt
+    );
+}
+
+fn isolated_visibility_child(test: &str, marker: &str) -> bool {
+    if std::env::var_os(marker).is_some() {
+        return true;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let sentinel = home.path().join(".stw-test-isolated");
+    std::fs::write(&sentinel, "").unwrap();
+    std::fs::write(home.path().join(".gitconfig"), "").unwrap();
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([test, "--exact"])
+        .env(marker, "1")
+        .env(isolate::MARK, &sentinel)
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join("config"))
+        .env("GIT_CONFIG_GLOBAL", home.path().join(".gitconfig"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GNUPGHOME", home.path().join("gnupg"))
+        .env("SSH_AUTH_SOCK", home.path().join("no-agent"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    false
+}
+
+#[test]
+fn p04_public_repository_allows_a_private_local_review() {
+    if !isolated_visibility_child(
+        "p04_public_repository_allows_a_private_local_review",
+        "STW_P04_CHILD",
+    ) {
+        return;
+    }
+    let f = Fixture::saved();
+    local_origin(&f);
+    let remote = f._dir.path().join("remote.git");
+    let config =
+        PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap()).join("stw/workspace.json");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(&config, serde_json::to_vec(&serde_json::json!({"repositories":[{"path":f.root.canonicalize().unwrap(),"origin":remote,"visibility":"public"}]})).unwrap()).unwrap();
+    let before = f.git(
+        &remote,
+        &["for-each-ref", "--format=%(refname) %(objectname)"],
+    );
+    let data_before = f.git(
+        &f.root,
+        &[
+            "for-each-ref",
+            "--format=%(refname) %(objectname)",
+            "refs/stw/data",
+        ],
+    );
+    let result: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(result["revision"], f.revision);
+    assert!(matches!(
+        f.event(1).payload,
+        stw::task_storage::ReviewPayload::Start { .. }
+    ));
+    assert_eq!(
+        f.git(
+            &remote,
+            &["for-each-ref", "--format=%(refname) %(objectname)"]
+        ),
+        before
+    );
+    assert_eq!(
+        f.git(
+            &f.root,
+            &[
+                "for-each-ref",
+                "--format=%(refname) %(objectname)",
+                "refs/stw/data"
+            ]
+        ),
+        data_before
+    );
+}
+
+#[test]
+fn p04a_unknown_remote_visibility_allows_a_private_local_review() {
+    if !isolated_visibility_child(
+        "p04a_unknown_remote_visibility_allows_a_private_local_review",
+        "STW_P04A_CHILD",
+    ) {
+        return;
+    }
+    let f = Fixture::saved();
+    local_origin(&f);
+    let config =
+        PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap()).join("stw/workspace.json");
+    assert!(!config.exists());
+    let remote = f._dir.path().join("remote.git");
+    let before = f.git(
+        &remote,
+        &["for-each-ref", "--format=%(refname) %(objectname)"],
+    );
+    let result: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(result["revision"], f.revision);
+    assert!(matches!(
+        f.event(1).payload,
+        stw::task_storage::ReviewPayload::Start { .. }
+    ));
+    assert_eq!(
+        f.git(
+            &remote,
+            &["for-each-ref", "--format=%(refname) %(objectname)"]
+        ),
+        before
+    );
+}
+
+#[test]
+fn p04b_security_finding_stays_in_private_local_history() {
+    let f = Fixture::saved();
+    local_origin(&f);
+    let remote = f._dir.path().join("remote.git");
+    let before = f.git(
+        &remote,
+        &["for-each-ref", "--format=%(refname) %(objectname)"],
+    );
+    let public = f.git(
+        &f.root,
+        &[
+            "for-each-ref",
+            "--format=%(refname) %(objectname)",
+            "refs/stw/data",
+        ],
+    );
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    f.run(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "comment",
+            "--file",
+            "README.md",
+            "--line",
+            "1",
+            "--blocking",
+            "Synthetic security finding",
+        ],
+    );
+    assert!(
+        matches!(f.event(2).payload, stw::task_storage::ReviewPayload::Finding { classification: 3, ref text, .. } if text == "Synthetic security finding")
+    );
+    assert_eq!(
+        f.git(
+            &remote,
+            &["for-each-ref", "--format=%(refname) %(objectname)"]
+        ),
+        before
+    );
+    assert_eq!(
+        f.git(
+            &f.root,
+            &[
+                "for-each-ref",
+                "--format=%(refname) %(objectname)",
+                "refs/stw/data"
+            ]
+        ),
+        public
+    );
+}
+
+#[test]
+fn p05_rejects_private_review_commit_in_outgoing_branch_history() {
+    let (f, _) = finding_fixture(Some("--blocking"));
+    local_origin(&f);
+    let old = f.git(&f.root, &["rev-parse", "refs/heads/main"]);
+    let tree = f.git(&f.root, &["rev-parse", "HEAD^{tree}"]);
+    let private = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let outgoing = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &old,
+            "-p",
+            &private,
+            "-m",
+            "synthetic merge",
+        ],
+    );
+    f.git(&f.root, &["update-ref", "refs/heads/main", &outgoing, &old]);
+    let result = f.stw(&f.root, "author", &["push", "--dry-run", "--json"]);
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["outcome"], "refused");
+    assert_eq!(report["writes"], serde_json::json!([]));
+    assert!(!String::from_utf8_lossy(&result.stdout).contains("Check this line"));
+}
+
+#[test]
+fn p05_replacement_ref_cannot_hide_private_outgoing_history() {
+    let (f, _) = finding_fixture(Some("--blocking"));
+    local_origin(&f);
+    let old = f.git(&f.root, &["rev-parse", "refs/heads/main"]);
+    let tree = f.git(&f.root, &["rev-parse", "HEAD^{tree}"]);
+    let private = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let outgoing = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &old,
+            "-p",
+            &private,
+            "-m",
+            "synthetic merge",
+        ],
+    );
+    f.git(&f.root, &["update-ref", "refs/heads/main", &outgoing, &old]);
+    f.git(&f.root, &["replace", &outgoing, &old]);
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", &format!("refs/replace/{outgoing}")]),
+        old
+    );
+    let result = f.stw(&f.root, "author", &["push", "--dry-run", "--json"]);
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["outcome"], "refused");
+    assert_eq!(report["writes"], serde_json::json!([]));
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/heads/main"]), outgoing);
+}
+
+#[test]
+fn p05a_rejects_private_event_blob_in_outgoing_branch_tree() {
+    let (f, _) = finding_fixture(Some("--nit"));
+    local_origin(&f);
+    let object = Command::new("git")
+        .current_dir(&f.root)
+        .args([
+            "show",
+            "refs/stw/v2/private-review:events/00000000000000000002.cbor",
+        ])
+        .output()
+        .unwrap();
+    assert!(object.status.success(), "{object:?}");
+    std::fs::write(f.root.join("copied-event.cbor"), object.stdout).unwrap();
+    f.git(&f.root, &["add", "copied-event.cbor"]);
+    f.git(&f.root, &["commit", "-m", "synthetic copied event"]);
+    let result = f.stw(&f.root, "author", &["push", "--dry-run", "--json"]);
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["outcome"], "refused");
+    assert_eq!(report["writes"], serde_json::json!([]));
+    assert!(!String::from_utf8_lossy(&result.stdout).contains("Check this line"));
+}
+
+#[test]
+fn p05_clean_outgoing_branch_is_not_blocked() {
+    let (f, _) = finding_fixture(Some("--nit"));
+    local_origin(&f);
+    let result = f.stw(&f.root, "author", &["push", "--dry-run", "--json"]);
+    assert!(result.status.success(), "{result:?}");
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["outcome"], "done");
+    assert_eq!(report["writes"], serde_json::json!([]));
+}
+
+#[test]
+fn p05_verified_private_destination_is_permitted() {
+    let (f, _) = finding_fixture(Some("--nit"));
+    local_origin(&f);
+    let old = f.git(&f.root, &["rev-parse", "refs/heads/main"]);
+    let tree = f.git(&f.root, &["rev-parse", "HEAD^{tree}"]);
+    let private = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let outgoing = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &old,
+            "-p",
+            &private,
+            "-m",
+            "synthetic merge",
+        ],
+    );
+    f.git(&f.root, &["update-ref", "refs/heads/main", &outgoing, &old]);
+    let settings = f._dir.path().join("settings.json");
+    let origin = f._dir.path().join("remote.git");
+    std::fs::write(
+        &settings,
+        serde_json::to_vec(&serde_json::json!({"repositories":[{
+            "path": f.root.canonicalize().unwrap(), "origin": origin, "visibility":"private"
+        }]}))
+        .unwrap(),
+    )
+    .unwrap();
+    let result = f.stw(
+        &f.root,
+        "author",
+        &[
+            "push",
+            "--data",
+            "--workspace-settings",
+            settings.to_str().unwrap(),
+            "--dry-run",
+            "--json",
+        ],
+    );
+    assert!(result.status.success(), "{result:?}");
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["outcome"], "done");
+    assert_eq!(report["writes"], serde_json::json!([]));
+}
+
+#[cfg(unix)]
+fn fake_push_fixture() -> (
+    Fixture,
+    std::path::PathBuf,
+    stw::git_runner::Runner,
+    stw::git_runner::Hex40,
+) {
+    use std::os::unix::fs::PermissionsExt;
+    let (f, _) = finding_fixture(Some("--blocking"));
+    let private = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let marker = f._dir.path().join("fake-push-called");
+    let bin = f._dir.path().join("fake-bin");
+    std::fs::create_dir(&bin).unwrap();
+    let git = bin.join("git");
+    std::fs::write(&git, format!("#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'git version 2.45.0'; exit 0; fi\nprintf called > '{}'\nexit 0\n", marker.display())).unwrap();
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let runner = stw::git_runner::Runner::from_env(vec![("PATH".into(), bin.into_os_string())]);
+    (
+        f,
+        marker,
+        runner,
+        stw::git_runner::Hex40::parse(&private).unwrap(),
+    )
+}
+
+#[cfg(unix)]
+fn fake_delegating_git(f: &Fixture, push_exit: u8) -> (std::ffi::OsString, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let marker = f._dir.path().join("fake-push-called");
+    let bin = f._dir.path().join("delegating-bin");
+    std::fs::create_dir(&bin).unwrap();
+    let git = bin.join("git");
+    std::fs::write(&git, format!("#!/bin/sh\nfor arg do if [ \"$arg\" = push ]; then printf called > '{}'; exit {push_exit}; fi; done\nexec /usr/bin/git \"$@\"\n", marker.display())).unwrap();
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    (path, marker)
+}
+
+#[cfg(unix)]
+#[test]
+fn p05_all_checks_every_repository_before_any_transport() {
+    if !isolated_visibility_child(
+        "p05_all_checks_every_repository_before_any_transport",
+        "STW_P05_ALL_CHILD",
+    ) {
+        return;
+    }
+    let (f, _) = finding_fixture(Some("--blocking"));
+    local_origin(&f);
+    let child = f.root.join("child");
+    std::fs::create_dir(&child).unwrap();
+    f.git(&child, &["init", "-b", "main"]);
+    f.git(&child, &["config", "user.name", "Example"]);
+    f.git(&child, &["config", "user.email", "example@example.test"]);
+    std::fs::write(child.join("file"), "child\n").unwrap();
+    f.git(&child, &["add", "file"]);
+    f.git(&child, &["commit", "-m", "child"]);
+    let child_remote = f._dir.path().join("child-remote.git");
+    f.git(
+        &child,
+        &[
+            "init",
+            "--bare",
+            "-b",
+            "main",
+            child_remote.to_str().unwrap(),
+        ],
+    );
+    f.git(
+        &child,
+        &["remote", "add", "origin", child_remote.to_str().unwrap()],
+    );
+    f.git(&f.root, &["add", "child"]);
+    f.git(&f.root, &["commit", "-m", "add child"]);
+    let discovered = stw::repo::list_repos_checked(&f.root).unwrap();
+    assert_eq!(discovered.len(), 2, "child must participate in --all");
+    assert!(discovered.iter().any(|repo| repo.path == child));
+    let old = f.git(&f.root, &["rev-parse", "refs/heads/main"]);
+    let tree = f.git(&f.root, &["rev-parse", "HEAD^{tree}"]);
+    let private = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let outgoing = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &old,
+            "-p",
+            &private,
+            "-m",
+            "synthetic merge",
+        ],
+    );
+    f.git(&f.root, &["update-ref", "refs/heads/main", &outgoing, &old]);
+    let (path, marker) = fake_delegating_git(&f, 0);
+    let result = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&f.root)
+        .env("STW_ACTOR", "author")
+        .env("PATH", path)
+        .args([
+            "push",
+            "--all",
+            "--root",
+            f.root.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["outcome"], "refused");
+    assert_eq!(report["writes"], serde_json::json!([]));
+    assert!(
+        !marker.exists(),
+        "a child transfer started before the root refusal"
+    );
+    for remote in [f._dir.path().join("remote.git"), child_remote] {
+        assert!(f.git(&remote, &["for-each-ref"]).is_empty());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn p05_runner_refuses_private_history_for_fast_forward_transport() {
+    use stw::git_runner::{BranchRef, Op, RemoteName};
+    let (f, marker, runner, private) = fake_push_fixture();
+    let result = runner.run(
+        &f.root,
+        Op::PushFastForward {
+            remote: RemoteName::parse("origin").unwrap(),
+            branch: BranchRef::parse("refs/heads/main").unwrap(),
+            new: private,
+        },
+    );
+    assert!(
+        matches!(&result, Err(stw::git_runner::GitError::PrivateReview)),
+        "{result:?}"
+    );
+    assert!(!marker.exists(), "git push was invoked");
+}
+
+#[cfg(unix)]
+#[test]
+fn p05_runner_refuses_private_history_for_publish_transport() {
+    use stw::git_runner::{BranchRef, Op, RemoteName};
+    let (f, marker, runner, private) = fake_push_fixture();
+    let result = runner.run(
+        &f.root,
+        Op::PublishBranch {
+            remote: RemoteName::parse("origin").unwrap(),
+            branch: BranchRef::parse("refs/heads/topic").unwrap(),
+            new: private,
+            expected: None,
+        },
+    );
+    assert!(
+        matches!(&result, Err(stw::git_runner::GitError::PrivateReview)),
+        "{result:?}"
+    );
+    assert!(!marker.exists(), "git push was invoked");
+}
+
+#[cfg(unix)]
+#[test]
+fn p05_runner_refuses_private_history_for_record_transport() {
+    use stw::git_runner::{DataRef, Op, RemoteName};
+    let (f, marker, runner, private) = fake_push_fixture();
+    let result = runner.run(
+        &f.root,
+        Op::DataPush {
+            remote: RemoteName::parse("origin").unwrap(),
+            refs: vec![(
+                DataRef::parse("refs/stw/data/decisions/TEST").unwrap(),
+                private,
+            )],
+        },
+    );
+    assert!(
+        matches!(&result, Err(stw::git_runner::GitError::PrivateReview)),
+        "{result:?}"
+    );
+    assert!(!marker.exists(), "git push was invoked");
+}
+
+#[cfg(unix)]
+#[test]
+fn p05_verified_named_private_remote_is_permitted() {
+    use stw::git_runner::{BranchRef, Op, RemoteName};
+    if std::env::var_os("STW_TEST_PRIVATE_REMOTE_CHILD").is_none() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join(".stw-test-isolated"), "").unwrap();
+        std::fs::write(home.path().join(".gitconfig"), "").unwrap();
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args(["p05_verified_named_private_remote_is_permitted", "--exact"])
+            .env("STW_TEST_PRIVATE_REMOTE_CHILD", "1")
+            .env(isolate::MARK, home.path().join(".stw-test-isolated"))
+            .env("HOME", home.path())
+            .env("XDG_CONFIG_HOME", home.path().join("config"))
+            .env("GIT_CONFIG_GLOBAL", home.path().join(".gitconfig"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GNUPGHOME", home.path().join("gnupg"))
+            .env("SSH_AUTH_SOCK", home.path().join("no-agent"))
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        return;
+    }
+    let (f, marker, runner, private) = fake_push_fixture();
+    local_origin(&f);
+    let origin = f._dir.path().join("remote.git");
+    f.git(
+        &f.root,
+        &["remote", "add", "backup", origin.to_str().unwrap()],
+    );
+    let config = PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap()).join("stw");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("workspace.json"),
+        serde_json::to_vec(&serde_json::json!({"repositories":[{
+            "path": f.root.canonicalize().unwrap(), "origin": origin, "visibility":"private"
+        }]}))
+        .unwrap(),
+    )
+    .unwrap();
+    let result = runner.run(
+        &f.root,
+        Op::PublishBranch {
+            remote: RemoteName::parse("backup").unwrap(),
+            branch: BranchRef::parse("refs/heads/topic").unwrap(),
+            new: private,
+            expected: None,
+        },
+    );
+    assert!(result.is_ok(), "{result:?}");
+    assert!(
+        marker.exists(),
+        "verified private remote did not reach fake Git"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn p05_verified_private_destination_reaches_only_fake_transport() {
+    let (f, _) = finding_fixture(Some("--nit"));
+    local_origin(&f);
+    let old = f.git(&f.root, &["rev-parse", "refs/heads/main"]);
+    let tree = f.git(&f.root, &["rev-parse", "HEAD^{tree}"]);
+    let private = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let outgoing = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &old,
+            "-p",
+            &private,
+            "-m",
+            "synthetic merge",
+        ],
+    );
+    f.git(&f.root, &["update-ref", "refs/heads/main", &outgoing, &old]);
+    let settings = f._dir.path().join("settings.json");
+    let origin = f._dir.path().join("remote.git");
+    std::fs::write(
+        &settings,
+        serde_json::to_vec(&serde_json::json!({"repositories":[{
+            "path": f.root.canonicalize().unwrap(), "origin": origin, "visibility":"private"
+        }]}))
+        .unwrap(),
+    )
+    .unwrap();
+    let (runner_dir, marker) = fake_delegating_git(&f, 0);
+    let result = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&f.root)
+        .env("STW_ACTOR", "author")
+        .env("PATH", runner_dir)
+        .args([
+            "push",
+            "--data",
+            "--workspace-settings",
+            settings.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(
+        marker.exists(),
+        "verified private destination did not reach the fake transport"
+    );
+    assert!(f
+        .git(
+            &f.root,
+            &["--git-dir", origin.to_str().unwrap(), "for-each-ref"]
+        )
+        .is_empty());
+}
+#[cfg(unix)]
+#[test]
+fn p05_publish_refuses_private_unsaved_head_before_autosave() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("repo");
+    std::fs::create_dir(&root).unwrap();
+    let f = Fixture {
+        root,
+        author: PathBuf::new(),
+        revision: String::new(),
+        head: String::new(),
+        claim: String::new(),
+        binding: Vec::new(),
+        _dir: dir,
+    };
+    f.git(&f.root, &["init", "-b", "main"]);
+    f.git(&f.root, &["config", "user.name", "Example"]);
+    f.git(&f.root, &["config", "user.email", "example@example.test"]);
+    std::fs::write(f.root.join("README.md"), "before\n").unwrap();
+    f.git(&f.root, &["add", "README.md"]);
+    f.git(&f.root, &["commit", "-m", "initial"]);
+    local_origin(&f);
+    let created: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "author",
+        &["change", "start", "--name", "publish probe", "--json"],
+    ))
+    .unwrap();
+    let change = created["change"]["id"].as_str().unwrap();
+    let ws = PathBuf::from(created["change"]["worktree"].as_str().unwrap());
+    std::fs::write(ws.join("work.txt"), "first\n").unwrap();
+    f.git(&ws, &["add", "work.txt"]);
+    f.git(&ws, &["commit", "-m", "first"]);
+    f.run(&ws, "author", &["change", "save", change, "--json"]);
+    f.run(&f.root, "author", &["review", "start", change, "--json"]);
+    let head = f.git(&ws, &["rev-parse", "HEAD"]);
+    let why = f._dir.path().join("review-reason.txt");
+    std::fs::write(&why, "Reviewed original head\n").unwrap();
+    f.run(
+        &f.root,
+        "reviewer-b",
+        &[
+            "review",
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            why.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    // Install a genuine synthetic Review event in this isolated V1 repository.
+    // `stw init` itself refuses while the V1 Change is open.
+    let (review_fixture, _) = finding_fixture(Some("--nit"));
+    let private = stw::task_storage::Entry::ReviewEvent(review_fixture.event(2))
+        .bytes()
+        .unwrap();
+    let object_file = f._dir.path().join("private-event.cbor");
+    std::fs::write(&object_file, &private).unwrap();
+    let blob = f.git(
+        &f.root,
+        &["hash-object", "-w", object_file.to_str().unwrap()],
+    );
+    let index = f._dir.path().join("private-index");
+    let git_index = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&f.root)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git_index(&["read-tree", "--empty"]);
+    git_index(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{blob},events/00000000000000000001.cbor"),
+    ]);
+    let tree = git_index(&["write-tree"]);
+    let private_tip = f.git(
+        &f.root,
+        &["commit-tree", &tree, "-m", "private review fixture"],
+    );
+    f.git(
+        &f.root,
+        &["update-ref", "refs/stw/v2/private-review", &private_tip],
+    );
+    std::fs::write(ws.join("private.cbor"), private).unwrap();
+    f.git(&ws, &["add", "private.cbor"]);
+    f.git(&ws, &["commit", "-m", "unsaved private object"]);
+    let refs = f.git(
+        &f.root,
+        &[
+            "for-each-ref",
+            "--format=%(refname) %(objectname)",
+            "refs/stw/",
+        ],
+    );
+    let (runner_dir, marker) = fake_delegating_git(&f, 1);
+    let result = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&f.root)
+        .env("STW_ACTOR", "author")
+        .env("PATH", runner_dir)
+        .args([
+            "change",
+            "publish",
+            change,
+            "--branch",
+            "publish-probe",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    assert!(!marker.exists(), "git push was invoked");
+    assert_eq!(
+        f.git(
+            &f.root,
+            &[
+                "for-each-ref",
+                "--format=%(refname) %(objectname)",
+                "refs/stw/"
+            ]
+        ),
+        refs
+    );
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["outcome"], "refused");
+    assert_eq!(report["writes"], serde_json::json!([]));
+    assert!(report["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("private review"));
+}
+
+#[test]
+fn p05_topic_refuses_private_head_before_fetch() {
+    let (f, _) = finding_fixture(Some("--nit"));
+    let head = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let refs = f.git(
+        &f.root,
+        &["for-each-ref", "--format=%(refname) %(objectname)"],
+    );
+    let plan = serde_json::json!({"blocked":false,"state":{
+        "repo":f.root, "topic":"probe", "github":"example/repo", "pr":{"number":7},
+        "topic_head_local":head, "target_ref":"refs/heads/main"
+    },"steps":[]});
+    let client = stw::github::Client::with_base(
+        "fixture".into(),
+        stw::auth::TokenSource::Env,
+        "http://127.0.0.1:1".into(),
+    );
+    let stop = match stw::topic_apply::apply(
+        &client,
+        plan,
+        Path::new("/tmp/fixture-plan.json"),
+        stw::topic_apply::Mode::DryRun,
+        false,
+    ) {
+        Err(stop) => stop,
+        Ok(_) => panic!("private topic was accepted"),
+    };
+    assert_eq!(stop.exit, 2, "{stop:?}");
+    assert!(stop.message.contains("private review"), "{stop:?}");
+    assert!(stop.writes.is_empty());
+    assert_eq!(
+        f.git(
+            &f.root,
+            &["for-each-ref", "--format=%(refname) %(objectname)"]
+        ),
+        refs
+    );
+}
+#[cfg(unix)]
+#[test]
+fn p05_transport_waits_for_private_review_ref_lock() {
+    use stw::git_runner::{BranchRef, Hex40, Op, RemoteName};
+    let (f, marker, runner, _) = fake_push_fixture();
+    let lock = f.root.join(".git/refs/stw/v2/private-review.lock");
+    let held = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&lock)
+        .unwrap();
+    let public = f.git(&f.root, &["rev-parse", "refs/heads/main"]);
+    let result = runner.run(
+        &f.root,
+        Op::PushFastForward {
+            remote: RemoteName::parse("origin").unwrap(),
+            branch: BranchRef::parse("refs/heads/main").unwrap(),
+            new: Hex40::parse(&public).unwrap(),
+        },
+    );
+    assert!(
+        result
+            .as_ref()
+            .err()
+            .is_some_and(|error| error.to_string().contains("private review lock")),
+        "{result:?}"
+    );
+    assert!(!marker.exists(), "git push was invoked");
+    assert!(lock.exists(), "the other process's lock was removed");
+    drop(held);
+}
+
+#[test]
+fn p02_two_concurrent_comments_are_each_recorded_once() {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree", "--json"],
+    );
+    let lock = f.root.join(".git/refs/stw/v2/private-review.lock");
+    let held = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&lock)
+        .unwrap();
+    let count = || {
+        f.git(&f.root, &["count-objects"])
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+    };
+    let before = count();
+    let spawn = |text| {
+        Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&f.root)
+            .env("STW_ACTOR", "reviewer")
+            .args(["review", "comment", text, "--json"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let mut a = spawn("Comment A");
+    let mut b = spawn("Comment B");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut ready = false;
+    while Instant::now() < deadline {
+        if count() >= before + 8 {
+            ready = true;
+            break;
+        }
+        if a.try_wait().unwrap().is_some() || b.try_wait().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(held);
+    std::fs::remove_file(&lock).unwrap();
+    if !ready {
+        let _ = a.kill();
+        let _ = b.kill();
+    }
+    let first = a.wait_with_output().unwrap();
+    let second = b.wait_with_output().unwrap();
+    assert!(
+        ready,
+        "both writers did not reach the held ref: {first:?} {second:?}"
+    );
+    assert!(
+        first.status.success() && second.status.success(),
+        "{first:?} {second:?}"
+    );
+    assert_eq!(
+        f.git(
+            &f.root,
+            &["rev-list", "--count", "refs/stw/v2/private-review"]
+        ),
+        "3"
+    );
+    let mut texts = [f.event(2), f.event(3)]
+        .into_iter()
+        .map(|event| match event.payload {
+            stw::task_storage::ReviewPayload::Finding { text, .. } => text,
+            _ => panic!("expected a finding"),
+        })
+        .collect::<Vec<_>>();
+    texts.sort();
+    assert_eq!(texts, ["Comment A", "Comment B"]);
+}

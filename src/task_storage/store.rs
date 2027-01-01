@@ -434,6 +434,7 @@ pub(crate) mod links;
 mod proof;
 pub(crate) mod read;
 pub(crate) mod reopen;
+pub(crate) mod review;
 pub(crate) mod save;
 pub(crate) mod start;
 pub(crate) mod take;
