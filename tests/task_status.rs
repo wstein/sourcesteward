@@ -87,10 +87,10 @@ fn standalone_status_shows_tasks_records_and_files_without_writing() {
         let stale: Value = serde_json::from_str(&run(path, &["status", "--json"])).unwrap();
         assert_eq!(stale["data"]["task"]["stream_tip"], tip);
         assert_eq!(stale["data"]["task"]["base"], planned["base"]);
-        assert_eq!(
-            stale["data"]["task"]["blockers"][0],
-            "Task base differs from Stream tip"
-        );
+        assert_eq!(stale["data"]["task"]["blockers"], serde_json::json!([]));
+        assert!(stale["data"]["task"]["facts"]
+            .to_string()
+            .contains("Task base differs from Stream tip"));
         assert_eq!(before, git(&["show-ref"]));
         assert_eq!(stale["data"]["task"]["rewritten_records"], 0);
 
@@ -107,6 +107,8 @@ fn standalone_status_shows_tasks_records_and_files_without_writing() {
         let edited: Value = serde_json::from_str(&run(path, &["status", "--json"])).unwrap();
         let task = &edited["data"]["task"];
         assert_eq!(task["rewritten_records"], 1, "{task}");
+        assert_eq!(task["missing_records"], serde_json::json!([head.trim()]));
+        assert_eq!(task["undone_records"], serde_json::json!([]));
         assert_eq!(task["records"][0], head.trim());
         assert_eq!(task["unrecorded"][0], changed);
         assert_eq!(task["review_impact"], Value::Null);
@@ -167,6 +169,15 @@ fn check_head_change(change: HistoryChange<'_>) {
         assert!(visible.status.success(), "{visible:?}");
         assert_eq!(visible.stdout, text.as_bytes());
         let task = &status["data"]["task"];
+        if head != saved {
+            assert_eq!(task["rewritten_records"], 0, "{status}");
+            assert_eq!(task["missing_records"], serde_json::json!([saved]));
+            assert!(
+                text.contains(&format!("Record {saved} (absent from HEAD)")),
+                "{text}"
+            );
+            assert!(text.contains("Rewritten Records: 0"), "{text}");
+        }
         match change {
             HistoryChange::Checkout(_, warning, action) => {
                 assert!(task["blockers"].to_string().contains(warning), "{status}");
@@ -185,6 +196,8 @@ fn check_head_change(change: HistoryChange<'_>) {
                 assert_eq!(task["blockers"], serde_json::json!([]));
                 assert_eq!(status["next"], serde_json::json!([]));
                 assert!(!text.contains("shortened"), "{text}");
+                assert!(text.contains("undone"), "{text}");
+                assert_eq!(task["undone_records"], serde_json::json!([saved]));
                 assert!(!other(&["add", "two"]).status.success());
             }
         }
@@ -242,5 +255,94 @@ fn local_and_workspace_status_follow_the_same_envelope_contract() {
         let cwd = std::path::Path::new(started["worktree"].as_str().unwrap());
         std::fs::write(cwd.join("example"), "local").unwrap();
         local(cwd, &["st", "--json"]);
+    });
+}
+
+#[test]
+fn stream_movement_integration_and_plain_git_commits_are_facts() {
+    let mut failures = Vec::new();
+    for fact in [
+        "Task base differs from Stream tip",
+        "Records already on the Stream",
+        "unrecorded commits",
+    ] {
+        fixture(|root, git, run| {
+            run(root, &["init"]);
+            let started: Value = serde_json::from_str(&run(
+                root,
+                &["task", "create", "facts", "--start", "--json"],
+            ))
+            .unwrap();
+            let top = started["worktree"].as_str().unwrap();
+            let cwd = std::path::Path::new(top);
+            std::fs::write(cwd.join("native"), "work").unwrap();
+            run(cwd, &["add", "native"]);
+            run(cwd, &["commit", "-m", "native"]);
+            match fact {
+                "Task base differs from Stream tip" => {
+                    git(&["commit", "--allow-empty", "-m", "progress"]);
+                }
+                "Records already on the Stream" => {
+                    let saved = git(&["-C", top, "rev-parse", "HEAD"]);
+                    git(&["merge", "--ff-only", &saved]);
+                }
+                _ => {
+                    git(&["-C", top, "commit", "--allow-empty", "-m", "Git work"]);
+                }
+            }
+            let before = git(&["show-ref"]);
+            let report: Value = serde_json::from_str(&run(cwd, &["status", "--json"])).unwrap();
+            let status = &report["data"]["task"];
+            let text = run(cwd, &["status"]);
+            assert_eq!(before, git(&["show-ref"]));
+            run(cwd, &["task", "finish", "--save"]);
+            if status["blockers"] != serde_json::json!([])
+                || !status["facts"].to_string().contains(fact)
+                || !text.contains(fact)
+                || text.contains("Blocked:")
+            {
+                failures.push(format!("{fact}: {text} {report}"));
+            }
+        });
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn planned_task_has_zero_records() {
+    fixture(|root, _, run| {
+        run(root, &["init"]);
+        run(root, &["task", "create", "planned"]);
+        let report: Value = serde_json::from_str(&run(root, &["status", "--json"])).unwrap();
+        let text = run(root, &["status"]);
+        assert_eq!(
+            report["data"]["tasks"][0]["records"],
+            serde_json::json!([]),
+            "{report}"
+        );
+        assert!(text.contains("Records: 0"), "{text}");
+    });
+}
+
+#[test]
+fn files_help_describes_both_local_defaults() {
+    fixture(|root, _, run| {
+        let help = run(root, &["status", "--help"]);
+        let files = help
+            .split("--files")
+            .nth(1)
+            .unwrap()
+            .split("--")
+            .next()
+            .unwrap();
+        for part in [
+            "Task worktree",
+            "standalone",
+            "registered",
+            "files",
+            "Tasks",
+        ] {
+            assert!(files.contains(part), "{files}");
+        }
     });
 }
