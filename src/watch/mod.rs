@@ -24,7 +24,6 @@ use statedir::{ensure_state_dir, load_state, save_state, write_heartbeat};
 
 pub mod apply;
 pub mod changes;
-pub(crate) mod tasks;
 pub mod command;
 pub mod cycle;
 pub mod event;
@@ -36,6 +35,7 @@ pub mod reader;
 pub mod state;
 pub mod statedir;
 pub mod stop;
+pub(crate) mod tasks;
 pub mod templates;
 pub mod watch_toml;
 

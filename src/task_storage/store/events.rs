@@ -34,6 +34,19 @@ pub(crate) struct History {
     pub steps: Vec<Step>,
 }
 
+fn open_history(dir: &std::path::Path) -> StoreResult<gix::Repository> {
+    let found = crate::repo::discover::discover(dir).ok_or("no current Git repository")?;
+    crate::repo::open_isolated(found.git_dir()).map_err(|e| e.to_string().into())
+}
+
+/// Inspect the exact State used by the poll, even if a writer has moved its ref in the meantime.
+pub(crate) fn task_at(dir: &std::path::Path, state: &str, id: &str) -> StoreResult<Facts> {
+    let repo = open_history(dir)?;
+    let commit = gix::ObjectId::from_hex(state.as_bytes())?;
+    let tree = repo.find_commit(commit)?.tree()?;
+    facts(&repo, &tree, commit, id)
+}
+
 /// An absent cursor establishes a baseline. A saved cursor must still be on this history.
 /// Include the cursor commit itself to resume after a partial journal append.
 pub(crate) fn history(
@@ -41,8 +54,7 @@ pub(crate) fn history(
     cursor: Option<(&str, usize)>,
     only: &[String],
 ) -> StoreResult<History> {
-    let found = crate::repo::discover::discover(dir).ok_or("no current Git repository")?;
-    let repo = crate::repo::open_isolated(found.git_dir()).map_err(|e| e.to_string())?;
+    let repo = open_history(dir)?;
     let tip = snapshot(&repo)?.ok_or("run stw init first")?;
     let state = registered(&repo.find_commit(tip)?.tree()?)?;
     let mut steps = Vec::new();
@@ -108,12 +120,13 @@ fn differing_ids(
 }
 
 #[derive(Default)]
-struct Facts {
-    exists: bool,
+pub(crate) struct Facts {
+    pub exists: bool,
+    pub started: bool,
     holder: Option<String>,
-    finished: bool,
-    revision: Option<u64>,
-    landed: bool,
+    pub finished: bool,
+    pub revision: Option<u64>,
+    pub landed: bool,
 }
 
 fn facts(
@@ -153,6 +166,7 @@ fn facts(
     }
     Ok(Facts {
         exists: true,
+        started: task.base.is_some(),
         holder,
         finished,
         revision,

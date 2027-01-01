@@ -970,9 +970,13 @@ stw watch --tasks --stream --human
 poll every two seconds by default. A wait ends after printing the cycle that
 contains the requested event, or exits 4 on timeout. Use `--task ID` to select
 a full Task ID, repeat it to select several, and `--until-event KIND:ID` to
-wait for a particular Task in that selection. Waits match new events. The
-first snapshot skips earlier history. Use `--baseline` to start again at the
-current tip. JSON Lines is the default and `--json` selects it explicitly.
+wait for a particular Task in that selection. Events replayed from the journal
+also count. With a full ID the wait also succeeds if the Task already exists
+(`task-created`), has a base (`task-started`), has verified Finish evidence
+(`task-finished`), has a saved revision (`task-saved`) or is landed
+(`task-landed`). This prints no duplicate event. A holder change and a kind
+without an ID require an event. The first snapshot skips earlier history.
+Use `--baseline` to start again at the current tip. JSON Lines is the default and `--json` selects it explicitly.
 
 | Event | When it is reported |
 | --- | --- |
@@ -981,7 +985,7 @@ current tip. JSON Lines is the default and `--json` selects it explicitly.
 | `task-holder-changed` | The claim changes hands, appears or is released. |
 | `task-finished` | The Task has verified Finish evidence and no claim. |
 | `task-saved` | A saved revision receives a new number. |
-| `task-landed` | The Task enters the landed state. |
+| `task-landed` | The Task enters the landed state. Reserved until a command can land Tasks. |
 
 `data.details.task` gives the full ID. `state` identifies the metadata commit.
 `holder` and `previous_holder` name the claim holders on each side, or are null

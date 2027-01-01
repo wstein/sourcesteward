@@ -983,7 +983,7 @@ pub fn run(
     out: &mut dyn Output,
     pace: &mut dyn Pace,
 ) -> Result<u8, WatchError> {
-    let (mut core, _) = Core::open(dir, limits.baseline, out)?;
+    let (mut core, report) = Core::open(dir, limits.baseline, out)?;
     if core.baseline {
         // Unlike a poll of current values, the Task journal records the
         // exact cursor, including how far an interrupted commit got.
@@ -996,6 +996,17 @@ pub fn run(
         core.state.messages.clear();
         core.baseline = false;
     }
+    // Core::open reprints unacknowledged lines before the first poll. A
+    // transient event can be present only there, even within a partial step.
+    let replay_hit = if config.tasks && report.reprinted > 0 && !limits.until.is_empty() {
+        let replay = core.journal.after(core.tail() - report.reprinted)?;
+        limits
+            .until
+            .iter()
+            .any(|entry| entry.met(&replay, &core.state))
+    } else {
+        false
+    };
     let started = pace.now_secs();
     let mut last_event = started;
     loop {
@@ -1032,12 +1043,22 @@ pub fn run(
         {
             last_event = now;
         }
-        if !limits.until.is_empty()
-            && limits
+        let matched = replay_hit
+            || limits
                 .until
                 .iter()
-                .any(|entry| entry.met(&written, &core.state))
-        {
+                .any(|entry| entry.met(&written, &core.state));
+        let present = if config.tasks && !matched && !limits.until.is_empty() {
+            let cursor = core
+                .state
+                .task_cursor
+                .as_ref()
+                .expect("a successful Task cycle sets its cursor");
+            super::tasks::already_met(config, cursor, &limits.until).map_err(WatchError::Io)?
+        } else {
+            false
+        };
+        if matched || present {
             core.close();
             out.stopped(Stop::Until);
             return Ok(0);

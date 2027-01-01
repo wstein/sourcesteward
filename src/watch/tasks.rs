@@ -48,6 +48,37 @@ pub(crate) fn parse_until(entry: &str) -> Result<Until, String> {
     Ok(Until::Kind(kind, task))
 }
 
+/// A named wait also accepts a fact that already holds at the State observed
+/// in this cycle. An unnamed wait or a change of holder needs an actual event.
+pub(super) fn already_met(
+    config: &Config,
+    cursor: &Cursor,
+    entries: &[Until],
+) -> Result<bool, String> {
+    use crate::task_storage::store::events::task_at;
+    for entry in entries {
+        let Until::Kind(kind, Some(id)) = entry else {
+            continue;
+        };
+        if *kind == Kind::TaskHolderChanged {
+            continue;
+        }
+        let task = task_at(&config.repo, &cursor.state, id).map_err(|error| error.to_string())?;
+        let met = match kind {
+            Kind::TaskCreated => task.exists,
+            Kind::TaskStarted => task.started,
+            Kind::TaskFinished => task.finished,
+            Kind::TaskSaved => task.revision.is_some(),
+            Kind::TaskLanded => task.landed,
+            _ => false,
+        };
+        if met {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn event(now: i64, cursor: Cursor, transition: Option<Transition>) -> Event {
     let (kind, task, previous_holder, holder, revision) = match transition {
         None => (Kind::TaskSnapshot, String::new(), None, None, None),
