@@ -1340,14 +1340,15 @@ recover it. After an interruption or a conflict, run these commands from any wor
 repository. For a sync or undo outside a Change, use the owner printed by `stw edits list` in the ref
 between `autostash/` and the next slash.
 
-- `stw status` shows each saved ref. In JSON, `data.repos[].edits` holds the owner (`id`), full `ref`
-  and stash object ID (`oid`). `stw edits list` lists the same refs in this repository.
+- `stw status` shows each Preserved Edits ref. In JSON, `data.repos[].edits` holds the owner (`id`),
+  full `ref` and stash object ID (`oid`). `stw edits list` lists the same refs in this repository.
 - To return the edits to their original checkout on its current head, run
   `stw edits restore REF --dry-run` with the full ref. It lists conflicting files in the first
   layer that cannot be merged (`conflicts` in JSON). Use the separate checkout below to inspect
   both layers at the original commit when files conflict.
-- `stw edits restore REF` requires a clean checkout. It checks both layers before applying the
-  edits with their staging intact. A conflict in the preview leaves the index and files alone.
+- `stw edits restore REF` requires a checkout without tracked changes. Unrelated untracked and ignored
+  files may stay; a loose file that would be overwritten blocks the restore. It checks both layers before
+  applying the edits with their staging intact. A conflict in the preview leaves the index and files alone.
   If Git fails during application, inspect the files and index before retrying. The saved ref
   stays in place in either case. After checking `git diff --cached` and `git diff` and saving
   the edits, `stw edits drop REF` removes only that ref. Sync uses the checkout's line endings

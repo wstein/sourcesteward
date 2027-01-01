@@ -19,6 +19,46 @@ its index entry is updated. To replay local commits on a diverged branch, use `-
 Repository discovery follows Source Steward's own repository trust rules.
 An invocation-specific Git `safe.directory` setting does not necessarily apply to Source Steward.
 
+## After an interrupted pull or sync
+
+A killed `stw pull`, `stw sync` or `stw sync --rebase --autostash` can leave a
+prepared operation, an index lock, a partially updated checkout or saved edits.
+Before changing anything, stop other writers and back up the checkout, its Git
+directory and its common Git directory, including untracked and ignored files.
+`git rev-parse --git-dir` and `git rev-parse --git-common-dir` name the latter two.
+A killed process does not prove safety after a loss of power; that case has not
+been proven.
+
+1. Run `git status`. If a rebase is open, resolve its conflicts and run
+   `git rebase --continue` first. Do not retry the pull or sync while Git still
+   reports a rebase in progress. If you cannot establish what to continue,
+   keep the backup and stop.
+2. If an index lock remains, check that no Git process is still using the
+   checkout. Only after confirming that no writer is active, move the verified
+   stale lock aside rather than deleting it. For linked worktrees,
+   `git rev-parse --git-path index.lock` gives the actual path.
+3. Run `stw edits list` and keep every listed ref. If HEAD moved, read the
+   interrupted operation in `stw oplog operations --json` and identify its
+   `before` commit as `ALT`; check the operation and checkout match. If the old
+   value cannot be established, stop. List the incoming paths with
+   `git diff --name-only --no-renames ALT HEAD`.
+4. Inspect the index, worktree and untracked files with `git status --short`,
+   `git diff --cached` and `git diff`. Compare the incoming paths with your
+   backup. Never restore a path that contains your own staged or unstaged work.
+   Only for an incoming path verified to have no edits of your own, run
+   `git restore --source=HEAD --staged --worktree -- PATH`, replacing `PATH`
+   with that path. Repeat only for paths individually checked this way. For a
+   path deleted in HEAD, first verify it has no work of yours; after the backup,
+   use `git rm --cached -f --ignore-unmatch -- PATH` and move any remaining
+   file to the backup. Do not remove a directory or nested checkout this way.
+5. For each saved ref, run `stw edits restore REF --dry-run`, then
+   `stw edits restore REF` in the original checkout when the preview succeeds.
+   The ref remains available. If a collision or conflict is reported, preserve
+   the backup and follow the recovery instructions in
+   [Carry local edits](worktrees-and-handoff.md#carry-local-edits-across-a-rebase-or-restack).
+   Check both staged and unstaged work before dropping any ref. Retry the
+   original command only after the checkout and saved edits are accounted for.
+
 ## `sync --rebase`
 
 On a diverged branch, `--rebase` replays the local commits onto the fetched upstream using
@@ -39,9 +79,19 @@ If they conflict, the updated checkout stays clean and the result is `autostash-
 For either kind of conflict the reason names the private ref. Finish or abort any pending Git operation first.
 A saved ref adds `unsaved` to `data.repos[].attention` even in a clean checkout.
 Each entry in `data.repos[].edits` gives the owner (`id`), full ref (`ref`) and stash commit (`oid`).
-Use `stw edits list` to find the full ref after an interruption. Run `stw edits restore REF --dry-run` to
-list conflicting files. With a clean original checkout, `stw edits restore REF` returns the staged and unstaged
-edits to that checkout on the current head. You can run it from any worktree of the repository.
+Use `stw edits list` to find the full ref after an interruption. The list also shows the creation time,
+base Record and number of changed files when known; an unreadable value is `unknown` in text and `null` in
+JSON. A path changed in both layers is counted once. Run `stw edits restore REF --dry-run` to list
+conflicting files. With no tracked changes in the original checkout and no loose file in the way,
+`stw edits restore REF` returns the staged and unstaged edits to that checkout on the current head.
+Unrelated untracked and ignored files stay in place. You can run it from any worktree of the repository.
+
+Edits put aside by stw are called **Preserved Edits**. Each is a native Git stash object held by a
+private `refs/stw/autostash/` ref, not an entry on the shared Git stash stack. `git stash clear` does
+not drop that ref. Neither untracked nor ignored
+files are put aside: keep them with the checkout and move one only if it blocks recovery. Git commands
+that copy broadly need separate care: `git push --mirror` can publish private recovery refs, and
+`git clone --mirror` or a clone by a local path can carry private recovery data into the clone.
 For a conflict with the new tip, use `stw change recover ID REF` to inspect both layers in a separate
 checkout at the old tip. ID is the owner from `stw edits list` (`sync` or `sync-<hex worktree id>`).
 Both commands keep the pin. After checking and saving the edits, remove it with `stw edits drop REF`.
