@@ -99,3 +99,8 @@ test("only landed and abandoned Tasks are counted on demand; a finished one come
     const states = ["finished", "landed", "abandoned", "on-stream"] as const;
     assert.deepEqual(states.map(state => onDemand(task("x", state))), [false, true, true, false]);
 });
+
+test("the name of who finished a Task is found like a holder", () => {
+    const done: Overview = { ...overview, repositories: [repo("a", [task("F1", "finished", { finished_by: "sonnet" })])] };
+    assert.equal(rows(log(done, { ...NO_FILTER, q: "sonn" })), 1);
+});

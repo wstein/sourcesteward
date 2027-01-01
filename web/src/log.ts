@@ -62,7 +62,7 @@ function matches(task: WebTask, filter: Filter): boolean {
             return false;
     }
     const q = filter.q.trim().toLowerCase();
-    return !q || [task.title, task.id, task.holder].some(text => text?.toLowerCase().includes(q))
+    return !q || [task.title, task.id, task.holder, task.finished_by].some(text => text?.toLowerCase().includes(q))
         || !!task.record?.startsWith(q);
 }
 
