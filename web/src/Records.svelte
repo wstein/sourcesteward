@@ -68,7 +68,7 @@
 
     // A filtered list leaves out the commits between its rows, so it draws no lines.
     const filtered = $derived(!!(at.q || at.since || at.until));
-    const graph: Lane[] = $derived(!found ? [] : filtered ? found.records.map(() => ({ col: 0, lines: [], width: 1 })) : lanes(found.records));
+    const graph: Lane[] = $derived(!found ? [] : filtered ? found.records.map(() => ({ col: 0, lines: [], width: 1 })) : lanes(found.records, found.streams[0]?.record));
     const COL = 14, MOST = 12;
     const ROW = $derived(narrow ? 46 : 28);
     const width = $derived(Math.min(MOST, Math.max(1, ...graph.map(lane => lane.width))) * COL + 6);

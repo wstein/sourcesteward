@@ -157,3 +157,13 @@ test("every piece of a line knows the row it comes from, so it keeps that row's 
     assert.deepEqual(found[2].lines.filter(line => line.from === 1).map(line => line.of), [1, 1]);
     assert.deepEqual(found[3].lines.map(line => line.of), [2, 1]);
 });
+
+test("the Stream keeps the left lane, also below newer Records of Tasks and across a merge", () => {
+    const rows: [string, ...string[]][] = [["a", "m2"], ["b", "m3"], ["m3", "m2", "s"], ["s", "m1"], ["m2", "m1"], ["m1"]];
+    const found = lanes(rows.map(([id, ...parents]) => ({ id, parents })), "m3");
+    assert.deepEqual(found.map(lane => lane.col), [1, 2, 0, 2, 0, 0]);
+    // Above its tip the lane of the Stream is empty.
+    assert.ok([found[0], found[1]].every(lane => lane.lines.every(line => line.from !== 0 && line.to !== 0)));
+    // Below it, the Stream goes straight down to its first Record.
+    for (const lane of found.slice(3)) assert.ok(lane.lines.some(line => line.from === 0 && line.to === 0));
+});

@@ -4,19 +4,26 @@
 export interface Line { from: number; to: number; half: "top" | "bottom"; of: number }
 export interface Lane { col: number; lines: Line[]; width: number }
 
-/** `rows` are in the order shown, every child above its parents. */
-export function lanes(rows: readonly { id: string; parents: readonly string[] }[]): Lane[] {
+/**
+ * `rows` are in the order shown, every child above its parents. `trunk` is the tip of the default Stream: it and its
+ * first parents keep the left column, which nothing else takes.
+ */
+export function lanes(rows: readonly { id: string; parents: readonly string[] }[], trunk?: string): Lane[] {
+    const known = new Map(rows.map(row => [row.id, row]));
+    const stream = new Set<string>();
+    for (let at = known.get(trunk ?? ""); at; at = known.get(at.parents[0] ?? "")) stream.add(at.id);
+    const kept = trunk ? 1 : 0;
     // The commit each column is waiting for.
-    const open: (string | null)[] = [];
+    const open: (string | null)[] = trunk ? [null] : [];
     // The row whose line runs in each column.
     const owner: number[] = [];
     const free = () => {
-        const found = open.indexOf(null);
+        const found = open.indexOf(null, kept);
         return found < 0 ? open.push(null) - 1 : found;
     };
     return rows.map((row, index) => {
         const first = open.indexOf(row.id);
-        const col = first < 0 ? free() : first;
+        const col = stream.has(row.id) ? 0 : first < 0 ? free() : first;
         const lines: Line[] = [];
         open.forEach((id, at) => {
             if (id === null) return;
@@ -35,7 +42,7 @@ export function lanes(rows: readonly { id: string; parents: readonly string[] }[
         });
         for (const at of passing) lines.push({ from: at, to: at, half: "bottom", of: owner[at] });
         const width = 1 + Math.max(col, ...lines.map(line => Math.max(line.from, line.to)));
-        while (open.length && open[open.length - 1] === null) open.pop();
+        while (open.length > kept && open[open.length - 1] === null) open.pop();
         return { col, lines, width };
     });
 }

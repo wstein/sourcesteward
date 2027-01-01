@@ -19,7 +19,7 @@ pub struct Overview {
     pub root: PathBuf,
     /// Ordered by ID.
     pub tasks: Vec<Task>,
-    /// The registered Streams: name and branch.
+    /// The registered Streams: name and branch, the default one first.
     pub streams: Vec<(String, String)>,
     /// How many metadata commits this answer had to read.
     pub walked: usize,
@@ -171,9 +171,13 @@ pub fn tasks(dir: &Path) -> Result<Option<Overview>> {
         repository: key(state.repository),
         root,
         tasks: tasks.into_values().collect(),
-        streams: (state.streams.iter())
-            .map(|stream| (stream.name.clone(), stream.branch.clone()))
-            .collect(),
+        streams: {
+            let mut streams: Vec<_> = state.streams.iter().collect();
+            streams.sort_by_key(|stream| Some(stream.id) != state.default_stream);
+            (streams.into_iter())
+                .map(|stream| (stream.name.clone(), stream.branch.clone()))
+                .collect()
+        },
         walked,
         verified: counted.verified,
         reached: counted.reached,
