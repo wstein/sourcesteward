@@ -366,3 +366,105 @@ fn files_help_describes_both_local_defaults() {
         }
     });
 }
+
+#[test]
+fn amending_only_the_second_record_counts_one_rewrite() {
+    fixture(|root, git, run| {
+        run(root, &["init"]);
+        let planned: Value = serde_json::from_str(&run(
+            root,
+            &["task", "create", "amend second", "--start", "--json"],
+        ))
+        .unwrap();
+        let top = planned["worktree"].as_str().unwrap();
+        let cwd = std::path::Path::new(top);
+        for name in ["first", "second"] {
+            std::fs::write(cwd.join(name), name).unwrap();
+            run(cwd, &["add", name]);
+            run(cwd, &["commit", "-m", name]);
+        }
+        let saved = git(&["-C", top, "rev-parse", "HEAD"]);
+        git(&["-C", top, "commit", "--amend", "-m", "second edit"]);
+        let doc: Value = serde_json::from_str(&run(cwd, &["status", "--json"])).unwrap();
+        let task = &doc["data"]["task"];
+        assert_eq!(task["rewritten_records"], 1, "{doc}");
+        assert_eq!(task["missing_records"], serde_json::json!([saved]));
+        assert_eq!(task["undone_records"], serde_json::json!([]));
+        assert!(run(cwd, &["status"]).contains("Rewritten Records: 1"));
+    });
+}
+
+#[test]
+fn registered_submodule_keeps_the_workspace_report() {
+    fixture(|root, git, run| {
+        git(&[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "./",
+            "module",
+        ]);
+        git(&["commit", "-m", "register module"]);
+        let module = root.join("module");
+        git(&["-C", "module", "config", "user.name", "Example"]);
+        git(&[
+            "-C",
+            "module",
+            "config",
+            "user.email",
+            "example@example.test",
+        ]);
+        run(&module, &["init"]);
+        let doc: Value =
+            serde_json::from_str(&run(&module, &["status", "--offline", "--json"])).unwrap();
+        assert_eq!(
+            std::path::Path::new(doc["data"]["root"].as_str().unwrap()),
+            root.canonicalize().unwrap()
+        );
+        assert_eq!(doc["data"]["repos"].as_array().unwrap().len(), 2, "{doc}");
+    });
+}
+
+#[test]
+fn a_foreign_record_is_the_checkout_base_for_own_work() {
+    fixture(|root, git, run| {
+        run(root, &["init"]);
+        let start = |title: &str| {
+            let task: Value =
+                serde_json::from_str(&run(root, &["task", "create", title, "--start", "--json"]))
+                    .unwrap();
+            task["worktree"].as_str().unwrap().to_owned()
+        };
+        let a = start("source");
+        let b = start("destination");
+        let path = std::path::Path::new(&a);
+        std::fs::write(path.join("source"), "source").unwrap();
+        run(path, &["add", "source"]);
+        run(path, &["commit", "-m", "other Task"]);
+        let source = git(&["-C", &a, "rev-parse", "HEAD"]);
+        git(&["-C", &b, "checkout", "--detach", &source]);
+        git(&["-C", &b, "commit", "--allow-empty", "-m", "current work"]);
+        let head = git(&["-C", &b, "rev-parse", "HEAD"]);
+        let doc: Value =
+            serde_json::from_str(&run(std::path::Path::new(&b), &["st", "--json"])).unwrap();
+        let task = &doc["data"]["task"];
+        assert_eq!(task["checkout_base"], source, "{doc}");
+        assert_eq!(task["unrecorded"], serde_json::json!([head]));
+    });
+}
+
+#[test]
+#[cfg(unix)]
+fn local_text_quotes_control_characters_but_json_keeps_the_path() {
+    fixture(|root, _, run| {
+        run(root, &["init"]);
+        let name = "work\nfake";
+        std::fs::write(root.join(name), "contents").unwrap();
+        let text = run(root, &["st"]);
+        assert!(text.contains("work\\nfake"), "{text:?}");
+        assert!(!text.contains(name), "{text:?}");
+        let report: Value = serde_json::from_str(&run(root, &["st", "--json"])).unwrap();
+        assert_eq!(report["data"]["files"][0]["path"], name);
+    });
+}
