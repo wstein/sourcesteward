@@ -1067,6 +1067,15 @@ fn killed_sync_autostash_names_the_pin_and_preserves_each_layer() {
             );
             assert!(pin.starts_with("refs/stw/autostash/sync/"), "{step}: {pin}");
             let pin_oid = d.w.git(&d.ws, &["rev-parse", &pin]);
+            let listed = edits(&d, &["list"], 0);
+            assert!(
+                listed["edits"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|entry| { entry["ref"] == pin && entry["oid"] == pin_oid }),
+                "{step}: {listed}"
+            );
             let backup = d.w.p("backup");
             let copied = std::process::Command::new("cp")
                 .fixture_env_clear()
