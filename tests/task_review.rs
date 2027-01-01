@@ -5153,38 +5153,6 @@ fn p05_topic_refuses_private_head_before_fetch() {
         refs
     );
 }
-#[cfg(unix)]
-#[test]
-fn p05_transport_waits_for_private_review_ref_lock() {
-    use stw::git_runner::{BranchRef, Hex40, Op, RemoteName};
-    let (f, marker, runner, _) = fake_push_fixture();
-    let lock = f.root.join(".git/refs/stw/v2/private-review.lock");
-    let held = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&lock)
-        .unwrap();
-    let public = f.git(&f.root, &["rev-parse", "refs/heads/main"]);
-    let result = runner.run(
-        &f.root,
-        Op::PushFastForward {
-            remote: RemoteName::parse("origin").unwrap(),
-            branch: BranchRef::parse("refs/heads/main").unwrap(),
-            new: Hex40::parse(&public).unwrap(),
-        },
-    );
-    assert!(
-        result
-            .as_ref()
-            .err()
-            .is_some_and(|error| error.to_string().contains("private review lock")),
-        "{result:?}"
-    );
-    assert!(!marker.exists(), "git push was invoked");
-    assert!(lock.exists(), "the other process's lock was removed");
-    drop(held);
-}
-
 #[test]
 fn p02_two_concurrent_comments_are_each_recorded_once() {
     use std::process::Stdio;

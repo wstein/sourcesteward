@@ -2027,35 +2027,6 @@ pub(crate) fn check_private_review_transfer(
     Ok(())
 }
 
-/// Hold the same lock used by Git to update the private review ref until the
-/// transport exits, so a new private event cannot appear after inspection.
-fn lock_private_review_for_transfer(
-    repo: &Path,
-    op: &Op,
-) -> std::result::Result<Option<gix::lock::Marker>, GitError> {
-    if !matches!(
-        op,
-        Op::PublishBranch { .. } | Op::PushFastForward { .. } | Op::DataPush { .. }
-    ) {
-        return Ok(None);
-    }
-    let repository = crate::repo::open_original_objects(repo)
-        .map_err(|_| GitError::Repo("cannot verify private review isolation".into()))?;
-    let common = repository
-        .common_dir()
-        .canonicalize()
-        .map_err(|_| GitError::Repo("cannot acquire private review lock".into()))?;
-    let reference = common.join("refs/stw/v2/private-review");
-    let marker = gix::lock::Marker::acquire_to_hold_resource(
-        reference,
-        gix::lock::acquire::Fail::AfterDurationWithBackoff(Duration::from_millis(500)),
-        Some(common),
-        Default::default(),
-    )
-    .map_err(|_| GitError::Repo("private review lock is busy or unavailable".into()))?;
-    Ok(Some(marker))
-}
-
 /// The runner of this process: environment snapshot taken once, version checked once per run.
 pub fn shared() -> &'static Runner {
     SHARED.get_or_init(Runner::from_process)
@@ -2503,7 +2474,6 @@ impl Runner {
         settings: Option<&Path>,
     ) -> std::result::Result<Output, GitError> {
         let argv = self.argv_for(repo, op.clone(), eol)?;
-        let _private_review_lock = lock_private_review_for_transfer(repo, &op)?;
         check_private_review_transfer(repo, &op, settings)?;
         let exe = self.find_git().ok_or(GitError::NotFound)?;
         // `within` covers the version read too
