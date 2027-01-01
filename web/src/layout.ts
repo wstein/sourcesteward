@@ -12,6 +12,16 @@ const NAMED = 123, SIGNS = 45;
 export const stated = (overview: Overview): number => Math.max(0, ...overview.repositories.flatMap(repo => repo.tasks.map(
     task => LOGGED[task.state].silent ? 0 : LOGGED[task.state].badge.length * 6.8 + 20)));
 
+/** The list of a phone 390 px wide. */
+const PHONE = 362;
+/** With several repositories the list up to that of a phone 430 px wide: there the name beside the ID is cut short. */
+const NAMES_CUT = 402;
+/** Beside the railroad, whether the title of a two-line row takes a line of its own: on a phone, and where less than
+ *  250 px are left of the list for the row. With several repositories also on a wider phone, for their names. */
+export function titleAlone(room: number, rail: number, several = false): boolean {
+    return room <= (several ? NAMES_CUT : PHONE) || room - rail < 250;
+}
+
 /** `two`: a Task takes two lines. `tight`: one line, and the names beside the signs are only read out, and the
  *  prefix of a title is drawn as its type alone. */
 export function limits(room: number, overview: Overview, touch: boolean, rail = 0): { two: boolean; tight: boolean } {

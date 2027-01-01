@@ -362,6 +362,12 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 /* Over the rule for several repositories, which would keep the column. */
 .log[data-two] .log-body[data-give~="6"] .log-grid, .log[data-two][data-several] .log-body[data-give~="6"] .log-grid { --col-who: 0px; }
 .log[data-two] .log-body[data-give~="6"] .log-person { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* Where even that leaves a title a few words, it has a line of its own below the Task. */
+.log[data-two] .log-body[data-give~="7"] .log-row { grid-template-rows: repeat(3, 22px); height: 68px; }
+.log[data-two] .log-body[data-give~="7"] .log-row > .log-second { grid-row: 3; grid-column: id / -1; padding-inline-start: .35rem; }
+/* There the name of the repository stands beside the chip of the Task: the first line has no room for it. */
+.log[data-two][data-several] .log-body[data-give~="7"] .log-grid { --repo-min: 0px; }
+.log[data-two] .log-body[data-give~="7"] .log-row > .log-repo { grid-row: 2; grid-column: repo / -1; }
 /* In one line the columns beside the railroad are no wider than what they hold needs, and where a row says no state,
    its title takes that column. */
 .log:not([data-two]) .log-body[data-rail] .log-grid { --col-task: 4rem; --col-files: minmax(2.4rem, max-content); --col-lines: minmax(4rem, max-content); }
@@ -759,6 +765,16 @@ a.layout-button { color: inherit; text-decoration: none; }
 }
 @container alone (max-width: 13rem) {
   :is(.log-second, .record-two) .kind-column { width: 1px; margin-inline-end: -1px; opacity: 0; }
+}
+/* On a phone a title that can be read is worth more than a column of prefixes: the type, without its scope, stands right
+   before it. */
+@container alone (max-width: 22rem) {
+  .log .log-second .kind-column { display: inline; width: auto; margin: 0; opacity: 1; overflow: visible; }
+  .log .log-second .kind-column::before, .log .log-second .kind-column::after, .log .log-second .kind-short, .log .log-second .kind-scope { display: none; }
+  .log .log-second .kind-column > .kind { display: inline; width: auto; min-width: 0; height: auto; white-space: nowrap; overflow: visible; }
+  /* The whole prefix stays the text that is read and copied; what is drawn takes only the room it needs. */
+  .log .log-second .kind-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .log .log-second .kind-drawn { display: inline; width: auto; margin: 0; }
 }
 /* The sidebar is narrow: the type alone. The row names the whole title. */
 .work-list .kind-short { display: none; }

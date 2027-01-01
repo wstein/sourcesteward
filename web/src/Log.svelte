@@ -6,7 +6,7 @@
     import { focus } from "./focus.svelte.ts";
     import { folds } from "./folds.svelte.ts";
     import { rail, railSize } from "./graph.ts";
-    import { limits, stated } from "./layout.ts";
+    import { limits, stated, titleAlone } from "./layout.ts";
     import { byKeyboard, clock, day, dayTime, ended, log, LOGGED, NO_FILTER, onDemand, placedAt, railRow, recordHint, stressed, withEnds, type Filter, type Group } from "./log.ts";
     import { counted, countWhenSeen } from "./counts.svelte.ts";
     import { number, numbers, partial, people, rowKey, series, type Entry } from "./model.ts";
@@ -49,7 +49,7 @@
     const layout = $derived(limits(room, overview, touch, beside));
     const two = $derived(layout.two);
     // Two lines give way at the widths of the list without the railroad; with it, less is left.
-    const give = $derived(two && beside ? [640, 544, 510, several ? 352 : (touch ? 252 : 232) + stated(overview), 280, 170 + stated(overview)].flatMap((width, step) => room - beside < width ? [step + 1] : []).join(" ") : "");
+    const give = $derived(two && beside ? [640, 544, 510, several ? 352 : (touch ? 252 : 232) + stated(overview), 280, 170 + stated(overview)].flatMap((width, step) => room - beside < width ? [step + 1] : []).concat(titleAlone(room, beside, several) ? [7] : []).join(" ") : "");
     const tight = $derived(layout.tight);
     // Abandoned starts closed; asked for by the filter it is open.
     let opened = $state(false);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Overview } from "../src/api.gen.ts";
-import { limits } from "../src/layout.ts";
+import { limits, titleAlone } from "../src/layout.ts";
 
 const overview = (...names: string[]) => ({
     repositories: names.map(name => ({ name, tasks: [{ state: "not-started", copied: false }] })),
@@ -42,4 +42,16 @@ test("what the railroad takes counts against the title", () => {
 
 test("before the list is measured it is one line", () => {
     assert.deepEqual(limits(0, several, false), { two: false, tight: false });
+});
+
+test("beside the railroad a phone gives the title a line of its own", () => {
+    // The lists of phones 320 and 390 px wide, whatever the railroad takes.
+    for (const room of [292, 362]) assert.ok(titleAlone(room, 66), String(room));
+    assert.ok(!titleAlone(363, 66));
+    // With several repositories a wider phone too, up to 430 px: the name has no room beside the ID.
+    assert.ok(titleAlone(402, 66, true));
+    assert.ok(!titleAlone(403, 66, true));
+    // Wider, only where the railroad leaves the row too little.
+    assert.ok(titleAlone(400, 178));
+    assert.ok(!titleAlone(428, 178));
 });
