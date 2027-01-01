@@ -10,7 +10,7 @@
     import Commit from "./Commit.svelte";
     import Copy from "./Copy.svelte";
     import { counted, countWhenSeen } from "./counts.svelte.ts";
-    import { beyond, joined, lanes, type Lane } from "./graph.ts";
+    import { beyond, COL, drawing, joined, lanes, type Lane } from "./graph.ts";
     import { number, series, TOOLS } from "./model.ts";
     import { formatRecords, type RecordsRoute } from "./route.ts";
     import Sheet from "./Sheet.svelte";
@@ -91,26 +91,11 @@
     // A filtered list leaves out the commits between its rows, so it draws no lines.
     const filtered = $derived(!!(at.q || at.since || at.until));
     const graph: Lane[] = $derived(!found ? [] : filtered ? found.records.map(() => ({ col: 0, lines: [], width: 1 })) : lanes(found.records, found.streams[0]?.record));
-    const COL = 14;
     // On a phone the graph leaves the subject its place: further lanes lie on the last one drawn.
     const MOST = $derived(narrow ? 4 : 12);
     const ROW = $derived(narrow ? 46 : 28);
     const width = $derived(Math.min(MOST, Math.max(1, ...graph.map(lane => lane.width))) * COL + 6);
-    const x = (col: number) => Math.min(col, MOST - 1) * COL + COL / 2 + 3;
-    function path(line: Lane["lines"][number]) {
-        const [top, end] = line.half === "top" ? [0, ROW / 2] : [ROW / 2, ROW];
-        if (line.from === line.to) return "M" + x(line.from) + " " + top + "V" + end;
-        const bend = (top + end) / 2;
-        return "M" + x(line.from) + " " + top + "C" + x(line.from) + " " + bend + " " + x(line.to) + " " + bend + " " + x(line.to) + " " + end;
-    }
-    // The arrows point from a parent to the commit that follows it, as in the present viewer.
-    function arrow(lane: Lane, line: Lane["lines"][number]) {
-        const at = x(lane.col), mid = ROW / 2;
-        if (line.half !== "bottom" || line.from !== lane.col) return "";
-        if (line.to === lane.col) return "M" + at + " " + (mid + 5) + "l3 5h-6z";
-        const side = Math.sign(x(line.to) - at);
-        return "M" + (at + side * 5) + " " + mid + "l" + side * 5 + " -3v6z";
-    }
+    const { x, path, arrow } = $derived(drawing(ROW, MOST));
     /** The colour of a Task, for what belongs to it. */
     const hue = (task: { id: string } | null | undefined) => {
         const found = task && chip(task.id);
@@ -175,7 +160,7 @@
                     <svg class="record-graph" {width} height={ROW} aria-hidden="true">
                         {#each lane.lines as line}
                             {const task = $derived(found!.records[line.of].task)}
-                            <path d={path(line)} data-series={task ? "" : undefined} style={hue(task)} />
+                            <path d={path(lane, line)} data-series={task ? "" : undefined} style={hue(task)} />
                             <path class="record-arrow" d={arrow(lane, line)} data-series={task ? "" : undefined} style={hue(task)} />
                         {/each}
                         {#if row.on_stream}

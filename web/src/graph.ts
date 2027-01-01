@@ -47,6 +47,74 @@ export function lanes(rows: readonly { id: string; parents: readonly string[] }[
     });
 }
 
+/** The width of a column. */
+export const COL = 14;
+/** How far from the middle of a node the head of a merged line has its tip: the edge of the node. */
+const EDGE = 4.5;
+type Point = [number, number];
+
+/** How the lines of a row of height `row` are drawn where at most `most` columns are: lanes beyond lie on the last. */
+export function drawing(row: number, most: number) {
+    const x = (col: number) => Math.min(col, most - 1) * COL + COL / 2 + 3;
+    const mid = row / 2;
+    /** A merged line leaves its node slanted, so that its head stands clear of the head of the first parent. Several
+     * from one side leave at angles of their own, the nearest lane steepest. */
+    function slant(lane: Lane, line: Line) {
+        const side = Math.sign(x(line.to) - x(line.from));
+        if (line.half !== "bottom" || line.from !== lane.col || !side) return null;
+        const merged = [...new Set(lane.lines.filter(other => other.half === "bottom" && other.from === lane.col
+            && Math.sign(x(other.to) - x(other.from)) === side).map(other => other.to))].sort((a, b) => side * (a - b));
+        // From straight down, towards the side.
+        const degrees = merged.length < 2 ? 58 : 32 + merged.indexOf(line.to) * 70 / (merged.length - 1);
+        return { angle: side * degrees * Math.PI / 180, several: merged.length > 1 };
+    }
+    /** The four points of the curve from one column to another in the upper or the lower half of a row. */
+    function curve(lane: Lane, line: Line): [Point, Point, Point, Point] {
+        const [top, end] = line.half === "top" ? [0, mid] : [mid, row];
+        const from = x(line.from), to = x(line.to), bend = (top + end) / 2;
+        const slanted = slant(lane, line);
+        const leave: Point = slanted ? [from + 14 * Math.sin(slanted.angle), mid + 14 * Math.cos(slanted.angle)] : [from, bend];
+        return [[from, top], leave, [to, bend], [to, end]];
+    }
+    function path(lane: Lane, line: Line) {
+        const [a, b, c, d] = curve(lane, line);
+        return a[0] === d[0] ? "M" + a[0] + " " + a[1] + "V" + d[1]
+            : "M" + a.join(" ") + "C" + b.map(n => +n.toFixed(2)).join(" ") + " " + c.join(" ") + " " + d.join(" ");
+    }
+    /** The head of the line from the node in `col`: it points from a parent to the commit that follows it, as its
+     * line arrives there. */
+    function arrow(lane: Lane, line: Line) {
+        if (line.half !== "bottom" || line.from !== lane.col) return "";
+        const at = x(lane.col);
+        if (line.to === lane.col) return "M" + at + " " + (mid + 5) + "l3 5h-6z";
+        // Two lanes drawn on one run straight, under the head of the first parent.
+        if (x(line.to) === at) return "";
+        const points = curve(lane, line);
+        // Narrower where heads stand side by side.
+        const wide = slant(lane, line)?.several ? 2 : 3;
+        // The place and the direction of the curve after the part `t` of it.
+        const spot = (t: number): [Point, Point] => {
+            const u = 1 - t;
+            const mix = (axis: 0 | 1) => u * u * u * points[0][axis] + 3 * u * u * t * points[1][axis]
+                + 3 * u * t * t * points[2][axis] + t * t * t * points[3][axis];
+            const slope = (axis: 0 | 1) => 3 * (u * u * (points[1][axis] - points[0][axis])
+                + 2 * u * t * (points[2][axis] - points[1][axis]) + t * t * (points[3][axis] - points[2][axis]));
+            return [[mix(0), mix(1)], [slope(0), slope(1)]];
+        };
+        let low = 0, high = 1;
+        for (let step = 0; step < 20; step++) {
+            const half = (low + high) / 2, [[px, py]] = spot(half);
+            if (Math.max(Math.abs(px - at), Math.abs(py - mid)) < EDGE) low = half; else high = half;
+        }
+        const [[px, py], [dx, dy]] = spot(high);
+        const length = Math.hypot(dx, dy), along = [dx / length, dy / length];
+        const point = (back: number, aside: number) =>
+            (px + along[0] * back - along[1] * aside).toFixed(2) + " " + (py + along[1] * back + along[0] * aside).toFixed(2);
+        return "M" + point(0, 0) + "L" + point(5, wide) + "L" + point(5, -wide) + "Z";
+    }
+    return { x, path, arrow };
+}
+
 /** The rows of another piece of the list behind those already there. A Record that arrived in between moves the rows,
  * so a piece can begin with one that is listed. */
 export function joined<Row extends { id: string }>(rows: readonly Row[], more: readonly Row[]): Row[] {
