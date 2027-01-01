@@ -10,9 +10,10 @@ use gix::ObjectId;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use stw_model::web::{
-    LabelKind, WebDiff, WebLabel, WebLabelled, WebRecordPage, WebRecordRow, WebRecordTask,
-    WebRecords, WebUncommitted,
+    LabelKind, WebCommit, WebDiff, WebLabel, WebLabelled, WebRecordPage, WebRecordRow,
+    WebRecordTask, WebRecords, WebUncommitted,
 };
 
 /// Rows of one answer.
@@ -66,6 +67,8 @@ struct Graph {
     /// The last order and the tips it was made for.
     tips: Vec<ObjectId>,
     order: Arc<Vec<ObjectId>>,
+    /// Of the order: the commits that another listed one follows.
+    followed: Arc<HashSet<ObjectId>>,
     cut: bool,
     /// The unassigned commits of a checkout, for the head and the youngest Record they were told for.
     own: HashMap<String, (ObjectId, Option<ObjectId>, Vec<ObjectId>)>,
@@ -131,9 +134,29 @@ impl Graph {
                 }
             }
         }
+        self.followed = Arc::new(
+            (order.iter())
+                .flat_map(|id| self.commits[id].parents.iter().copied())
+                .collect(),
+        );
         self.tips = tips.to_vec();
         self.order = Arc::new(order);
         self.order.clone()
+    }
+
+    /// What `tips` reach among the commits read.
+    fn reach(&self, tips: impl Iterator<Item = ObjectId>) -> HashSet<ObjectId> {
+        let mut found = HashSet::new();
+        let mut next: Vec<ObjectId> = tips.collect();
+        while let Some(id) = next.pop() {
+            let Some(node) = self.commits.get(&id) else {
+                continue;
+            };
+            if found.insert(id) {
+                next.extend(&node.parents);
+            }
+        }
+        found
     }
 }
 
@@ -224,6 +247,10 @@ impl Records {
                 };
             let from = wanted.from.unwrap_or(0).min(found.len());
             let limit = wanted.limit.unwrap_or(PAGE).min(PAGE);
+            let on_stream = graph.reach(
+                (look.streams.iter())
+                    .filter_map(|stream| ObjectId::from_hex(stream.record.as_bytes()).ok()),
+            );
             Some(WebRecords {
                 api: "v1".into(),
                 repository: key.to_owned(),
@@ -231,7 +258,12 @@ impl Records {
                 records: found[from..]
                     .iter()
                     .take(limit)
-                    .map(|id| row(look, &graph.commits[id], *id))
+                    .map(|id| {
+                        let mut row = row(look, &graph.commits[id], *id);
+                        row.on_stream = on_stream.contains(id);
+                        row.tip = !graph.followed.contains(id);
+                        row
+                    })
                     .collect(),
                 total: found.len() as u64,
                 from: from as u64,
@@ -264,6 +296,8 @@ impl Records {
                 record: parts.record,
                 message: parts.message,
                 message_cut: parts.message_cut,
+                committer: parts.committer,
+                patch_id: parts.patch_id,
                 parents: node.parents.iter().map(ToString::to_string).collect(),
                 children: (order.iter())
                     .filter(|id| graph.commits[*id].parents.contains(&oid))
@@ -275,6 +309,22 @@ impl Records {
                 files: parts.files,
             })
         })
+    }
+
+    /// Files and lines of one Record that a list has named. The repository is not looked through again for it.
+    pub(super) fn numbers(&self, roots: &[PathBuf], key: &str, oid: &str) -> Option<WebCommit> {
+        let oid = ObjectId::from_hex(oid.as_bytes()).ok()?;
+        let (root, _) = snapshot::served(roots, key)?;
+        let named = self
+            .known
+            .lock()
+            .ok()?
+            .get(&root)?
+            .commits
+            .contains_key(&oid);
+        named.then_some(())?;
+        let repo = repo::open(&root).ok()?;
+        task_page::commit(&repo, oid, None, Instant::now() + task_page::BUDGET)
     }
 
     pub(super) fn diff(
@@ -320,6 +370,8 @@ fn row(look: &Look, node: &Node, id: ObjectId) -> WebRecordRow {
         labels: look.labels.get(&id).cloned().unwrap_or_default(),
         task: task.map(|(task, _)| task.web()),
         unassigned: task.is_some_and(|(_, unassigned)| *unassigned),
+        on_stream: false,
+        tip: false,
     }
 }
 

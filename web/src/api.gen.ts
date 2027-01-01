@@ -65,10 +65,12 @@ export interface WebRecordRow {
   author: string;
   id: string;
   labels: WebLabel[];
+  on_stream: boolean;
   parents: string[];
   subject: string;
   task: WebRecordTask | null;
   time: number;
+  tip: boolean;
   tool: AgentTool | null;
   unassigned: boolean;
 }
@@ -196,12 +198,14 @@ export interface WebRecords {
 export interface WebRecordPage {
   api: string;
   children: string[];
+  committer: string | null;
   files: WebFiles | null;
   labels: WebLabel[];
   message: string;
   message_cut: boolean;
   name: string;
   parents: string[];
+  patch_id: string | null;
   record: WebCommit;
   repository: string;
   task: WebRecordTask | null;

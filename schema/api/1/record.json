@@ -281,6 +281,13 @@
       },
       "type": "array"
     },
+    "committer": {
+      "description": "Who committed it, where that is not the author.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "files": {
       "anyOf": [
         {
@@ -312,6 +319,12 @@
       },
       "type": "array"
     },
+    "patch_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "record": {
       "$ref": "#/$defs/WebCommit"
     },
@@ -335,12 +348,14 @@
   "required": [
     "api",
     "children",
+    "committer",
     "files",
     "labels",
     "message",
     "message_cut",
     "name",
     "parents",
+    "patch_id",
     "record",
     "repository",
     "task",

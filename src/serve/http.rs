@@ -91,6 +91,10 @@ pub(super) fn serve(port: u16, roots: Vec<PathBuf>) -> Result<u8> {
             .route("/api/v1/records/{repo}", get(record_log))
             .route("/api/v1/records/{repo}/{record}", get(record_page))
             .route(
+                "/api/v1/records/{repo}/{record}/numbers",
+                get(record_numbers),
+            )
+            .route(
                 "/api/v1/records/{repo}/{record}/diff/{file}",
                 get(record_diff),
             )
@@ -196,6 +200,16 @@ async fn record_page(
 ) -> Response {
     answer(app, move |app| {
         app.records.page(&app.roots, &app.numbers, &repo, &record)
+    })
+    .await
+}
+
+async fn record_numbers(
+    State(app): State<Arc<App>>,
+    Path((repo, record)): Path<(String, String)>,
+) -> Response {
+    answer(app, move |app| {
+        app.records.numbers(&app.roots, &repo, &record)
     })
     .await
 }

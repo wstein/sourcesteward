@@ -18,7 +18,7 @@ use stw_model::web::{
     WebRelease, WebSubject, WebSync, WebTaskPage, WebWork,
 };
 
-const BUDGET: Duration = Duration::from_secs(10);
+pub(super) const BUDGET: Duration = Duration::from_secs(10);
 const RECORDS: usize = 200;
 const UNASSIGNED: usize = 50;
 const FILES: usize = 1000;
@@ -281,7 +281,7 @@ fn lines(old: &[u8], new: &[u8], out: &mut WebDiff) {
     }
 }
 
-fn commit(
+pub(super) fn commit(
     repo: &gix::Repository,
     id: ObjectId,
     stream: Option<ObjectId>,
@@ -601,6 +601,8 @@ pub(super) struct Parts {
     pub record: WebCommit,
     pub message: String,
     pub message_cut: bool,
+    pub committer: Option<String>,
+    pub patch_id: Option<String>,
     pub files: Option<WebFiles>,
 }
 
@@ -612,6 +614,15 @@ pub(super) fn record_parts(repo: &gix::Repository, oid: ObjectId) -> Option<Part
         record: commit(repo, oid, None, deadline)?,
         message,
         message_cut,
+        committer: raw
+            .committer()
+            .ok()
+            .map(|who| who.name.to_str_lossy().into_owned())
+            .filter(|who| raw.author().is_ok_and(|author| author.name != who.as_str())),
+        patch_id: crate::patch_id::commit_patch_id(repo, oid)
+            .ok()
+            .flatten()
+            .map(|id| id.to_string()),
         files: of_commit(repo, oid, deadline).map(|entries| files(repo, &entries, None, deadline)),
     })
 }

@@ -320,7 +320,11 @@ record!(WebRecordRow {
     /// Absent for a Record of no Task, which is complete as it is.
     task:Option<WebRecordTask>,
     /// A commit of the Task's checkout that is not assigned to it yet.
-    unassigned:bool
+    unassigned:bool,
+    /// A Stream holds it.
+    on_stream:bool,
+    /// No listed commit follows it.
+    tip:bool
 });
 
 /// What a Task's checkout holds beyond its Records: files not committed and commits not assigned yet.
@@ -360,6 +364,9 @@ record!(WebRecordPage {
     record:WebCommit,
     message:String,
     message_cut:bool,
+    /// Who committed it, where that is not the author.
+    committer:Option<String>,
+    patch_id:Option<String>,
     parents:Vec<String>,
     children:Vec<String>,
     labels:Vec<WebLabel>,

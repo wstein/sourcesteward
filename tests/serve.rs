@@ -1759,6 +1759,21 @@ fn the_records_of_a_repository_show_streams_tags_tasks_and_one_record() {
         (&false.into(), &id.clone().into())
     );
     assert!(rows[2]["task"].is_null(), "{found}");
+    assert_eq!(
+        (&rows[0]["tip"], &rows[0]["on_stream"]),
+        (&true.into(), &false.into())
+    );
+    assert_eq!(
+        (&rows[2]["tip"], &rows[2]["on_stream"]),
+        (&false.into(), &true.into())
+    );
+    let (status, numbers) = get(&format!("/{record}/numbers"));
+    assert_eq!(
+        (status, &numbers["files"], &numbers["added"]),
+        (200, &1.into(), &1.into()),
+        "{numbers}"
+    );
+    assert_eq!(get(&format!("/{}/numbers", "0".repeat(40))).0, 404);
     assert_eq!(rows[1]["parents"][0], rows[2]["id"]);
     let labels: Vec<&str> = (rows[2]["labels"].as_array().unwrap().iter())
         .map(|label| label["name"].as_str().unwrap())
@@ -1779,6 +1794,8 @@ fn the_records_of_a_repository_show_streams_tags_tasks_and_one_record() {
     assert_eq!(status, 200, "{page}");
     assert_eq!(page["record"]["subject"], "feat: a");
     assert_eq!(page["children"][0], plain);
+    assert_eq!(page["patch_id"].as_str().unwrap().len(), 40, "{page}");
+    assert!(page["committer"].is_null(), "{page}");
     assert_eq!(page["files"]["files"][0]["path"], "a");
     assert_eq!(get(&format!("/{record}/diff/0")).0, 200);
     assert_eq!(get(&format!("/{record}/diff/7")).0, 404);

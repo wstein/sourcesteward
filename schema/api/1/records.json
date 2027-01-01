@@ -62,6 +62,10 @@
           },
           "type": "array"
         },
+        "on_stream": {
+          "description": "A Stream holds it.",
+          "type": "boolean"
+        },
         "parents": {
           "items": {
             "type": "string"
@@ -87,6 +91,10 @@
           "format": "int64",
           "type": "integer"
         },
+        "tip": {
+          "description": "No listed commit follows it.",
+          "type": "boolean"
+        },
         "tool": {
           "anyOf": [
             {
@@ -106,10 +114,12 @@
         "author",
         "id",
         "labels",
+        "on_stream",
         "parents",
         "subject",
         "task",
         "time",
+        "tip",
         "tool",
         "unassigned"
       ],
