@@ -35,7 +35,6 @@ pub(crate) enum Action {
     /// Set STW_TASK_WORKTREES to an absolute parent. Inside a checkout, stw adds a repository folder there.
     /// A submodule gets a suffix when repository names coincide. Adding or removing a namesake can change the folder for new Tasks.
     /// Independent repositories with the same name can share a configured folder. Each Task has a unique directory.
-    /// Bare repositories use the configured parent directly and add no ignore rule. Choose a location outside checkouts.
     Start {
         id: String,
         #[arg(long)]

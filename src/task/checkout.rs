@@ -301,7 +301,7 @@ impl Checkout {
                 "keep Task checkouts outside the Git directory",
             ));
         }
-        let dir = if custom.is_some() && !repo.is_bare() {
+        let dir = if custom.is_some() {
             custom_parent(&dir, &root, &outer)?
         } else {
             dir

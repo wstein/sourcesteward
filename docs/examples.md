@@ -24,9 +24,7 @@ Inside a checkout, stw adds a repository folder under that directory and exclude
 in the containing checkout’s `info/exclude`. Two independent repositories called `lib` using the same
 configured directory inside a checkout can share its `lib/` folder. Each Task has a unique directory.
 
-Bare repositories put worktrees beside the repository by default. They use a configured directory
-directly and add no ignore rule. Choose a directory outside all checkouts to keep Git from staging
-a worktree as an embedded repository.
+Bare repositories put worktrees beside the repository by default.
 
 Existing worktrees stay where they are.
 Use `git worktree list` in the Task’s repository to find them.

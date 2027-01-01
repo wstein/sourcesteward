@@ -815,3 +815,53 @@ fn configured_parent_checks_a_tracked_negation_after_writing_the_rule() {
         .ends_with("/custom/repo/\n"));
     assert!(!dir.exists());
 }
+
+fn start_from_bare(r: &Repo, parent: &std::path::Path) -> std::path::PathBuf {
+    r.git(&["clone", "--bare", ".", "bare.git"]);
+    r.git(&["-C", "bare.git", "config", "user.name", "Example"]);
+    r.git(&[
+        "-C",
+        "bare.git",
+        "config",
+        "user.email",
+        "example@example.test",
+    ]);
+    r.git(&[
+        "-C",
+        "bare.git",
+        "fetch",
+        "origin",
+        "refs/stw/v2/state:refs/stw/v2/state",
+    ]);
+    let out = r
+        .cmd(&["task", "create", "configured", "--start", "--json"])
+        .current_dir(r.0.join("bare.git"))
+        .env("STW_TASK_WORKTREES", parent)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    std::path::PathBuf::from(doc["worktree"].as_str().unwrap())
+}
+
+#[test]
+fn configured_bare_parent_inside_a_checkout_keeps_the_index_clean() {
+    let owner = Repo::new();
+    let dir = owner.0.canonicalize().unwrap().join("custom");
+    let source = Repo::new();
+    let path = start_from_bare(&source, &dir);
+    owner.git(&["add", "-A"]);
+    assert_eq!(owner.git(&["diff", "--cached", "--raw"]), "");
+    assert_eq!(owner.git(&["status", "--porcelain"]), "");
+    assert_eq!(path.parent(), Some(dir.join("bare.git").as_path()));
+}
+
+#[test]
+fn configured_bare_parent_outside_checkouts_is_used_directly() {
+    let external = tempfile::tempdir().unwrap();
+    let dir = external.path().canonicalize().unwrap().join("custom");
+    let source = Repo::new();
+    let path = start_from_bare(&source, &dir);
+    assert_eq!(path.parent(), Some(dir.as_path()));
+    assert!(path.join(".git").is_file());
+}
