@@ -15,12 +15,20 @@ Preview a plan before applying it.
 Run `stw task start ID` in the repository that owns the Task. The command prints the path of a detached
 worktree under `.worktrees/REPOSITORY/` in that checkout. Submodules share the outermost
 superproject’s `.worktrees/`. An independent clone inside another checkout keeps its own
-`.worktrees/`. A short suffix distinguishes a submodule whose name matches another repository.
+`.worktrees/`. The repository folder uses the checkout name. A submodule gets a short
+suffix when its name matches the superproject or another checked-out submodule.
+Adding or removing a namesake can change the folder for the next Task.
 
 Set `STW_TASK_WORKTREES` to an absolute directory to put new Task worktrees directly there.
-Inside a checkout, stw adds a dedicated repository folder under that directory and excludes it
-locally in the containing checkout’s `info/exclude`. Bare repositories keep their default beside
-the repository. Existing worktrees stay where they are.
+Inside a checkout, stw adds a repository folder under that directory and excludes it locally
+in the containing checkout’s `info/exclude`. Two independent repositories called `lib` using the same
+configured directory inside a checkout can share its `lib/` folder. Each Task has a unique directory.
+
+Bare repositories put worktrees beside the repository by default. They use a configured directory
+directly and add no ignore rule. Choose a directory outside all checkouts to keep Git from staging
+a worktree as an embedded repository.
+
+Existing worktrees stay where they are.
 Use `git worktree list` in the Task’s repository to find them.
 
 ## Put staged fixes into the Records they belong to
