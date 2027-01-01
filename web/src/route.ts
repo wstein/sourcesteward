@@ -39,12 +39,16 @@ export function parseLog(hash: string): Filter | null {
     if (page !== "tasks") return null;
     const found = new URLSearchParams(rest.join("&"));
     const state = LOG_STATES.find(([key]) => key === found.get("state"))?.[0];
-    return { q: found.get("q") ?? "", state: state ?? "", since: day(found.get("since")), until: day(found.get("until")) };
+    return {
+        q: found.get("q") ?? "", state: state ?? "", since: day(found.get("since")), until: day(found.get("until")),
+        ...(found.get("starred") === "1" ? { starred: true } : {}),
+    };
 }
 
 export const formatLog = (filter: Filter) => "#tasks" + (filter.q ? "&q=" + encodeURIComponent(filter.q) : "")
     + (filter.state ? "&state=" + filter.state : "")
-    + (filter.since ? "&since=" + filter.since : "") + (filter.until ? "&until=" + filter.until : "");
+    + (filter.since ? "&since=" + filter.since : "") + (filter.until ? "&until=" + filter.until : "")
+    + (filter.starred ? "&starred=1" : "");
 
 /** Which Records the graph shows. */
 export const SHOWS = [["open", "Streams and open Tasks"], ["streams", "Streams"], ["all", "Everything"]] as const;

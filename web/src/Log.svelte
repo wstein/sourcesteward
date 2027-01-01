@@ -24,7 +24,7 @@
     const PAGE = 200;
     let limit = $state(PAGE);
     // Another filter starts with the first page again.
-    $effect(() => { void [filter.q, filter.state, filter.since, filter.until]; limit = PAGE; });
+    $effect(() => { void [filter.q, filter.state, filter.since, filter.until, filter.starred]; limit = PAGE; });
     // When the ended Tasks ended: asked for here, the overview does not carry it.
     let ends = $state<WebEnds["ends"]>([]);
     $effect(() => {
@@ -34,7 +34,7 @@
             .then((found: WebEnds) => { ends = found.ends; })
             .catch(() => { /* the rows keep the day of their youngest Record */ });
     });
-    const groups = $derived(log(withEnds(overview, ends), filter));
+    const groups = $derived(log(withEnds(overview, ends), filter, focus.has));
     const several = $derived(overview.repositories.length > 1);
     // The column of prefixes is that of all Tasks, so that a filter does not move the titles.
     const titles = $derived(overview.repositories.flatMap(repo => repo.tasks.map(task => task.title ?? "")));
@@ -164,7 +164,7 @@
             {/if}
         </section>
     {:else}
-        <p class="side-note log-wide">{filter.q || filter.state || filter.since || filter.until ? "No Task matches the filter." : "No Tasks."}</p>
+        <p class="side-note log-wide">{filter.q || filter.state || filter.since || filter.until || filter.starred ? "No Task matches the filter." : "No Tasks."}</p>
     {/each}
 </div>
 {#if beside}

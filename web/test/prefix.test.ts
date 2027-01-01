@@ -117,7 +117,7 @@ test("Tasks and Records draw the type alone until the scopes are switched on, an
     }
     // The switch is in the filter line of both lists, right of Clear, which leaves it alone.
     for (const line of ["LogFilter.svelte", "RecordsFilter.svelte"])
-        assert.match(read(line), />Clear<\/button>\n    <ScopeToggle \/>\n/, line);
+        assert.match(read(line), />Clear<\/button>\n\s+<ScopeToggle \/>\n/, line);
     assert.ok(read("app.css").includes("@media (max-width: 360px) { .scope-toggle { margin-inline-start: 0; min-width: 0;"));
     const button = read("ScopeToggle.svelte");
     assert.match(button, /aria-pressed=\{scopes\.full\}/);

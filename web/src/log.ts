@@ -6,7 +6,7 @@ import { SHOWN, rowKey, type Entry } from "./model.ts";
 export const LOG_STATES = [["open", "Open"], ["on-stream", "On Stream"], ["finished", "Finished"], ["landed", "Landed"], ["abandoned", "Abandoned"]] as const;
 export type LogState = (typeof LOG_STATES)[number][0];
 /** `since` and `until` are days as `date` writes them, or empty. */
-export interface Filter { q: string; state: LogState | ""; since: string; until: string }
+export interface Filter { q: string; state: LogState | ""; since: string; until: string; starred?: boolean }
 export const NO_FILTER: Filter = { q: "", state: "", since: "", until: "" };
 
 export type LogGroup = "open" | "history" | "abandoned";
@@ -77,7 +77,8 @@ export function withEnds(overview: Overview, ends: WebEnds["ends"]): Overview {
 export const dayTime = (task: LogTask): number | null =>
     (ended(task) ? task.ended_at : null) ?? task.record_at ?? task.created_at;
 
-function matches(task: WebTask, filter: Filter): boolean {
+function matches(task: WebTask, filter: Filter, starred: (task: string) => boolean): boolean {
+    if (filter.starred && !starred(task.id)) return false;
     const { state, also } = LOGGED[task.state];
     // "Open" is what stands under the heading Open; the other states name rows of their own.
     if (filter.state === "open" ? groupOf(task) !== "open"
@@ -98,10 +99,10 @@ export const placedAt = (entry: Entry): number | null => entry.placed === undefi
 export interface Group { key: LogGroup; title: string; entries: Entry[] }
 
 /** The groups that have a row, each newest first; rows without a time last, then by ID. */
-export function log(overview: Overview, filter: Filter): Group[] {
+export function log(overview: Overview, filter: Filter, starred: (task: string) => boolean = () => false): Group[] {
     const found = overview.repositories
         .flatMap(repo => repo.tasks.map(task => ({ repo, task })))
-        .filter(entry => matches(entry.task, filter))
+        .filter(entry => matches(entry.task, filter, starred))
         .sort((a, b) => (dayTime(b.task) ?? -1) - (dayTime(a.task) ?? -1) || a.task.id.localeCompare(b.task.id, "en"));
     return (Object.keys(GROUP_TITLES) as LogGroup[])
         .map(key => {

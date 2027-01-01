@@ -239,6 +239,12 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 .log-filter :is(input, button) { box-sizing: border-box; height: 1.75rem; padding-block: 0; }
 .log-filter input { font: inherit; padding-inline: .5rem; border: 1px solid #767676; border-radius: .35rem; background: #fff; }
 .log-filter input[type="search"] { width: 16rem; max-width: 100%; }
+/* The text field gives way before the filters of the Tasks take a second line. */
+.log-filter label.log-search { flex: 1 1 11rem; max-width: 18.75rem; }
+.log-filter .log-search input { flex: 1; width: 0; min-width: 0; }
+.log-marks { display: flex; align-items: center; gap: .6rem; }
+/* The room of the bold word, so that pressing it moves nothing. */
+.star-filter { min-width: 4.75rem; text-align: center; }
 .log-states { display: flex; flex-wrap: wrap; gap: .25rem; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* The Task log: one grid for all rows, so that the number columns are as wide as their widest value and the title

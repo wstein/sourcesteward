@@ -196,3 +196,16 @@ test("a row of a stack stands under the day of the stack, another under its own"
         task("alone", "in-work", { record_at: 200 })]));
     assert.deepEqual(open.entries.map(placedAt), [400, 400, 200]);
 });
+
+test("the filter Starred combines with a state and stands in the address", () => {
+    const some: Overview = { ...overview, repositories: [repo("a", [task("S1", "in-work", { record_at: 3 }), task("S2", "landed", { record_at: 2 }), task("S3", "in-work", { record_at: 1 })])] };
+    const ids = (filter: Partial<typeof NO_FILTER> & { starred?: boolean }) =>
+        log(some, { ...NO_FILTER, ...filter }, id => id !== "S3").flatMap(group => group.entries.map(entry => entry.task.id));
+    assert.deepEqual(ids({}), ["S1", "S3", "S2"]);
+    assert.deepEqual(ids({ starred: true }), ["S1", "S2"]);
+    assert.deepEqual(ids({ starred: true, state: "open" }), ["S1"]);
+    const filter = { ...NO_FILTER, state: "landed" as const, starred: true };
+    assert.equal(formatLog(filter), "#tasks&state=landed&starred=1");
+    assert.deepEqual(parseLog(formatLog(filter)), filter);
+    assert.equal(parseLog("#tasks&starred=0")?.starred, undefined);
+});
