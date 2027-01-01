@@ -272,39 +272,60 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 .log-person { display: flex; align-items: center; justify-content: end; gap: .3rem; font-size: .75rem; }
 .log-person > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #task .log button.focus-star { border: 0; background: none; padding: 0; }
-/* Two lines where the columns do not fit: Record ID above Task ID in one column; state, numbers and who above,
-   the title below over the whole rest. */
-.log[data-two] .log-grid { display: block; }
+/* Two lines where the columns do not fit: Record ID above Task ID in one column; repository, state, numbers and
+   who above, the title below over the whole rest. The columns are those of the whole list, so that nothing moves with
+   the length of a name; only the repository gives way. The columns of the numbers are as wide as on one line and
+   grow together for a longer one. A column for reviews goes in `--review`, after the state. */
+.log[data-two] .log-grid { --repo-min: 0px; --review: ; --count: max-content; --files: minmax(var(--col-files), max-content); --lines: minmax(var(--col-lines), max-content);
+    grid-template-columns: [time] var(--col-time) [id] var(--col-task) [repo] minmax(var(--repo-min), 1fr) [state] max-content var(--review) [count] var(--count) [files] var(--files) [lines] var(--lines) [who] var(--col-who) [star] 1.5rem; }
+.log[data-two][data-several] .log-grid { --repo-min: 4.5rem; }
 /* As high as a Record of two lines: 46 px. */
-.log[data-two] .log-row { display: grid; grid-template-columns: 3rem var(--col-task) minmax(0, 1fr); grid-template-rows: repeat(2, 22px); align-content: center; height: 46px; min-height: 0; }
-.log[data-two] .log-time { grid-area: 1 / 1; }
-.log[data-two] .log-record { grid-area: 1 / 2; }
-.log[data-two] .log-row > .log-task { grid-area: 2 / 2; padding-inline-start: .35rem; }
-.log-first { grid-area: 1 / 3; display: flex; align-items: center; column-gap: .4rem; min-width: 0; }
-.log-first > * { flex: none; }
-.log[data-two] .log-repo { flex: 0 1 auto; min-width: 3rem; max-width: 16rem; }
-.log-first > .log-person { flex: 1 1 0; min-width: 1.6rem; justify-content: start; }
-.log-second { grid-area: 2 / 3; display: flex; align-items: center; min-width: 0; }
+.log[data-two] .log-row { grid-template-rows: repeat(2, 22px); align-content: center; height: 46px; min-height: 0; }
+.log[data-two] .log-row > * { grid-row: 1; }
+.log[data-two] .log-time { grid-column: time; }
+.log[data-two] .log-record { grid-column: id; }
+.log[data-two] .log-row > .log-repo { grid-column: repo; max-width: none; }
+.log[data-two] .log-state { grid-column: state; }
+.log[data-two] .log-count { grid-column: count; }
+.log[data-two] .log-files { grid-column: files; }
+.log[data-two] .log-lines { grid-column: lines; }
+.log[data-two] .log-row > .log-person { grid-column: who; justify-content: start; }
+.log[data-two] .focus-star { grid-column: star; }
+.log[data-two] .log-row > .log-task { grid-row: 2; grid-column: id; padding-inline-start: .35rem; }
+.log[data-two] .log-row > .log-second { grid-row: 2; grid-column: repo / -1; display: flex; align-items: center; }
 .log { container-type: inline-size; }
-@container log (max-width: 30rem) {
-  .log[data-two] .log-row { grid-template-columns: var(--col-task) minmax(0, 1fr); background-size: 100% 1px, auto; background-image: linear-gradient(var(--line), var(--line)), linear-gradient(var(--series-rest), var(--series-rest)); }
-  .log[data-two] .log-time { display: none; }
-  .log[data-two] .log-record { grid-column: 1; }
-  .log[data-two] .log-row > .log-task { grid-column: 1; }
-  .log-first, .log-second { grid-column: 2; }
-  .log-first { column-gap: .3rem; }
-  /* The narrowest list has no room for every number on the first line: the count of Records is only read out,
-     with several repositories the changed lines too. Both are on the page of the Task. */
-  .log[data-two] .log-count, .log[data-two][data-several] .log-lines { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  /* The name beside the signs is only read out, and shown to the keyboard. */
+/* Narrower, first the names beside the signs are only read out, and shown to the keyboard. */
+@container log (max-width: 40rem) {
+  .log[data-two] .log-grid { --col-who: 2.8rem; }
   .log[data-two] .log-person > span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
+/* Then the count of Records leaves its column; it is on the page of the Task. */
+@container log (max-width: 34rem) {
+  .log[data-two] .log-grid { --count: 0px; }
+  .log[data-two] .log-count { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@container log (max-width: 30rem) {
+  .log[data-two] .log-grid { --col-time: 0px; --col-who: 2.4rem; --files: max-content; --lines: max-content; }
+  /* The name of the repository keeps a width in which it can be told. */
+  .log[data-two][data-several] .log-grid { --repo-min: 3.6rem; }
+  .log[data-two] .log-row > :not(.log-time) { padding-inline-start: .2rem; }
+  .log[data-two] .log-row { background-size: 100% 1px, auto; background-image: linear-gradient(var(--line), var(--line)), linear-gradient(var(--series-rest), var(--series-rest)); }
+  .log[data-two] .log-time { display: none; }
+  /* With several repositories the changed lines leave too, for the name of the repository. */
+  .log[data-two][data-several] .log-grid { --lines: 0px; }
+  .log[data-two][data-several] .log-lines { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+/* Where nothing hovers, the copy signs stand beside the IDs: the changed lines leave a little earlier. */
+@media (hover: none) { @container log (max-width: 34rem) {
+  .log[data-two][data-several] .log-grid { --lines: 0px; }
+  .log[data-two][data-several] .log-lines { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+} }
 /* Where nothing hovers, the two signs of a row stand one above the other and must not meet. */
 @media (hover: none) { :is(#task, body) .log[data-two] .copyable > button.copy-icon.copy-icon { height: 1.25rem; } }
 /* The narrowest list gives the title some of the ID column; a chip and its sign still fit. */
-@media (hover: none) { @container log (max-width: 30rem) { .log[data-two] .log-row { --col-task: 5.5rem; } } }
+@media (hover: none) { @container log (max-width: 30rem) { .log[data-two] .log-grid { --col-task: 5.5rem; } } }
 /* A hidden or cut name is shown to the keyboard over its signs. */
-.log-row > .log-person:focus-visible, .log-first > .log-person:focus-visible { position: relative; overflow: visible; }
+.log-row > .log-person:focus-visible { position: relative; overflow: visible; }
 .log[data-two] .log-person:focus-visible > span:last-child:not(:empty), .log[data-tight] .log-person:focus-visible > span:last-child:not(:empty) { position: absolute; right: 0; bottom: 100%; z-index: 3; width: auto; height: auto; clip-path: none; overflow: visible; white-space: nowrap; background: var(--card); border: 1px solid var(--line); border-radius: .3rem; padding: .1rem .4rem; }
 
 /* A title with its convention prefix: the kind by colour and the words, a break also bold. */

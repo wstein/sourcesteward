@@ -108,9 +108,11 @@
                             {/snippet}
                             <span class="log-time" title={at === null ? "Time unknown" : new Date(at * 1000).toLocaleString()}>{clock(at)}</span>
                             {#if two}
-                                <!-- The Record ID above the Task ID; the title has the second line to itself. -->
+                                <!-- The Record ID above the Task ID; the title has the second line to itself. Each part of the
+                                     first line stands in a column of the whole list. -->
                                 {@render ident()}
-                                <span class="log-first">{#if several}<span class="log-repo" title={entry.repo.name}>{entry.repo.name}</span>{/if}{@render stated()}{@render count()}{@render sheets()}{@render changed()}{@render who()}{@render star()}</span>
+                                {#if several}<span class="log-repo" title={entry.repo.name}>{entry.repo.name}</span>{/if}
+                                {@render stated()}{@render count()}{@render sheets()}{@render changed()}{@render who()}{@render star()}
                                 {@render chip()}
                                 <span class="log-second">{@render name()}</span>
                             {:else}
