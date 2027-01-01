@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { drawing, lanes } from "../src/graph.ts";
+import { drawing, lanes, lanesDrawn } from "../src/graph.ts";
 
 type Point = [number, number];
 const row = (id: string, ...parents: string[]) => ({ id, parents });
@@ -48,7 +48,11 @@ for (const [name, [rows, trunk]] of Object.entries(graphs)) {
                 for (const { line, steps, start, end } of drawn) {
                     // A line ends on the node or on the edge of the row, where the next row takes it up.
                     if ((line.half === "top" ? line.to : line.from) === lane.col) assert.deepEqual(line.half === "top" ? end : start, node);
+                    // Nothing is drawn beyond the last column.
+                    assert.ok(steps.every(step => step.at[0] <= x(most - 1) + 1e-6), path(lane, line) + " leaves the graph");
                     const arrowed = arrow(lane, line);
+                    // Every line from the node to another column has a head, unless both are drawn in one place.
+                    if (line.half === "bottom" && line.from === lane.col && x(line.to) !== x(lane.col)) assert.ok(arrowed, "no head on " + path(lane, line));
                     if (!arrowed) continue;
                     const [tip, back] = head(arrowed);
                     const off = (at: Point) => Math.hypot(at[0] - tip[0], at[1] - tip[1]);
@@ -70,3 +74,19 @@ for (const [name, [rows, trunk]] of Object.entries(graphs)) {
         });
     }
 }
+
+test("a phone draws four columns, and the fourth says when it stands for several lanes", () => {
+    assert.deepEqual([lanesDrawn(true), lanesDrawn(false)], [4, 12]);
+    // Six Tasks side by side: their lanes from the fourth on lie on one column.
+    const found = lanes([..."abcdef"].map(id => row(id, "base")).concat(row("base")));
+    const { x, path, shared } = drawing(46, lanesDrawn(true));
+    const last = x(3);
+    const of = (at: number) => found[at].lines.filter(line => x(line.from) === last && x(line.to) === last);
+    // Below the fourth Task one lane lies there, below the fifth two.
+    assert.deepEqual(of(3).map(line => shared(found[3], line)), of(3).map(() => false));
+    assert.ok(of(4).length && of(4).every(line => shared(found[4], line)));
+    // The line of the fourth Task stays away from the node of the fifth.
+    assert.deepEqual(of(4).filter(line => line.from !== found[4].col).map(line => path(found[4], line)),
+        ["M" + last + " 0V15", "M" + last + " 31V46"]);
+    assert.equal(drawing(28, lanesDrawn(false)).shared(found[4], of(4)[0]), false);
+});

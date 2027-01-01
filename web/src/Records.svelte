@@ -10,7 +10,7 @@
     import Commit from "./Commit.svelte";
     import Copy from "./Copy.svelte";
     import { counted, countWhenSeen } from "./counts.svelte.ts";
-    import { beyond, COL, drawing, joined, lanes, type Lane } from "./graph.ts";
+    import { beyond, COL, drawing, joined, lanes, lanesDrawn, type Lane } from "./graph.ts";
     import { number, series, TOOLS } from "./model.ts";
     import { formatRecords, type RecordsRoute } from "./route.ts";
     import Sheet from "./Sheet.svelte";
@@ -91,11 +91,12 @@
     // A filtered list leaves out the commits between its rows, so it draws no lines.
     const filtered = $derived(!!(at.q || at.since || at.until));
     const graph: Lane[] = $derived(!found ? [] : filtered ? found.records.map(() => ({ col: 0, lines: [], width: 1 })) : lanes(found.records, found.streams[0]?.record));
-    // On a phone the graph leaves the subject its place: further lanes lie on the last one drawn.
-    const MOST = $derived(narrow ? 4 : 12);
+    // Further lanes lie on the last one drawn.
+    const MOST = $derived(lanesDrawn(narrow));
     const ROW = $derived(narrow ? 46 : 28);
     const width = $derived(Math.min(MOST, Math.max(1, ...graph.map(lane => lane.width))) * COL + 6);
-    const { x, path, arrow } = $derived(drawing(ROW, MOST));
+    const { x, path, arrow, shared } = $derived(drawing(ROW, MOST));
+    const bundles = $derived(graph.some(lane => lane.lines.some(line => shared(lane, line))));
     /** The colour of a Task, for what belongs to it. */
     const hue = (task: { id: string } | null | undefined) => {
         const found = task && chip(task.id);
@@ -148,7 +149,7 @@
                         <svg class="record-graph" {width} height="30" aria-hidden="true">
                             {#each lane.lines.filter(line => line.half === "top") as line}
                                 {const task = $derived(found!.records[line.of].task)}
-                                <path d="M{x(line.from)} 0V30" data-series={task ? "" : undefined} style={hue(task)} />
+                                <path d="M{x(line.from)} 0V30" class={{ "record-more": shared(lane, line) }} data-series={task ? "" : undefined} style={hue(task)} />
                             {/each}
                         </svg>
                         <span class="record-date">{head}</span>
@@ -160,7 +161,7 @@
                     <svg class="record-graph" {width} height={ROW} aria-hidden="true">
                         {#each lane.lines as line}
                             {const task = $derived(found!.records[line.of].task)}
-                            <path d={path(lane, line)} data-series={task ? "" : undefined} style={hue(task)} />
+                            <path d={path(lane, line)} class={{ "record-more": shared(lane, line) }} data-series={task ? "" : undefined} style={hue(task)} />
                             <path class="record-arrow" d={arrow(lane, line)} data-series={task ? "" : undefined} style={hue(task)} />
                         {/each}
                         {#if row.on_stream}
@@ -194,7 +195,7 @@
                         <svg class="record-graph" {width} aria-hidden="true">
                             {#each below(lane) as line}
                                 {const task = $derived(found!.records[line.of].task)}
-                                <line x1={x(line.to)} y1="0" x2={x(line.to)} y2="100%" data-series={task ? "" : undefined} style={hue(task)} />
+                                <line x1={x(line.to)} y1="0" x2={x(line.to)} y2="100%" class={{ "record-more": shared(lane, { ...line, from: line.to }) }} data-series={task ? "" : undefined} style={hue(task)} />
                             {/each}
                         </svg>
                         <Commit source="/api/v1/records/{at.repo}/{row.id}" {version} split={!!at.split} layout={split} />
@@ -218,6 +219,9 @@
                 <li><svg width="12" height="12" aria-hidden="true"><path class="record-node" d="M6 1l5 5-5 5-5-5z" /></svg>Not known whether on a Stream</li>
             {/if}
             <li><svg width="12" height="12" aria-hidden="true"><circle class="record-node" cx="6" cy="6" r="4.5" /><circle class="record-dot" cx="6" cy="6" r="1.8" /></svg>Tip</li>
+            {#if bundles}
+                <li><svg width="12" height="12" aria-hidden="true"><path class="record-more" d="M6 0V12" /></svg>More lanes</li>
+            {/if}
             <li><svg width="12" height="12" aria-hidden="true"><circle class="record-node" data-unassigned="true" cx="6" cy="6" r="4.5" /></svg>Not assigned to this Task yet</li>
             <li><span class="record-abandoned">✕</span>Abandoned Task</li>
         </ul>

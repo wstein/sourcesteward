@@ -436,6 +436,8 @@ button.side-repo-name[aria-pressed="true"] > span:first-child { font-weight: 700
 .record-node { fill: var(--card); stroke: var(--muted); stroke-width: 1.5; }
 .record-graph path.record-node { fill: var(--card); stroke-width: 1.5; }
 .record-node[data-unassigned] { stroke-dasharray: 2 2; }
+.record-graph .record-more, .record-legend .record-more { fill: none; stroke-dasharray: 3 3; }
+.record-legend .record-more { stroke: var(--muted); stroke-width: 1.3; }
 .record-dot { fill: var(--muted); }
 .record-graph [data-series] { stroke: var(--series-color); }
 .record-graph .record-arrow[data-series], .record-graph .record-dot[data-series] { fill: var(--series-color); stroke: none; }

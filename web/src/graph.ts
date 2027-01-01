@@ -51,12 +51,22 @@ export function lanes(rows: readonly { id: string; parents: readonly string[] }[
 export const COL = 14;
 /** How far from the middle of a node the head of a merged line has its tip: the edge of the node. */
 const EDGE = 4.5;
+/** How far before and after the middle of a node a line that is not its own stays away. */
+const GAP = 8;
 type Point = [number, number];
+/** The columns a list draws: on a phone the graph leaves the subject its place. */
+export const lanesDrawn = (narrow: boolean) => narrow ? 4 : 12;
 
 /** How the lines of a row of height `row` are drawn where at most `most` columns are: lanes beyond lie on the last. */
 export function drawing(row: number, most: number) {
     const x = (col: number) => Math.min(col, most - 1) * COL + COL / 2 + 3;
     const mid = row / 2;
+    const last = x(most - 1);
+    /** Whether the last column holds several lanes of this row. */
+    const bundled = (lane: Lane) => new Set(lane.lines.flatMap(line => [line.from, line.to]).concat(lane.col)
+        .filter(col => col >= most - 1)).size > 1;
+    /** A piece of the last column that stands for several lanes, which the list draws broken. */
+    const shared = (lane: Lane, line: Line) => x(line.from) === last && x(line.to) === last && bundled(lane);
     /** A merged line leaves its node slanted, so that its head stands clear of the head of the first parent. Several
      * from one side leave at angles of their own, the nearest lane steepest. */
     function slant(lane: Lane, line: Line) {
@@ -78,7 +88,10 @@ export function drawing(row: number, most: number) {
     }
     function path(lane: Lane, line: Line) {
         const [a, b, c, d] = curve(lane, line);
-        return a[0] === d[0] ? "M" + a[0] + " " + a[1] + "V" + d[1]
+        // Another line in the column of a node stops short of it, so that it does not seem to run through it.
+        const foreign = line.from === line.to && line.from !== lane.col && a[0] === x(lane.col);
+        const [top, end] = foreign ? line.half === "top" ? [a[1], d[1] - GAP] : [a[1] + GAP, d[1]] : [a[1], d[1]];
+        return a[0] === d[0] ? "M" + a[0] + " " + top + "V" + end
             : "M" + a.join(" ") + "C" + b.map(n => +n.toFixed(2)).join(" ") + " " + c.join(" ") + " " + d.join(" ");
     }
     /** The head of the line from the node in `col`: it points from a parent to the commit that follows it, as its
@@ -112,7 +125,7 @@ export function drawing(row: number, most: number) {
             (px + along[0] * back - along[1] * aside).toFixed(2) + " " + (py + along[1] * back + along[0] * aside).toFixed(2);
         return "M" + point(0, 0) + "L" + point(5, wide) + "L" + point(5, -wide) + "Z";
     }
-    return { x, path, arrow };
+    return { x, path, arrow, shared };
 }
 
 /** The rows of another piece of the list behind those already there. A Record that arrived in between moves the rows,
