@@ -3,7 +3,7 @@
     import type { WebRepository } from "./api.gen.ts";
     import { number, open, repoTone } from "./model.ts";
 
-    let { repos }: { repos: WebRepository[] } = $props();
+    let { repos, selected, choose }: { repos: WebRepository[]; selected: string | undefined; choose: (key: string) => void } = $props();
     
     const words = (repo: WebRepository) => [
         repo.name, repo.branch ?? "no Git branch",
@@ -24,7 +24,7 @@
     {#each repos as repo (repo.key)}
         {const count = $derived(open(repo).length)}
         <li class="side-repo" data-tone={repoTone(repo)}>
-            <div class="side-repo-name" title={words(repo)}>
+            <button type="button" class="side-repo-name" title={words(repo)} aria-pressed={selected === repo.key} onclick={() => choose(repo.key)}>
                 <span>{repo.name}</span>
                 <span class={count ? "side-count" : ""}>{count || ""}</span>
                 <span class="side-light" aria-hidden="true">●</span>
@@ -40,7 +40,7 @@
                     <span class="side-behind">{@render arrow("M6 1v12 M2 9l4 4 4-4")}<span class="side-sync-count">{repo.upstream === null ? "–" : number(repo.behind)}</span></span>
                     <span class="side-ahead">{@render arrow("M6 13V1 M2 5l4-4 4 4")}<span class="side-sync-count">{repo.upstream === null ? "–" : number(repo.ahead)}</span></span>
                 {/if}
-            </div>
+            </button>
             {#if repo.problem}<span class="side-note wait-warning">{repo.problem}</span>{/if}
         </li>
     {/each}

@@ -26,24 +26,57 @@ export function format(route: Route): string {
         + (route.commit ? "&record=" + route.commit : "") + (route.split ? "&split=1" : "");
 }
 
+// Only a day that exists: the field would stay empty for 2026-02-30 while the list is filtered.
+function day(found: string | null): string {
+    const text = found ?? "";
+    const at = new Date(DAY.test(text) ? text : NaN);
+    return !Number.isNaN(at.getTime()) && at.toISOString().startsWith(text) ? text : "";
+}
+
 /** The filter of the Task log; `null` for every other address. */
 export function parseLog(hash: string): Filter | null {
     const [page, ...rest] = hash.replace(/^#/, "").split("&");
     if (page !== "tasks") return null;
     const found = new URLSearchParams(rest.join("&"));
     const state = LOG_STATES.find(([key]) => key === found.get("state"))?.[0];
-    // Only a day that exists: the field would stay empty for 2026-02-30 while the list is filtered.
-    const day = (name: string) => {
-        const text = found.get(name) ?? "";
-        const at = new Date(DAY.test(text) ? text : NaN);
-        return !Number.isNaN(at.getTime()) && at.toISOString().startsWith(text) ? text : "";
-    };
-    return { q: found.get("q") ?? "", state: state ?? "", since: day("since"), until: day("until") };
+    return { q: found.get("q") ?? "", state: state ?? "", since: day(found.get("since")), until: day(found.get("until")) };
 }
 
 export const formatLog = (filter: Filter) => "#tasks" + (filter.q ? "&q=" + encodeURIComponent(filter.q) : "")
     + (filter.state ? "&state=" + filter.state : "")
     + (filter.since ? "&since=" + filter.since : "") + (filter.until ? "&until=" + filter.until : "");
+
+/** Which Records the graph shows. */
+export const SHOWS = [["open", "Streams and open Tasks"], ["streams", "Streams"], ["all", "Everything"]] as const;
+export type Show = (typeof SHOWS)[number][0];
+/** The Records of a repository: the graph with its filter, or with `record` the page of one Record. */
+export interface RecordsRoute {
+    repo: string; record: string | null; show: Show; q: string; since: string; until: string; split?: boolean;
+}
+
+export function parseRecords(hash: string): RecordsRoute | null {
+    const found = new URLSearchParams(hash.replace(/^#/, ""));
+    const repo = found.get("records") ?? "";
+    if (!KEY.test(repo)) return null;
+    const record = found.get("record");
+    return {
+        repo, record: record !== null && COMMIT.test(record) ? record : null,
+        show: SHOWS.find(([key]) => key === found.get("show"))?.[0] ?? "open",
+        q: found.get("q") ?? "", since: day(found.get("since")), until: day(found.get("until")),
+        ...(found.get("split") === "1" ? { split: true } : {}),
+    };
+}
+
+export const formatRecords = (at: RecordsRoute) => "#records=" + at.repo + (at.record ? "&record=" + at.record : "")
+    + (at.show !== "open" ? "&show=" + at.show : "") + (at.q ? "&q=" + encodeURIComponent(at.q) : "")
+    + (at.since ? "&since=" + at.since : "") + (at.until ? "&until=" + at.until : "") + (at.split ? "&split=1" : "");
+
+/** The graph of a repository as it starts. */
+export const records = (repo: string): RecordsRoute =>
+    ({ repo, record: null, show: "open", q: "", since: "", until: "" });
+
+/** The same view of another repository: its filter stays, the Record of the first one is left. */
+export const switched = (at: RecordsRoute, repo: string): RecordsRoute => ({ ...at, repo, record: null });
 
 /** Where the server answers about this Task. */
 export const address = (route: Pick<Route, "repo" | "task">) => "/api/v1/tasks/" + route.repo + "/" + route.task;

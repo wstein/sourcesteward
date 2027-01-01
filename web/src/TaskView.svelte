@@ -157,7 +157,8 @@
             {/if}
             {#if page.base}
                 <p class="base-line">Base <a href={format({ ...route, commit: route.commit === page.base.id ? null : page.base.id })}><code>{page.base.id.slice(0, 7)}</code></a></p>
-                {#if route.commit === page.base.id}<Commit source="{source}/records/{route.commit}" {route} {version} />{/if}
+                {#if route.commit === page.base.id}<Commit source="{source}/records/{route.commit}" {version} split={!!route.split}
+                    layout={split => { location.hash = format({ ...route, split }); }} />{/if}
             {/if}
             {#if page.records}
                 <h2>Records ({records ?? "?"})</h2>
@@ -173,7 +174,7 @@
         {:else if page.files}
             <h2>{apart ? "Uncommitted files" : page.checkout ? "Files from base to worktree" : "Files in the Records"} ({page.files.total})</h2>
             {#if apart}<p class="side-note">Which Records are this Task's own cannot be told: only uncommitted files are listed.</p>{/if}
-            <Files files={page.files} {source} {route} {version} />
+            <Files files={page.files} {source} {version} split={!!route.split} layout={split => { location.hash = format({ ...route, split }); }} />
         {:else}
             <p class="side-note">{planned ? "No file is changed yet." : "The changed files are not known."}</p>
         {/if}

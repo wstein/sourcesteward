@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { address, format, parse } from "../src/route.ts";
+import { address, format, formatRecords, parse, parseRecords, records, switched } from "../src/route.ts";
+import { lanes } from "../src/graph.ts";
 import { ago, clock, dayTitle, figure, mark, note, pairs, portion, unified, usable } from "../src/task.ts";
 import { markdown } from "../src/markdown.ts";
 
@@ -105,4 +106,46 @@ test("a note stays on the side of its line", () => {
 
 test("an ordered list keeps its start number", () => {
     assert.equal((markdown("3. c\n4. d")[0] as { start?: number }).start, 3);
+});
+
+test("an address of the Records names its repository and round trips", () => {
+    const start = records("local-ab12");
+    assert.equal(formatRecords(start), "#records=local-ab12");
+    const full = { repo: "local-ab12", record: oid, show: "all" as const, q: "a b&c", since: "2026-12-01", until: "2026-12-31", split: true };
+    assert.deepEqual(parseRecords(formatRecords(full)), full);
+    assert.deepEqual(parseRecords(formatRecords(start)), start);
+    for (const other of ["#records=../x", "#records=", "#tasks", "#task=a/b", "#overview"]) assert.equal(parseRecords(other), null, other);
+    assert.equal(parseRecords("#records=a&record=../x&show=nothing&since=2026-02-30")!.record, null);
+    assert.equal(parseRecords("#records=a&show=nothing")!.show, "open");
+    // A Task keeps its address, and the Records are not a Task.
+    assert.equal(parse("#records=local-ab12"), null);
+});
+
+test("a change of repository keeps the set filter and leaves the Record", () => {
+    const at = { ...records("one"), show: "all" as const, q: "x", record: oid };
+    assert.deepEqual(parseRecords(formatRecords(switched(at, "two"))), { ...at, repo: "two", record: null });
+});
+
+const chain = (...rows: [string, ...string[]][]) => lanes(rows.map(([id, ...parents]) => ({ id, parents })));
+
+test("a branch and its merge stand in a lane of their own", () => {
+    const found = chain(["m", "a", "b"], ["b", "base"], ["a", "base"], ["base"]);
+    assert.deepEqual(found.map(lane => lane.col), [0, 1, 0, 0]);
+    // The merge leads down into both lanes; the base receives both.
+    assert.deepEqual(found[0].lines.map(line => line.to), [0, 1]);
+    assert.deepEqual(found[3].lines.filter(line => line.half === "top").map(line => [line.from, line.to]), [[0, 0], [1, 0]]);
+});
+
+test("several roots reuse a lane that ended", () => {
+    const found = chain(["c", "b"], ["b"], ["y", "x"], ["x"]);
+    assert.deepEqual(found.map(lane => lane.col), [0, 0, 0, 0]);
+    assert.equal(found[2].lines.length, 1);
+    assert.equal(Math.max(...chain(["a", "p"], ["b", "p"], ["p"]).map(lane => lane.width)), 2);
+});
+
+test("many rows are laid out at once", () => {
+    const rows = Array.from({ length: 5000 }, (_, at) => ({ id: "c" + at, parents: at % 7 ? ["c" + (at + 1)] : ["c" + (at + 1), "c" + (at + 9)] }));
+    const started = performance.now();
+    lanes(rows);
+    assert.ok(performance.now() - started < 500);
 });

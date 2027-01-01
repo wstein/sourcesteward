@@ -9,7 +9,9 @@
     import { NO_FILTER } from "./log.ts";
     import { entries, groups, ORDERS, rowKey, unavailable, type Order } from "./model.ts";
     import Repos from "./Repos.svelte";
-    import { formatLog, parse, parseLog } from "./route.ts";
+    import Records from "./Records.svelte";
+    import RecordView from "./RecordView.svelte";
+    import { formatLog, formatRecords, parse, parseLog, parseRecords, records, switched } from "./route.ts";
     import Row from "./Row.svelte";
     import TaskView from "./TaskView.svelte";
     import Waits from "./Waits.svelte";
@@ -33,6 +35,22 @@
 
     let route = $state(parse(location.hash));
     let filter = $state(parseLog(location.hash));
+    let graph = $state(parseRecords(location.hash));
+    // The repository whose pages the second line leads to. A change of it changes no other page.
+    const REPO_KEY = "stw-overview-repository";
+    // svelte-ignore state_referenced_locally
+    let chosen = $state(graph?.repo ?? route?.repo ?? (() => { try { return localStorage.getItem(REPO_KEY); } catch { return null; } })() ?? "");
+    const repository = $derived(overview?.repositories.find(repo => repo.key === chosen) ?? overview?.repositories[0]);
+    function select(key: string) {
+        chosen = key;
+        try { localStorage.setItem(REPO_KEY, key); } catch { /* not remembered */ }
+    }
+    function choosePage(key: string) {
+        select(key);
+        // Only a page of a repository moves with it; its own filter stays as it is.
+        if (graph) location.hash = formatRecords(switched(graph, key));
+        drawer = false;
+    }
     // The head line leads back to the filter that was last shown.
     let logAddress = $state(formatLog(parseLog(location.hash) ?? NO_FILTER));
     // How often the server told of a change: what is open reads again.
@@ -48,6 +66,8 @@
     function navigate() {
         route = parse(location.hash);
         filter = parseLog(location.hash);
+        graph = parseRecords(location.hash);
+        if (graph || route) select((graph ?? route)!.repo);
         if (filter) logAddress = formatLog(filter);
         drawer = false;
     }
@@ -101,20 +121,28 @@
     });
 </script>
 
-<svelte:head><title>{NAME} · {route ? route.task.slice(0, 4) : filter ? "Tasks" : "Overview"}</title></svelte:head>
+<svelte:head><title>{NAME} · {route ? route.task.slice(0, 4) : graph ? "Records" : filter ? "Tasks" : "Overview"}</title></svelte:head>
 <svelte:window onhashchange={navigate} onkeydown={event => { if (event.key === "Escape") drawer = false; }} />
 
 <div class="toolbar">
     <div class="bar-row">
-        <span class="app-name">{NAME}</span>
-        <nav class="pages" aria-label="Pages">
-            <a href="#overview" aria-current={filter ? undefined : "page"}>Overview</a>
+        <span class="app-name">{NAME}{overview?.workspace ? " · " + overview.workspace : ""}</span>
+        <nav class="pages" aria-label="Workspace">
+            <a href="#overview" aria-current={filter || graph ? undefined : "page"}>Overview</a>
             <a href={logAddress} aria-current={filter ? "page" : undefined}>Tasks</a>
         </nav>
     </div>
+    {#if repository}
+        <div class="bar-row repo-row">
+            <span class="repo-name" title="Repository">{repository.name}</span>
+            <nav class="repo-pages" aria-label="Repository">
+                <a href={formatRecords(records(repository.key))} aria-current={graph ? "page" : undefined}>Records</a>
+            </nav>
+        </div>
+    {/if}
     {#if filter}<LogFilter {filter} />{/if}
 </div>
-<div id="shell" data-task={route || filter ? "open" : "none"} data-side={folded ? "folded" : "shown"} data-drawer={drawer ? "open" : "closed"}>
+<div id="shell" data-task={route || filter || graph ? "open" : "none"} data-side={folded ? "folded" : "shown"} data-drawer={drawer ? "open" : "closed"}>
 <nav id="side" aria-label="Overview">
 {#if trouble}
     <p class="side-note wait-warning" role="status">stw serve does not answer ({trouble}){overview ? "; this is what it said before" : ""}.</p>
@@ -160,7 +188,7 @@
         </ul>
     </Fold>
     <Fold id="repos" title="Repositories" count={overview.repositories.length}>
-        <Repos repos={overview.repositories} />
+        <Repos repos={overview.repositories} selected={repository?.key} choose={choosePage} />
     </Fold>
     <p class="side-note version">stw {overview.version}. Not shown yet: {unavailable(overview.unavailable)}.</p>
 {/if}
@@ -184,6 +212,15 @@
                 {/snippet}
             </svelte:boundary>
         {/key}
+    {:else if graph}
+        <svelte:boundary>
+            {#key graph.repo}
+                {#if graph.record}<RecordView at={graph} {version} />{:else}<Records at={graph} {version} />{/if}
+            {/key}
+            {#snippet failed(error)}
+                <p class="side-note wait-warning" role="alert">This page cannot show the answer of stw serve: {String(error)}</p>
+            {/snippet}
+        </svelte:boundary>
     {:else if filter}
         {#if overview}
             <svelte:boundary>

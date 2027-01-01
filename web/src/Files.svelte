@@ -2,11 +2,10 @@
 <script lang="ts">
     import type { WebFiles } from "./api.gen.ts";
     import Diff from "./Diff.svelte";
-    import { format, type Route } from "./route.ts";
     import { figure, mark, STATUS } from "./task.ts";
 
-    let { files, source, route, version, start = false }:
-        { files: WebFiles; source: string; route: Route; version: number; start?: boolean } = $props();
+    let { files, source, split, layout, version, start = false }:
+        { files: WebFiles; source: string; split: boolean; layout: (split: boolean) => void; version: number; start?: boolean } = $props();
     // What was clicked; the others stay as the list starts.
     let chosen = $state<Record<string, boolean>>({});
     const layouts = [["Unified", false], ["Side by side", true]] as const;
@@ -27,13 +26,13 @@
             </button>
             {#if file.kind === "text"}
                 <span class="diff-tools" role="group" aria-label="Diff layout for {file.path}">
-                    {#each layouts as [label, split]}
-                        <button type="button" class="layout-button" aria-pressed={!!route.split === split}
-                            onclick={() => { location.hash = format({ ...route, split }); }}>{label}</button>
+                    {#each layouts as [label, side]}
+                        <button type="button" class="layout-button" aria-pressed={split === side}
+                            onclick={() => layout(side)}>{label}</button>
                     {/each}
                 </span>
             {/if}
         </div>
-        {#if open}<Diff source="{source}/diff/{index}" path={file.path} {version} split={!!route.split} />{/if}
+        {#if open}<Diff source="{source}/diff/{index}" path={file.path} {version} {split} />{/if}
     </section>
 {/each}
