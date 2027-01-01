@@ -1,5 +1,6 @@
 <!-- The overview on the left, the Task or the Task log the address names on the right. The server says what is true. -->
 <script lang="ts">
+    import { prefixed } from "./prefix.ts";
     import { onMount } from "svelte";
     import type { Overview } from "./api.gen.ts";
     import Browse from "./Browse.svelte";
@@ -175,7 +176,7 @@
                 {/each}
             </div>
         {/snippet}
-        <ul>
+        <ul class="work-list" {@attach prefixed(work.map(entry => entry.task.title ?? ""))}>
             {#each grouped as group (order + group.key)}
                 {const id = $derived("group:" + order + ":" + group.key)}
                 <li class="side-group">

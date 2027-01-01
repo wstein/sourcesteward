@@ -9,6 +9,8 @@ const width = (label: WebLabel) => Math.min(192, label.name.length * 6 + 14);
 /** HEAD and the Stream first; those two and the first label always show, the title gives way to them. */
 export function fit(labels: readonly WebLabel[], room: number): { shown: WebLabel[]; rest: WebLabel[] } {
     const sorted = [...labels].sort((a, b) => ORDER[a.kind] - ORDER[b.kind]);
+    // Less than no room: the title would be cut short for them, so even HEAD and the branch are only counted.
+    if (room < 0) return { shown: [], rest: sorted };
     let taken = 0, count = 0;
     for (const label of sorted) {
         const next = taken + width(label) + GAP;

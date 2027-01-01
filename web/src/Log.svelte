@@ -12,6 +12,7 @@
     import { address, format, formatRecords, records } from "./route.ts";
     import Signs from "./Signs.svelte";
     import Subject from "./Subject.svelte";
+    import { prefixed } from "./prefix.ts";
 
     let { overview, filter }: { overview: Overview; filter: Filter } = $props();
 
@@ -30,6 +31,8 @@
     });
     const groups = $derived(log(withEnds(overview, ends), filter));
     const several = $derived(overview.repositories.length > 1);
+    // The column of prefixes is that of all Tasks, so that a filter does not move the titles.
+    const titles = $derived(overview.repositories.flatMap(repo => repo.tasks.map(task => task.title ?? "")));
     // Narrower, first the names beside the signs leave; two lines only where one no longer holds the title.
     let room = $state(0);
     const touch = matchMedia("(hover: none)").matches;
@@ -66,7 +69,7 @@
 </script>
 
 <div class="log" data-several={several ? "" : undefined} data-two={two || undefined} data-tight={tight || undefined} bind:clientWidth={room}>
-<div class="log-grid">
+<div class="log-grid" {@attach prefixed(titles)}>
     <h1 class="sr-only">Tasks</h1>
     {#each shown as { group, lines } (group.key)}
         <section>

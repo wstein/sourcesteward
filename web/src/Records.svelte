@@ -18,6 +18,7 @@
     import { formatRecords, type RecordsRoute } from "./route.ts";
     import Sheet from "./Sheet.svelte";
     import Subject from "./Subject.svelte";
+    import { prefixed } from "./prefix.ts";
     import { clock, day, dayTitle, stamp } from "./task.ts";
 
     let { at, version, overview, onjumps }: { at: RecordsRoute; version: number; overview: Overview | null;
@@ -137,7 +138,7 @@
         <h1 class="sr-only">Records of {found.name}</h1>
         <p class="records-explained">{explained} {beyond(found)}</p>
         {#if found.problem}<p class="side-note wait-warning" role="status">{found.problem}: their Records carry no Task or are missing.</p>{/if}
-        <ul class="record-rows">
+        <ul class="record-rows" {@attach prefixed(found.records.map(row => row.subject))}>
             {#each found.uncommitted as work (work.task.id)}
                 {#each [work.files === null ? "Uncommitted files are not read" : work.files ? "Uncommitted · " + work.files + " file" + (work.files === 1 ? "" : "s") : "", work.unassigned ? "Not assigned to this Task yet (" + work.unassigned + ")" : ""].filter(Boolean) as words (words)}
                     <li class="record-row record-open">
@@ -191,9 +192,10 @@
                     {#snippet labels()}
                         <!-- The title gives way first, down to about these widths; then the labels are counted. -->
                         {const taken = $derived(two
-                            ? room - (room > 480 ? 48 : 0) - width - 102 - Math.min(70, row.subject.length * 7)
-                            : room - 40 - width - 70 - 54 - 77 - (tight ? 45 : 123) - 106 - Math.min(140, row.subject.length * 7.5))}
-                        {const found = $derived(fit(row.labels, taken))}
+                            ? room - (room > 480 ? 48 : 0) - width - 102 - Math.min(160, row.subject.length * 7.5)
+                            : room - 40 - width - 70 - 54 - 77 - (tight ? 45 : 123) - 106 - Math.min(210, row.subject.length * 7.5))}
+                        <!-- HEAD and the branch need about 100 px side by side; with less they are counted as well. -->
+                        {const found = $derived(fit(row.labels, row.labels.length > 1 && taken < 100 ? -1 : taken))}
                         {#each found.shown as label (label.kind + label.name)}
                             {#if label.kind === "head"}<span class="record-label" data-kind={label.kind} title={label.kind}>{label.name}</span>
                             {:else}<Copy value={label.name} label="Copy the name {label.name}"><span class="record-label" data-kind={label.kind} title={label.kind}>{label.name}</span></Copy>{/if}

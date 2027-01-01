@@ -329,13 +329,38 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 .log[data-two] .log-person:focus-visible > span:last-child:not(:empty), .log[data-tight] .log-person:focus-visible > span:last-child:not(:empty) { position: absolute; right: 0; bottom: 100%; z-index: 3; width: auto; height: auto; clip-path: none; overflow: visible; white-space: nowrap; background: var(--card); border: 1px solid var(--line); border-radius: .3rem; padding: .1rem .4rem; }
 
 /* A title with its convention prefix: the kind by colour and the words, a break also bold. */
-.kind { font-style: italic; font-weight: 400; color: var(--muted); }
-.kind[data-kind="fix"] { color: #a82a20; }
-.kind[data-kind="feat"] { color: #2b6a45; }
-.kind[data-kind="docs"] { color: #2a5784; }
-.kind[data-kind="test"] { color: #6b3fa0; }
-.kind[data-kind="perf"] { color: #7a4f00; }
+.kind { font-style: italic; font-weight: 400; color: transparent; --kind-color: var(--muted); }
+.kind[data-kind="fix"] { --kind-color: #a82a20; }
+.kind[data-kind="feat"] { --kind-color: #2b6a45; }
+.kind[data-kind="docs"] { --kind-color: #2a5784; }
+.kind[data-kind="test"] { --kind-color: #6b3fa0; }
+.kind[data-kind="perf"] { --kind-color: #7a4f00; }
 .kind[data-breaking] { font-weight: 700; }
+
+/* The prefixes of a list stand in one column, as wide as the longest of them: each cell holds them all, unseen and
+   without height. A list without a prefix has no column. */
+.kind-column { display: none; }
+/* A title without a prefix is set off like the others, with a space that a copy does not take along. A hidden column
+   stays in the line, unseen and a pixel wide: a browser leaves a box without width out of a copy. */
+.kind-gap { user-select: none; }
+[data-kinds] .kind-column { display: inline-block; vertical-align: bottom; overflow: hidden; text-align: start; }
+.kind-column::before, .kind-column::after, .kind-short::before, .kind-short::after { content: var(--kinds) / ""; display: block; white-space: pre; height: 0; overflow: hidden; visibility: hidden; font-style: italic; font-weight: 400; padding-inline-end: .35em; }
+.kind-column::after { content: var(--kinds-bold) / ""; font-weight: 700; }
+.kind-short { display: block; height: 0; }
+.kind-short::before { content: var(--short) / ""; }
+.kind-short::after { content: var(--short-bold) / ""; font-weight: 700; }
+/* The prefix itself does not widen the column. Only its scope gives way; the column is wide enough for the type,
+   which is never shrunk: a fraction of a pixel less would already cost three letters. */
+/* An inline box, so that a copy of the title has no line break after it. */
+.kind-column > .kind { display: inline-block; vertical-align: bottom; width: 0; min-width: 100%; height: 1lh; white-space: pre; overflow: hidden; }
+/* The unseen text and the drawing lie on one another, both inline: a positioned box would break a copied line. */
+.kind-text { display: inline-block; vertical-align: top; width: 100%; overflow: hidden; }
+.kind-drawn { display: inline-flex; vertical-align: top; width: 100%; margin-inline-start: -100%; color: var(--kind-color); user-select: none; }
+.kind-drawn i::before { content: attr(data-text) / ""; }
+.kind-type, .kind-mark { flex: none; }
+.kind-mark { padding-inline-end: .15em; }
+.kind-scope { flex: none; }
+.kind-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* Around an id or a path the copy sign takes no place: it lies inside, over the end, which gives way. While hidden
    it takes no click, so that the whole id stays a link. `:is(#task, body)` puts these rules above the buttons of the
@@ -645,3 +670,47 @@ a.layout-button { color: inherit; text-decoration: none; }
   .browse { grid-template-columns: minmax(0, 1fr); }
   .tree { position: static; max-height: 32vh; }
 }
+
+
+/* How much of a prefix a title draws, by the width of its cell: all of it, about 16 or 12 characters, the type, the
+   title alone. The cells of a list are equally wide, so its titles start at one place. A cell that also holds the
+   Record ID needs more for the same step. */
+.log-head, .records:not([data-two]) .record-head, .past:not([data-two]) .record-head { container: beside / inline-size; }
+.log-second, .records[data-two] .record-head, .past[data-two] .record-head { container: alone / inline-size; }
+@container beside (max-width: 44rem) {
+  :is(.log-head, .record-head) .kind-column::before, :is(.log-head, .record-head) .kind-column::after { max-width: 16ch; }
+}
+@container beside (max-width: 32rem) {
+  :is(.log-head, .record-head) .kind-column::before, :is(.log-head, .record-head) .kind-column::after { max-width: 12ch; }
+}
+@container beside (max-width: 26rem) {
+  :is(.log-head, .record-head) .kind-short { display: none; }
+  :is(.log-head, .record-head) .kind-column::before { content: var(--types) / ""; }
+  :is(.log-head, .record-head) .kind-column::after { content: var(--types-bold) / ""; }
+  :is(.log-head, .record-head) .kind-scope { display: none; }
+}
+@container beside (max-width: 19rem) {
+  :is(.log-head, .record-head) .kind-column { width: 1px; margin-inline-end: -1px; opacity: 0; }
+}
+@container alone (max-width: 38rem) {
+  :is(.log-second, .record-two) .kind-column::before, :is(.log-second, .record-two) .kind-column::after { max-width: 16ch; }
+}
+@container alone (max-width: 30rem) {
+  :is(.log-second, .record-two) .kind-column::before, :is(.log-second, .record-two) .kind-column::after { max-width: 12ch; }
+}
+@container alone (max-width: 22rem) {
+  :is(.log-second, .record-two) .kind-short { display: none; }
+  :is(.log-second, .record-two) .kind-column::before { content: var(--types) / ""; }
+  :is(.log-second, .record-two) .kind-column::after { content: var(--types-bold) / ""; }
+  :is(.log-second, .record-two) .kind-scope { display: none; }
+}
+@container alone (max-width: 13rem) {
+  :is(.log-second, .record-two) .kind-column { width: 1px; margin-inline-end: -1px; opacity: 0; }
+}
+/* The sidebar is narrow: the type alone. The row names the whole title. */
+.work-list .kind-short { display: none; }
+.work-list .kind-column::before { content: var(--types) / ""; }
+.work-list .kind-column::after { content: var(--types-bold) / ""; }
+.work-list .kind-scope { display: none; }
+/* Labels give way before the title does. */
+.record-head .record-subject { min-width: min(9rem, max-content); }

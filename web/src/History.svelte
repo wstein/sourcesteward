@@ -6,6 +6,7 @@
     import { series, TOOLS } from "./model.ts";
     import { fileAt, formatFiles, formatRecords, records, type FilesRoute } from "./route.ts";
     import Subject from "./Subject.svelte";
+    import { prefixed } from "./prefix.ts";
     import { clock, day, dayTitle, stamp } from "./task.ts";
 
     let { at, page }: { at: FilesRoute; page: WebHistory } = $props();
@@ -28,7 +29,7 @@
 <!-- Only a search that saw everything can say that no Record changed the file. -->
 {#if !page.entries.length && !page.stopped && !page.unread}<p class="side-note">No Record changed this file.</p>{/if}
 <div class="past" data-two={two || undefined} data-tight={tight || undefined} bind:clientWidth={room}>
-    <ul class="record-rows">
+    <ul class="record-rows" {@attach prefixed(page.entries.map(entry => entry.subject))}>
         {#each page.entries as entry, index (entry.record)}
             {const head = $derived(heading(index))}
             {#if head}

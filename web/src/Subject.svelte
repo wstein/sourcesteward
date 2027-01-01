@@ -1,4 +1,5 @@
-<!-- A title with its convention prefix, or as it is. -->
+<!-- A title with its convention prefix in the column of its list, or as it is. The prefix stays one piece of unseen
+     text for a screen reader and for copying; what the list has room for is drawn over it from CSS. -->
 <script lang="ts">
     import { convention } from "./prefix.ts";
 
@@ -6,4 +7,4 @@
     const found = $derived(convention(title));
 </script>
 
-{#if found}<span class="kind" data-kind={found.kind} data-breaking={found.breaking || undefined}>{found.prefix}</span> {found.rest}{:else}{title}{/if}
+<span class="kind-column"><span class="kind-short"></span>{#if found}<span class="kind" data-kind={found.kind} data-breaking={found.breaking || undefined}><span class="kind-text">{found.prefix}</span><span class="kind-drawn" aria-hidden="true"><i class="kind-type" data-text={found.type}></i>{#if found.scope}<i class="kind-scope" data-text="("></i><i class="kind-scope kind-name" data-text={found.scope}></i><i class="kind-scope" data-text=")"></i>{/if}<i class="kind-mark" data-text={found.breaking ? "!:" : ":"}></i></span></span>{/if}</span>{#if found}{" "}{found.rest}{:else}<span class="kind-gap">{" "}</span>{title}{/if}

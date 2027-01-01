@@ -22,5 +22,7 @@ test("HEAD and the Stream stand first and what has no room is counted", () => {
 test("HEAD and the Stream show without room, as does a first label; no labels give none", () => {
     assert.deepEqual(names(fit(labels, 0).shown), ["HEAD", "main"]);
     assert.deepEqual(names(fit(labels.slice(0, 2), 0).shown), ["old"]);
+    assert.deepEqual(fit(labels, -1).shown, []);
+    assert.equal(fit(labels, -1).rest.length, labels.length);
     assert.deepEqual(fit([], 100), { shown: [], rest: [] });
 });

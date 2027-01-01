@@ -37,7 +37,7 @@
 
 <li class="side-item">
     <a class="side-change" href={format({ repo: entry.repo.key, task: task.id, tab: "records", commit: null })} aria-current={open ? "true" : undefined} title={words} style:--series-hue={colour.hue} style:--series-lightness="{colour.lightness}%" data-series>
-        <span class="side-heading"><span class="side-title"><Subject {title} /></span></span>
+        <span class="side-heading"><span class="side-title" {title}><Subject {title} /></span></span>
         <span class="side-meta">
             <span class="change-id side-chip-room" data-series aria-hidden="true">{task.short}</span>
             <span class="side-person" title={who}>
