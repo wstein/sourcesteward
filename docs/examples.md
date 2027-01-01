@@ -162,7 +162,10 @@ tip of a Stream or at the Record that was opened, and shows one with line
 numbers, Markdown also as a page; it reads the Record, never a worktree. A file
 with a secret name is listed and its content is not shown; symbolic links and
 images, archives and fonts are not listed. A file over 10,000 lines or 1 MiB is
-not shown.
+not shown. "Annotate" names the Record that brought each line; a renamed file
+is followed, a line that was moved is listed at the Record that moved it.
+"History" lists the Records that changed the file, through renames and copies,
+up to 200 of them and 50,000 Records back.
 
 The read-only page accepts only GET requests on this machine, under the names
 `127.0.0.1` and `localhost`. The data is at `/api/v1/overview`, and
