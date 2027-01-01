@@ -112,3 +112,20 @@ fn mg8v_real_commit_and_amend_still_finish() {
     let out = s.stw(&["task", "finish"]);
     assert!(out.status.success(), "{out:?}");
 }
+
+#[test]
+fn mg8v_other_reflog_actions_cannot_claim_a_foreign_record() {
+    for label in [
+        "am: forged",
+        "cherry-pick: forged",
+        "revert: forged",
+        "commit (initial): forged",
+        "commit (merge): forged",
+        "commit bogus",
+        "rebase (pick): forged",
+        "rebase (bogus): forged",
+        "pull --rebase (pick): forged",
+    ] {
+        forged(label);
+    }
+}

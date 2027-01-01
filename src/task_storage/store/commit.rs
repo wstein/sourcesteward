@@ -322,7 +322,11 @@ fn direct_record_step(
     after: ObjectId,
     message: &[u8],
 ) -> Result<bool> {
-    if message.starts_with(b"commit (amend):") {
+    if message.starts_with(b"commit (amend):")
+        || replay_step(message).is_some_and(|step| {
+            step.starts_with(b"fixup):") || step.starts_with(b"squash):") || step.starts_with(b"reword):")
+        })
+    {
         Ok(parents_of(repo, before)? == parents_of(repo, after)?)
     } else {
         Ok(parents_of(repo, after)? == [before])
@@ -417,25 +421,17 @@ impl Trail {
                 trail.fast_forwarded.push(after);
                 continue;
             }
-            let makes = step.is_some()
-                || message.starts_with(b"commit")
-                || message.starts_with(b"cherry-pick:")
-                || message.starts_with(b"revert:")
-                || message.starts_with(b"am:");
-            if !makes || before == after {
+            // A replay label outside a running replay is not evidence of local work.
+            if !produces(&message) || before == after || (step.is_some() && replayed.is_empty()) {
                 reset = None;
                 continue;
             }
-            if message.starts_with(b"commit:") || message.starts_with(b"commit (amend):") {
-                if !direct_record_step(repo, before, after, &message)? {
-                    return Err(Error::preflight(format!(
-                        "HEAD reflog does not prove a direct Record at {after}; preserve current work and inspect git reflog show HEAD"
-                    )));
-                }
+            if !direct_record_step(repo, before, after, &message)? {
+                return Err(Error::preflight(format!(
+                    "HEAD reflog does not prove a direct Record at {after}; preserve current work and inspect git reflog show HEAD"
+                )));
             }
-            if message.starts_with(b"cherry-pick:")
-                && direct_record_step(repo, before, after, &message)?
-            {
+            if message.starts_with(b"cherry-pick:") {
                 trail.cherry_picked.insert(after);
             }
             let mut original = None;
@@ -936,10 +932,7 @@ fn replayed(repo: &gix::Repository, head: ObjectId, from: ObjectId) -> Result<bo
             if line.new_oid != cursor || !produces(&line.message) {
                 break;
             }
-            if (line.message.starts_with(b"commit:")
-                || line.message.starts_with(b"commit (amend):"))
-                && !direct_record_step(repo, line.previous_oid, line.new_oid, &line.message)?
-            {
+            if !direct_record_step(repo, line.previous_oid, line.new_oid, &line.message)? {
                 return Ok(false);
             }
             if line.previous_oid == from {
@@ -956,7 +949,11 @@ fn produces(message: &[u8]) -> bool {
     !message.starts_with(b"cherry-pick: fast-forward")
         && (message.starts_with(b"commit:")
             || message.starts_with(b"commit (amend):")
-            || replay_step(message).is_some()
+            || replay_step(message).is_some_and(|step| {
+                [b"pick):".as_slice(), b"continue):", b"fixup):", b"squash):", b"reword):"]
+                    .iter()
+                    .any(|action| step.starts_with(action))
+            })
             || message.starts_with(b"cherry-pick:")
             || message.starts_with(b"revert:")
             || message.starts_with(b"am:"))
