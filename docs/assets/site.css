@@ -218,3 +218,9 @@
 .landing .terminal-body { overflow-wrap: anywhere; }
 .landing .release-plan { padding-block: 36px; }
 .landing .release-plan p { margin-top: 12px; max-width: 80ch; }
+.landing .hero .support { text-wrap: balance; }
+.landing .terminal-body .option { white-space: nowrap; }
+@media (max-width: 700px) {
+  .header { column-gap: 8px; align-items: center; }
+  .header nav { gap: 10px; }
+}
