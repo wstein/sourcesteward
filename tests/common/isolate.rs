@@ -1,6 +1,6 @@
 //! Runs before `main` of every test binary: the Git config, the keys and the agents of whoever runs the tests are out
 //! of reach of every `stw` and `git` a test starts (and of the config `stw`'s own code reads in a unit test).
-//! `HOME` is an empty directory of this run; a test that needs a config writes its own.
+//! Each run has its own `HOME`. A test can override the Git maintenance defaults there.
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -125,7 +125,12 @@ fn isolate() {
             }
         })
         .expect("a free name");
-    std::fs::write(home.join(".gitconfig"), "").expect("an empty config");
+    // A background job after a fixture commit can race a snapshot of .git.
+    std::fs::write(
+        home.join(".gitconfig"),
+        "[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n",
+    )
+    .expect("test Git config");
     std::fs::write(home.join(MARK_FILE), "").expect("the marker");
     for name in DROPPED {
         std::env::remove_var(name);
