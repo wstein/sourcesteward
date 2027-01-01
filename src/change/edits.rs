@@ -71,11 +71,17 @@ pub(crate) fn run(
                 let mut report = Report::new("listed");
                 let rows = rows(&ctx)?;
                 for row in &rows {
+                    let files = row["files"]
+                        .as_u64()
+                        .map_or_else(|| "unknown".to_owned(), |n| n.to_string());
                     let _ = writeln!(
                         report.text,
-                        "{}  {}",
+                        "{}  {}  {}  base {}  {} files",
                         row["ref"].as_str().unwrap(),
-                        row["oid"].as_str().unwrap()
+                        row["oid"].as_str().unwrap(),
+                        row["time"].as_str().unwrap_or("unknown"),
+                        row["base"].as_str().unwrap_or("unknown"),
+                        files,
                     );
                 }
                 if rows.is_empty() {
@@ -124,10 +130,49 @@ fn rows(ctx: &Ctx) -> Result<Vec<Value>> {
     let mut rows = Vec::new();
     for (name, oid) in ctx.refs_below(recover::PREFIX)? {
         if let Some(id) = owner(&name) {
-            rows.push(json!({"id":id, "ref":name,"oid":oid.to_string()}));
+            let (time, base, files) = metadata(ctx, oid);
+            rows.push(json!({"id":id, "ref":name, "oid":oid.to_string(),
+                "time":time, "base":base, "files":files}));
         }
     }
     Ok(rows)
+}
+
+/// Read each value independently; an unreadable or incomplete pin is still listed.
+fn metadata(ctx: &Ctx, oid: ObjectId) -> (Option<String>, Option<String>, Option<usize>) {
+    let Ok(saved) = ctx.repo.find_commit(oid) else {
+        return (None, None, None);
+    };
+    let time = saved
+        .time()
+        .ok()
+        .and_then(|value| value.format(gix::date::time::format::ISO8601_STRICT).ok());
+    let mut parents = saved.parent_ids().map(|id| id.detach());
+    let original = parents.next();
+    let index = parents.next();
+    let extra = parents.next();
+    let base = original
+        .filter(|id| ctx.repo.find_commit(*id).is_ok())
+        .map(|id| id.to_string());
+    let files = (|| {
+        let original = original?;
+        let index = index?;
+        if extra.is_some()
+            || !ctx
+                .repo
+                .find_commit(index)
+                .ok()?
+                .parent_ids()
+                .map(|id| id.detach())
+                .eq([original])
+        {
+            return None;
+        }
+        let mut changed = super::proof::changed_paths(ctx, original, index).ok()?;
+        changed.extend(super::proof::changed_paths(ctx, index, oid).ok()?);
+        Some(changed.len())
+    })();
+    (time, base, files)
 }
 
 pub(crate) fn status(dir: &Path) -> Vec<Value> {

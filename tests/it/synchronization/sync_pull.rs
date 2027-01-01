@@ -1262,7 +1262,7 @@ fn edits_list_reports_metadata_for_both_layers_and_unknown_objects() {
         text.contains(pin)
             && text.contains(base.as_str())
             && text.contains(time)
-            && text.contains("2"),
+            && text.contains("2 files"),
         "{text}"
     );
     let missing_line = text
