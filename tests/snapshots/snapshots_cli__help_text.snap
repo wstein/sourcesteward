@@ -20,6 +20,7 @@ Commands:
   record       Show a Record by its OID or edit the current Task’s Records
   commit       Changes the Task: exact alias of `record commit`
   amend        Changes the Task: exact alias of `record amend`
+  reword       Changes the Task: exact alias of `record reword`
   ci           The tested commits of the default branch with their CI runs, jobs and change (read-only)
   ready-check  Check the read-only preconditions for marking a pull request ready
   review       Review saved Changes locally or compare pull-request heads

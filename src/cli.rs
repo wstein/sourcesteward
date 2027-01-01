@@ -178,7 +178,7 @@ enum Command {
     #[command(before_help = record_cmd::AMEND_HELP, after_help = EXIT_CODES)]
     Amend(record_cmd::CommitArgs),
     /// Changes the Task: exact alias of `record reword`
-    #[command(after_help = EXIT_CODES)]
+    #[command(before_help = record_cmd::REWORD_HELP, after_help = EXIT_CODES)]
     Reword(record_cmd::RewordArgs),
     /// The tested commits of the default branch with their CI runs, jobs and change (read-only)
     Ci(CiArgs),

@@ -71,7 +71,7 @@ does not check it.
 
 ## `stw undo`
 
-`sync`, `tidy apply`, `restack apply`, `commit`, `amend`, `change absorb --apply` and `change rewrite reword --apply` write an operation
+`sync`, `tidy apply`, `restack apply`, `commit`, `amend`, `reword`, `change absorb --apply` and `change rewrite reword --apply` write an operation
 record before they change a ref (`<git dir>/stw/journal/<id>.json`, for the `HEAD` of a Change worktree
 `<id>.head.json` with holds below `refs/stw/op-head/`; see below). For a ref entry with an old value (`Some(before)`),
 `refs/stw/op/<id>/<n>` holds that value. A completed entry with a new value (`Some(after)`)
@@ -146,6 +146,9 @@ work head. A record of the `HEAD` of one worktree stops no `undo` or `redo` in a
 own worktree a later `commit`, `amend` or `change absorb` ends the redo, as other operations do. A branch operation in
 another worktree still ends the redo of a Change worktree. An older `stw` does not know the `.head.json` records and leaves them and their holds alone; a `save` of an
 older `stw` after an undo keeps the undone commit. `stw oplog undo` moves local branches only.
+
+In a Task worktree `stw commit`, `stw amend` and `stw reword` are undone the same way. After `undo` of an `amend`
+or `reword`, the Record that was replaced is the last Record of the Task again.
 
 ### A saved stand
 
@@ -709,7 +712,7 @@ Schema 5 of `stw status --json` and `stw status PATH --json` carries the hint at
 
 ### An interrupted Change commit
 
-The next `stw commit`, `stw amend` or `stw change save` checks the pending operation. If Git is still running,
+The next `stw commit`, `stw amend`, `stw reword` or `stw change save` checks the pending operation. If Git is still running,
 wait for it to exit and retry. Before HEAD moves, recovery discards the private index when the original
 index is intact. After HEAD moves, recovery publishes the private index only if its staged differences
 from the new HEAD match the edits intentionally left out. It preserves later worktree edits. If someone

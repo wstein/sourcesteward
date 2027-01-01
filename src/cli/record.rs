@@ -10,6 +10,8 @@ use crate::record::publish::Refusal;
 pub(super) const AMEND_HELP: &str =
     "Without -m or -F the message stays. Use stw reword to change only the message.";
 
+pub(super) const REWORD_HELP: &str = "The content stays. The pre-commit hook runs twice: first alone, then as part of git commit. A hook that would change the content is refused, and what it staged is kept in a copy of the index. If it changes the content only the second time, HEAD is moved back after hooks such as post-commit saw the new commit.";
+
 #[derive(clap::Subcommand)]
 pub(super) enum RecordAction {
     /// Copy a Record to the active Task, or leave its changes editable
@@ -25,7 +27,7 @@ pub(super) enum RecordAction {
     #[command(before_help = AMEND_HELP, after_help = super::EXIT_CODES)]
     Amend(CommitArgs),
     /// Changes the Task: replace only the last own Record's message
-    #[command(after_help = super::EXIT_CODES)]
+    #[command(before_help = REWORD_HELP, after_help = super::EXIT_CODES)]
     Reword(RewordArgs),
 }
 

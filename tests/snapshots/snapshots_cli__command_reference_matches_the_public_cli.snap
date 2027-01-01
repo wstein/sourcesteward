@@ -27,6 +27,7 @@ Commands:
   record       Show a Record by its OID or edit the current Task’s Records
   commit       Changes the Task: exact alias of `record commit`
   amend        Changes the Task: exact alias of `record amend`
+  reword       Changes the Task: exact alias of `record reword`
   ci           The tested commits of the default branch with their CI runs, jobs and change (read-only)
   ready-check  Check the read-only preconditions for marking a pull request ready
   review       Review saved Changes locally or compare pull-request heads
@@ -774,6 +775,7 @@ Commands:
   show    Show a Record by its OID
   commit  Changes the Task: commit the current contents of its tracked files
   amend   Changes the Task: replace your own head commit; without -m or -F its message stays
+  reword  Changes the Task: replace only the last own Record's message
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -900,7 +902,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw record amend`
 
 ```text
-Without -m or -F the message stays. For an earlier message see stw change rewrite reword.
+Without -m or -F the message stays. Use stw reword to change only the message.
 
 Changes the Task: replace your own head commit; without -m or -F its message stays
 
@@ -931,6 +933,52 @@ Options:
 
       --plan-sum <SUM>
           Commit only if the plan still has this sum
+
+      --json
+          Print one JSON object instead of text
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Exit codes:
+  0  everything asked for worked
+  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
+     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
+
+--json prints one JSON object with "schema_version" (see README.md).
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw record reword`
+
+```text
+The content stays. The pre-commit hook runs twice: first alone, then as part of git commit. A hook that would change the content is refused, and what it staged is kept in a copy of the index. If it changes the content only the second time, HEAD is moved back after hooks such as post-commit saw the new commit.
+
+Changes the Task: replace only the last own Record's message
+
+Usage: stw record reword [OPTIONS] [OID]
+
+Arguments:
+  [OID]
+          Optional guard: this must name the last own Record
+
+          [default: HEAD]
+
+Options:
+  -m, --message <TEXT>
+          Message; repeat for further paragraphs
+
+  -F, --message-file <PATH>
+          Read the message from a file, "-" for standard input
+
+      --dry-run
+          Preview without writing
+
+      --plan-sum <SUM>
+          Refuse if the plan changed since preview
 
       --json
           Print one JSON object instead of text
@@ -1004,7 +1052,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw amend`
 
 ```text
-Without -m or -F the message stays. For an earlier message see stw change rewrite reword.
+Without -m or -F the message stays. Use stw reword to change only the message.
 
 Changes the Task: exact alias of `record amend`
 
@@ -1035,6 +1083,52 @@ Options:
 
       --plan-sum <SUM>
           Commit only if the plan still has this sum
+
+      --json
+          Print one JSON object instead of text
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Exit codes:
+  0  everything asked for worked
+  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
+     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
+
+--json prints one JSON object with "schema_version" (see README.md).
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw reword`
+
+```text
+The content stays. The pre-commit hook runs twice: first alone, then as part of git commit. A hook that would change the content is refused, and what it staged is kept in a copy of the index. If it changes the content only the second time, HEAD is moved back after hooks such as post-commit saw the new commit.
+
+Changes the Task: exact alias of `record reword`
+
+Usage: stw reword [OPTIONS] [OID]
+
+Arguments:
+  [OID]
+          Optional guard: this must name the last own Record
+
+          [default: HEAD]
+
+Options:
+  -m, --message <TEXT>
+          Message; repeat for further paragraphs
+
+  -F, --message-file <PATH>
+          Read the message from a file, "-" for standard input
+
+      --dry-run
+          Preview without writing
+
+      --plan-sum <SUM>
+          Refuse if the plan changed since preview
 
       --json
           Print one JSON object instead of text

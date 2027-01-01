@@ -27,6 +27,37 @@ Starting the Task claims it and checks out a separate worktree. Each time you co
 Git stores a Record. Finishing with `--save` saves an immutable Revision. Use
 `stw serve` to [inspect Tasks in the browser](examples.md#see-the-tasks-in-a-browser).
 
+### Replace the last Record
+
+In the Task worktree, two commands replace the last Record of the Task. Its parent, author
+and author time stay.
+
+```sh
+stw amend --tracked                  # take the changes, keep the message
+stw reword -m "fix: a better title"  # change the message, keep the content
+```
+
+Both run `git commit`, with its hooks and your signing settings. `stw undo` takes the replacement back.
+
+`stw reword` never changes the content, and staged and changed files stay as they are. Its `pre-commit` hook
+runs twice: first alone, then as part of `git commit`.
+
+- If the first run stages something, `reword` is refused with `reword-hook-tree` and `HEAD` does not move.
+  A copy of the index of the hook is kept in the Git directory of the worktree, and the message names the
+  copy and the paths. Use `stw amend` to take changes into the Record.
+- If only the second run changes the content, `HEAD` has already moved. `stw` moves it back before the Task
+  changes. Hooks that run after a commit, such as `post-commit`, have then seen a commit that the Task does
+  not keep; the message names it.
+- Files that a hook changes without staging them stay changed.
+- The copies `stw-hook-*.index` are not removed by `stw`; delete them when you no longer need them. Content
+  that only a hook staged, and that no file holds, can be lost in a later `git gc`.
+- The first run of `pre-commit` is `git hook run`. A hook that reads the editor or author variables that
+  `git commit` sets can see other values in it.
+
+If the Task is not updated after Git made the commit, for example because its state is locked or a
+`post-commit` hook added a commit, keep the commit. The next `stw` command that writes the Task takes over
+what `HEAD` holds. The message of the failed command says how to go back instead.
+
 **Task review and landing are planned.** An independent reviewer will check the exact
 saved Revision. The coordinator will land a Task in its Stream, alone or with other Tasks
 in a Topic. The [target workflow](https://github.com/wstein/sourcesteward#quick-start) marks each planned command.
