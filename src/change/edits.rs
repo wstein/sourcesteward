@@ -181,6 +181,26 @@ pub(crate) fn status(dir: &Path) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// Pins belonging to this checkout's interrupted sync, not another worktree.
+pub(crate) fn sync_pins(dir: &Path) -> std::result::Result<Vec<String>, String> {
+    let ctx = Ctx::open(dir).map_err(|error| error.message)?;
+    let key = pin_owner(&ctx, "sync", dir).map_err(|error| error.message)?;
+    Ok(ctx
+        .refs_below(recover::PREFIX)
+        .map_err(|error| error.message)?
+        .into_iter()
+        .filter_map(|(name, _)| (owner(&name) == Some(key.as_str())).then_some(name))
+        .collect())
+}
+
+pub(crate) fn sync_pin_advice(dir: &Path) -> std::result::Result<Vec<String>, String> {
+    let pins = sync_pins(dir)?;
+    Ok(pins
+        .into_iter()
+        .map(|pin| format!("Preserved Edits at {pin}; in this checkout run stw edits list; then run stw edits restore {pin}"))
+        .collect())
+}
+
 fn destination(ctx: &Ctx, owner: &str) -> Result<(PathBuf, PathBuf, ObjectId)> {
     let missing = || {
         Refusal::new(

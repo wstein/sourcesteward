@@ -704,12 +704,14 @@ pub(crate) fn park_sync(
             backup,
             _guard: guard,
         };
+        crate::journal::kill_point("autostash-before-clean");
         if let Err(mut err) = pin.backup.park(&pin.ctx) {
             if pin.backup.rollback(&pin.ctx).is_err() {
                 err.message.push_str(&format!("; {}", pin.hint()));
             }
             return Err(err);
         }
+        crate::journal::kill_point("autostash-before-publish");
         Ok(Some(pin))
     };
     save().map_err(|e| e.message)

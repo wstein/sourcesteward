@@ -142,6 +142,9 @@ pub fn apply(r: &RepoRef, facts: &HeadFacts, autostash: bool, run: &RunId) -> Ou
     // A stopped Git process must either return parked edits or name their pin, even without signing.
     let caught = (sign || pin.is_some()).then(crate::signals::catch);
     let ran = git_runner::shared().run(&r.path, op);
+    if pin.is_some() && ran.is_ok() {
+        crate::journal::kill_point("autostash-after-publish");
+    }
     let after = repo::open(&r.path);
     // Check this exact head again before putting tracked edits back.
     let destination = if pin.is_some() && ran.is_ok() {

@@ -262,12 +262,20 @@ impl Report {
             Ok(r) => r,
             Err(e) => return self.line(label, Err(e)),
         };
-        match active(&r) {
-            Ok(true) => return self.line(label, Err(blocked("active Task checkout is protected"))),
-            Err(e) => return self.line(label, Err(e)),
-            Ok(false) => {}
+        let result = match active(&r) {
+            Ok(true) => Err(blocked("active Task checkout is protected")),
+            Err(error) => Err(error),
+            Ok(false) => update(root, pin, preview),
+        };
+        self.line(label, result);
+        match crate::change::edits::sync_pin_advice(root) {
+            Ok(advice) => {
+                for line in advice {
+                    println!("  {}", escape_untrusted(&line, usize::MAX).0);
+                }
+            }
+            Err(_) => println!("  could not inspect Preserved Edits; run stw edits list"),
         }
-        self.line(label, update(root, pin, preview));
         if !recursive {
             return;
         }
