@@ -728,7 +728,9 @@ mod tests {
             repo.reference(format!("refs/tags/{name}"), at, new, "tag")
                 .unwrap();
         };
-        let record = commit(1_000, None);
+        let parent = commit(500, None);
+        tag("v0-before-record", parent);
+        let record = commit(1_000, Some(parent));
         let later = Instant::now() + BUDGET;
         let found = release(&repo, record, Some(record), later);
         assert_eq!((found.known, found.tag), (true, None));
