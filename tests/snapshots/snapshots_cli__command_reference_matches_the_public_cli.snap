@@ -186,7 +186,7 @@ Options:
           Only this repository of the workspace (name as printed by stw); repeatable
 
       --files
-          List local file changes without contacting a remote (the default in a Task worktree)
+          Show changed files and Tasks locally (the default in a Task worktree or a standalone registered repository)
 
       --rules-path <PATH>
           agent-rules checkout [default: <workspace>/.agents]

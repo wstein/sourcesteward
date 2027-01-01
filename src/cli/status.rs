@@ -7,7 +7,7 @@ pub(super) mod local;
 pub(super) struct StatusArgs {
     #[command(flatten)]
     pub(super) common: Common,
-    /// List local file changes without contacting a remote (the default in a Task worktree)
+    /// Show changed files and Tasks locally (the default in a Task worktree or a standalone registered repository)
     #[arg(long, conflicts_with_all = ["paths","fetch","worktrees","long","review","stats","verbose","rules_path","icons","root","repos","depth","limit"])]
     files: bool,
     /// agent-rules checkout [default: <workspace>/.agents]
