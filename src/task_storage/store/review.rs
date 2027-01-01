@@ -1512,6 +1512,67 @@ pub(crate) fn withdraw_finding(
     ))
 }
 
+/// A revision can name more than one ref, or both a ref and an object.
+/// Do not silently choose one when associating a fix with a finding.
+fn resolve_fix_commit(repo: &gix::Repository, revision: &str) -> Result<gix::ObjectId> {
+    use gix::revision::spec::parse::{Error as RevisionError, Options, RefsHint};
+
+    let base = revision.split(['^', '~', ':']).next().unwrap_or_default();
+    let base = base.split_once("@{").map_or(base, |(name, _)| name);
+    if !base.is_empty() && !base.starts_with("refs/") {
+        let base = if base == "@" { "HEAD" } else { base };
+        let mut matches = usize::from(
+            base == "HEAD" && repo.try_find_reference("HEAD").map_err(failure)?.is_some(),
+        );
+        for candidate in [
+            format!("refs/{base}"),
+            format!("refs/tags/{base}"),
+            format!("refs/heads/{base}"),
+            format!("refs/remotes/{base}"),
+            format!("refs/remotes/{base}/HEAD"),
+        ] {
+            if gix::refs::FullName::try_from(candidate.as_str()).is_ok()
+                && repo
+                    .try_find_reference(candidate.as_str())
+                    .map_err(failure)?
+                    .is_some()
+            {
+                matches += 1;
+                if matches > 1 {
+                    return Err(Error::preflight(
+                        "ambiguous Record revision; use a full ref or OID",
+                    ));
+                }
+            }
+        }
+    }
+    let spec = format!("{revision}^{{commit}}");
+    let parsed = gix::revision::Spec::from_bstr(
+        spec.as_str(),
+        repo,
+        Options {
+            refs_hint: RefsHint::Fail,
+            ..Options::default()
+        },
+    )
+    .map_err(|error| {
+        if matches!(
+            error.downcast_any_ref::<RevisionError>(),
+            Some(
+                RevisionError::AmbiguousPrefix { .. } | RevisionError::AmbiguousRefAndObject { .. }
+            )
+        ) {
+            Error::preflight("ambiguous Record revision; use a full ref or OID")
+        } else {
+            Error::preflight("expected a readable Record")
+        }
+    })?;
+    parsed
+        .single()
+        .map(|id| id.detach())
+        .ok_or_else(|| Error::preflight("expected a single Record"))
+}
+
 struct AddressEvidence {
     state: gix::ObjectId,
     task: Id,
@@ -1528,10 +1589,7 @@ fn address_evidence(
     let task = crate::task_storage::store::commit::binding(repo)?;
     let head = repo.head_id()?.detach();
     let active = crate::task_storage::store::commit::inspect(repo, top, &task, head, actor)?;
-    let record = repo
-        .rev_parse_single(format!("{revision}^{{commit}}").as_str())
-        .map_err(|_| Error::preflight("expected a readable Record"))?
-        .detach();
+    let record = resolve_fix_commit(repo, revision)?;
     let record = Oid::Sha1(record.as_slice().try_into().map_err(failure)?);
     let (state, task, predecessor) = active.review_record(repo, record)?;
     Ok(AddressEvidence {

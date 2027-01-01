@@ -5735,3 +5735,58 @@ fn f06d_abandoned_follow_up_cannot_address_the_finding() {
         review
     );
 }
+
+fn assert_ambiguous_fix_is_refused(f: &Fixture, finding: &str, revision: &str) {
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let review = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let objects = f.git(&f.root, &["count-objects", "-v"]);
+    let output = f.stw(
+        &f.author,
+        "author",
+        &["review", "address", finding, "--commit", revision, "--json"],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains("ambiguous"),
+        "{error}"
+    );
+    assert_eq!(f.git(&f.root, &["count-objects", "-v"]), objects);
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        review
+    );
+}
+
+#[test]
+fn f06e_ambiguous_fix_name_is_not_guessed() {
+    let (f, finding, fix) = f04_active_fix();
+    f.git(&f.root, &["branch", "ambiguous-fix", &fix]);
+    f.git(&f.root, &["tag", "ambiguous-fix", &f.head]);
+    assert_ambiguous_fix_is_refused(&f, &finding, "ambiguous-fix");
+    assert_ambiguous_fix_is_refused(&f, &finding, "ambiguous-fix^0");
+    f.run(
+        &f.author,
+        "author",
+        &[
+            "review",
+            "address",
+            &finding,
+            "--commit",
+            "refs/heads/ambiguous-fix",
+            "--json",
+        ],
+    );
+    assert!(
+        matches!(f.event(3).payload, stw::task_storage::ReviewPayload::Address { ref record, .. } if record.hex() == fix)
+    );
+}
+
+#[test]
+fn f06e_fix_ref_that_matches_an_object_prefix_is_not_guessed() {
+    let (f, finding, fix) = f04_active_fix();
+    let prefix = &fix[..8];
+    f.git(&f.root, &["branch", prefix, &f.head]);
+    assert_ambiguous_fix_is_refused(&f, &finding, prefix);
+}
