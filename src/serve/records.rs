@@ -690,4 +690,26 @@ mod tests {
         assert_eq!(*graph.ordered(&repo, &[young]), [young, old]);
         assert!(!graph.border);
     }
+
+    #[test]
+    fn a_list_that_stops_at_the_limit_says_so() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = gix::init(temp.path()).unwrap();
+        let root = commit(&repo, 100, &[]);
+        let tip = commit(&repo, 200, &[root]);
+        std::fs::write(repo.git_dir().join("refs/heads/main"), format!("{tip}\n")).unwrap();
+        let path = temp.path().canonicalize().unwrap();
+        let numbers = Numbers::new(tokio::sync::watch::channel(0).0);
+        let key = snapshot::repository(&path, "one".into(), &numbers).key;
+        let records = Records::default();
+        let graph = Graph {
+            most: Some(1),
+            ..Graph::default()
+        };
+        records.known.lock().unwrap().insert(path.clone(), graph);
+        let found = records
+            .log(&[path], &numbers, &key, &Wanted::default())
+            .unwrap();
+        assert_eq!((found.total, found.cut, found.shallow), (1, true, false));
+    }
 }

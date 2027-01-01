@@ -1866,6 +1866,15 @@ fn the_records_of_a_repository_show_streams_tags_tasks_and_one_record() {
     // Files and lines are told of a listed Record only, not of any commit that is there.
     let dangling = lonely("nowhere");
     assert_eq!(get(&format!("/{dangling}/numbers")).0, 404);
+
+    // Tasks that cannot be read are named; their Records are not taken for Records without a Task.
+    git(&one, &["update-ref", "refs/stw/v2/state", &dangling]);
+    let (status, unread) = get("");
+    assert_eq!(
+        (status, &unread["problem"]),
+        (200, &"cannot read the Tasks".into()),
+        "{unread}"
+    );
     assert_eq!(server.get("/api/v1/records/local-0000").0, 404);
 }
 
