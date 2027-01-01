@@ -418,7 +418,8 @@ impl Trail {
             let makes = step.is_some()
                 || message.starts_with(b"commit")
                 || message.starts_with(b"cherry-pick:")
-                || message.starts_with(b"revert:");
+                || message.starts_with(b"revert:")
+                || message.starts_with(b"am:");
             if !makes || before == after {
                 reset = None;
                 continue;
@@ -864,7 +865,8 @@ fn produces(message: &[u8]) -> bool {
             || message.starts_with(b"commit (amend):")
             || replay_step(message).is_some()
             || message.starts_with(b"cherry-pick:")
-            || message.starts_with(b"revert:"))
+            || message.starts_with(b"revert:")
+            || message.starts_with(b"am:"))
 }
 
 /// A journaled undo is already effective when Git adds replacement commits.
