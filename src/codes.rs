@@ -290,6 +290,7 @@ pub const ALL: &[(&str, &str)] = &[
     ("environment-override", "An environment override prevents the operation."),
     ("index-changed", "the index changed while apply ran; the branch was not moved"),
     ("commit-interrupted", "an interrupted commit left an index that cannot be safely recovered"),
+    ("reword-hook-tree", "a hook changed the content during a reword; the Record stays as it was"),
     ("file-required", "name a file inside the worktree"),
     ("file-present", "… still exists; leave out --after to delete it"),
     ("ignored-path", "… is ignored; change the ignore rule to track it"),

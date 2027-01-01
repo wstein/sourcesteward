@@ -413,6 +413,29 @@ impl CommitIndex {
         self.take(self.changed()?)
     }
 
+    /// While the index for `git commit` holds the tree of `before`: nothing. Otherwise a copy of
+    /// it is kept beside the real index, and the paths that differ and the copy are named.
+    pub(super) fn keep_changed(&self, before: ObjectId) -> Result<Option<String>> {
+        let kept = tree_of(&self.top, before)?;
+        let found = git(&self.top, WorktreeOp::WriteTree(self.committed.clone()));
+        if found.is_ok_and(|out| out.trim_ascii() == kept.to_string().as_bytes()) {
+            return Ok(None);
+        }
+        let name = format!("stw-{}.index", crate::journal::new_id("hook"));
+        let saved = self.index.with_file_name(name);
+        fs::copy(&self.committed, &saved).map_err(|e| path_failed(&saved, e))?;
+        let names: Vec<String> = self
+            .changed()?
+            .iter()
+            .map(|name| name.escape_ascii().to_string())
+            .collect();
+        Ok(Some(format!(
+            "Changed paths: {}. A copy of that index is kept at {}.",
+            names.join(", "),
+            saved.display()
+        )))
+    }
+
     /// Whether the index for `git commit` holds each of `paths` just when the real index tracks it
     /// and the worktree has it.
     pub(crate) fn complete(&self, paths: &[String]) -> Result<bool> {
@@ -508,6 +531,12 @@ impl CommitIndex {
         self.keep = false;
         Ok(())
     }
+}
+
+fn tree_of(top: &Path, commit: ObjectId) -> Result<ObjectId> {
+    let repo = crate::repo::open(top).map_err(failed)?;
+    let commit = repo.find_commit(commit).map_err(failed)?;
+    Ok(commit.tree_id().map_err(failed)?.detach())
 }
 
 /// Path, mode, object and intent flag of one entry.

@@ -41,6 +41,12 @@ pub(crate) struct GitRecord<L> {
     ledger: L,
 }
 
+fn hook_refusal(message: String) -> Refusal {
+    let mut failure = Refusal::new("reword-hook-tree", message, "git status");
+    failure.writes = vec!["file"];
+    failure
+}
+
 fn store_failed(error: crate::error::Error) -> Refusal {
     Refusal::failed(error.to_string())
 }
@@ -259,6 +265,25 @@ impl<L: Ledger> RecordStore for GitRecord<L> {
             return Err(failure);
         }
         self.ledger.require_same_head()?;
+        if self.mode == Mode::Reword {
+            // A reword keeps the content: ask pre-commit first, so that HEAD never moves to
+            // another one. `git commit` runs it a second time.
+            let hook = git_runner::shared().run_sync_pin(
+                &self.top,
+                WorktreeOp::RewordPreCommit(index.committed.clone()),
+            );
+            if let Some(changes) = index.keep_changed(before)? {
+                let failed = hook
+                    .err()
+                    .map(|error| format!(" The hook also failed: {error}"));
+                return Err(hook_refusal(format!(
+                    "The pre-commit hook changed the content, which a reword does not take. {changes} The Record and the files stay as they are. Use stw amend to take changes into the Record.{}",
+                    failed.unwrap_or_default()
+                )));
+            }
+            hook.map_err(|error| Refusal::failed(error.to_string()))?;
+            self.ledger.require_same_head()?;
+        }
         self.ledger.begin()?;
         let result = git_runner::shared().run_with_stdin(
             &self.top,

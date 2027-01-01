@@ -555,6 +555,8 @@ pub enum WorktreeOp {
         /// Whether Git signs: said on its command line, which its hooks do not inherit.
         sign: bool,
     },
+    /// The pre-commit hook alone, on the private index of a reword.
+    RewordPreCommit(PathBuf),
     ResolveCommit(String),
     /// The files named on standard input, NUL separated, into a private index under exactly these names. Not `git add`:
     /// it looks for the names on disk, and where the disk ignores case it passes over a file renamed by case.
@@ -738,6 +740,7 @@ impl WorktreeOp {
                 }
                 args
             }
+            Self::RewordPreCommit(_) => v(&["hook", "run", "--ignore-missing", "pre-commit"]),
             Self::ResolveCommit(revision) => v(&[
                 "rev-parse",
                 "--verify",
@@ -926,6 +929,7 @@ impl WorktreeOp {
             | Self::WorktreeChanges(index)
             | Self::RecordChanges(index)
             | Self::CommitChange { index, .. }
+            | Self::RewordPreCommit(index)
             | Self::Capture { index, .. }
             | Self::Materialize { index, .. }
             | Self::ApplyCached { index, .. }
@@ -1451,7 +1455,7 @@ impl Op {
             | Op::OriginRefs
             | Op::DataPush { .. } => &[],
             Op::Worktree(WorktreeOp::DiffWorktreeU0(_)) => HUNK_DIFF_LEADING,
-            Op::Worktree(WorktreeOp::CommitChange { .. }) => &[],
+            Op::Worktree(WorktreeOp::CommitChange { .. } | WorktreeOp::RewordPreCommit(_)) => &[],
             Op::Worktree(WorktreeOp::Capture { .. } | WorktreeOp::AddListed { .. })
                 if eol == WorktreeEol::Checkout =>
             {
@@ -2192,7 +2196,10 @@ impl Runner {
         }
         v.extend(LEADING.iter().map(OsString::from));
         // Explicit authoring uses normal Git hooks. Automated worktree operations still disable them.
-        if !matches!(op, Op::Worktree(WorktreeOp::CommitChange { .. })) {
+        if !matches!(
+            op,
+            Op::Worktree(WorktreeOp::CommitChange { .. } | WorktreeOp::RewordPreCommit(_))
+        ) {
             v.extend(["-c", "core.hooksPath=/dev/null"].map(OsString::from));
         }
         v.extend(op.extra_leading(eol).iter().map(OsString::from));
@@ -2247,7 +2254,8 @@ impl Runner {
         // starts gets (the locale of Git stays `C`)
         if matches!(
             op,
-            Op::Worktree(WorktreeOp::CommitChange { .. }) | Op::SyncRebase { sign: true, .. }
+            Op::Worktree(WorktreeOp::CommitChange { .. } | WorktreeOp::RewordPreCommit(_))
+                | Op::SyncRebase { sign: true, .. }
         ) {
             out.extend(
                 self.env
@@ -2468,7 +2476,8 @@ impl Runner {
         if let Op::Worktree(
             WorktreeOp::Capture { index, .. }
             | WorktreeOp::AddListed { index }
-            | WorktreeOp::CommitChange { index, .. },
+            | WorktreeOp::CommitChange { index, .. }
+            | WorktreeOp::RewordPreCommit(index),
         ) = &op
         {
             if index

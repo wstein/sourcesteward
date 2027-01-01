@@ -1371,3 +1371,66 @@ fn copy_then_reword_keeps_proof_only_on_predecessor() {
 fn copy_then_amend_keeps_proof_only_on_predecessor() {
     copy_origin_stays_with_predecessor(true);
 }
+
+#[test]
+fn reword_never_moves_head_when_the_precommit_hook_stages() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Scene::new();
+    s.first();
+    let head_log = s.git(&["reflog", "show", "--format=%H %gs", "HEAD"]);
+    let ran = s.root.path().join("post-commit-ran");
+    let hooks = s.main.join(".git/hooks");
+    for (name, body) in [
+        ("pre-commit", "echo new > extra\ngit add extra\n".to_owned()),
+        ("post-commit", format!("echo x > '{}'\n", ran.display())),
+    ] {
+        let hook = hooks.join(name);
+        std::fs::write(&hook, format!("#!/bin/sh\n{body}")).unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let out = s.cmd(&["reword", "-m", "new", "--json"]).output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["code"], "reword-hook-tree", "{report}");
+    assert_eq!(
+        s.git(&["reflog", "show", "--format=%H %gs", "HEAD"]),
+        head_log
+    );
+    assert!(!ran.exists());
+}
+
+#[test]
+fn aborted_reword_reports_non_utf8_hook_index_path_without_loss() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Scene::new();
+    let before = s.first();
+    let original = s.index();
+    let hook = s.main.join(".git/hooks/pre-commit");
+    std::fs::write(&hook, "#!/bin/sh\nname=$(printf 'f\\377')\noid=$(printf 'index only\\n' | git hash-object -w --stdin)\ngit update-index --add --cacheinfo 100644 \"$oid\" \"$name\"\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = s.cmd(&["reword", "-m", "new", "--json"]).output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let message = report["error"]["message"].as_str().unwrap();
+    assert!(message.contains("f\\xff"), "{message}");
+    assert!(!message.contains('\u{fffd}'), "{message}");
+    assert!(message.contains("The hook also failed"), "{message}");
+    assert_eq!(s.git(&["rev-parse", "HEAD"]), before);
+    assert_eq!(s.index(), original);
+    // The named copy holds what the hook staged.
+    let kept = message
+        .split("A copy of that index is kept at ")
+        .nth(1)
+        .and_then(|rest| rest.split(". The Record").next())
+        .unwrap();
+    let staged = Command::new("git")
+        .current_dir(&s.tree)
+        .env("GIT_INDEX_FILE", kept)
+        .args(["ls-files", "-z"])
+        .output()
+        .unwrap();
+    assert!(
+        staged.stdout.split(|b| *b == 0).any(|n| n == b"f\xff"),
+        "{staged:?}"
+    );
+}
