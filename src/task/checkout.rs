@@ -122,8 +122,13 @@ fn reject_link(path: &Path) -> Result<()> {
 
 /// Keep the ordinary repository name. Two submodules can have the same
 /// leaf name, even when both were cloned from the same origin.
-fn repository_folder(root: &Path, outer: &Path) -> Result<std::ffi::OsString> {
-    let name = root
+fn repository_folder(root: &Path, outer: &Path, bare: bool) -> Result<std::ffi::OsString> {
+    let naming_root = if bare && root.file_name().is_some_and(|name| name == ".git") {
+        root.parent().unwrap_or(root)
+    } else {
+        root
+    };
+    let name = naming_root
         .file_name()
         .ok_or_else(|| Error::preflight("cannot name the repository; set STW_TASK_WORKTREES"))?;
     let mut folder = name.to_owned();
@@ -169,7 +174,12 @@ struct Holder {
 
 /// A configured parent may be in the superproject, a module or another checkout: there each repository gets a
 /// folder of its own. Reads only.
-fn custom_folder(dir: &Path, source: &Path, outer: &Path) -> Result<(PathBuf, Option<Holder>)> {
+fn custom_folder(
+    dir: &Path,
+    source: &Path,
+    outer: &Path,
+    bare: bool,
+) -> Result<(PathBuf, Option<Holder>)> {
     let mut existing = dir;
     while !existing.try_exists().map_err(directory_error(dir))? {
         existing = existing
@@ -188,7 +198,7 @@ fn custom_folder(dir: &Path, source: &Path, outer: &Path) -> Result<(PathBuf, Op
         .strip_prefix(&top)
         .map_err(|_| Error::preflight("cannot identify the parent worktree"))?
         .join(dir.strip_prefix(existing).expect("ancestor of directory"));
-    let parent = dir.join(repository_folder(source, outer)?);
+    let parent = dir.join(repository_folder(source, outer, bare)?);
     Ok((
         parent,
         Some(Holder {
@@ -200,8 +210,8 @@ fn custom_folder(dir: &Path, source: &Path, outer: &Path) -> Result<(PathBuf, Op
 }
 
 /// Make Git ignore a parent inside a checkout. Never hide an existing directory of the user by ignoring it.
-fn custom_parent(dir: &Path, source: &Path, outer: &Path) -> Result<PathBuf> {
-    let (parent, holder) = custom_folder(dir, source, outer)?;
+fn custom_parent(dir: &Path, source: &Path, outer: &Path, bare: bool) -> Result<PathBuf> {
+    let (parent, holder) = custom_folder(dir, source, outer, bare)?;
     let Some(Holder {
         owner,
         top,
@@ -215,7 +225,7 @@ fn custom_parent(dir: &Path, source: &Path, outer: &Path) -> Result<PathBuf> {
         exclude_local(&top)?;
         return Ok(parent);
     }
-    let path = relative.join(repository_folder(source, outer)?);
+    let path = relative.join(repository_folder(source, outer, bare)?);
     if require_ignored(&owner, &path, &top).is_ok() {
         return Ok(parent);
     }
@@ -320,7 +330,7 @@ impl Folders {
             None if repo.is_bare() => root.parent().unwrap_or(&root).to_owned(),
             None => outer
                 .join(crate::tidy_apply::WORKTREES_DIR)
-                .join(repository_folder(&root, &outer)?),
+                .join(repository_folder(&root, &outer, false)?),
         };
         if !dir.is_absolute() {
             return Err(Error::preflight(
@@ -342,7 +352,7 @@ impl Folders {
 pub(crate) fn folder(repo: &gix::Repository, name: &str) -> Result<PathBuf> {
     let folders = Folders::of(repo)?;
     let parent = if folders.custom {
-        custom_folder(&folders.dir, &folders.root, &folders.outer)?.0
+        custom_folder(&folders.dir, &folders.root, &folders.outer, repo.is_bare())?.0
     } else {
         folders.dir
     };
@@ -372,7 +382,7 @@ impl Checkout {
             ));
         }
         let dir = if custom {
-            custom_parent(&dir, &root, &outer)?
+            custom_parent(&dir, &root, &outer, repo.is_bare())?
         } else {
             dir
         };
