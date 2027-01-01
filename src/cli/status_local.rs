@@ -54,6 +54,32 @@ fn replaced(repo: &gix::Repository, task: &read::Task, head: gix::ObjectId) -> O
     task.records
 }
 
+// A Git checkout and a journaled undo can leave the same HEAD. Compare
+// with the saved tip after the journaled steps, whoever is reading status.
+fn shortened_tip(
+    repo: &gix::Repository,
+    top: &Path,
+    task: &read::Task,
+    head: gix::ObjectId,
+) -> Result<Option<gix::ObjectId>> {
+    let (Some(base), Some(&saved)) = (task.base, task.history.last()) else {
+        return Ok(None);
+    };
+    if head == saved || !repo::is_ancestor(repo, head, saved)? {
+        return Ok(None);
+    }
+    let kept = store::commit::after_undo(
+        repo,
+        top,
+        &task.id,
+        &task.history,
+        base,
+        ToString::to_string,
+    )?;
+    let tip = kept.last().copied().unwrap_or(base);
+    Ok((head != tip && repo::is_ancestor(repo, head, tip)?).then_some(tip))
+}
+
 pub(in crate::cli) fn describe(
     top: &Path,
     json: bool,
@@ -102,20 +128,12 @@ pub(in crate::cli) fn describe(
     let rewritten = unrecorded.and_then(|_| replaced(&checkout, task, head));
     let mut blockers = Vec::new();
     let mut next = None;
-    // The ownership summary only counts commits above the Stream. A return to
-    // an earlier Record also needs the same history check as Task finish:
-    // stw undo has journal evidence that a bare Git checkout does not have.
-    if let Some(&saved) = task.history.last() {
-        if head != saved
-            && repo::is_ancestor(&checkout, head, saved)?
-            && store::commit::active(&checkout, top, &task.id, head).is_err()
-        {
-            blockers.push(format!("Task history shortened before saved tip {saved}"));
-            next = Some(stw_model::Next {
-                command: "git reflog show HEAD".into(),
-                why: format!("Inspect the checkout history. Preserve any work before returning to saved tip {saved} with git checkout --detach {saved} in a clean worktree."),
-            });
-        }
+    if let Some(saved) = shortened_tip(&checkout, top, task, head)? {
+        blockers.push(format!("Task history shortened before saved tip {saved}"));
+        next = Some(stw_model::Next {
+            command: "git reflog show HEAD".into(),
+            why: format!("Inspect the checkout history. Preserve any work before returning to saved tip {saved} with git checkout --detach {saved} in a clean worktree."),
+        });
     }
     // Peeling HEAD alone loses whether Git would move a branch on commit.
     if let Some(name) = checkout.head_name()? {

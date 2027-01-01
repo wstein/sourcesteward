@@ -137,7 +137,7 @@ pub(crate) fn active(
             .collect::<Result<Vec<_>>>()?;
         let trail = Trail::read(repo, head, &saved)?;
         validate_replay_target(repo, head, recorded, &targets, &trail)?;
-        let kept = after_undo(repo, top, id, previous, base)?;
+        let kept = after_undo(repo, top, id, previous, base, Oid::hex)?;
         let tip = kept.last().copied().unwrap_or(base);
         let (new_base, records) = sequence(
             repo,
@@ -816,17 +816,18 @@ fn produces(message: &[u8]) -> bool {
 }
 
 /// A journaled undo is already effective when Git adds replacement commits.
-fn after_undo<'a>(
+pub(crate) fn after_undo<'a, T>(
     repo: &gix::Repository,
     top: &Path,
     id: &str,
-    mut previous: &'a [Oid],
-    base: Oid,
-) -> Result<&'a [Oid]> {
+    mut previous: &'a [T],
+    base: T,
+    hex: impl Fn(&T) -> String,
+) -> Result<&'a [T]> {
     let history = crate::journal::list(repo).map_err(refusal)?;
     while let Some((last, rest)) = previous.split_last() {
-        let from = last.hex();
-        let to = rest.last().copied().unwrap_or(base).hex();
+        let from = hex(last);
+        let to = hex(rest.last().unwrap_or(&base));
         if !history.iter().any(|op| {
             op.change == id
                 && op.is_head()
