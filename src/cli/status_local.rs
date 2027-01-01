@@ -54,9 +54,13 @@ fn replaced(repo: &gix::Repository, task: &read::Task, head: gix::ObjectId) -> O
     task.records
 }
 
-pub(in crate::cli) fn describe(top: &Path, json: bool, data: &mut Value) -> Result<()> {
+pub(in crate::cli) fn describe(
+    top: &Path,
+    json: bool,
+    data: &mut Value,
+) -> Result<Option<stw_model::Next>> {
     let Some(view) = read::tasks(top)? else {
-        return Ok(());
+        return Ok(None);
     };
     let current = view
         .tasks
@@ -78,7 +82,7 @@ pub(in crate::cli) fn describe(top: &Path, json: bool, data: &mut Value) -> Resu
             );
         }
     }
-    let Some(task) = current else { return Ok(()) };
+    let Some(task) = current else { return Ok(None) };
     let checkout = repo::open(top)?;
     let head = checkout.head_id()?.detach();
     let tip = task
@@ -97,20 +101,36 @@ pub(in crate::cli) fn describe(top: &Path, json: bool, data: &mut Value) -> Resu
     let unrecorded = work.as_ref().and_then(|w| w.unassigned.as_ref());
     let rewritten = unrecorded.and_then(|_| replaced(&checkout, task, head));
     let mut blockers = Vec::new();
+    let mut next = None;
+    // The ownership summary only counts commits above the Stream. A return to
+    // an earlier Record also needs the same history check as Task finish:
+    // stw undo has journal evidence that a bare Git checkout does not have.
+    if let Some(&saved) = task.history.last() {
+        if head != saved
+            && repo::is_ancestor(&checkout, head, saved)?
+            && store::commit::active(&checkout, top, &task.id, head).is_err()
+        {
+            blockers.push(format!("Task history shortened before saved tip {saved}"));
+            next = Some(stw_model::Next {
+                command: "git reflog show HEAD".into(),
+                why: format!("Inspect the checkout history. Preserve any work before returning to saved tip {saved} with git checkout --detach {saved} in a clean worktree."),
+            });
+        }
+    }
     if tip.is_none() {
-        blockers.push("Stream tip unavailable");
+        blockers.push("Stream tip unavailable".into());
     }
     if base.is_none() {
-        blockers.push("cannot identify Task work");
+        blockers.push("cannot identify Task work".into());
     }
     if tip.is_some() && base.is_some() && base != tip {
-        blockers.push("Task base differs from Stream tip");
+        blockers.push("Task base differs from Stream tip".into());
     }
     if work.as_ref().is_some_and(|own| own.on_stream) || task.on_stream {
-        blockers.push("Records already on the Stream");
+        blockers.push("Records already on the Stream".into());
     }
     if unrecorded.is_some_and(|ids| !ids.is_empty()) {
-        blockers.push("unrecorded commits");
+        blockers.push("unrecorded commits".into());
     }
     if json {
         let mut detail = row(task);
@@ -154,8 +174,11 @@ pub(in crate::cli) fn describe(top: &Path, json: bool, data: &mut Value) -> Resu
             println!("Unrecorded {id}");
         }
         for reason in blockers {
-            println!("Blocked: {reason}");
+            println!("Blocked: {}", escape_for_text(&reason));
+        }
+        if let Some(action) = &next {
+            println!("Next: {}  {}", action.command, action.why);
         }
     }
-    Ok(())
+    Ok(next)
 }

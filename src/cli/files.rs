@@ -323,7 +323,7 @@ pub(super) fn status(json: bool) -> crate::error::Result<u8> {
         .canonicalize()?;
     let files = GitFiles::new(top.clone()).changes(&[])?;
     let mut data = serde_json::json!({});
-    super::status_cmd::local::describe(&top, json, &mut data)?;
+    let next = super::status_cmd::local::describe(&top, json, &mut data)?;
     let mut items = Vec::new();
     for file in files {
         let kind = domain::status(&file);
@@ -342,7 +342,7 @@ pub(super) fn status(json: bool) -> crate::error::Result<u8> {
             data: Some(data),
             writes: vec![],
             operation: None,
-            next: vec![],
+            next: next.into_iter().collect(),
             notices: vec![],
             error: None,
         });
