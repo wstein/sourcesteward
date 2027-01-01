@@ -980,3 +980,362 @@ fn copy_accepts_unrelated_hidden_index_entries() {
         assert_eq!(r.git(&["show", "HEAD:source"]), "remote");
     }
 }
+#[test]
+fn j9wb_copy_already_in_stream_is_dropped_after_rebase() {
+    let (mut r, source, task, main) = copy_source("add");
+    let own = r.git(&["rev-parse", "HEAD"]);
+    r.run(&["record", "copy", &source]);
+    let copied = r.git(&["rev-parse", "HEAD"]);
+    assert_ne!(copied, source);
+    let edge = format!("refs/stw/v2/state:origins/{task}/{copied}.json");
+    let origin: serde_json::Value = serde_json::from_str(&r.git(&["show", &edge])).unwrap();
+    assert_eq!(origin["source"], source);
+    let worktree = r.0.clone();
+    r.0 = main;
+    r.file("later-stream", "other work");
+    r.git(&["add", "later-stream"]);
+    r.git(&["commit", "-m", "later stream work"]);
+    let stream = r.git(&["rev-parse", "HEAD"]);
+    r.0 = worktree;
+    r.git(&["rebase", "main"]);
+    assert_eq!(r.git(&["rev-parse", "HEAD^"]), stream);
+    assert_ne!(r.git(&["rev-parse", "HEAD"]), own);
+    r.file("after-rebase", "new work");
+    r.run(&["add", "after-rebase"]);
+    r.run(&["commit", "-m", "continue after rebase"]);
+    let head = r.git(&["rev-parse", "HEAD"]);
+    r.run(&["task", "finish"]);
+    let path = format!("refs/stw/v2/state:tasks/{}/{task}.cbor", &task[..2]);
+    let raw = Command::new("git")
+        .current_dir(&r.0)
+        .args(["show", &path])
+        .output()
+        .unwrap();
+    assert!(raw.status.success());
+    let doc = stw::task_storage::Document::read(&raw.stdout).unwrap();
+    let stw::task_storage::Entry::Task(saved) = doc.entry().unwrap() else {
+        panic!("expected Task")
+    };
+    let records: Vec<_> = saved
+        .records
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|oid| oid.hex())
+        .collect();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records.last().unwrap(), &head);
+    assert!(!records.contains(&copied));
+    assert!(!records.contains(&source));
+}
+
+#[test]
+fn j9wb_plain_cherry_pick_already_in_stream_is_dropped_after_rebase() {
+    let (mut r, source, task, main) = copy_source("add");
+    r.git(&["cherry-pick", &source]);
+    let copied = r.git(&["rev-parse", "HEAD"]);
+    assert_ne!(copied, source);
+    r.file("after-pick", "own work");
+    r.run(&["add", "after-pick"]);
+    r.run(&["commit", "-m", "own after cherry-pick"]);
+    let worktree = r.0.clone();
+    r.0 = main;
+    r.file("later-stream", "other work");
+    r.git(&["add", "later-stream"]);
+    r.git(&["commit", "-m", "later stream work"]);
+    r.0 = worktree;
+    r.git(&["rebase", "main"]);
+    r.file("after-rebase", "new work");
+    r.run(&["add", "after-rebase"]);
+    r.run(&["commit", "-m", "continue after rebase"]);
+    let head = r.git(&["rev-parse", "HEAD"]);
+    r.run(&["task", "finish"]);
+    let path = format!("refs/stw/v2/state:tasks/{}/{task}.cbor", &task[..2]);
+    let raw = Command::new("git")
+        .current_dir(&r.0)
+        .args(["show", &path])
+        .output()
+        .unwrap();
+    assert!(raw.status.success());
+    let doc = stw::task_storage::Document::read(&raw.stdout).unwrap();
+    let stw::task_storage::Entry::Task(saved) = doc.entry().unwrap() else {
+        panic!("expected Task")
+    };
+    let records: Vec<_> = saved
+        .records
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|oid| oid.hex())
+        .collect();
+    assert_eq!(records.len(), 3);
+    assert_eq!(records.last().unwrap(), &head);
+    assert!(!records.contains(&copied));
+    assert!(!records.contains(&source));
+}
+
+#[test]
+fn j9wb_same_patch_from_outside_stream_does_not_prove_a_copy() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let (mut r, source, task, main) = copy_source("add");
+    r.run(&["record", "copy", &source]);
+    let copied = r.git(&["rev-parse", "HEAD"]);
+    let tree = r.git(&["rev-parse", &format!("{source}^{{tree}}")]);
+    let parent = r.git(&["rev-parse", &format!("{source}^")]);
+    let outside = r.git(&[
+        "commit-tree",
+        &tree,
+        "-p",
+        &parent,
+        "-m",
+        "same patch elsewhere",
+    ]);
+    assert_ne!(outside, source);
+    let old = r.git(&["rev-parse", "refs/stw/v2/state"]);
+    let bytes =
+        serde_json::to_vec(&serde_json::json!({"kind":"copied from", "source":outside})).unwrap();
+    let mut child = Command::new("git")
+        .current_dir(&r.0)
+        .args(["hash-object", "-w", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&bytes).unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success());
+    let blob = String::from_utf8(result.stdout).unwrap().trim().to_owned();
+    let index = r.1.path().join("j9wb-origin-index");
+    let git_index = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(&r.0)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    git_index(&["read-tree", &old]);
+    git_index(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{blob},origins/{task}/{copied}.json"),
+    ]);
+    let tree = git_index(&["write-tree"]);
+    let tampered = r.git(&["commit-tree", &tree, "-p", &old, "-m", "synthetic origin"]);
+    r.git(&["update-ref", "refs/stw/v2/state", &tampered, &old]);
+    let worktree = r.0.clone();
+    r.0 = main;
+    r.file("later-stream", "other work");
+    r.git(&["add", "later-stream"]);
+    r.git(&["commit", "-m", "later stream work"]);
+    r.0 = worktree;
+    r.git(&["rebase", "main"]);
+    r.file("after-rebase", "keep me");
+    let before_head = r.git(&["rev-parse", "HEAD"]);
+    let before_status = r.git(&["status", "--porcelain"]);
+    let result = r.cmd(&["add", "after-rebase"]).output().unwrap();
+    assert!(!result.status.success(), "{result:?}");
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        error.contains("missing or its replacement is ambiguous"),
+        "{error}"
+    );
+    assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), tampered);
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), before_head);
+    assert_eq!(r.git(&["status", "--porcelain"]), before_status);
+    assert_eq!(
+        std::fs::read_to_string(r.0.join("after-rebase")).unwrap(),
+        "keep me"
+    );
+}
+
+#[test]
+fn j9wb_same_patch_in_stream_does_not_discard_an_own_record() {
+    let (mut r, _, _, main) = copy_source("add");
+    let own = r.git(&["rev-parse", "HEAD"]);
+    r.file("own-tail", "more own work");
+    r.run(&["add", "own-tail"]);
+    r.run(&["commit", "-m", "more own work"]);
+    let worktree = r.0.clone();
+    r.0 = main;
+    r.git(&["cherry-pick", &own]);
+    r.file("later-stream", "other work");
+    r.git(&["add", "later-stream"]);
+    r.git(&["commit", "-m", "later stream work"]);
+    r.0 = worktree;
+    r.git(&["rebase", "main"]);
+    r.file("after-rebase", "keep me");
+    let before_head = r.git(&["rev-parse", "HEAD"]);
+    let before_state = r.git(&["rev-parse", "refs/stw/v2/state"]);
+    let before_status = r.git(&["status", "--porcelain"]);
+    let result = r.cmd(&["add", "after-rebase"]).output().unwrap();
+    assert!(!result.status.success(), "{result:?}");
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        error.contains("not represented") || error.contains("missing"),
+        "{error}"
+    );
+    assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), before_state);
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), before_head);
+    assert_eq!(r.git(&["status", "--porcelain"]), before_status);
+    assert_eq!(
+        std::fs::read_to_string(r.0.join("after-rebase")).unwrap(),
+        "keep me"
+    );
+}
+
+#[test]
+fn j9wb_duplicate_stream_patches_do_not_prove_a_plain_cherry_pick_source() {
+    let (mut r, source, _, main) = copy_source("add");
+    r.git(&["cherry-pick", &source]);
+    r.file("after-pick", "own work");
+    r.run(&["add", "after-pick"]);
+    r.run(&["commit", "-m", "own after cherry-pick"]);
+    let worktree = r.0.clone();
+    r.0 = main;
+    r.git(&["revert", "--no-edit", &source]);
+    r.git(&["cherry-pick", &source]);
+    r.file("later-stream", "other work");
+    r.git(&["add", "later-stream"]);
+    r.git(&["commit", "-m", "later stream work"]);
+    r.0 = worktree;
+    r.git(&["rebase", "main"]);
+    r.file("after-rebase", "keep me");
+    let before_head = r.git(&["rev-parse", "HEAD"]);
+    let before_state = r.git(&["rev-parse", "refs/stw/v2/state"]);
+    let before_status = r.git(&["status", "--porcelain"]);
+    let result = r.cmd(&["add", "after-rebase"]).output().unwrap();
+    assert!(!result.status.success(), "{result:?}");
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        error.contains("missing or its replacement is ambiguous"),
+        "{error}"
+    );
+    assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), before_state);
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), before_head);
+    assert_eq!(r.git(&["status", "--porcelain"]), before_status);
+    assert_eq!(
+        std::fs::read_to_string(r.0.join("after-rebase")).unwrap(),
+        "keep me"
+    );
+}
+
+#[test]
+fn j9wb_copy_at_stream_tip_is_not_reclaimed_as_task_work() {
+    let (r, source, task, _) = copy_source("add");
+    r.run(&["record", "copy", &source]);
+    let copied = r.git(&["rev-parse", "HEAD"]);
+    r.git(&["rebase", "main"]);
+    assert_eq!(r.git(&["rev-parse", "HEAD^"]), source);
+    r.file("after-rebase", "new work");
+    r.run(&["add", "after-rebase"]);
+    r.run(&["commit", "-m", "continue after rebase"]);
+    let head = r.git(&["rev-parse", "HEAD"]);
+    r.run(&["task", "finish"]);
+    let path = format!("refs/stw/v2/state:tasks/{}/{task}.cbor", &task[..2]);
+    let raw = Command::new("git")
+        .current_dir(&r.0)
+        .args(["show", &path])
+        .output()
+        .unwrap();
+    assert!(raw.status.success());
+    let doc = stw::task_storage::Document::read(&raw.stdout).unwrap();
+    let stw::task_storage::Entry::Task(saved) = doc.entry().unwrap() else {
+        panic!("expected Task")
+    };
+    let records: Vec<_> = saved
+        .records
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|oid| oid.hex())
+        .collect();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records.last().unwrap(), &head);
+    assert!(!records.contains(&copied));
+    assert!(!records.contains(&source));
+}
+
+#[test]
+fn j9wb_reverted_stream_copy_is_not_silently_discarded() {
+    let (mut r, source, _, main) = copy_source("add");
+    let own = r.git(&["rev-parse", "HEAD"]);
+    r.run(&["record", "copy", &source]);
+    let worktree = r.0.clone();
+    r.0 = main;
+    r.git(&["revert", "--no-edit", &source]);
+    r.file("later-stream", "other work");
+    r.git(&["add", "later-stream"]);
+    r.git(&["commit", "-m", "later stream work"]);
+    r.0 = worktree;
+    r.git(&["checkout", "--detach", "main"]);
+    r.git(&["cherry-pick", &own]);
+    assert!(!r.0.join("source").exists());
+    r.file("after-replay", "keep me");
+    let before_head = r.git(&["rev-parse", "HEAD"]);
+    let before_state = r.git(&["rev-parse", "refs/stw/v2/state"]);
+    let before_status = r.git(&["status", "--porcelain"]);
+    let result = r.cmd(&["add", "after-replay"]).output().unwrap();
+    assert!(!result.status.success(), "{result:?}");
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        error.contains("missing or its replacement is ambiguous"),
+        "{error}"
+    );
+    assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), before_state);
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), before_head);
+    assert_eq!(r.git(&["status", "--porcelain"]), before_status);
+    assert_eq!(
+        std::fs::read_to_string(r.0.join("after-replay")).unwrap(),
+        "keep me"
+    );
+}
+
+#[test]
+fn j9wb_same_patch_with_different_source_does_not_prove_a_plain_cherry_pick() {
+    let (mut r, source, _, main) = copy_source("add");
+    let tree = r.git(&["rev-parse", &format!("{source}^{{tree}}")]);
+    let parent = r.git(&["rev-parse", &format!("{source}^")]);
+    let outside = r.git(&[
+        "commit-tree",
+        &tree,
+        "-p",
+        &parent,
+        "-m",
+        "different source",
+    ]);
+    assert_ne!(outside, source);
+    r.git(&["cherry-pick", &outside]);
+    r.file("after-pick", "own work");
+    r.run(&["add", "after-pick"]);
+    r.run(&["commit", "-m", "own after cherry-pick"]);
+    let worktree = r.0.clone();
+    r.0 = main;
+    r.file("later-stream", "other work");
+    r.git(&["add", "later-stream"]);
+    r.git(&["commit", "-m", "later stream work"]);
+    r.0 = worktree;
+    r.git(&["rebase", "main"]);
+    r.file("after-rebase", "keep me");
+    let before_head = r.git(&["rev-parse", "HEAD"]);
+    let before_state = r.git(&["rev-parse", "refs/stw/v2/state"]);
+    let before_status = r.git(&["status", "--porcelain"]);
+    let result = r.cmd(&["add", "after-rebase"]).output().unwrap();
+    assert!(!result.status.success(), "{result:?}");
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        error.contains("missing or its replacement is ambiguous"),
+        "{error}"
+    );
+    assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), before_state);
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), before_head);
+    assert_eq!(r.git(&["status", "--porcelain"]), before_status);
+    assert_eq!(
+        std::fs::read_to_string(r.0.join("after-rebase")).unwrap(),
+        "keep me"
+    );
+}

@@ -272,6 +272,8 @@ struct Trail {
     next: std::collections::BTreeMap<ObjectId, Vec<ObjectId>>,
     /// Commits a cherry-pick only moved to.
     fast_forwarded: Vec<ObjectId>,
+    /// Commits made by a direct, non-fast-forward cherry-pick here.
+    cherry_picked: std::collections::BTreeSet<ObjectId>,
     /// The reflog reaches the creation of the checkout.
     complete: bool,
 }
@@ -431,6 +433,11 @@ impl Trail {
                     )));
                 }
             }
+            if message.starts_with(b"cherry-pick:")
+                && direct_record_step(repo, before, after, &message)?
+            {
+                trail.cherry_picked.insert(after);
+            }
             let mut original = None;
             let folds =
                 step.is_some_and(|step| step.starts_with(b"fixup") || step.starts_with(b"squash"));
@@ -534,6 +541,80 @@ fn picked(
         .collect())
 }
 
+/// Match a skipped copied Record only to a Stream commit whose source is
+/// recorded or uniquely established by the existing cherry-pick trail.
+fn integrated_copy_sources(
+    repo: &gix::Repository,
+    tree: &gix::Tree<'_>,
+    path: &str,
+    head: ObjectId,
+    tips: &StreamTips,
+    saved: &[ObjectId],
+    picked: &std::collections::BTreeSet<ObjectId>,
+    trail: &Trail,
+) -> Result<std::collections::BTreeMap<ObjectId, ObjectId>> {
+    let task = path
+        .rsplit('/')
+        .next()
+        .and_then(|name| name.strip_suffix(".cbor"))
+        .ok_or_else(|| Error::repository("invalid Task path"))?;
+    let mut matched = std::collections::BTreeMap::new();
+    for &record in saved {
+        let origin = format!("origins/{task}/{record}.json");
+        let explicit = if tree
+            .lookup_entry_by_path(&origin)
+            .map_err(refusal)?
+            .is_some()
+        {
+            let raw = blob(tree, &origin).map_err(refusal)?;
+            let data: serde_json::Value = serde_json::from_slice(&raw).map_err(refusal)?;
+            if data["kind"] != "copied from" {
+                return Err(Error::preflight("invalid Record copy origin"));
+            }
+            let source = data["source"]
+                .as_str()
+                .ok_or_else(|| Error::preflight("missing Record copy source"))?;
+            let id = ObjectId::from_hex(source.as_bytes()).map_err(refusal)?;
+            if id.to_string() != source {
+                return Err(Error::preflight("invalid Record copy source"));
+            }
+            Some(id)
+        } else {
+            None
+        };
+        if explicit.is_none() && !trail.cherry_picked.contains(&record) {
+            continue;
+        }
+        let Some(patch) = crate::patch_id::commit_patch_key(repo, record)? else {
+            continue;
+        };
+        let sources: Vec<_> = if let Some(source) = explicit {
+            vec![source]
+        } else if trail.cherry_picked.contains(&record) {
+            picked.iter().copied().collect()
+        } else {
+            continue;
+        };
+        let mut candidate = None;
+        for source in sources {
+            if source == record
+                || !on_stream(repo, source, tips)?
+                || !crate::repo::is_ancestor(repo, source, head)?
+                || crate::patch_id::commit_patch_key(repo, source)?.as_ref() != Some(&patch)
+                || (explicit.is_none() && written(repo, source)? != written(repo, record)?)
+            {
+                continue;
+            }
+            candidate = Some(source);
+            break;
+        }
+        if let Some(source) = candidate {
+            matched.insert(record, source);
+        }
+    }
+    Ok(matched)
+}
+
 fn foreign_records(
     repo: &gix::Repository,
     tree: &gix::Tree<'_>,
@@ -592,6 +673,8 @@ fn sequence(
         parent = *record;
     }
     let picked = picked(repo, head, start, &saved)?;
+    let integrated = integrated_copy_sources(repo, tree, path, head, tips, &saved, &picked, trail)?;
+    let integrated_sources: std::collections::BTreeSet<_> = integrated.values().copied().collect();
     let foreign = foreign_records(repo, tree, path)?;
     let mut found = Vec::new();
     let stop = above_stream(
@@ -599,7 +682,11 @@ fn sequence(
         head,
         start,
         tips,
-        &|id| trail.made.contains(&id) || saved.contains(&id) || picked.contains(&id),
+        &|id| {
+            trail.made.contains(&id)
+                || saved.contains(&id)
+                || (picked.contains(&id) && !integrated_sources.contains(&id))
+        },
         |id| {
             if let Some(owner) = foreign.get(&oid(id)?) {
                 return Err(Error::preflight(format!(
@@ -635,6 +722,12 @@ fn sequence(
                     && crate::patch_id::commit_patch_key(repo, *id)? == Some(key);
             }
             if same {
+                continue;
+            }
+        }
+        if let Some(source) = integrated.get(record) {
+            let parents = parents_of(repo, *source)?;
+            if parents.len() == 1 && stands_for(repo, parents[0], *source, stop)? {
                 continue;
             }
         }
