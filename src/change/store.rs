@@ -81,7 +81,13 @@ impl Ctx {
             .canonicalize()?;
         let repo = crate::repo::open(&top)?;
         let common = repo.common_dir().canonicalize()?;
-        let main = crate::repo::worktrees::main_work_tree(&repo).ok_or_else(not_a_repository)?;
+        let main = crate::repo::worktrees::main_work_tree(&repo)
+            .or_else(|| {
+                // A linked checkout of a bare repository has no main worktree.
+                // Use this verified checkout as the local command root.
+                (repo.is_bare() && repo.git_dir() != repo.common_dir()).then(|| top.clone())
+            })
+            .ok_or_else(not_a_repository)?;
         Ok(Ctx {
             repo,
             common,
