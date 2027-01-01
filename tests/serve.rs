@@ -222,7 +222,12 @@ fn finished_tasks_are_shown_and_stream_takes_precedence() {
             .unwrap()
             .clone()
     };
-    assert_eq!(task(&server.overview())["state"], "finished");
+    // The first answer may come before the Records are read; it then claims nothing about the Task.
+    let first = task(&server.overview());
+    assert!(
+        ["unread", "finished"].contains(&first["state"].as_str().unwrap()),
+        "{first}"
+    );
     // The Tasks page shows the day it was finished.
     let ends = server.get("/api/v1/ends").1;
     assert_eq!(ends["ends"][0]["task"], finished, "{ends}");
@@ -230,6 +235,7 @@ fn finished_tasks_are_shown_and_stream_takes_precedence() {
     let counted = counted(&server);
     let finished_task = task(&counted);
     assert!(finished_task["holder"].is_null(), "{finished_task}");
+    assert_eq!(finished_task["state"], "finished", "{finished_task}");
     assert_eq!(finished_task["finished_by"], "starter", "{finished_task}");
     assert_eq!(finished_task["work"]["files"], 2, "{finished_task}");
     assert_eq!(finished_task["work"]["added"], 2, "{finished_task}");

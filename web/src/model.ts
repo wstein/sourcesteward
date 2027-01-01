@@ -23,7 +23,7 @@ export const SHOWN: Record<TaskState, Shown | null> = {
     unsaved: shown("work", "Unsav.", "Unsaved · Records not assigned yet", "neutral"),
     "in-work": shown("work", "Open", "Open · in work", "neutral"),
     finished: shown("work", "Finished", "Finished", "neutral"),
-    unread: shown("work", "\u2026", "Checkout not read", "neutral"),
+    unread: shown("work", "Reading\u2026", "Reading\u2026 \u00b7 the checkout is not read yet", "neutral"),
     planned: shown("planned", "Plan", "Planned · not started", "neutral"),
     elsewhere: shown("elsewhere", "Elsew.", "Elsewhere or interrupted · claimed, no checkout here", "waiting"),
     unreadable: shown("unreadable", "?", "Not readable", "neutral"),

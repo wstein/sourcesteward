@@ -283,6 +283,11 @@ pub(super) fn tool(tool: Tool) -> AgentTool {
 }
 
 fn state(task: &overview::Task, work: Option<Work>) -> TaskState {
+    let records = task.records.unwrap_or(0);
+    // Not read yet, as right after the start.
+    if work.is_none() && overview::awaits_checkout(task.state, records, task.on_stream) {
+        return TaskState::Unread;
+    }
     let checkout = work.map_or_else(Checkout::default, |work| Checkout {
         // Changed when a number says so, clean only when both are read.
         changed: match (work.files, work.unsaved) {
@@ -294,7 +299,6 @@ fn state(task: &overview::Task, work: Option<Work>) -> TaskState {
         },
         unrecorded: work.unassigned,
     });
-    let records = task.records.unwrap_or(0);
     let on_stream = task.on_stream || work.is_some_and(|work| work.on_stream);
     match overview::phase(task.state, records, on_stream, checkout) {
         Phase::OnStream => TaskState::OnStream,

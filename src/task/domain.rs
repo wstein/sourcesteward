@@ -135,6 +135,16 @@ pub fn phase(state: State, records: usize, on_stream: bool, checkout: Checkout) 
     }
 }
 
+/// Whether reading the checkout of a Task can still change what `phase` says of it: until it is read, no state is
+/// claimed. What the Records alone prove, and a state without a checkout to read, stay as they are.
+pub fn awaits_checkout(state: State, records: usize, on_stream: bool) -> bool {
+    match state {
+        State::Active => records == 0 || !on_stream,
+        State::Elsewhere | State::Finished => records > 0 && !on_stream,
+        _ => false,
+    }
+}
+
 /// The tool an agent works with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
@@ -194,6 +204,31 @@ pub fn state(life: Life, has_base: bool, claim: Option<bool>) -> State {
 #[cfg(test)]
 mod phase_tests {
     use super::*;
+
+    #[test]
+    fn an_unread_checkout_claims_no_state_that_reading_could_change() {
+        for (state, records, on_stream, expected) in [
+            (State::Active, 0, false, true),
+            (State::Active, 1, false, true),
+            (State::Active, 1, true, false),
+            (State::Elsewhere, 1, false, true),
+            (State::Elsewhere, 1, true, false),
+            (State::Elsewhere, 0, false, false),
+            (State::Finished, 1, false, true),
+            (State::Finished, 1, true, false),
+            (State::Finished, 0, false, false),
+            (State::Created, 0, false, false),
+            (State::Landed, 1, false, false),
+            (State::Abandoned, 1, false, false),
+            (State::Unknown, 1, false, false),
+        ] {
+            assert_eq!(
+                awaits_checkout(state, records, on_stream),
+                expected,
+                "{state:?} {records} {on_stream}"
+            );
+        }
+    }
 
     #[test]
     fn the_first_state_that_holds() {

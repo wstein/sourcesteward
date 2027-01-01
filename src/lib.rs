@@ -36,7 +36,7 @@ pub mod oplog;
 pub mod output;
 /// Tasks and their derived state, for every surface that shows them.
 pub mod overview {
-    pub use crate::task::domain::{phase, Checkout, Phase, Tool};
+    pub use crate::task::domain::{awaits_checkout, phase, Checkout, Phase, Tool};
     pub use crate::task::work::{work, Work};
     pub use crate::task_storage::store::read::{tasks, Overview, State, Task};
 }
