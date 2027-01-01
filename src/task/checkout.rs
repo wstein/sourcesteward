@@ -106,9 +106,16 @@ mod tests {
     }
 }
 
+fn directory_error(path: &Path) -> impl FnOnce(std::io::Error) -> Error + '_ {
+    move |e| Error::repository(format!("worktree directory {}: {e}", path.display()))
+}
+
 impl Checkout {
     pub fn add(repo: &gix::Repository, id: &str, generation: &str, base: &str) -> Result<Self> {
-        let git_dir = repo.common_dir().canonicalize()?;
+        let git_dir = repo
+            .common_dir()
+            .canonicalize()
+            .map_err(directory_error(repo.common_dir()))?;
         let root = match crate::repo::worktrees::main_work_tree(repo) {
             Some(path) => path,
             None if repo.is_bare() => git_dir.clone(),
@@ -130,8 +137,8 @@ impl Checkout {
                 "keep Task checkouts outside the Git directory",
             ));
         }
-        std::fs::create_dir_all(&dir)?;
-        let dir = dir.canonicalize()?;
+        std::fs::create_dir_all(&dir).map_err(directory_error(&dir))?;
+        let dir = dir.canonicalize().map_err(directory_error(&dir))?;
         if dir.starts_with(&git_dir) {
             return Err(Error::preflight(
                 "keep Task checkouts outside the Git directory",
@@ -152,7 +159,7 @@ impl Checkout {
         let base = Hex40::parse(base).ok_or_else(|| Error::preflight("expected SHA-1"))?;
         // Git inspects every worktree while adding one, including directories another add is still creating.
         let lock = worktree_lock(&git_dir)?;
-        std::fs::create_dir(&target)?;
+        std::fs::create_dir(&target).map_err(directory_error(&target))?;
         let add = git_runner::shared().run(
             &root,
             Op::Worktree(WorktreeOp::AddWorktree {
@@ -164,7 +171,9 @@ impl Checkout {
         drop(lock);
         if let Err(e) = add {
             let _ = std::fs::remove_dir(&target);
-            return Err(Error::repository(format!("git worktree add: {e}")));
+            return Err(Error::repository(format!(
+                "git worktree add at {path}: {e}"
+            )));
         }
         let checkout = Self {
             root,

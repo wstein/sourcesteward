@@ -451,3 +451,69 @@ fn start_and_twelve_planners_share_one_history() {
         );
     }
 }
+
+#[test]
+fn parent_creation_errors_name_the_requested_directory_and_leave_the_task_open() {
+    let r = Repo::new();
+    let task = r.run(&["task", "create", "retry"]);
+    let blocked = r.0.parent().unwrap().join("not a folder");
+    std::fs::write(&blocked, "private").unwrap();
+    let requested = blocked.join("work");
+    let claims = r.git(&["rev-parse", "refs/stw/v2/state"]);
+    let list = r.git(&["worktree", "list", "--porcelain"]);
+    let out = r
+        .cmd(&["task", "start", &task])
+        .env("STW_TASK_WORKTREES", &requested)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains(requested.to_str().unwrap()),
+        "{out:?}"
+    );
+    assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), claims);
+    assert_eq!(r.git(&["worktree", "list", "--porcelain"]), list);
+    assert_eq!(std::fs::read(blocked).unwrap(), b"private");
+    let other = r.0.parent().unwrap().join("available");
+    let out = r
+        .cmd(&["task", "start", &task, "--json"])
+        .env("STW_TASK_WORKTREES", &other)
+        .output()
+        .unwrap();
+    check(out, &r, &task);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_read_only_parent_names_the_target_and_keeps_the_claim_free() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = Repo::new();
+    let task = r.run(&["task", "create", "blocked"]);
+    let parent = r.0.parent().unwrap().join("read only");
+    std::fs::create_dir(&parent).unwrap();
+    let permissions = std::fs::metadata(&parent).unwrap().permissions();
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // Privileged test users can write through mode 0555.
+    let can_write = std::fs::create_dir(parent.join("probe")).is_ok();
+    let state = r.git(&["rev-parse", "refs/stw/v2/state"]);
+    let result = r
+        .cmd(&["task", "start", &task])
+        .env("STW_TASK_WORKTREES", &parent)
+        .output();
+    std::fs::set_permissions(&parent, permissions).unwrap();
+    let out = result.unwrap();
+    if can_write {
+        assert!(out.status.success(), "{out:?}");
+        return;
+    }
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains(&format!(
+            "{}/{task}-",
+            parent.canonicalize().unwrap().display()
+        )),
+        "{out:?}"
+    );
+    assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    assert!(std::fs::read_dir(parent).unwrap().next().is_none());
+}
