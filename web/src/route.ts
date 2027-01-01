@@ -32,7 +32,12 @@ export function parseLog(hash: string): Filter | null {
     if (page !== "tasks") return null;
     const found = new URLSearchParams(rest.join("&"));
     const state = LOG_STATES.find(([key]) => key === found.get("state"))?.[0];
-    const day = (name: string) => DAY.test(found.get(name) ?? "") ? found.get(name)! : "";
+    // Only a day that exists: the field would stay empty for 2026-02-30 while the list is filtered.
+    const day = (name: string) => {
+        const text = found.get(name) ?? "";
+        const at = new Date(DAY.test(text) ? text : NaN);
+        return !Number.isNaN(at.getTime()) && at.toISOString().startsWith(text) ? text : "";
+    };
     return { q: found.get("q") ?? "", state: state ?? "", since: day("since"), until: day("until") };
 }
 

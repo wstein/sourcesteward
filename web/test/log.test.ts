@@ -104,3 +104,9 @@ test("the name of who finished a Task is found like a holder", () => {
     const done: Overview = { ...overview, repositories: [repo("a", [task("F1", "finished", { finished_by: "sonnet" })])] };
     assert.equal(rows(log(done, { ...NO_FILTER, q: "sonn" })), 1);
 });
+
+test("only a day that exists filters", () => {
+    const days = (since: string, until: string) => { const found = parseLog("#tasks&since=" + since + "&until=" + until)!; return [found.since, found.until]; };
+    assert.deepEqual(days("2026-13-45", "2026-02-30"), ["", ""]);
+    assert.deepEqual(days("2026-02-28", "2028-02-29"), ["2026-02-28", "2028-02-29"]);
+});
