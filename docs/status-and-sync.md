@@ -50,9 +50,10 @@ been proven.
    replacing `'PATH'` with the shell-quoted path. For example, use
    `'invoice[1].txt'` for that literal filename; an apostrophe in a name needs
    shell quoting too, as in `'owner'\''s.txt'`. Repeat only for paths
-   individually checked this way. For a
-   path deleted in HEAD, first verify it has no work of yours; after the backup,
-   use `git rm --cached -f --ignore-unmatch -- PATH` and move any remaining
+   individually checked this way. For a path deleted in HEAD, first verify it
+   has no work of yours; after the backup,
+   use `git --literal-pathspecs rm --cached -f --ignore-unmatch -- 'PATH'`,
+   again replacing `'PATH'` with the shell-quoted path, and move any remaining
    file to the backup. Do not remove a directory or nested checkout this way.
 5. For each saved ref, run `stw edits restore REF --dry-run`, then
    `stw edits restore REF` in the original checkout when the preview succeeds.

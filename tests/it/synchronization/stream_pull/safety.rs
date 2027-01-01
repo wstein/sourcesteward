@@ -762,7 +762,7 @@ fn interrupted_pathspec(command: &str, deleted: bool) {
     assert!(retry.contains("git --literal-pathspecs restore"), "{retry}");
     let guide = include_str!("../../../../docs/status-and-sync.md");
     if deleted {
-        assert!(guide.contains("git --literal-pathspecs rm --cached -f --ignore-unmatch -- PATH"));
+        assert!(guide.contains("git --literal-pathspecs rm --cached -f --ignore-unmatch -- 'PATH'"));
         f.w.git(
             &f.local,
             &[
