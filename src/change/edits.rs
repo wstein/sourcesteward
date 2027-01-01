@@ -295,13 +295,16 @@ fn apply(ctx: &Ctx, name: &str, dry: bool) -> Result<Report> {
     if dry {
         return Ok(report);
     }
+    if !loose_conflicts.is_empty() {
+        return Err(Refusal::new(
+            "untracked-in-the-way",
+            report.text.trim_end(),
+            "stw edits list",
+        ));
+    }
     if !conflicts.is_empty() {
         return Err(Refusal::new(
-            if loose_conflicts.is_empty() {
-                "edits-conflict"
-            } else {
-                "untracked-in-the-way"
-            },
+            "edits-conflict",
             report.text.trim_end(),
             "stw edits list",
         ));
