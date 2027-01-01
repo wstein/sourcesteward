@@ -127,13 +127,12 @@ pub(in crate::cli) fn describe(
             if current.is_some_and(|task| task.id == t.id) {
                 continue;
             }
-            if !long
-                && matches!(
-                    t.state,
-                    read::State::Finished | read::State::Landed | read::State::Abandoned
-                )
-                && own.as_ref() != Some(&t.id)
-            {
+            let done = match t.state {
+                read::State::Finished => t.records == Some(0) || t.on_stream,
+                read::State::Landed | read::State::Abandoned => true,
+                _ => false,
+            };
+            if !long && done && own.as_ref() != Some(&t.id) {
                 finished += 1;
                 continue;
             }

@@ -35,7 +35,8 @@ Run `stw status` or `stw st` in a Task worktree or a standalone repository regis
 `stw init`. The command reads the checkout and saved Records locally. An attached branch or
 a checkout behind the saved tip comes with a recovery hint. Inspect the worktree before following it.
 
-Repository status lists open Tasks and counts finished, landed and abandoned Tasks in one line.
+Repository status lists open Tasks, including finished Tasks with Records still missing from the Stream.
+The summary counts landed and abandoned Tasks and finished Tasks with no Records or with every Record on the Stream.
 Run `stw status --files --long` to see each Task. A finished Task stays visible in its own worktree.
 The JSON list always includes all Tasks.
 

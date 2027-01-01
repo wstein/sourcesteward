@@ -381,6 +381,79 @@ fn stream_movement_integration_and_plain_git_commits_are_facts() {
 }
 
 #[test]
+fn finished_records_stay_listed_until_the_stream_contains_them() {
+    fixture(|root, git, run| {
+        run(root, &["init"]);
+        let planned: Value = serde_json::from_str(&run(
+            root,
+            &["task", "create", "not on Stream", "--start", "--json"],
+        ))
+        .unwrap();
+        let top = planned["worktree"].as_str().unwrap();
+        let cwd = std::path::Path::new(top);
+        let id = planned["id"].as_str().unwrap();
+        std::fs::write(cwd.join("work"), "work").unwrap();
+        run(cwd, &["add", "work"]);
+        run(cwd, &["commit", "-m", "work"]);
+        let record = git(&["-C", top, "rev-parse", "HEAD"]);
+        run(cwd, &["task", "finish"]);
+        for save in [false, true] {
+            if save {
+                run(root, &["task", "save", id]);
+            }
+            let status = run(root, &["status"]);
+            assert!(
+                status.contains(id) && !status.contains("1 finished"),
+                "{status}"
+            );
+        }
+        git(&["merge", "--ff-only", &record]);
+        let after = run(root, &["status"]);
+        assert!(
+            !after.contains(id) && after.contains("1 finished"),
+            "{after}"
+        );
+        assert!(run(root, &["status", "--files", "--long"]).contains(id));
+        assert!(run(cwd, &["status"]).contains(id));
+        git(&["update-ref", "-d", "refs/heads/main"]);
+        let missing = run(root, &["status"]);
+        assert!(missing.contains(id), "{missing}");
+    });
+}
+
+#[test]
+fn finished_task_in_a_workspace_keeps_its_local_status() {
+    fixture(|root, git, run| {
+        git(&[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "./",
+            "module",
+        ]);
+        git(&["commit", "-m", "register module"]);
+        run(root, &["init"]);
+        let workspace: Value =
+            serde_json::from_str(&run(root, &["status", "--offline", "--json"])).unwrap();
+        assert_eq!(workspace["data"]["repos"].as_array().unwrap().len(), 2);
+        let task: Value = serde_json::from_str(&run(
+            root,
+            &["task", "create", "workspace Task", "--start", "--json"],
+        ))
+        .unwrap();
+        let cwd = std::path::Path::new(task["worktree"].as_str().unwrap());
+        run(cwd, &["task", "finish", "--no-change"]);
+        assert!(cwd.join(".gitmodules").is_file());
+        let status = run(cwd, &["status"]);
+        assert!(
+            status.contains(task["id"].as_str().unwrap()) && status.contains("workspace Task"),
+            "{status}"
+        );
+    });
+}
+
+#[test]
 fn repository_status_counts_finished_tasks_and_keeps_the_current_one() {
     fixture(|root, _, run| {
         run(root, &["init"]);
