@@ -167,6 +167,9 @@ pub fn web_tree(closed: bool) -> Value {
 pub fn web_content(closed: bool) -> Value {
     generate::<web::WebContent>(closed)
 }
+pub fn web_annotation(closed: bool) -> Value {
+    generate::<web::WebAnnotation>(closed)
+}
 pub fn web_ends(closed: bool) -> Value {
     generate::<web::WebEnds>(closed)
 }
@@ -275,6 +278,7 @@ pub fn files() -> Vec<(&'static str, Value)> {
         ("api/1/record.json", web_record(false)),
         ("api/1/tree.json", web_tree(false)),
         ("api/1/content.json", web_content(false)),
+        ("api/1/annotate.json", web_annotation(false)),
         (
             "model/1/repository.json",
             generate::<repository::Repository>(false),

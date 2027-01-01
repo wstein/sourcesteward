@@ -2146,3 +2146,51 @@ fn the_files_of_a_record_are_listed_and_read() {
     assert_eq!(list("?at=zz").0, 404);
     assert_eq!(server.get("/api/v1/files/local-0000").0, 404);
 }
+
+#[test]
+fn a_file_is_annotated_through_a_rename() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    let commit = |message: &str| {
+        git(&one, &["add", "-A", "-f"]);
+        git(&one, &["commit", "-q", "-m", message]);
+        git(&one, &["rev-parse", "HEAD"])
+    };
+    std::fs::write(one.join("old.txt"), "a\nb\nc\nd\ne\n").unwrap();
+    std::fs::write(one.join(".env"), "TOKEN=hidden\n").unwrap();
+    let born = commit("born");
+    git(&one, &["mv", "old.txt", "new.txt"]);
+    commit("moved");
+    std::fs::write(one.join("new.txt"), "a\nb\nc\nd\nE\n").unwrap();
+    let changed = commit("changed");
+    std::fs::write(one.join("other"), "x\n").unwrap();
+    commit("unrelated");
+
+    let server = Server::start(&[&one]);
+    let key = server.overview()["repositories"][0]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let get =
+        |what: &str, query: &str| server.get(&format!("/api/v1/files/{key}/{what}?{query}")).1;
+    let blame = get("annotate", "path=new.txt");
+    assert_eq!(blame["body"], "a\nb\nc\nd\nE\n", "{blame}");
+    assert_eq!(blame["unavailable"], false);
+    let blocks: Vec<_> = blame["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|block| {
+            (
+                block["start"].as_u64().unwrap(),
+                block["len"].as_u64().unwrap(),
+                block["record"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(blocks, [(0, 4, born.clone()), (4, 1, changed.clone())]);
+    let secret = get("annotate", "path=.env");
+    assert_eq!(secret["kind"], "secret", "{secret}");
+    assert!(secret["body"].is_null() && secret["blocks"].as_array().unwrap().is_empty());
+    assert!(!secret.to_string().contains("hidden"), "{secret}");
+}

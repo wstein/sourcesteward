@@ -442,3 +442,29 @@ record!(WebContent {
     /// For a submodule, the Record of the other repository.
     submodule:Option<String>
 });
+
+// The lines that one Record brought into a file, one after the other.
+record!(WebBlameBlock {
+    start: u64,
+    len: u64,
+    record: String,
+    author: String,
+    time: i64,
+    subject: String
+});
+
+// The text of a file with the Record that brought each line. Lines moved within or between files are not
+// followed to where they were written.
+record!(WebAnnotation {
+    api:String,
+    repository:String,
+    name:String,
+    at:String,
+    path:String,
+    kind:ContentKind,
+    body:Option<String>,
+    /// In the order of the lines; empty for a file that is not text.
+    blocks:Vec<WebBlameBlock>,
+    /// The text is shown without its Records: they cannot be read, or finding them took too long.
+    unavailable:bool
+});

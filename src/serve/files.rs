@@ -125,7 +125,7 @@ pub(super) fn content(key: &str, stand: Stand, path: &str) -> Option<WebContent>
     })
 }
 
-fn read(
+pub(super) fn read(
     repo: &gix::Repository,
     record: ObjectId,
     path: &str,

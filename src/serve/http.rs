@@ -1,5 +1,6 @@
 //! The HTTP surface: GET only, for this machine's own browser only.
 use super::files;
+use super::history;
 use super::numbers::Numbers;
 use super::records::{self, Records};
 use super::shown;
@@ -91,6 +92,7 @@ pub(super) fn serve(port: u16, roots: Vec<PathBuf>) -> Result<u8> {
             )
             .route("/api/v1/files/{repo}", get(file_tree))
             .route("/api/v1/files/{repo}/content", get(file_content))
+            .route("/api/v1/files/{repo}/annotate", get(file_annotation))
             .route("/api/v1/records/{repo}", get(record_log))
             .route("/api/v1/records/{repo}/{record}", get(record_page))
             .route(
@@ -223,6 +225,21 @@ async fn file_content(
             .records
             .stand(&app.roots, &app.numbers, &repo, wanted.at.as_deref())?;
         files::content(&repo, stand, wanted.path.as_deref()?)
+    })
+    .await
+}
+
+async fn file_annotation(
+    State(app): State<Arc<App>>,
+    Path(repo): Path<String>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let wanted = files::Wanted::parse(query.as_deref().unwrap_or_default());
+    answer(app, move |app| {
+        let stand = app
+            .records
+            .stand(&app.roots, &app.numbers, &repo, wanted.at.as_deref())?;
+        history::annotate(&repo, stand, wanted.path.as_deref()?)
     })
     .await
 }

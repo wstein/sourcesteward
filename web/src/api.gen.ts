@@ -8,6 +8,14 @@ export type LineKind = "context" | "added" | "removed" | "hunk" | "note";
 export type PushIdentity = "same" | "author" | "committer" | "both" | "unknown";
 export type TaskState = "not-started" | "in-work" | "planned" | "elsewhere" | "finished" | "landed" | "abandoned" | "unreadable" | "on-stream" | "unread" | "unsaved" | "finished-on-stream";
 export type Unavailable = "votes" | "findings" | "review-states" | "needs-owner" | "postponed" | "work-item" | "stale-claim" | "author";
+export interface WebBlameBlock {
+  author: string;
+  len: number;
+  record: string;
+  start: number;
+  subject: string;
+  time: number;
+}
 export interface WebCommit {
   added: number | null;
   author: string;
@@ -241,4 +249,15 @@ export interface WebContent {
   path: string;
   repository: string;
   submodule: string | null;
+}
+export interface WebAnnotation {
+  api: string;
+  at: string;
+  blocks: WebBlameBlock[];
+  body: string | null;
+  kind: ContentKind;
+  name: string;
+  path: string;
+  repository: string;
+  unavailable: boolean;
 }

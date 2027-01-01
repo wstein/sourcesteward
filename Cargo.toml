@@ -19,6 +19,8 @@ clap = { version = "4", default-features = false, features = ["std", "derive", "
 gix = { version = "=0.91.0", default-features = false, features = [
     "sha1", "parallel", "blob-diff", "merge", "revision", "index", "status", "dirwalk",
     "worktree-mutation", "attributes", "excludes",
+    # `blame`: `stw serve` annotates a file without a git process; gix-blame is MIT OR Apache-2.0.
+    "blame",
     "blocking-network-client", "blocking-http-transport-reqwest-rust-tls",
 ] }
 # Pinned exactly (owner decision D-20261119-04): the watch core writes its own state and journal formats with them.
