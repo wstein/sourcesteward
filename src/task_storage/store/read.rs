@@ -103,7 +103,7 @@ pub fn tasks(dir: &Path) -> Result<Option<Overview>> {
     let files = files(&tree).map_err(refusal)?;
     let mut counted = Counted::default();
     let tasks = proof::with(&repo, |known| {
-        let (read_commits, started_over) = known.state.follow(&repo, tip);
+        let (read_commits, started_over) = known.state.follow(&repo, tip, &known.shallow);
         counted.reached += read_commits;
         if started_over {
             known.finished.clear();
@@ -112,7 +112,7 @@ pub fn tasks(dir: &Path) -> Result<Option<Overview>> {
         for stream in &state.streams {
             let reach = known.streams.entry(stream.branch.clone()).or_default();
             match crate::repo::resolve(&repo, &stream.branch) {
-                Some(tip) => counted.reached += reach.follow(&repo, tip).0,
+                Some(tip) => counted.reached += reach.follow(&repo, tip, &known.shallow).0,
                 None => *reach = Default::default(),
             }
         }
@@ -317,12 +317,17 @@ impl Look<'_, '_> {
         row.base = (task.base).and_then(|base| gix::ObjectId::from_hex(base.hex().as_bytes()).ok());
         row.recorded = records.last().copied().or(row.base);
         if let Some(file) = file {
-            let (recorded_at, author) = *known.records.entry(file).or_insert_with(|| {
+            let (recorded_at, author) = known.records.get(&file).copied().unwrap_or_else(|| {
                 let recorded_at = records.last().and_then(|record| {
                     let commit = repo.find_commit(*record).ok()?;
                     Some(commit.time().ok()?.seconds)
                 });
-                (recorded_at, author(repo, &records))
+                let found = (recorded_at, author(repo, &records));
+                // A time that could not be read is asked for again.
+                if recorded_at.is_some() || records.is_empty() {
+                    known.records.insert(file, found);
+                }
+                found
             });
             (row.recorded_at, row.author) = (recorded_at, author);
         }
@@ -370,7 +375,8 @@ impl Look<'_, '_> {
                     let protected = |head| Ok(state.contains(&head));
                     let found = super::save::verified_finished(repo, self.tree, &protected, id)
                         .map(|finish| (finish.actor, finish.at));
-                    // Only a success is kept: what was missing may come back.
+                    // Only a success is kept, so a Task that cannot be read is checked again at the next look. A Record
+                    // lost after that success is not noticed by a running server.
                     match &found {
                         Some((actor, at)) => {
                             let proven = (inputs, actor.clone(), *at);

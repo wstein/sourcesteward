@@ -516,3 +516,42 @@ fn a_finished_task_is_verified_once_and_again_when_its_objects_change_or_go() {
     std::fs::remove_file(file).unwrap();
     assert_eq!(states(&look())[1].0, State::Unknown);
 }
+
+/// Where Git keeps a loose object.
+fn object_file(r: &Repo, id: &str) -> PathBuf {
+    r.0.join(".git/objects").join(&id[..2]).join(&id[2..])
+}
+
+#[test]
+fn a_finished_task_unreadable_for_a_missing_record_is_checked_again() {
+    let r = Repo::new();
+    let id = finish(&r, "off", 1, false);
+    let head = r.git(&[
+        "ls-tree",
+        "-r",
+        "--name-only",
+        "refs/stw/v2/state",
+        &format!("finished/{id}/events"),
+    ]);
+    let event = r.git(&["cat-file", "blob", &format!("refs/stw/v2/state:{head}")]);
+    let head = event.split("\"head\":\"").nth(1).unwrap();
+    let file = object_file(&r, &head[..40]);
+    let aside = r.1.path().join("aside");
+    std::fs::rename(&file, &aside).unwrap();
+    assert_eq!(row(&r, &id).state, State::Unknown);
+    std::fs::rename(&aside, &file).unwrap();
+    let back = row(&r, &id);
+    assert_eq!(back.state, State::Finished);
+    assert!(back.recorded_at.is_some());
+}
+
+#[test]
+fn a_record_that_the_metadata_does_not_reach_proves_no_finish() {
+    let r = Repo::new();
+    let id = finish(&r, "off", 1, false);
+    assert_eq!(row(&r, &id).state, State::Finished);
+    // The same metadata without the history that keeps the Record.
+    let alone = r.git(&["commit-tree", "refs/stw/v2/state^{tree}", "-m", "x"]);
+    r.git(&["update-ref", "refs/stw/v2/state", &alone]);
+    assert_eq!(row(&r, &id).state, State::Unknown);
+}

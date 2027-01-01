@@ -10,12 +10,23 @@ use std::sync::{LazyLock, Mutex};
 #[derive(Default)]
 pub(super) struct Reach {
     tip: Option<gix::ObjectId>,
+    /// A commit was missing: the next look walks everything again, it may be back.
+    gapped: bool,
     pub commits: HashSet<gix::ObjectId>,
 }
 
 impl Reach {
     /// Follow the tip. Returns how many commits were read, and whether what was known had to be given up.
-    pub fn follow(&mut self, repo: &gix::Repository, tip: gix::ObjectId) -> (usize, bool) {
+    /// `border` names the commits of a shallow clone, whose parents are not meant to be there.
+    pub fn follow(
+        &mut self,
+        repo: &gix::Repository,
+        tip: gix::ObjectId,
+        border: &HashSet<gix::ObjectId>,
+    ) -> (usize, bool) {
+        if self.gapped {
+            *self = Self::default();
+        }
         if self.tip == Some(tip) {
             return (0, false);
         }
@@ -29,10 +40,13 @@ impl Reach {
             }
             // A commit that is not there reaches nothing.
             let Ok(commit) = repo.find_commit(id) else {
+                self.gapped = true;
                 continue;
             };
             found.insert(id);
-            next.extend(commit.parent_ids().map(|parent| parent.detach()));
+            if !border.contains(&id) {
+                next.extend(commit.parent_ids().map(|parent| parent.detach()));
+            }
         }
         if met || self.commits.is_empty() {
             self.tip = Some(tip);
@@ -41,7 +55,7 @@ impl Reach {
             return (read, false);
         }
         *self = Self::default();
-        (self.follow(repo, tip).0, true)
+        (self.follow(repo, tip, border).0, true)
     }
 }
 
@@ -58,6 +72,7 @@ pub(super) struct Inputs {
 #[derive(Default)]
 pub(super) struct Proofs {
     border: Option<Vec<u8>>,
+    pub shallow: HashSet<gix::ObjectId>,
     pub state: Reach,
     /// By branch of the Stream.
     pub streams: HashMap<String, Reach>,
@@ -81,8 +96,13 @@ pub(super) fn with<T>(repo: &gix::Repository, read: impl FnOnce(&mut Proofs) -> 
             .map_or(true, |mut refs| refs.next().is_some())
     });
     if replaced || known.border != border {
+        let shallow = (border.iter())
+            .flat_map(|text| text.split(|byte| *byte == b'\n'))
+            .filter_map(|line| gix::ObjectId::from_hex(line).ok())
+            .collect();
         *known = Proofs {
             border,
+            shallow,
             ..Proofs::default()
         };
     }
