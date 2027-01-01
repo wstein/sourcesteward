@@ -31,6 +31,12 @@ fn state(task: &read::Task) -> &'static str {
     }
 }
 
+// A planned Task omits the Record list until it has a base.
+fn record_count(task: &read::Task) -> Option<usize> {
+    task.records
+        .or((task.state == read::State::Created).then_some(0))
+}
+
 fn row(task: &read::Task) -> Value {
     json!({
         "id": task.id,
@@ -38,7 +44,7 @@ fn row(task: &read::Task) -> Value {
         "state": state(task),
         "stream": task.stream,
         "holder": task.holder,
-        "records": task.records.map(|_| task.history.iter().map(ToString::to_string).collect::<Vec<_>>()),
+        "records": record_count(task).map(|_| task.history.iter().map(ToString::to_string).collect::<Vec<_>>()),
         "base": task.base.map(|id| id.to_string()),
     })
 }
@@ -104,7 +110,7 @@ pub(in crate::cli) fn describe(
                 t.id,
                 state(t),
                 escape_for_text(t.title.as_deref().unwrap_or("?")),
-                t.records.map_or_else(|| "?".into(), |n| n.to_string())
+                record_count(t).map_or_else(|| "?".into(), |n| n.to_string())
             );
         }
     }
