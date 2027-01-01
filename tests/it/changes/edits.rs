@@ -75,9 +75,11 @@ fn edits_report_the_conflicting_layer_and_restore_both_on_a_compatible_head() {
     assert_eq!(dirty["error"]["code"], "uncommitted-work", "{dirty}");
     assert_eq!(read(&ws, "keep"), "later edit\n");
     git(&ws, &["restore", "keep"]);
+    std::fs::write(ws.join("unrelated"), "keep untracked\n").unwrap();
     run(&fx.path, &["edits", "restore", pin, "--dry-run"], 0);
-    assert_eq!(git(&ws, &["status", "--porcelain"]), "");
+    assert_eq!(git(&ws, &["status", "--porcelain"]), "?? unrelated");
     run(&fx.path, &["edits", "restore", pin], 0);
+    assert_eq!(read(&ws, "unrelated"), "keep untracked\n");
     assert_eq!(read(&ws, "f"), "my edit\n");
     assert_eq!(read(&ws, "keep"), "worktree\n");
     assert_eq!(git(&ws, &["show", ":keep"]), "index");
@@ -145,4 +147,164 @@ fn edits_restore_an_undo_pin_only_in_its_branch_checkout() {
     assert_eq!(read(&fx.path, "keep"), "k\n");
     run(&fx.path, &["edits", "drop", pin], 0);
     assert_eq!(git(&ws, &["for-each-ref", "refs/stw/autostash/"]), "");
+}
+
+fn restore_linked_pin_from_each_checkout(operation: &str) {
+    for caller in ["main", "owner", "foreign"] {
+        let fx = repo();
+        let owner = fx.path.join("side");
+        let foreign = fx.path.join("foreign");
+        git(
+            &fx.path,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "side",
+                owner.to_str().unwrap(),
+                "HEAD",
+            ],
+        );
+        git(
+            &fx.path,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "foreign",
+                foreign.to_str().unwrap(),
+                "HEAD",
+            ],
+        );
+        std::fs::write(foreign.join("keep"), b"foreign work\n").unwrap();
+        std::fs::write(foreign.join("sentinel"), b"foreign untracked\n").unwrap();
+        let foreign_admin = Path::new(&git(&foreign, &["rev-parse", "--git-dir"])).to_path_buf();
+        let foreign_index = std::fs::read(foreign_admin.join("index")).unwrap();
+        std::fs::write(owner.join("keep"), b"saved staged\n").unwrap();
+        git(&owner, &["add", "keep"]);
+        std::fs::write(owner.join("keep"), b"saved unstaged\n").unwrap();
+        let oid = git(&owner, &["stash", "create"]);
+        let admin = git(&owner, &["rev-parse", "--git-dir"]);
+        let key = Path::new(&admin).file_name().unwrap().to_str().unwrap();
+        let key: String = key.bytes().map(|byte| format!("{byte:02x}")).collect();
+        let pin =
+            format!("refs/stw/autostash/{operation}-{key}/stash-20270101T120000Z-010203040506");
+        git(&owner, &["update-ref", &pin, &oid]);
+        git(
+            &owner,
+            &[
+                "restore",
+                "--source=HEAD",
+                "--staged",
+                "--worktree",
+                "--",
+                "keep",
+            ],
+        );
+        let original_main = git(&fx.path, &["rev-parse", "HEAD"]);
+        let main_index = std::fs::read(fx.path.join(".git/index")).unwrap();
+        let original_foreign = git(&foreign, &["rev-parse", "HEAD"]);
+        let from = match caller {
+            "main" => &fx.path,
+            "owner" => &owner,
+            _ => &foreign,
+        };
+        let preview = run(from, &["edits", "restore", &pin, "--dry-run"], 0);
+        assert_eq!(
+            preview["worktree"],
+            owner.canonicalize().unwrap().to_str().unwrap()
+        );
+        run(from, &["edits", "restore", &pin], 0);
+        assert_eq!(git(&owner, &["show", ":keep"]), "saved staged");
+        assert_eq!(
+            std::fs::read(owner.join("keep")).unwrap(),
+            b"saved unstaged\n"
+        );
+        assert_eq!(git(&owner, &["rev-parse", &pin]), oid);
+        assert_eq!(git(&fx.path, &["rev-parse", "HEAD"]), original_main);
+        assert_eq!(
+            std::fs::read(fx.path.join(".git/index")).unwrap(),
+            main_index
+        );
+        assert_eq!(git(&foreign, &["rev-parse", "HEAD"]), original_foreign);
+        assert_eq!(
+            std::fs::read(foreign.join("keep")).unwrap(),
+            b"foreign work\n"
+        );
+        assert_eq!(
+            std::fs::read(foreign.join("sentinel")).unwrap(),
+            b"foreign untracked\n"
+        );
+        assert_eq!(
+            std::fs::read(foreign_admin.join("index")).unwrap(),
+            foreign_index
+        );
+    }
+}
+
+#[test]
+fn sync_pin_finds_its_linked_owner_from_main_and_linked_checkouts() {
+    restore_linked_pin_from_each_checkout("sync");
+}
+
+#[test]
+fn undo_pin_finds_its_linked_owner_from_main_and_linked_checkouts() {
+    restore_linked_pin_from_each_checkout("undo");
+}
+
+#[test]
+fn a_linked_pin_cannot_be_redirected_to_a_foreign_worktree() {
+    for operation in ["sync", "undo"] {
+        let fx = repo();
+        let owner = fx.path.join("side");
+        let foreign = fx.path.join("foreign");
+        git(
+            &fx.path,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "side",
+                owner.to_str().unwrap(),
+                "HEAD",
+            ],
+        );
+        git(
+            &fx.path,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "foreign",
+                foreign.to_str().unwrap(),
+                "HEAD",
+            ],
+        );
+        std::fs::write(owner.join("keep"), b"saved work\n").unwrap();
+        let oid = git(&owner, &["stash", "create"]);
+        let admin = git(&owner, &["rev-parse", "--git-dir"]);
+        let key = Path::new(&admin).file_name().unwrap().to_str().unwrap();
+        let key: String = key.bytes().map(|byte| format!("{byte:02x}")).collect();
+        let pin =
+            format!("refs/stw/autostash/{operation}-{key}/stash-20270101T120000Z-010203040506");
+        git(&owner, &["update-ref", &pin, &oid]);
+        git(&owner, &["restore", "keep"]);
+        std::fs::write(foreign.join("keep"), b"foreign work\n").unwrap();
+        let foreign_admin = Path::new(&git(&foreign, &["rev-parse", "--git-dir"])).to_path_buf();
+        let foreign_index = std::fs::read(foreign_admin.join("index")).unwrap();
+        let foreign_gitfile = std::fs::read(foreign.join(".git")).unwrap();
+        std::fs::write(owner.join(".git"), foreign_gitfile).unwrap();
+        let refused = run(&fx.path, &["edits", "restore", &pin], 2);
+        assert_eq!(refused["error"]["code"], "worktree-missing", "{refused}");
+        assert_eq!(std::fs::read(owner.join("keep")).unwrap(), b"k\n");
+        assert_eq!(
+            std::fs::read(foreign.join("keep")).unwrap(),
+            b"foreign work\n"
+        );
+        assert_eq!(
+            std::fs::read(foreign_admin.join("index")).unwrap(),
+            foreign_index
+        );
+        assert_eq!(git(&fx.path, &["rev-parse", &pin]), oid);
+    }
 }
