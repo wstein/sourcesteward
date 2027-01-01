@@ -24,6 +24,9 @@
         }).catch(error => { if (!stale) trouble = error.message; });
         return () => { stale = true; };
     });
+    // Another Record begins at its top, however far down the list or the page it was opened from.
+    const shown = $derived(at.repo + "/" + at.record);
+    $effect(() => { if (shown) scrollTo(0, 0); });
     const body = $derived(page?.message.split("\n").slice(1).join("\n").trim() ?? "");
     const to = (id: string) => formatRecords({ ...at, record: id });
 </script>

@@ -36,6 +36,9 @@
         return () => clearInterval(timer);
     });
 
+    // Another Task begins at its top, however far down the list beside it was left.
+    const shown = $derived(route.repo + "/" + route.task);
+    $effect(() => { if (shown) scrollTo(0, 0); });
     const task = $derived(page?.task);
     const badge = $derived(task ? SHOWN[task.state] : null);
     const word = $derived(badge?.label ?? (task?.state === "landed" ? "Landed"
