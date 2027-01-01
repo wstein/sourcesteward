@@ -569,6 +569,9 @@ pub enum WorktreeOp {
         step: crate::record::domain::Step,
         paths: Vec<String>,
     },
+    /// Only paths just materialized from a Record. Its new ignore rules
+    /// can hide files that the source already tracks.
+    CopyIntent(Vec<String>),
     StagedForCommit {
         head: Hex40,
         index: Option<PathBuf>,
@@ -733,6 +736,11 @@ impl WorktreeOp {
                 "--end-of-options",
                 &format!("{revision}^{{commit}}"),
             ]),
+            Self::CopyIntent(paths) => {
+                let mut args = v(&["add", "--intent-to-add", "--force", "--"]);
+                args.extend(paths.iter().cloned());
+                args
+            }
             Self::Files { step, paths } => {
                 use crate::record::domain::Step;
                 let mut args = v(match step {

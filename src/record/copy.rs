@@ -374,7 +374,7 @@ pub(crate) fn apply(
     }
     if !added.is_empty() {
         store.apply(Step::Untrack, &added)?;
-        store.apply(Step::Intent, &added)?;
+        store.copied_intent(added)?;
     }
     Ok(Applied {
         tree,

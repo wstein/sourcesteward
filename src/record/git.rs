@@ -86,6 +86,11 @@ impl GitFiles {
         Self { top }
     }
 
+    pub(super) fn copied_intent(&self, paths: Vec<String>) -> Result<()> {
+        self.git(WorktreeOp::CopyIntent(paths))?;
+        Ok(())
+    }
+
     fn git(&self, op: WorktreeOp) -> Result<Vec<u8>> {
         Ok(git_runner::shared()
             .run_sync_pin(&self.top, op)
