@@ -820,3 +820,93 @@ fn interrupted_deletion_treats_the_selected_filename_literally() {
         interrupted_pathspec(command, true);
     }
 }
+
+#[test]
+fn an_undo_pin_never_follows_a_reused_worktree_registration() {
+    let f = Fixture::new();
+    let seed = f.w.p("seed");
+    std::fs::write(seed.join("stable"), b"base\n").unwrap();
+    f.w.git(&seed, &["add", "stable"]);
+    f.w.git(&seed, &["commit", "-qm", "stable base"]);
+    f.send_tip();
+    f.w.git(&f.local, &["fetch", "-q", "origin"]);
+    f.w.git(&f.local, &["merge", "--ff-only", "origin/main"]);
+    f.w.git(&f.local, &["checkout", "--detach"]);
+    let old = f.w.p("old/side");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    f.w.git(
+        &f.local,
+        &["worktree", "add", old.to_str().unwrap(), "main"],
+    );
+    let old_admin = f.w.git(&old, &["rev-parse", "--absolute-git-dir"]);
+    f.w.commit(&seed, "remote-two", "incoming\n");
+    f.send_tip();
+    let pulled = f.invoke(&old, &["pull"]);
+    assert!(pulled.status.success(), "{pulled:?}");
+    std::fs::write(old.join("stable"), b"original edits\n").unwrap();
+    let killed = f
+        .command("undo")
+        .current_dir(&old)
+        .env("STW_UNDO_KILL_AT", "autostash-before-publish")
+        .args(["--autostash", "--json"])
+        .output()
+        .unwrap();
+    assert!(killed.status.code().is_none(), "{killed:?}");
+    let pin = f.w.git(
+        &old,
+        &["for-each-ref", "--format=%(refname)", "refs/stw/autostash/"],
+    );
+    assert!(pin.starts_with("refs/stw/autostash/undo-"), "{pin}");
+    let oid = f.w.git(&old, &["rev-parse", &pin]);
+    assert_eq!(f.w.git(&old, &["status", "--porcelain"]), "");
+    f.w.git(&f.local, &["worktree", "remove", old.to_str().unwrap()]);
+    let fresh = f.w.p("new/side");
+    std::fs::create_dir_all(fresh.parent().unwrap()).unwrap();
+    f.w.git(
+        &f.local,
+        &[
+            "worktree",
+            "add",
+            "-qb",
+            "fresh",
+            fresh.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    let new_admin = f.w.git(&fresh, &["rev-parse", "--absolute-git-dir"]);
+    assert_eq!(
+        old_admin, new_admin,
+        "Git must actually reuse the registration"
+    );
+    std::fs::write(fresh.join("other"), b"foreign\n").unwrap();
+    f.w.git(&fresh, &["add", "other"]);
+    f.w.git(&fresh, &["commit", "-qm", "foreign branch"]);
+    let before_head = f.w.git(&fresh, &["rev-parse", "HEAD"]);
+    let before_index = std::fs::read(PathBuf::from(&new_admin).join("index")).unwrap();
+    let before_refs = f.w.git(
+        &fresh,
+        &["for-each-ref", "--format=%(refname) %(objectname)"],
+    );
+    let before_file = std::fs::read(fresh.join("stable")).unwrap();
+    for args in [
+        vec!["edits", "restore", &pin, "--dry-run", "--json"],
+        vec!["edits", "restore", &pin, "--json"],
+    ] {
+        let output = f.invoke(&fresh, &args);
+        assert!(!output.status.success(), "{args:?}: {output:?}");
+        assert_eq!(std::fs::read(fresh.join("stable")).unwrap(), before_file);
+        assert_eq!(
+            std::fs::read(PathBuf::from(&new_admin).join("index")).unwrap(),
+            before_index
+        );
+        assert_eq!(f.w.git(&fresh, &["rev-parse", "HEAD"]), before_head);
+        assert_eq!(f.w.git(&fresh, &["rev-parse", &pin]), oid);
+        assert_eq!(
+            f.w.git(
+                &fresh,
+                &["for-each-ref", "--format=%(refname) %(objectname)"]
+            ),
+            before_refs
+        );
+    }
+}
