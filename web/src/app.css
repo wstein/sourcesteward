@@ -382,8 +382,10 @@ a.side-change:focus-visible { outline: 2px solid var(--edge-more); outline-offse
 .add { color: var(--stat-add, #155e32); } .del { color: var(--stat-del, #841e1e); }
 .file { margin-top: .3rem; border: 1px solid var(--line); border-radius: .3rem; }
 .file-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .5rem; padding-inline-end: .4rem; }
-#task .file-head { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; flex: 1 1 12rem; min-width: 0; border: 0; background: transparent; text-align: start; }
+#task .file-head { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; flex: 1 1 12rem; min-width: 0; padding: .38rem .55rem; cursor: pointer; }
 .file-status { font-size: .75rem; font-weight: 700; text-transform: uppercase; min-width: 4.8rem; }
+#task .file-head button { border: 0; background: none; padding: 0; text-align: start; cursor: pointer; }
+#task .file-head button.file-name { font: inherit; overflow-wrap: anywhere; }
 .file-path { font: .84rem ui-monospace, monospace; overflow-wrap: anywhere; flex: 1 1 8rem; min-width: 0; unicode-bidi: isolate; }
 .file-count { font: .8rem ui-monospace, monospace; color: var(--muted); }
 .diff-tools { display: inline-flex; border: 1px solid var(--line); border-radius: .35rem; background: var(--page); }

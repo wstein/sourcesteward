@@ -1,6 +1,7 @@
 <!-- The changed files of a Task, each diff closed until asked for, or of one commit, each open. As the present viewer. -->
 <script lang="ts">
     import type { WebFiles } from "./api.gen.ts";
+    import Copy from "./Copy.svelte";
     import Diff from "./Diff.svelte";
     import { figure, mark, STATUS } from "./task.ts";
 
@@ -22,12 +23,17 @@
     {const open = $derived(chosen[file.path] ?? start)}
     <section class="file">
         <div class="file-bar">
-            <button type="button" class="file-head" aria-expanded={open} onclick={() => { chosen[file.path] = !open; }}>
+            <!-- The whole row opens the file; its one button is the path. -->
+            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+            <div class="file-head" onclick={event => { if (!(event.target as Element).closest("button, a")) chosen[file.path] = !open; }}>
                 <span class="file-status">{STATUS[file.status]}{file.similarity !== null && file.similarity < 100 ? " " + file.similarity + "%" : ""}</span>
-                <span class="file-path">{file.old_path ? file.old_path + " → " + file.path : file.path}</span>
+                <span class="file-path">
+                    {#if file.old_path}<Copy value={file.old_path} label="Copy the path {file.old_path}"><span class="file-name">{file.old_path}</span></Copy> → {/if}
+                    <Copy value={file.path} label="Copy the path {file.path}"><button type="button" class="file-name" aria-expanded={open} onclick={() => { chosen[file.path] = !open; }}>{file.path}</button></Copy>
+                </span>
                 {#if mark(file)}<span class="change-unsaved">{mark(file)}</span>{/if}
                 <span class="file-count">{figure(file)}</span>
-            </button>
+            </div>
             {const whole = $derived(file.status === "deleted" || file.kind === "binary" || file.kind === "submodule" || file.path.includes("\ufffd") ? null : page?.(file))}
             {#if whole}<a class="layout-button file-open" href={whole} aria-label="File {file.path}">File</a>{/if}
             {#if file.kind === "text"}
