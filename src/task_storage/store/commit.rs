@@ -185,6 +185,41 @@ pub(crate) fn inspect(
     Ok(active)
 }
 
+impl Active {
+    /// A Review can only pin a Record that is both checked by inspect and
+    /// actually present in the State tree it will cite as evidence.
+    pub(crate) fn review_record(
+        &self,
+        repo: &gix::Repository,
+        record: Oid,
+    ) -> Result<(ObjectId, crate::task_storage::Id)> {
+        if !self
+            .task
+            .records
+            .as_ref()
+            .is_some_and(|records| records.contains(&record))
+        {
+            return Err(Error::preflight("Record is not part of the active Task"));
+        }
+        let tree = repo.find_commit(self.old)?.tree()?;
+        let raw = blob(&tree, &self.path).map_err(refusal)?;
+        let Document::Known(Entry::Task(saved)) = Document::read(&raw).map_err(refusal)? else {
+            return Err(Error::preflight("unsupported Task"));
+        };
+        if saved.id != self.task.id
+            || !saved
+                .records
+                .as_ref()
+                .is_some_and(|records| records.contains(&record))
+        {
+            return Err(Error::preflight(
+                "Record ownership is not recorded in Task state",
+            ));
+        }
+        Ok((self.old, saved.id))
+    }
+}
+
 /// Why a Task without Records, whose HEAD left its base, may not finish without one.
 struct Unfinished {
     base: Oid,

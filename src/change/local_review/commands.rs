@@ -123,6 +123,16 @@ pub(crate) enum Command {
         #[arg(long, conflicts_with = "nit")]
         blocking: bool,
     },
+    /// Associate a Task Record with an open finding
+    Address {
+        #[command(flatten)]
+        options: Options,
+        /// Finding ID or unique prefix
+        finding: String,
+        /// Record to associate with the finding
+        #[arg(long)]
+        commit: String,
+    },
     /// Record a direct vote on a local Task review session
     Finish {
         #[command(flatten)]
@@ -263,6 +273,7 @@ impl Command {
             Self::Start { options, .. }
             | Self::Post { options, .. }
             | Self::Comment { options, .. }
+            | Self::Address { options, .. }
             | Self::Finish { options, .. }
             | Self::Withdraw { options, .. }
             | Self::Resolve { options, .. }
@@ -276,6 +287,46 @@ impl Command {
     }
 
     pub(crate) fn run(self) -> u8 {
+        if let Self::Address {
+            options,
+            finding,
+            commit,
+        } = &self
+        {
+            let result = (|| -> crate::error::Result<_> {
+                let ctx = Ctx::open(&options.repo)
+                    .map_err(|error| crate::error::Error::preflight(error.message))?;
+                let repo = crate::repo::open_for_commit(&ctx.top)?;
+                let actor = crate::change::claim::claim_agent(options.agent.as_deref())?;
+                crate::task_storage::store::review::address(
+                    &repo, &ctx.top, &actor, finding, commit,
+                )
+            })();
+            return match result {
+                Ok(address) => {
+                    if options.json {
+                        println!(
+                            "{}",
+                            json!({"id":address.id,"finding":address.finding,"revision":address.revision})
+                        );
+                    } else {
+                        println!(
+                            "Address {} recorded on finding {}",
+                            address.id, address.finding
+                        );
+                    }
+                    0
+                }
+                Err(error) => {
+                    if options.json {
+                        println!("{}", json!({"error":error.to_string()}));
+                    } else {
+                        eprintln!("{error}");
+                    }
+                    error.exit_code()
+                }
+            };
+        }
         if let Self::Status {
             options,
             change: Some(reference),
@@ -718,6 +769,9 @@ impl Command {
             )
         };
         match self {
+            Self::Address { .. } => {
+                Err(Issue::new(2, "usage", "Task review address could not run"))
+            }
             Self::Finish { .. } => Err(Issue::new(2, "usage", "Task review finish could not run")),
             Self::Withdraw { .. } => {
                 Err(Issue::new(2, "usage", "Task vote withdrawal could not run"))

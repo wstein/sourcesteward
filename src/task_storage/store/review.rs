@@ -1482,6 +1482,87 @@ pub(crate) fn withdraw_finding(
     ))
 }
 
+pub(crate) fn address(
+    repo: &gix::Repository,
+    top: &std::path::Path,
+    actor: &str,
+    target: &str,
+    revision: &str,
+) -> Result<Reply> {
+    use crate::task_storage::{ReviewEvent, ReviewPayload};
+    if target.len() < 4
+        || !target
+            .bytes()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+    {
+        return Err(Error::preflight("expected a finding ID or unique prefix"));
+    }
+    let id = random_id().map_err(failure)?;
+    for attempt in 0..32 {
+        let old = private_tip(repo)?;
+        let rows = history(repo, old)?;
+        let matches: Vec<_> = rows
+            .iter()
+            .filter(|row| {
+                matches!(row.payload, ReviewPayload::Finding { .. })
+                    && key(row.id).starts_with(target)
+            })
+            .collect();
+        let parent = match matches.as_slice() {
+            [parent] => *parent,
+            [] => return Err(Error::preflight("no finding matches that ID")),
+            _ => return Err(Error::preflight("finding ID is ambiguous")),
+        };
+        if rows.iter().any(|row| matches!(row.payload, ReviewPayload::WithdrawFinding { finding, .. } if finding == parent.id)) {
+            return Err(Error::preflight("finding is withdrawn"));
+        }
+        let task = crate::task_storage::store::commit::binding(repo)?;
+        let head = repo.head_id()?.detach();
+        let active = crate::task_storage::store::commit::inspect(repo, top, &task, head, actor)?;
+        let record = repo
+            .rev_parse_single(format!("{revision}^{{commit}}").as_str())
+            .map_err(|_| Error::preflight("expected a readable Record"))?
+            .detach();
+        let oid = crate::task_storage::Oid::Sha1(record.as_slice().try_into().map_err(failure)?);
+        let (state, fix_task) = active.review_record(repo, oid)?;
+        if fix_task != parent.task {
+            return Err(Error::preflight(
+                "Record does not belong to the finding Task",
+            ));
+        }
+        let state_oid =
+            crate::task_storage::Oid::Sha1(state.as_slice().try_into().map_err(failure)?);
+        let event = ReviewEvent {
+            id,
+            session: parent.session,
+            repository: parent.repository,
+            task: parent.task,
+            occurrence: parent.occurrence,
+            revision: parent.revision.clone(),
+            actor: Actor::Declared(actor.into()),
+            recorded_at: gix::date::Time::now_local_or_utc().seconds,
+            number: parent.number,
+            payload: ReviewPayload::Address {
+                finding: parent.id,
+                fix_task,
+                record: oid,
+                state: Some(state_oid),
+            },
+        };
+        if publish(repo, old, rows.len() + 1, &event)? {
+            return Ok(Reply {
+                id: key(id),
+                finding: key(parent.id),
+                revision: format!("{}/{}", key(parent.task), parent.number),
+            });
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2 + attempt));
+    }
+    Err(Error::repository(
+        "another writer updated the private review history; retry",
+    ))
+}
+
 pub(crate) fn reply(
     repo: &gix::Repository,
     actor: &str,

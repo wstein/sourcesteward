@@ -1,5 +1,6 @@
 ---
 source: tests/snapshots_cli.rs
+assertion_line: 53
 expression: reference
 ---
 # Source Steward command reference
@@ -1214,6 +1215,7 @@ Commands:
   start       Start a review for a saved Change patch set or Task Revision
   post        Record review votes for an exact local patch-set head and notify the request owner
   comment     Record a finding or reply on a saved review
+  address     Associate a Task Record with an open finding
   finish      Record a direct vote on a local Task review session
   withdraw    Withdraw your own direct vote, preserving the original event
   resolve     Resolve, skip, withdraw or reopen a finding
@@ -1444,6 +1446,41 @@ Options:
 
       --blocking
           Mark the finding as blocking
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw review address`
+
+```text
+Associate a Task Record with an open finding
+
+Usage: stw review address [OPTIONS] --commit <COMMIT> <FINDING>
+
+Arguments:
+  <FINDING>
+          Finding ID or unique prefix
+
+Options:
+  -C <PATH>
+          Repository or worktree directory
+
+          [default: .]
+
+      --as <AGENT>
+          Agent ID (overrides STW_ACTOR)
+
+      --model <MODEL>
+          Optional display label (overrides STW_MODEL)
+
+      --json
+          Print JSON (Change post/comment: v2; other Change output: v1)
+
+      --commit <COMMIT>
+          Record to associate with the finding
 
   -h, --help
           Print help (see a summary with '-h')

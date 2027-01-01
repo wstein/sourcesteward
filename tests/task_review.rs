@@ -5187,3 +5187,370 @@ fn p02_two_concurrent_comments_are_each_recorded_once() {
     texts.sort();
     assert_eq!(texts, ["Comment A", "Comment B"]);
 }
+
+// A fresh claim is reconstructed only inside this isolated fixture because Task
+// reopening does not yet have a CLI command.
+fn reopen_review_task(f: &Fixture) {
+    let task = f.revision.split('/').next().unwrap();
+    let current = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let index = f._dir.path().join("f04-index");
+    let git_index = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&f.root)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git_index(&["read-tree", &current]);
+    git_index(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{},claims/{task}.json", f.claim),
+    ]);
+    let tree = git_index(&["write-tree"]);
+    let reopened = f.git(
+        &f.root,
+        &["commit-tree", &tree, "-p", &current, "-m", "fixture claim"],
+    );
+    f.git(
+        &f.root,
+        &["update-ref", "refs/stw/v2/state", &reopened, &current],
+    );
+    let admin = f.git(&f.author, &["rev-parse", "--absolute-git-dir"]);
+    std::fs::write(PathBuf::from(admin).join("stw-task-binding"), &f.binding).unwrap();
+}
+
+fn f04_active_fix() -> (Fixture, String, String) {
+    let (f, finding) = finding_fixture(Some("--blocking"));
+    reopen_review_task(&f);
+    std::fs::write(f.author.join("README.md"), "addressed\n").unwrap();
+    f.run(&f.author, "author", &["commit", "-m", "address finding"]);
+    let fix = f.git(&f.author, &["rev-parse", "HEAD"]);
+    (f, finding["id"].as_str().unwrap().to_owned(), fix)
+}
+
+#[test]
+fn f04_address_records_owned_fix_without_saving_or_closing_finding() {
+    let (f, finding, fix) = f04_active_fix();
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    f.run(
+        &f.author,
+        "author",
+        &["review", "address", &finding, "--commit", "HEAD", "--json"],
+    );
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+    let event = f.event(3);
+    assert!(
+        matches!(event.payload, stw::task_storage::ReviewPayload::Address { ref record, state: Some(ref bound), .. } if record.hex() == fix && bound.hex() == state)
+    );
+    let history: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "status", &f.revision, "--json"],
+    ))
+    .unwrap();
+    assert!(history.to_string().contains(&finding));
+    let clear = f.stw(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--clear", "-m", "reviewed", "--json"],
+    );
+    assert_eq!(clear.status.code(), Some(2), "{clear:?}");
+    let error: serde_json::Value = serde_json::from_slice(&clear.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains("blocking"),
+        "{error}"
+    );
+}
+
+#[test]
+fn f06_foreign_actor_cannot_address_an_owned_fix() {
+    let (f, finding, _fix) = f04_active_fix();
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let review = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let objects = f.git(&f.root, &["count-objects", "-v"]);
+    let output = f.stw(
+        &f.author,
+        "intruder",
+        &["review", "address", &finding, "--commit", "HEAD", "--json"],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert_eq!(f.git(&f.root, &["count-objects", "-v"]), objects);
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains("active Task"),
+        "{error}"
+    );
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        review
+    );
+}
+
+#[test]
+fn f06b_unrecorded_git_commit_cannot_be_attributed_to_the_task() {
+    let (f, finding, _fix) = f04_active_fix();
+    std::fs::write(f.author.join("README.md"), "unrecorded\n").unwrap();
+    f.git(&f.author, &["add", "README.md"]);
+    f.git(&f.author, &["commit", "-m", "ordinary Git commit"]);
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let review = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let objects = f.git(&f.root, &["count-objects", "-v"]);
+    let output = f.stw(
+        &f.author,
+        "author",
+        &["review", "address", &finding, "--commit", "HEAD", "--json"],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert_eq!(f.git(&f.root, &["count-objects", "-v"]), objects);
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains("not recorded"),
+        "{error}"
+    );
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        review
+    );
+}
+
+#[test]
+fn f06c_foreign_record_is_rejected_without_writing_review_or_state() {
+    let (f, finding, _fix) = f04_active_fix();
+    let created: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "outsider",
+        &["task", "create", "other task", "--start", "--json"],
+    ))
+    .unwrap();
+    let foreign_worktree = PathBuf::from(created["worktree"].as_str().unwrap());
+    std::fs::write(foreign_worktree.join("other.txt"), "foreign Task work\n").unwrap();
+    f.run(&foreign_worktree, "outsider", &["add", "--", "other.txt"]);
+    f.run(
+        &foreign_worktree,
+        "outsider",
+        &["commit", "-m", "foreign Record"],
+    );
+    let foreign = f.git(&foreign_worktree, &["rev-parse", "HEAD"]);
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let review = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let objects = f.git(&f.root, &["count-objects", "-v"]);
+    let output = f.stw(
+        &f.author,
+        "author",
+        &[
+            "review", "address", &finding, "--commit", &foreign, "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert_eq!(f.git(&f.root, &["count-objects", "-v"]), objects);
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains("active Task"),
+        "{error}"
+    );
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        review
+    );
+}
+
+#[test]
+fn f06d_undone_record_cannot_be_attributed_to_the_current_task() {
+    let (f, finding, fix) = f04_active_fix();
+    f.run(&f.author, "author", &["undo"]);
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let review = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let objects = f.git(&f.root, &["count-objects", "-v"]);
+    let output = f.stw(
+        &f.author,
+        "author",
+        &["review", "address", &finding, "--commit", &fix, "--json"],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains("active Task"),
+        "{error}"
+    );
+    assert_eq!(f.git(&f.root, &["count-objects", "-v"]), objects);
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        review
+    );
+}
+
+#[test]
+fn f05_new_claim_owner_can_address_an_existing_task_record() {
+    let (f, finding, fix) = f04_active_fix();
+    let task = f.revision.split('/').next().unwrap();
+    let old = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let raw = f.git(
+        &f.root,
+        &["show", &format!("refs/stw/v2/state:claims/{task}.json")],
+    );
+    let mut claim: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    claim["actor"] = "successor".into();
+    let claim_path = f._dir.path().join("f05-claim.json");
+    std::fs::write(&claim_path, serde_json::to_vec(&claim).unwrap()).unwrap();
+    let blob = f.git(
+        &f.root,
+        &["hash-object", "-w", claim_path.to_str().unwrap()],
+    );
+    let index = f._dir.path().join("f05-index");
+    let git_index = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&f.root)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git_index(&["read-tree", &old]);
+    git_index(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{blob},claims/{task}.json"),
+    ]);
+    let tree = git_index(&["write-tree"]);
+    let state = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &old,
+            "-m",
+            "fixture actor transition",
+        ],
+    );
+    f.git(&f.root, &["update-ref", "refs/stw/v2/state", &state, &old]);
+    f.run(
+        &f.author,
+        "successor",
+        &["review", "address", &finding, "--commit", &fix, "--json"],
+    );
+    let event = f.event(3);
+    assert_eq!(
+        event.actor,
+        stw::task_storage::Actor::Declared("successor".into())
+    );
+    assert!(
+        matches!(event.payload, stw::task_storage::ReviewPayload::Address { ref record, state: Some(ref bound), .. } if record.hex() == fix && bound.hex() == state)
+    );
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+}
+
+#[test]
+fn f06a_record_made_before_the_finding_can_still_address_it() {
+    let f = Fixture::saved();
+    reopen_review_task(&f);
+    std::fs::write(f.author.join("README.md"), "earlier fix\n").unwrap();
+    f.run(&f.author, "author", &["commit", "-m", "fix before finding"]);
+    let fix = f.git(&f.author, &["rev-parse", "HEAD"]);
+    let committed_at: i64 = f
+        .git(&f.author, &["show", "-s", "--format=%ct", &fix])
+        .parse()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree", "--json"],
+    );
+    let finding: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "comment",
+            "--file",
+            "README.md",
+            "--line",
+            "1",
+            "--blocking",
+            "Review this",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    let finding_event = f.event(2);
+    assert!(
+        finding_event.recorded_at > committed_at,
+        "finding must be later than the Record"
+    );
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    f.run(
+        &f.author,
+        "author",
+        &[
+            "review",
+            "address",
+            finding["id"].as_str().unwrap(),
+            "--commit",
+            &fix,
+            "--json",
+        ],
+    );
+    let event = f.event(3);
+    assert!(
+        matches!(event.payload, stw::task_storage::ReviewPayload::Address { ref record, state: Some(ref bound), .. } if record.hex() == fix && bound.hex() == state)
+    );
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+}
+
+#[test]
+fn f06f_reply_id_is_not_a_finding_id() {
+    let (f, finding, fix) = f04_active_fix();
+    let reply: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "author",
+        &[
+            "review",
+            "comment",
+            "--reply-to",
+            &finding,
+            "Reply",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let review = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let objects = f.git(&f.root, &["count-objects", "-v"]);
+    let output = f.stw(
+        &f.author,
+        "author",
+        &[
+            "review",
+            "address",
+            reply["id"].as_str().unwrap(),
+            "--commit",
+            &fix,
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains("no finding"),
+        "{error}"
+    );
+    assert_eq!(f.git(&f.root, &["count-objects", "-v"]), objects);
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        review
+    );
+}
