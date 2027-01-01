@@ -766,3 +766,100 @@ fn second_copy_uses_the_recovered_task_and_reports_a_repaired_refusal() {
         }
     }
 }
+
+#[test]
+fn copy_recovery_follows_a_plain_git_commit_after_the_tip_moved() {
+    let (r, source, task, _) = copy_source("add");
+    let (mut child, _) = pause_copy(&r, &source, "copy-after-head");
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let copied = r.git(&["rev-parse", "HEAD"]);
+    r.file("own", "later record");
+    r.git(&["commit", "-am", "later"]);
+    let next = r.git(&["rev-parse", "HEAD"]);
+    r.file("more", "unrelated");
+    r.run(&["add", "more"]);
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), next);
+    let edge = format!("refs/stw/v2/state:origins/{task}/{copied}.json");
+    assert!(r.git(&["show", &edge]).contains(&source));
+    r.run(&["commit", "-m", "after recovery"]);
+    assert_eq!(r.git(&["rev-parse", "HEAD^^"]), copied);
+    assert_eq!(r.git(&["show", "HEAD:own"]), "later record");
+}
+
+#[test]
+fn copy_recovery_leaves_files_alone_at_the_old_tip_or_after_abandonment() {
+    for abandon in [false, true] {
+        let (r, source, _, _) = copy_source("add");
+        if abandon {
+            // Moving back one step keeps all already saved Task Records.
+            r.file("own", "later Git edit");
+            r.git(&["commit", "-am", "later Git record"]);
+        }
+        let (mut child, _) = pause_copy(&r, &source, "copy-before-head");
+        child.kill().unwrap();
+        child.wait().unwrap();
+        if abandon {
+            r.git(&["reset", "--hard", "HEAD~1"]);
+            r.file("source", "private");
+        }
+        let head = r.git(&["rev-parse", "HEAD"]);
+        let bytes = std::fs::read(r.0.join("source")).unwrap();
+        r.file("next", "fresh");
+        let out = r.cmd(&["add", "next"]).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let warning = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            warning.contains(if abandon { "abandoned" } else { "interrupted" }),
+            "{warning}"
+        );
+        assert_eq!(r.git(&["rev-parse", "HEAD"]), head);
+        assert_eq!(std::fs::read(r.0.join("source")).unwrap(), bytes);
+        assert_eq!(r.git(&["ls-files", "next"]), "next");
+    }
+}
+
+#[test]
+fn abandoning_a_copy_does_not_override_the_separate_saved_history_check() {
+    let (r, source, _, _) = copy_source("add");
+    let (mut child, _) = pause_copy(&r, &source, "copy-before-head");
+    child.kill().unwrap();
+    child.wait().unwrap();
+    r.git(&["reset", "--hard", "HEAD~1"]);
+    let admin = std::path::PathBuf::from(r.git(&["rev-parse", "--absolute-git-dir"]));
+    r.file("private", "later");
+    let out = r.cmd(&["add", "private"]).output().unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("abandoned"),
+        "{out:?}"
+    );
+    assert!(!admin.join("stw-copy-pending").exists());
+    assert_eq!(std::fs::read(r.0.join("private")).unwrap(), b"later");
+}
+
+#[test]
+fn copy_recovery_allows_git_commit_after_a_failed_checkout() {
+    let (r, source, _, _) = copy_source("add");
+    let admin = std::path::PathBuf::from(r.git(&["rev-parse", "--absolute-git-dir"]));
+    let marker = admin.join("stw-copy-pending");
+    // Make read-tree itself fail, after the initial lock check.
+    let (child, gate) = pause_copy(&r, &source, "copy-before-checkout");
+    let lock = admin.join("index.lock");
+    std::fs::write(&lock, "busy").unwrap();
+    std::fs::write(gate, "resume").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert_eq!(std::fs::read(&lock).unwrap(), b"busy");
+    std::fs::remove_file(lock).unwrap();
+    assert!(marker.exists(), "{out:?}");
+    r.git(&["reset", "--hard"]);
+    r.file("own", "new record");
+    r.git(&["commit", "-am", "later"]);
+    r.file("fresh", "private");
+    let out = r.cmd(&["add", "fresh"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("abandoned"));
+    assert!(!marker.exists());
+    assert_eq!(r.git(&["show", "HEAD:own"]), "new record");
+}

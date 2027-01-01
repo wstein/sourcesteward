@@ -347,21 +347,19 @@ impl Checkout {
             if !repo.head()?.is_detached() {
                 return Err(Error::preflight("expected a detached Task worktree"));
             }
+            // Validate ownership before any repair. Recovery can publish the
+            // copy or close a failed operation independently of later Git work.
+            if repair && admin.join(super::copy::PENDING).try_exists()? {
+                if let Some(progress) = copy {
+                    super::copy::recover(&top, &admin, progress)?;
+                } else {
+                    super::copy::recover(&top, &admin, &mut Default::default())?;
+                }
+            }
             task = Some(commit::active(&repo, &top, &id, repo.head_id()?.detach())?);
         }
         if repair {
-            if let Some(progress) = copy {
-                super::publish::recover_with_progress(&top, &admin, progress)
-                    .map_err(|e| Error::preflight(e.message))?;
-                if !progress.writes.is_empty() {
-                    // Recovery can advance the stored Task without moving HEAD.
-                    // Keep the lock and read the new claim before planning another copy.
-                    let id = commit::binding(&repo)?;
-                    task = Some(commit::active(&repo, &top, &id, repo.head_id()?.detach())?);
-                }
-            } else {
-                super::publish::recover(&top, &admin).map_err(|e| Error::preflight(e.message))?;
-            }
+            super::publish::recover(&top, &admin).map_err(|e| Error::preflight(e.message))?;
             if admin.join("index.lock").try_exists()? {
                 return Err(Error::preflight(
                     "the worktree index is locked by another Git process",

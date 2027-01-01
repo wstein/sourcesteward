@@ -68,12 +68,6 @@ pub(super) fn recover(
         return Err(blocked());
     }
     let before = ObjectId::from_hex(edge.before.as_deref().ok_or_else(blocked)?.as_bytes())?;
-    if edge.state == crate::journal::STATE_FAILED && repo.head_id()?.detach() == before {
-        let mut journal = crate::journal::Journal::from_record(&repo, record);
-        journal.finish().map_err(failed)?;
-        std::fs::remove_file(marker)?;
-        return Ok(());
-    }
     let after = ObjectId::from_hex(edge.after.as_deref().ok_or_else(blocked)?.as_bytes())?;
     let prefix = format!("Record {after} copied from ");
     let source = record
@@ -83,11 +77,12 @@ pub(super) fn recover(
         .ok_or_else(blocked)?;
     let source = ObjectId::from_hex(source.as_bytes())?;
     let actual = repo.head_id()?.detach();
-    if actual != after && actual != before {
-        return Err(blocked());
-    }
+    // A Git commit may have followed the copy before the next stw write.
+    // Only the copied edge belongs to this journal. Normal Task discovery
+    // picks up any later Records once its immediate origin is durable.
+    let adopted = actual != before && crate::repo::is_ancestor(&repo, after, actual)?;
     let mut journal = crate::journal::Journal::from_record(&repo, record);
-    if actual == after {
+    if adopted {
         // A crash after the State CAS needs only journal completion.
         let path = format!("origins/{task}/{after}.json");
         let state = repo
@@ -102,19 +97,29 @@ pub(super) fn recover(
             let active = commit::active(&repo, top, &task, after)?;
             active.check_copy(&repo, top, after, source)?;
         }
+    } else {
+        commit::require_owner(&repo, top, &task)?;
     }
     if journal.rec.refs[0].state == crate::journal::STATE_PREPARED {
-        let state = if actual == after {
+        let state = if adopted {
             crate::journal::STATE_COMPLETED
         } else {
             crate::journal::STATE_FAILED
         };
         journal
-            .finish_ref(&repo, 0, state, (actual == after).then_some(after))
+            .finish_ref(&repo, 0, state, adopted.then_some(after))
             .map_err(failed)?;
     }
     journal.finish().map_err(failed)?;
     std::fs::remove_file(marker)?;
+    if !adopted {
+        let reason = if actual == before {
+            "interrupted"
+        } else {
+            "abandoned"
+        };
+        eprintln!("warning: closed {reason} Record copy {after} at HEAD {actual}; files and index preserved. Inspect git status.");
+    }
     Ok(())
 }
 

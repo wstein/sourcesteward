@@ -50,20 +50,20 @@ pub(crate) fn clear_binding(repo: &gix::Repository, id: &str, generation: &str) 
     std::fs::remove_file(path).map_err(refusal)
 }
 
-pub(crate) fn active(
-    repo: &gix::Repository,
-    top: &Path,
-    id: &str,
-    head: ObjectId,
-) -> Result<Active> {
+/// Check the claim without interpreting Git history. An interrupted operation
+/// can be closed even when a later reset requires a separate ownership check.
+pub(crate) fn require_owner(repo: &gix::Repository, top: &Path, id: &str) -> Result<()> {
+    bound(repo, top, id).map(drop)
+}
+
+fn bound(repo: &gix::Repository, top: &Path, id: &str) -> Result<Active> {
     let old = snapshot(repo)
         .map_err(refusal)?
         .ok_or_else(|| Error::preflight("missing Task state"))?;
     let tree = repo.find_commit(old)?.tree()?;
-    let registration = registered(&tree).map_err(refusal)?;
     let path = format!("tasks/{}/{id}.cbor", &id[..2]);
     let raw = blob(&tree, &path).map_err(refusal)?;
-    let Document::Known(Entry::Task(mut task)) = Document::read(&raw).map_err(refusal)? else {
+    let Document::Known(Entry::Task(task)) = Document::read(&raw).map_err(refusal)? else {
         return Err(Error::preflight("unsupported Task"));
     };
     let claim = blob(&tree, &format!("claims/{id}.json")).map_err(refusal)?;
@@ -87,6 +87,28 @@ pub(crate) fn active(
             "expected your active Task in its bound worktree",
         ));
     }
+    Ok(Active {
+        id: id.into(),
+        generation: generation.into(),
+        old,
+        claim,
+        task,
+        path,
+        unfinished: None,
+    })
+}
+
+pub(crate) fn active(
+    repo: &gix::Repository,
+    top: &Path,
+    id: &str,
+    head: ObjectId,
+) -> Result<Active> {
+    let mut active = bound(repo, top, id)?;
+    let tree = repo.find_commit(active.old)?.tree()?;
+    let registration = registered(&tree).map_err(refusal)?;
+    let task = &mut active.task;
+    let base = task.base.expect("validated Task base");
     let stream = registration
         .streams
         .iter()
@@ -117,8 +139,17 @@ pub(crate) fn active(
         validate_replay_target(repo, head, recorded, &targets, &trail)?;
         let kept = after_undo(repo, top, id, previous, base)?;
         let tip = kept.last().copied().unwrap_or(base);
-        let (new_base, records) =
-            sequence(repo, &tree, &path, head, base, tip, &targets, kept, &trail)?;
+        let (new_base, records) = sequence(
+            repo,
+            &tree,
+            &active.path,
+            head,
+            base,
+            tip,
+            &targets,
+            kept,
+            &trail,
+        )?;
         (new_base, records, trail)
     };
     let unfinished = (records.is_empty() && oid(head)? != base).then(|| Unfinished {
@@ -128,15 +159,8 @@ pub(crate) fn active(
     });
     task.base = Some(new_base);
     task.records = Some(records);
-    Ok(Active {
-        id: id.into(),
-        generation: generation.into(),
-        old,
-        claim,
-        task,
-        path,
-        unfinished,
-    })
+    active.unfinished = unfinished;
+    Ok(active)
 }
 
 /// Why a Task without Records, whose HEAD left its base, may not finish without one.
