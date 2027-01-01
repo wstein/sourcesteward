@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 /// These fields hold several lines or the content of a file: a tab stays, in a message also the line break.
-const WITH_TABS: [&str; 3] = ["message", "description", "text"];
+const WITH_TABS: [&str; 4] = ["body", "message", "description", "text"];
 
 pub(super) fn json<T: serde::Serialize>(found: &T) -> serde_json::Result<String> {
     let mut value = serde_json::to_value(found)?;

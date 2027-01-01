@@ -1,0 +1,95 @@
+{
+  "$defs": {
+    "ContentKind": {
+      "anyOf": [
+        {
+          "examples": [
+            "text",
+            "secret",
+            "binary",
+            "submodule"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "More than 1 MiB or 10,000 lines.",
+          "examples": [
+            "large"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A symbolic link.",
+          "examples": [
+            "link"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "No file of this Record has the path.",
+          "examples": [
+            "missing"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The content cannot be read here.",
+          "examples": [
+            "unread"
+          ],
+          "type": "string"
+        }
+      ],
+      "description": "Whether a file of a Record has text to show, and if not, why."
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/api/1/content.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "api": {
+      "type": "string"
+    },
+    "at": {
+      "description": "The Record the file is read from.",
+      "type": "string"
+    },
+    "body": {
+      "description": "The content of a text file.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "kind": {
+      "$ref": "#/$defs/ContentKind"
+    },
+    "name": {
+      "type": "string"
+    },
+    "path": {
+      "type": "string"
+    },
+    "repository": {
+      "type": "string"
+    },
+    "submodule": {
+      "description": "For a submodule, the Record of the other repository.",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "api",
+    "at",
+    "body",
+    "kind",
+    "name",
+    "path",
+    "repository",
+    "submodule"
+  ],
+  "title": "WebContent",
+  "type": "object"
+}

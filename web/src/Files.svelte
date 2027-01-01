@@ -4,8 +4,12 @@
     import Diff from "./Diff.svelte";
     import { figure, mark, STATUS } from "./task.ts";
 
-    let { files, source, split, layout, version, start = false }:
-        { files: WebFiles; source: string; split: boolean; layout: (split: boolean) => void; version: number; start?: boolean } = $props();
+    let { files, source, split, layout, version, start = false, page }:
+        {
+            files: WebFiles; source: string; split: boolean; layout: (split: boolean) => void; version: number; start?: boolean;
+            // Where a file is read as a whole; nothing for a file that has no such page.
+            page?: (file: WebFiles["files"][number]) => string | null;
+        } = $props();
     // What was clicked; the others stay as the list starts.
     let chosen = $state<Record<string, boolean>>({});
     const layouts = [["Unified", false], ["Side by side", true]] as const;
@@ -24,6 +28,8 @@
                 {#if mark(file)}<span class="change-unsaved">{mark(file)}</span>{/if}
                 <span class="file-count">{figure(file)}</span>
             </button>
+            {const whole = $derived(file.status === "deleted" || file.kind === "binary" || file.kind === "submodule" ? null : page?.(file))}
+            {#if whole}<a class="layout-button file-open" href={whole} aria-label="File {file.path}">File</a>{/if}
             {#if file.kind === "text"}
                 <span class="diff-tools" role="group" aria-label="Diff layout for {file.path}">
                     {#each layouts as [label, side]}

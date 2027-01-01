@@ -93,6 +93,8 @@ fn the_types_are_current() {
         ("WebEnds", stw_model::schema::web_ends(true)),
         ("WebRecords", stw_model::schema::web_records(true)),
         ("WebRecordPage", stw_model::schema::web_record(true)),
+        ("WebTree", stw_model::schema::web_tree(true)),
+        ("WebContent", stw_model::schema::web_content(true)),
     ];
     let mut shapes = std::collections::BTreeMap::new();
     for (_, schema) in &answers {

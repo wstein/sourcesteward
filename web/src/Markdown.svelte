@@ -2,8 +2,9 @@
 <script lang="ts">
     import { markdown, type Span } from "./markdown.ts";
 
-    let { text }: { text: string } = $props();
-    const blocks = $derived(markdown(text));
+    // A `document` is a file: it may begin with front matter.
+    let { text, document = false }: { text: string; document?: boolean } = $props();
+    const blocks = $derived(markdown(text, document));
 </script>
 
 {#snippet spans(list: Span[])}
@@ -11,7 +12,7 @@
         {#if span.t === "code"}<code>{span.s}</code>
         {:else if span.t === "strong"}<strong>{span.s}</strong>
         {:else if span.t === "em"}<em>{span.s}</em>
-        {:else if span.t === "a"}<a href={span.href} target="_blank" rel="noopener noreferrer">{span.s}</a>
+        {:else if span.t === "a"}<a href={span.href} target="_blank" rel="noopener noreferrer">{span.s}</a>{#if document && span.s !== span.href}{" "}<span class="link-target">({span.href})</span>{/if}
         {:else}{span.s}{/if}
     {/each}
 {/snippet}

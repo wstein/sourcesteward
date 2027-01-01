@@ -307,6 +307,14 @@ pub(super) fn tips(roots: &[PathBuf]) -> Vec<String> {
     found
 }
 
+/// A served repository at one of its Records.
+pub(super) struct Stand {
+    pub repo: gix::Repository,
+    pub name: String,
+    pub streams: Vec<WebLabelled>,
+    pub record: Option<ObjectId>,
+}
+
 #[derive(Default)]
 pub(super) struct Records {
     known: Mutex<HashMap<PathBuf, Graph>>,
@@ -420,6 +428,32 @@ impl Records {
             task: task.map(|(task, _)| task.web()),
             unassigned: task.is_some_and(|(_, unassigned)| *unassigned),
             files: parts.files,
+        })
+    }
+
+    /// The repository and the Record whose files are asked for: `at`, which the list of all Records must hold, or
+    /// without it HEAD. `None` in the inner value for a repository without a Record.
+    pub(super) fn stand(
+        &self,
+        roots: &[PathBuf],
+        numbers: &Numbers,
+        key: &str,
+        at: Option<&str>,
+    ) -> Option<Stand> {
+        let wanted = match at {
+            Some(text) => Some(ObjectId::from_hex(text.as_bytes()).ok()?),
+            None => None,
+        };
+        let (look, record) =
+            self.with(roots, numbers, key, "all", |look, _, order| match wanted {
+                Some(id) => order.contains(&id).then_some(Some(id)),
+                None => Some(look.repo.head_id().ok().map(|id| id.detach())),
+            })?;
+        Some(Stand {
+            repo: look.repo,
+            name: look.name,
+            streams: look.streams,
+            record,
         })
     }
 

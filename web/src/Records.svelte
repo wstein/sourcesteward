@@ -198,7 +198,7 @@
                                 <line x1={x(line.to)} y1="0" x2={x(line.to)} y2="100%" class={{ "record-more": shared(lane, { ...line, from: line.to }) }} data-series={task ? "" : undefined} style={hue(task)} />
                             {/each}
                         </svg>
-                        <Commit source="/api/v1/records/{at.repo}/{row.id}" {version} split={!!at.split} layout={split} />
+                        <Commit repo={at.repo} source="/api/v1/records/{at.repo}/{row.id}" {version} split={!!at.split} layout={split} />
                     </li>
                 {/if}
             {:else}

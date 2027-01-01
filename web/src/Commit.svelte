@@ -3,10 +3,11 @@
     import type { WebCommitPage } from "./api.gen.ts";
     import Copy from "./Copy.svelte";
     import Files from "./Files.svelte";
+    import { fileAt, formatFiles } from "./route.ts";
     import { stamp } from "./task.ts";
 
-    let { source, split, layout, version }:
-        { source: string; split: boolean; layout: (split: boolean) => void; version: number } = $props();
+    let { repo, source, split, layout, version }:
+        { repo: string; source: string; split: boolean; layout: (split: boolean) => void; version: number } = $props();
 
     let page = $state<WebCommitPage | null>(null);
     let trouble = $state("");
@@ -36,7 +37,8 @@
         <pre class="commit-message">{page.message}</pre>
         {#if page.message_cut}<p class="side-note">Message shortened.</p>{/if}
         {#if page.files}
-            <Files files={page.files} {source} {version} start {split} {layout} />
+            <Files files={page.files} {source} {version} start {split} {layout}
+                page={file => formatFiles(fileAt(repo, page!.record.id, file.path))} />
         {:else}
             <p class="side-note">The files of this Record are not read.</p>
         {/if}

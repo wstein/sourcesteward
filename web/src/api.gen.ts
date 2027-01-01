@@ -1,5 +1,6 @@
 // Generated from crates/stw-model by tests/web_types.rs. Do not edit.
 export type AgentTool = "claude" | "codex" | "grok" | "agy";
+export type ContentKind = "text" | "secret" | "binary" | "submodule" | "large" | "link" | "missing" | "unread";
 export type FileKind = "text" | "binary" | "submodule" | "large" | "secret" | "filtered" | "unread";
 export type FileStatus = "added" | "modified" | "deleted" | "renamed";
 export type LabelKind = "head" | "stream" | "branch" | "tag";
@@ -130,6 +131,11 @@ export interface WebTask {
   work: WebWork | null;
   worktree: string | null;
 }
+export interface WebTreeEntry {
+  path: string;
+  secret: boolean;
+  submodule: string | null;
+}
 export interface WebUncommitted {
   files: number | null;
   head: string | null;
@@ -214,4 +220,24 @@ export interface WebRecordPage {
   repository: string;
   task: WebRecordTask | null;
   unassigned: boolean;
+}
+export interface WebTree {
+  api: string;
+  at: string | null;
+  cut: boolean;
+  entries: WebTreeEntry[];
+  name: string;
+  repository: string;
+  streams: WebLabelled[];
+  unnamed: number;
+}
+export interface WebContent {
+  api: string;
+  at: string;
+  body: string | null;
+  kind: ContentKind;
+  name: string;
+  path: string;
+  repository: string;
+  submodule: string | null;
 }

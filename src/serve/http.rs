@@ -1,4 +1,5 @@
 //! The HTTP surface: GET only, for this machine's own browser only.
+use super::files;
 use super::numbers::Numbers;
 use super::records::{self, Records};
 use super::shown;
@@ -88,6 +89,8 @@ pub(super) fn serve(port: u16, roots: Vec<PathBuf>) -> Result<u8> {
                 "/api/v1/tasks/{repo}/{task}/records/{record}/diff/{file}",
                 get(commit_diff),
             )
+            .route("/api/v1/files/{repo}", get(file_tree))
+            .route("/api/v1/files/{repo}/content", get(file_content))
             .route("/api/v1/records/{repo}", get(record_log))
             .route("/api/v1/records/{repo}/{record}", get(record_page))
             .route(
@@ -190,6 +193,36 @@ async fn record_log(
     let wanted = records::Wanted::parse(query.as_deref().unwrap_or_default());
     answer(app, move |app| {
         app.records.log(&app.roots, &app.numbers, &repo, &wanted)
+    })
+    .await
+}
+
+async fn file_tree(
+    State(app): State<Arc<App>>,
+    Path(repo): Path<String>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let wanted = files::Wanted::parse(query.as_deref().unwrap_or_default());
+    answer(app, move |app| {
+        let stand = app
+            .records
+            .stand(&app.roots, &app.numbers, &repo, wanted.at.as_deref())?;
+        files::tree(&repo, stand)
+    })
+    .await
+}
+
+async fn file_content(
+    State(app): State<Arc<App>>,
+    Path(repo): Path<String>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let wanted = files::Wanted::parse(query.as_deref().unwrap_or_default());
+    answer(app, move |app| {
+        let stand = app
+            .records
+            .stand(&app.roots, &app.numbers, &repo, wanted.at.as_deref())?;
+        files::content(&repo, stand, wanted.path.as_deref()?)
     })
     .await
 }

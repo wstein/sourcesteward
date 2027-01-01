@@ -161,6 +161,12 @@ pub fn web_records(closed: bool) -> Value {
 pub fn web_record(closed: bool) -> Value {
     generate::<web::WebRecordPage>(closed)
 }
+pub fn web_tree(closed: bool) -> Value {
+    generate::<web::WebTree>(closed)
+}
+pub fn web_content(closed: bool) -> Value {
+    generate::<web::WebContent>(closed)
+}
 pub fn web_ends(closed: bool) -> Value {
     generate::<web::WebEnds>(closed)
 }
@@ -267,6 +273,8 @@ pub fn files() -> Vec<(&'static str, Value)> {
         ("api/1/ends.json", web_ends(false)),
         ("api/1/records.json", web_records(false)),
         ("api/1/record.json", web_record(false)),
+        ("api/1/tree.json", web_tree(false)),
+        ("api/1/content.json", web_content(false)),
         (
             "model/1/repository.json",
             generate::<repository::Repository>(false),

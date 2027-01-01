@@ -5,7 +5,7 @@
     import Files from "./Files.svelte";
     import Markdown from "./Markdown.svelte";
     import { number, series } from "./model.ts";
-    import { formatRecords, type RecordsRoute } from "./route.ts";
+    import { fileAt, files as browse, formatFiles, formatRecords, type RecordsRoute } from "./route.ts";
     import { stamp } from "./task.ts";
 
     let { at, version }: { at: RecordsRoute; version: number } = $props();
@@ -48,6 +48,7 @@
             {#each page.labels as label (label.kind + label.name)}<span class="record-label" data-kind={label.kind} title={label.kind}>{label.name}</span>{/each}
             {#if page.unassigned}<span class="change-unsaved">Not assigned to this Task yet</span>{/if}
             {#if page.task}<a class="change-id" data-series style:--series-hue={series(page.task.id).hue} style:--series-lightness="{series(page.task.id).lightness}%" href="#task={at.repo}/{page.task.id}" title={page.task.title ?? "Not readable"}>{page.task.short}</a> <span>{page.task.title ?? ""}</span>{/if}
+            <a href={formatFiles(browse(at.repo, page.record.id))}>Browse files</a>
             <span>{number(page.record.files)} file{page.record.files === 1 ? "" : "s"} <span class="add">+{number(page.record.added)}</span>/<span class="del">−{number(page.record.removed)}</span></span>
         </p>
         {#each [["Parent", page.parents], ["Child", page.children]] as const as [name, ids]}
@@ -62,6 +63,7 @@
     {#if page.parents.length > 1}<p class="side-note">A merge: the files are compared with the first parent.</p>{/if}
     {#if page.files}
         <Files files={page.files} {source} {version} start split={!!at.split}
+            page={file => formatFiles(fileAt(at.repo, at.record!, file.path))}
             layout={split => { location.hash = formatRecords({ ...at, split }); }} />
     {:else}
         <p class="side-note">The files of this Record are not read.</p>

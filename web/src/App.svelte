@@ -2,6 +2,8 @@
 <script lang="ts">
     import { onMount } from "svelte";
     import type { Overview } from "./api.gen.ts";
+    import Browse from "./Browse.svelte";
+    import FileView from "./FileView.svelte";
     import Fold from "./Fold.svelte";
     import { folds } from "./folds.svelte.ts";
     import Log from "./Log.svelte";
@@ -12,7 +14,7 @@
     import Records from "./Records.svelte";
     import RecordsFilter from "./RecordsFilter.svelte";
     import RecordView from "./RecordView.svelte";
-    import { formatLog, formatRecords, parse, parseLog, parseRecords, records, switched } from "./route.ts";
+    import { files, formatFiles, formatLog, formatRecords, parse, parseFiles, parseLog, parseRecords, records, switched } from "./route.ts";
     import Row from "./Row.svelte";
     import TaskView from "./TaskView.svelte";
     import Waits from "./Waits.svelte";
@@ -37,12 +39,13 @@
     let route = $state(parse(location.hash));
     let filter = $state(parseLog(location.hash));
     let graph = $state(parseRecords(location.hash));
+    let browsed = $state(parseFiles(location.hash));
     // Where "Go to" leads, told by the list.
     let jumps = $state.raw<{ name: string; record: string }[]>([]);
     // The repository whose pages the second line leads to. A change of it changes no other page.
     const REPO_KEY = "stw-overview-repository";
     // svelte-ignore state_referenced_locally
-    let chosen = $state(graph?.repo ?? route?.repo ?? (() => { try { return localStorage.getItem(REPO_KEY); } catch { return null; } })() ?? "");
+    let chosen = $state(graph?.repo ?? browsed?.repo ?? route?.repo ?? (() => { try { return localStorage.getItem(REPO_KEY); } catch { return null; } })() ?? "");
     const repository = $derived(overview?.repositories.find(repo => repo.key === chosen) ?? overview?.repositories[0]);
     function select(key: string) {
         chosen = key;
@@ -52,6 +55,7 @@
         select(key);
         // Only a page of a repository moves with it; its own filter stays as it is.
         if (graph) location.hash = formatRecords(switched(graph, key));
+        if (browsed) location.hash = formatFiles(files(key));
         drawer = false;
     }
     // The head line leads back to the filter that was last shown.
@@ -70,7 +74,9 @@
         route = parse(location.hash);
         filter = parseLog(location.hash);
         graph = parseRecords(location.hash);
-        if (graph || route) select((graph ?? route)!.repo);
+        browsed = parseFiles(location.hash);
+        const named = graph ?? browsed ?? route;
+        if (named) select(named.repo);
         if (filter) logAddress = formatLog(filter);
         drawer = false;
     }
@@ -124,14 +130,14 @@
     });
 </script>
 
-<svelte:head><title>{NAME} · {route ? route.task.slice(0, 4) : graph ? "Records" : filter ? "Tasks" : "Overview"}</title></svelte:head>
+<svelte:head><title>{NAME} · {route ? route.task.slice(0, 4) : graph ? "Records" : browsed ? "Files" : filter ? "Tasks" : "Overview"}</title></svelte:head>
 <svelte:window onhashchange={navigate} onkeydown={event => { if (event.key === "Escape") drawer = false; }} />
 
 <div class="toolbar">
     <div class="bar-row">
         <span class="app-name">{NAME}{overview?.workspace && overview.repositories.length > 1 ? " · " + overview.workspace : ""}</span>
         <nav class="pages" aria-label="Workspace">
-            <a href="#overview" aria-current={filter || graph ? undefined : "page"}>Overview</a>
+            <a href="#overview" aria-current={filter || graph || browsed ? undefined : "page"}>Overview</a>
             <a href={logAddress} aria-current={filter ? "page" : undefined}>Tasks</a>
         </nav>
     </div>
@@ -140,13 +146,14 @@
             <span class="repo-name" title="Repository">{repository.name}</span>
             <nav class="repo-pages" aria-label="Repository">
                 <a href={formatRecords(records(repository.key))} aria-current={graph ? "page" : undefined}>Records</a>
+                <a href={formatFiles(files(repository.key))} aria-current={browsed ? "page" : undefined}>Files</a>
             </nav>
         </div>
     {/if}
     {#if filter}<LogFilter {filter} />{/if}
     {#if graph && !graph.record}<RecordsFilter at={graph} {jumps} />{/if}
 </div>
-<div id="shell" data-task={route || filter || graph ? "open" : "none"} data-side={folded ? "folded" : "shown"} data-drawer={drawer ? "open" : "closed"}>
+<div id="shell" data-task={route || filter || graph || browsed ? "open" : "none"} data-side={folded ? "folded" : "shown"} data-drawer={drawer ? "open" : "closed"}>
 <nav id="side" aria-label="Overview">
 {#if trouble}
     <p class="side-note wait-warning" role="status">stw serve does not answer ({trouble}){overview ? "; this is what it said before" : ""}.</p>
@@ -216,6 +223,16 @@
                 {/snippet}
             </svelte:boundary>
         {/key}
+    {:else if browsed}
+        <svelte:boundary>
+            {#key browsed.repo + "/" + browsed.single}
+                {#if browsed.single && browsed.record}{#key browsed.path + browsed.record}<FileView at={browsed} record={browsed.record} {version} />{/key}
+                {:else}<Browse at={browsed} {version} />{/if}
+            {/key}
+            {#snippet failed(error)}
+                <p class="side-note wait-warning" role="alert">This page cannot show the answer of stw serve: {String(error)}</p>
+            {/snippet}
+        </svelte:boundary>
     {:else if graph}
         <svelte:boundary>
             {#key graph.repo}

@@ -80,3 +80,38 @@ export const switched = (at: RecordsRoute, repo: string): RecordsRoute => ({ ...
 
 /** Where the server answers about this Task. */
 export const address = (route: Pick<Route, "repo" | "task">) => "/api/v1/tasks/" + route.repo + "/" + route.task;
+
+/** The files of a repository, or one of them. `single` is the page of one file, opened from a Record; else the list
+ * stands beside it. Without `record` the Record is HEAD. */
+export interface FilesRoute {
+    repo: string; record: string | null; path: string | null; view: View | null; line: number | null; single: boolean;
+}
+export const VIEWS = ["preview", "file"] as const;
+export type View = (typeof VIEWS)[number];
+
+export function parseFiles(hash: string): FilesRoute | null {
+    const found = new URLSearchParams(hash.replace(/^#/, ""));
+    const single = found.has("file");
+    const repo = found.get(single ? "file" : "files") ?? "";
+    const path = found.get("path") || null;
+    const record = found.get("record");
+    const line = Number(found.get("line"));
+    if (!KEY.test(repo) || (single && !path)) return null;
+    return {
+        repo, path, single, record: record !== null && COMMIT.test(record) ? record : null,
+        view: VIEWS.find(view => view === found.get("view")) ?? null,
+        line: Number.isSafeInteger(line) && line > 0 ? line : null,
+    };
+}
+
+export const formatFiles = (at: FilesRoute) => (at.single ? "#file=" : "#files=") + at.repo
+    + (at.record ? "&record=" + at.record : "") + (at.path ? "&path=" + encodeURIComponent(at.path) : "")
+    + (at.view ? "&view=" + at.view : "") + (at.line ? "&line=" + at.line : "");
+
+/** The files of a repository at HEAD, or at a Record of it. */
+export const files = (repo: string, record: string | null = null): FilesRoute =>
+    ({ repo, record, path: null, view: null, line: null, single: false });
+
+/** The page of one file at one Record. */
+export const fileAt = (repo: string, record: string, path: string): FilesRoute =>
+    ({ repo, record, path, view: null, line: null, single: true });

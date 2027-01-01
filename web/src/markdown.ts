@@ -9,7 +9,7 @@ export type Block =
     | { t: "hr" }
     | { t: "table"; head: Span[][]; rows: Span[][][] };
 
-const INLINE = /`([^`]+)`|\*\*([^*]+)\*\*|__([^_]+)__|\*([^*\s][^*]*)\*|\[([^\]]+)\]\(([^()\s]*(?:\([^()]*\))?)\)|(https?:\/\/[^\s<>()]+)/g;
+const INLINE = /!\[([^\]]*)\]\([^()\s]*(?:\([^()]*\))?[^()]*\)|`([^`]+)`|\*\*([^*]+)\*\*|__([^_]+)__|\*([^*\s][^*]*)\*|\[([^\]]+)\]\(([^()\s]*(?:\([^()]*\))?)\)|(https?:\/\/[^\s<>()]+)/g;
 
 /** Only web addresses become links. */
 const link = (text: string, href: string): Span =>
@@ -20,8 +20,9 @@ export function inline(text: string): Span[] {
     let at = 0;
     for (const found of text.matchAll(INLINE)) {
         if (found.index > at) out.push({ t: "text", s: text.slice(at, found.index) });
-        const [all, code, strong, under, em, label, href, bare] = found;
-        out.push(code !== undefined ? { t: "code", s: code }
+        const [all, image, code, strong, under, em, label, href, bare] = found;
+        // A picture is not loaded: its name stands for it.
+        out.push(image !== undefined ? { t: "text", s: "[image: " + image + "]" } : code !== undefined ? { t: "code", s: code }
             : strong ?? under ? { t: "strong", s: (strong ?? under)! }
                 : em !== undefined ? { t: "em", s: em }
                     : label !== undefined ? link(label, href!) : link(bare!, bare!));
@@ -35,10 +36,12 @@ const ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const cells = (line: string) => line.trim().replace(/^\||\|$/g, "").split("|").map(cell => inline(cell.trim()));
 const starts = (line: string) => /^(#{1,6}\s|```|>|\s*([-*+]|\d+[.)])\s|(-{3,}|\*{3,})\s*$)/.test(line);
 
-export function markdown(text: string): Block[] {
-    const lines = text.split("\n");
+export function markdown(text: string, document = false): Block[] {
+    const lines = text.split("\n").map(line => line.replace(/\r$/, ""));
     const out: Block[] = [];
-    for (let at = 0; at < lines.length;) {
+    const matter = document && lines[0] === "---" ? lines.indexOf("---", 1) : -1;
+    if (matter > 0) out.push({ t: "code", s: lines.slice(0, matter + 1).join("\n") });
+    for (let at = matter + 1; at < lines.length;) {
         const line = lines[at];
         const heading = /^(#{1,6})\s+(.*)$/.exec(line);
         const item = ITEM.exec(line);

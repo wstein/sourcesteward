@@ -1980,3 +1980,92 @@ fn a_finished_task_whose_records_are_copied_or_none_is_done() {
     assert_eq!(task(&none)["state"], "finished", "{found}");
     assert_eq!(task(&none)["records"], 0, "{found}");
 }
+
+#[test]
+fn the_files_of_a_record_are_listed_and_read() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    let write = |path: &str, data: &[u8]| {
+        let file = one.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, data).unwrap();
+    };
+    write("src/b.txt", b"one\ntwo\n");
+    write("logo.png", b"not listed");
+    write(".env", b"TOKEN=hidden\n");
+    write("raw", b"a\0b");
+    write("long", "x\n".repeat(10_001).as_bytes());
+    write("big", &vec![b'x'; 1024 * 1024 + 1]);
+    std::os::unix::fs::symlink("src/b.txt", one.join("link")).unwrap();
+    git(&one, &["add", "-A", "-f"]);
+    let head = git(&one, &["rev-parse", "HEAD"]);
+    git(
+        &one,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{head},part"),
+        ],
+    );
+    git(&one, &["commit", "-q", "-m", "files"]);
+    let first = git(&one, &["rev-parse", "HEAD"]);
+    std::fs::write(one.join("src/b.txt"), "changed\n").unwrap();
+    git(&one, &["commit", "-q", "-m", "later", "src/b.txt"]);
+
+    let server = Server::start(&[&one]);
+    let key = server.overview()["repositories"][0]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let list = |query: &str| server.get(&format!("/api/v1/files/{key}{query}"));
+    let content = |query: &str| {
+        server
+            .get(&format!("/api/v1/files/{key}/content?{query}"))
+            .1
+    };
+    let (status, found) = list("");
+    assert_eq!(status, 200);
+    assert_eq!(found["at"], git(&one, &["rev-parse", "HEAD"]), "{found}");
+    let entries = found["entries"].as_array().unwrap();
+    let paths: Vec<_> = entries
+        .iter()
+        .map(|e| e["path"].as_str().unwrap())
+        .collect();
+    for path in [".env", "big", "long", "part", "raw", "src/b.txt"] {
+        assert!(paths.contains(&path), "{found}");
+    }
+    assert!(
+        !paths.contains(&"logo.png") && !paths.contains(&"link"),
+        "{found}"
+    );
+    let entry = |path: &str| entries.iter().find(|e| e["path"] == path).unwrap();
+    assert_eq!(entry(".env")["secret"], true);
+    assert_eq!(entry("part")["submodule"], head.as_str());
+    assert_eq!(entry("raw")["secret"], false);
+
+    assert_eq!(content("path=src/b.txt")["body"], "changed\n");
+    assert_eq!(
+        content(&format!("at={first}&path=src%2Fb.txt"))["body"],
+        "one\ntwo\n"
+    );
+    for (path, kind) in [
+        (".env", "secret"),
+        ("raw", "binary"),
+        ("long", "large"),
+        ("big", "large"),
+        ("part", "submodule"),
+        ("link", "link"),
+        ("src", "missing"),
+        ("no", "missing"),
+    ] {
+        let found = content(&format!("path={path}"));
+        assert_eq!(found["kind"], kind, "{found}");
+        assert!(found["body"].is_null(), "{found}");
+    }
+    // Only a Record of the list is read.
+    let loose = git(&one, &["commit-tree", "-m", "loose", "HEAD^{tree}"]);
+    assert_eq!(list(&format!("?at={loose}")).0, 404);
+    assert_eq!(list("?at=zz").0, 404);
+    assert_eq!(server.get("/api/v1/files/local-0000").0, 404);
+}

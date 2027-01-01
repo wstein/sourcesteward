@@ -488,3 +488,36 @@ button.side-repo-name[aria-pressed="true"] > span:first-child { font-weight: 700
     .record-preview > :not(span, svg) { grid-column: 2 / -1; }
 }
 .log-copies { margin-inline-start: .25rem; font-size: .75rem; color: var(--muted); }
+
+/* The files of one Record: the list beside the file, above it on a narrow screen. */
+.browse { display: grid; grid-template-columns: minmax(15rem, 25%) minmax(0, 1fr); gap: .8rem; align-items: start; }
+.tree { position: sticky; top: .5rem; max-height: calc(100vh - 1rem); overflow: auto; border: 1px solid var(--line); border-radius: .5rem; padding: .3rem .5rem; }
+.tree-head { position: sticky; top: -.3rem; z-index: 1; background: var(--card); display: flex; justify-content: space-between; align-items: center; gap: .5rem; border-bottom: 1px solid var(--line); padding-block: .3rem; }
+.tree-head h1 { font-size: 1rem; margin: .1rem 0; }
+.tree-head select { font: inherit; max-width: 60%; }
+.tree ul { list-style: none; margin: 0; padding: 0; }
+.tree ul ul { padding-inline-start: .6rem; margin-inline-start: .5rem; border-inline-start: 1px solid var(--line); }
+#task .tree-folder { display: block; width: 100%; text-align: start; border: 0; background: none; padding: .15rem .3rem; font-weight: 650; }
+.tree-file { scroll-margin-top: 2.6rem; display: block; padding: .15rem .3rem .15rem 1.2rem; color: inherit; text-decoration: none; border-radius: .3rem; overflow-wrap: anywhere; unicode-bidi: isolate; }
+a.tree-file:hover { background: var(--quiet-bg); }
+.tree-file[aria-current] { background: var(--commit-bg); color: var(--commit-fg); font-weight: 650; }
+.tree-submodule { color: var(--muted); }
+.tree-secret { margin-inline-start: .4rem; font-size: .7rem; color: var(--muted); border: 1px solid var(--line); border-radius: .3rem; padding: 0 .25rem; }
+.file-page { min-width: 0; }
+.browse-file .file-page { border: 1px solid var(--line); border-radius: .5rem; padding: .5rem .7rem; }
+.link-target { color: var(--muted); overflow-wrap: anywhere; }
+.file-page-head { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-bottom: .4rem; }
+.file-page-head h2 { font-size: 1rem; margin: 0; overflow-wrap: anywhere; unicode-bidi: isolate; }
+.file-page-head .diff-tools { margin-inline-start: auto; }
+a.layout-button { color: inherit; text-decoration: none; }
+#task .diff-tools a.layout-button[aria-current] { background: var(--commit-bg); color: var(--commit-fg); }
+.file-open { font-size: .75rem; border: 1px solid var(--line); border-radius: .35rem; padding: .12rem .45rem; background: var(--page); }
+.source { border: 1px solid var(--line); border-radius: .3rem; font: .78rem/1.4 ui-monospace, monospace; tab-size: 4; padding-block: .15rem; }
+.source-line { display: grid; grid-template-columns: calc(var(--digits) + 1rem) minmax(0, 1fr); content-visibility: auto; contain-intrinsic-size: auto 1.1rem; }
+.source-line[data-wanted] { outline: 2px solid var(--series-color, var(--muted)); background: var(--commit-bg); }
+.source-number { text-align: end; padding-inline-end: .4rem; color: var(--muted); text-decoration: none; background: var(--quiet-bg); user-select: none; }
+.source-code { white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: isolate; padding-inline-start: .5rem; }
+@media (max-width: 700px) {
+  .browse { grid-template-columns: minmax(0, 1fr); }
+  .tree { position: static; max-height: 32vh; }
+}

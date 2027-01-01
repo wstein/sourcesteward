@@ -381,3 +381,62 @@ record!(WebRecordPage {
     unassigned:bool,
     files:Option<WebFiles>
 });
+
+// One file of a Record in the list of its files.
+record!(WebTreeEntry {
+    /// From the top of the repository, with `/` between the names.
+    path:String,
+    /// The Record of another repository that stands at this path.
+    submodule:Option<String>,
+    /// A secret name: the name is listed, the content is not shown.
+    secret:bool
+});
+
+// The files of one Record. Symbolic links and files that are never text, by their ending, are not listed.
+record!(WebTree {
+    api:String,
+    repository:String,
+    name:String,
+    /// The Record whose files these are; absent in a repository without one.
+    at:Option<String>,
+    /// Streams of the repository, by name.
+    streams:Vec<WebLabelled>,
+    entries:Vec<WebTreeEntry>,
+    /// More files than are listed.
+    cut:bool,
+    /// Files whose names are not UTF-8; they are not listed.
+    unnamed:u64
+});
+
+/// Whether a file of a Record has text to show, and if not, why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ContentKind {
+    Text,
+    Secret,
+    Binary,
+    /// More than 1 MiB or 10,000 lines.
+    Large,
+    Submodule,
+    /// A symbolic link.
+    Link,
+    /// No file of this Record has the path.
+    Missing,
+    /// The content cannot be read here.
+    Unread,
+}
+
+// One file of a Record.
+record!(WebContent {
+    api:String,
+    repository:String,
+    name:String,
+    /// The Record the file is read from.
+    at:String,
+    path:String,
+    kind:ContentKind,
+    /// The content of a text file.
+    body:Option<String>,
+    /// For a submodule, the Record of the other repository.
+    submodule:Option<String>
+});

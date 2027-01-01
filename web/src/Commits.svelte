@@ -29,7 +29,7 @@
                     </span>
                     <span class="commit-author">{commit.author}</span>
                 </a>
-                {#if open}<Commit source="{address(route)}/records/{commit.id}" {version} split={!!route.split}
+                {#if open}<Commit repo={route.repo} source="{address(route)}/records/{commit.id}" {version} split={!!route.split}
                     layout={split => { location.hash = format({ ...route, split }); }} />{/if}
             </div>
         </li>

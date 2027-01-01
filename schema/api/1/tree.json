@@ -1,0 +1,99 @@
+{
+  "$defs": {
+    "WebLabelled": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "record": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "record"
+      ],
+      "type": "object"
+    },
+    "WebTreeEntry": {
+      "properties": {
+        "path": {
+          "description": "From the top of the repository, with `/` between the names.",
+          "type": "string"
+        },
+        "secret": {
+          "description": "A secret name: the name is listed, the content is not shown.",
+          "type": "boolean"
+        },
+        "submodule": {
+          "description": "The Record of another repository that stands at this path.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "secret",
+        "submodule"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/api/1/tree.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "api": {
+      "type": "string"
+    },
+    "at": {
+      "description": "The Record whose files these are; absent in a repository without one.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "cut": {
+      "description": "More files than are listed.",
+      "type": "boolean"
+    },
+    "entries": {
+      "items": {
+        "$ref": "#/$defs/WebTreeEntry"
+      },
+      "type": "array"
+    },
+    "name": {
+      "type": "string"
+    },
+    "repository": {
+      "type": "string"
+    },
+    "streams": {
+      "description": "Streams of the repository, by name.",
+      "items": {
+        "$ref": "#/$defs/WebLabelled"
+      },
+      "type": "array"
+    },
+    "unnamed": {
+      "description": "Files whose names are not UTF-8; they are not listed.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "api",
+    "at",
+    "cut",
+    "entries",
+    "name",
+    "repository",
+    "streams",
+    "unnamed"
+  ],
+  "title": "WebTree",
+  "type": "object"
+}
