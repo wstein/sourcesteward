@@ -322,8 +322,8 @@ record!(WebRecordRow {
     task:Option<WebRecordTask>,
     /// A commit of the Task's checkout that is not assigned to it yet.
     unassigned:bool,
-    /// A Stream holds it.
-    on_stream:bool,
+    /// A Stream holds it; absent when it is not known, which it can be past the limit of the list.
+    on_stream:Option<bool>,
     /// No listed commit follows it.
     tip:bool
 });

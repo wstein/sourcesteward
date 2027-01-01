@@ -178,6 +178,8 @@
                         {/each}
                         {#if row.on_stream}
                             <rect class="record-node" data-series={row.task ? "" : undefined} style={hue(row.task)} x={x(lane.col) - 4} y={ROW / 2 - 4} width="8" height="8" />
+                        {:else if row.on_stream === null}
+                            <path class="record-node" data-series={row.task ? "" : undefined} style={hue(row.task)} d="M{x(lane.col)} {ROW / 2 - 5}l5 5-5 5-5-5z" />
                         {:else}
                             <circle class="record-node" data-series={row.task ? "" : undefined} style={hue(row.task)} data-unassigned={row.unassigned || undefined} cx={x(lane.col)} cy={ROW / 2} r="4.5" />
                         {/if}
@@ -225,6 +227,9 @@
         <ul class="record-legend" aria-label="Legend">
             <li><svg width="12" height="12" aria-hidden="true"><rect class="record-node" x="2" y="2" width="8" height="8" /></svg>On a Stream</li>
             <li><svg width="12" height="12" aria-hidden="true"><circle class="record-node" cx="6" cy="6" r="4.5" /></svg>Not on a Stream</li>
+            {#if found.records.some(row => row.on_stream === null)}
+                <li><svg width="12" height="12" aria-hidden="true"><path class="record-node" d="M6 1l5 5-5 5-5-5z" /></svg>Not known whether on a Stream</li>
+            {/if}
             <li><svg width="12" height="12" aria-hidden="true"><circle class="record-node" cx="6" cy="6" r="4.5" /><circle class="record-dot" cx="6" cy="6" r="1.8" /></svg>Tip</li>
             <li><svg width="12" height="12" aria-hidden="true"><circle class="record-node" data-unassigned="true" cx="6" cy="6" r="4.5" /></svg>Not assigned to this Task yet</li>
             <li><span class="record-abandoned">✕</span>Abandoned Task</li>

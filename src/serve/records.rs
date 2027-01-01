@@ -172,16 +172,51 @@ impl Graph {
         self.order.clone()
     }
 
-    /// What `tips` reach among the commits read.
-    fn reach(&self, tips: impl Iterator<Item = ObjectId>) -> HashSet<ObjectId> {
+    /// What `tips` reach among the commits read, and whether that is all they reach: past the limit it may not be.
+    fn reach(&self, tips: impl Iterator<Item = ObjectId>) -> (HashSet<ObjectId>, bool) {
         let mut found = HashSet::new();
+        let mut complete = true;
         let mut next: Vec<ObjectId> = tips.collect();
         while let Some(id) = next.pop() {
             let Some(node) = self.commits.get(&id) else {
+                // Below a shallow border there is nothing that could be listed.
+                complete &= !self.cut;
                 continue;
             };
             if found.insert(id) {
                 next.extend(&node.parents);
+            }
+        }
+        (found, complete)
+    }
+
+    /// Of a commit of the order: whether a Stream with one of these `heads` holds it, where that is known.
+    fn on_stream(&self, heads: &HashSet<ObjectId>) -> impl Fn(&ObjectId) -> Option<bool> {
+        let (reached, complete) = self.reach(heads.iter().copied());
+        let later = if complete {
+            HashSet::new()
+        } else {
+            self.after(heads)
+        };
+        move |id| {
+            if reached.contains(id) {
+                Some(true)
+            } else {
+                (complete || later.contains(id)).then_some(false)
+            }
+        }
+    }
+
+    /// Of the order: the commits that follow one of `tips`, which can therefore not be among what those reach.
+    fn after(&self, tips: &HashSet<ObjectId>) -> HashSet<ObjectId> {
+        let mut found = HashSet::new();
+        for id in self.order.iter().rev() {
+            let parents = &self.commits[id].parents;
+            if parents
+                .iter()
+                .any(|parent| tips.contains(parent) || found.contains(parent))
+            {
+                found.insert(*id);
             }
         }
         found
@@ -307,10 +342,10 @@ impl Records {
                 };
             let from = wanted.from.unwrap_or(0).min(found.len());
             let limit = wanted.limit.unwrap_or(PAGE).min(PAGE);
-            let on_stream = graph.reach(
-                (look.streams.iter())
-                    .filter_map(|stream| ObjectId::from_hex(stream.record.as_bytes()).ok()),
-            );
+            let heads: HashSet<ObjectId> = (look.streams.iter())
+                .filter_map(|stream| ObjectId::from_hex(stream.record.as_bytes()).ok())
+                .collect();
+            let on_stream = graph.on_stream(&heads);
             Some(WebRecords {
                 api: "v1".into(),
                 repository: key.to_owned(),
@@ -320,7 +355,7 @@ impl Records {
                     .take(limit)
                     .map(|id| {
                         let mut row = row(look, &graph.commits[id], *id);
-                        row.on_stream = on_stream.contains(id);
+                        row.on_stream = on_stream(id);
                         row.tip = !graph.followed.contains(id);
                         row
                     })
@@ -435,7 +470,7 @@ fn row(look: &Look, node: &Node, id: ObjectId) -> WebRecordRow {
         labels: look.labels.get(&id).cloned().unwrap_or_default(),
         task: task.map(|(task, _)| task.web()),
         unassigned: task.is_some_and(|(_, unassigned)| *unassigned),
-        on_stream: false,
+        on_stream: None,
         tip: false,
     }
 }
@@ -711,5 +746,37 @@ mod tests {
             .log(&[path], &numbers, &key, &Wanted::default())
             .unwrap();
         assert_eq!((found.total, found.cut, found.shallow), (1, true, false));
+    }
+
+    #[test]
+    fn past_the_limit_a_record_is_not_said_to_be_off_the_stream_without_proof() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = gix::init(temp.path()).unwrap();
+        let mut main = vec![commit(&repo, 100, &[])];
+        for at in 1..6 {
+            main.push(commit(&repo, 100 + at, &[main[main.len() - 1]]));
+        }
+        let ahead = commit(&repo, 200, &[main[5]]);
+        let beside = commit(&repo, 90, &[main[0]]);
+        // A tag on the Stream, deeper than the limit lets the walk go.
+        let tips = [main[5], ahead, main[1], beside];
+        let heads = HashSet::from([main[5]]);
+        let mut graph = Graph {
+            most: Some(5),
+            ..Graph::default()
+        };
+        graph.ordered(&repo, &tips);
+        assert!(graph.cut);
+        let on = graph.on_stream(&heads);
+        assert_eq!(on(&main[5]), Some(true));
+        assert_eq!(on(&ahead), Some(false));
+        assert_eq!(on(&main[1]), None);
+        assert_eq!(on(&beside), None);
+        // With the whole Stream read, what it does not hold is known to be off it.
+        graph.most = None;
+        graph.made_for = None;
+        graph.ordered(&repo, &tips);
+        let on = graph.on_stream(&heads);
+        assert_eq!((on(&main[1]), on(&beside)), (Some(true), Some(false)));
     }
 }

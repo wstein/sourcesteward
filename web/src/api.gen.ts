@@ -65,7 +65,7 @@ export interface WebRecordRow {
   author: string;
   id: string;
   labels: WebLabel[];
-  on_stream: boolean;
+  on_stream: boolean | null;
   parents: string[];
   subject: string;
   task: WebRecordTask | null;

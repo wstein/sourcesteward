@@ -63,8 +63,11 @@
           "type": "array"
         },
         "on_stream": {
-          "description": "A Stream holds it.",
-          "type": "boolean"
+          "description": "A Stream holds it; absent when it is not known, which it can be past the limit of the list.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "parents": {
           "items": {
