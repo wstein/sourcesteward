@@ -1665,3 +1665,19 @@ fn the_numbers_of_an_ended_task_are_counted_from_its_records_on_demand() {
     assert_eq!(numbers(&open).0, 404);
     assert_eq!(numbers("nosuchtask").0, 404);
 }
+
+#[test]
+fn with_only_the_first_record_on_the_stream_not_all_records_are_there() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    stw(&one, &["init"]);
+    let (id, tree) = started(&one, "half", "starter");
+    write_record(&tree, "starter", "a");
+    let first = git(&tree, &["rev-parse", "HEAD"]);
+    write_record(&tree, "starter", "b");
+    git(&one, &["merge", "-q", "--ff-only", &first]);
+    git(&tree, &["reset", "-q", "--hard", &first]);
+    let server = Server::start(&[&one]);
+    let (_, page) = server.get(&server.task(&id));
+    assert_eq!(page["sync"]["records_apart"], true, "{page}");
+}
