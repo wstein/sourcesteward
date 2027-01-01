@@ -192,7 +192,11 @@ impl Active {
         &self,
         repo: &gix::Repository,
         record: Oid,
-    ) -> Result<(ObjectId, crate::task_storage::Id)> {
+    ) -> Result<(
+        ObjectId,
+        crate::task_storage::Id,
+        Option<crate::task_storage::TaskRef>,
+    )> {
         if !self
             .task
             .records
@@ -216,7 +220,7 @@ impl Active {
                 "Record ownership is not recorded in Task state",
             ));
         }
-        Ok((self.old, saved.id))
+        Ok((self.old, saved.id, saved.predecessor))
     }
 }
 

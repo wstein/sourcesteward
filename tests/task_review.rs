@@ -5554,3 +5554,155 @@ fn f06f_reply_id_is_not_a_finding_id() {
         review
     );
 }
+// A predecessor is installed only in this isolated repository; no follow-up CLI exists yet.
+fn set_fixture_predecessor(
+    f: &Fixture,
+    successor: &str,
+    predecessor: stw::task_storage::Id,
+    repository: stw::task_storage::Id,
+) -> String {
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let path = format!("tasks/{}/{successor}.cbor", &successor[..2]);
+    let output = Command::new("git")
+        .current_dir(&f.root)
+        .args(["show", &format!("{state}:{path}")])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stw::task_storage::Document::Known(stw::task_storage::Entry::Task(mut task)) =
+        stw::task_storage::Document::read(&output.stdout).unwrap()
+    else {
+        panic!("expected Task")
+    };
+    task.predecessor = Some(stw::task_storage::TaskRef {
+        repository,
+        task: predecessor,
+    });
+    let task_path = f._dir.path().join("f05a-task.cbor");
+    std::fs::write(
+        &task_path,
+        stw::task_storage::Entry::Task(task).bytes().unwrap(),
+    )
+    .unwrap();
+    let blob = f.git(&f.root, &["hash-object", "-w", task_path.to_str().unwrap()]);
+    let index = f._dir.path().join("f05a-index");
+    let git_index = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&f.root)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git_index(&["read-tree", &state]);
+    git_index(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{blob},{path}"),
+    ]);
+    let tree = git_index(&["write-tree"]);
+    let new = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &state,
+            "-m",
+            "fixture follow-up",
+        ],
+    );
+    f.git(&f.root, &["update-ref", "refs/stw/v2/state", &new, &state]);
+    new
+}
+
+fn follow_up_fixture() -> (
+    Fixture,
+    String,
+    stw::task_storage::ReviewEvent,
+    String,
+    PathBuf,
+    String,
+) {
+    let (f, finding, _) = f04_active_fix();
+    let original = f.event(2);
+    let started: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "successor",
+        &["task", "create", "follow-up", "--start", "--json"],
+    ))
+    .unwrap();
+    let task = started["id"].as_str().unwrap().to_owned();
+    let worktree = PathBuf::from(started["worktree"].as_str().unwrap());
+    std::fs::write(worktree.join("fix.txt"), "follow-up fix\n").unwrap();
+    f.run(&worktree, "successor", &["add", "--", "fix.txt"]);
+    f.run(
+        &worktree,
+        "successor",
+        &["commit", "-m", "fix in follow-up"],
+    );
+    let fix = f.git(&worktree, &["rev-parse", "HEAD"]);
+    (f, finding, original, task, worktree, fix)
+}
+
+#[test]
+fn f05a_fix_from_an_explicit_follow_up_task_is_preserved() {
+    let (f, finding, original, task, worktree, fix) = follow_up_fixture();
+    let state = set_fixture_predecessor(&f, &task, original.task, original.repository);
+    f.run(
+        &worktree,
+        "successor",
+        &["review", "address", &finding, "--commit", "HEAD", "--json"],
+    );
+    let event = f.event(3);
+    assert_eq!(event.task, original.task);
+    assert_eq!(
+        event.actor,
+        stw::task_storage::Actor::Declared("successor".into())
+    );
+    assert!(
+        matches!(event.payload, stw::task_storage::ReviewPayload::Address { fix_task, ref record, state: Some(ref bound), .. } if id_key(fix_task) == task && record.hex() == fix && bound.hex() == state)
+    );
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+}
+
+fn assert_unrelated_follow_up_is_refused(f: &Fixture, finding: &str, worktree: &Path) {
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let review = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let objects = f.git(&f.root, &["count-objects", "-v"]);
+    let output = f.stw(
+        worktree,
+        "successor",
+        &["review", "address", finding, "--commit", "HEAD", "--json"],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains("finding Task"),
+        "{error}"
+    );
+    assert_eq!(f.git(&f.root, &["count-objects", "-v"]), objects);
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        review
+    );
+}
+
+#[test]
+fn f06c_unrelated_task_cannot_address_the_finding() {
+    let (f, finding, _, _, worktree, _) = follow_up_fixture();
+    assert_unrelated_follow_up_is_refused(&f, &finding, &worktree);
+}
+
+#[test]
+fn f06c_follow_up_of_another_repository_cannot_address_the_finding() {
+    let (f, finding, original, task, worktree, _) = follow_up_fixture();
+    let mut other_repository = original.repository;
+    other_repository.0[0] ^= 1;
+    set_fixture_predecessor(&f, &task, original.task, other_repository);
+    assert_unrelated_follow_up_is_refused(&f, &finding, &worktree);
+}

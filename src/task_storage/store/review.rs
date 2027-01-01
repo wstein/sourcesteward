@@ -1524,8 +1524,11 @@ pub(crate) fn address(
             .map_err(|_| Error::preflight("expected a readable Record"))?
             .detach();
         let oid = crate::task_storage::Oid::Sha1(record.as_slice().try_into().map_err(failure)?);
-        let (state, fix_task) = active.review_record(repo, oid)?;
-        if fix_task != parent.task {
+        let (state, fix_task, predecessor) = active.review_record(repo, oid)?;
+        let follows_finding = predecessor.as_ref().is_some_and(|before| {
+            before.repository == parent.repository && before.task == parent.task
+        });
+        if fix_task != parent.task && !follows_finding {
             return Err(Error::preflight(
                 "Record does not belong to the finding Task",
             ));
