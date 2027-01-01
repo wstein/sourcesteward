@@ -161,6 +161,58 @@ fn a04_amend_selected_file_leaves_other_work() {
 }
 
 #[test]
+fn selection_unchanged_commit_is_refused_without_writes() {
+    let s = Scene::new();
+    let before = s.first();
+    let index = s.index();
+    let state = s.git(&["rev-parse", "refs/stw/v2/state"]);
+    let out = s
+        .cmd(&["commit", "-m", "another", "--json"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["error"]["code"], "nothing-to-commit", "{doc}");
+    assert_eq!(s.git(&["rev-parse", "HEAD"]), before);
+    assert_eq!(s.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    assert_eq!(s.index(), index);
+}
+
+#[test]
+fn selection_message_only_amend_replaces_the_record() {
+    let s = Scene::new();
+    let before = s.first();
+    let facts = s.facts("HEAD");
+    s.stw(&["amend", "-m", "new message"]);
+    let after = s.git(&["rev-parse", "HEAD"]);
+    assert_ne!(after, before);
+    assert_eq!(s.facts("HEAD"), facts);
+    assert_eq!(s.message_bytes("HEAD"), b"new message\n");
+    assert_eq!(s.records(), [after]);
+}
+
+#[test]
+fn selection_commit_allow_empty_is_not_a_supported_option() {
+    let s = Scene::new();
+    let before = s.first();
+    let state = s.git(&["rev-parse", "refs/stw/v2/state"]);
+    let index = s.index();
+    let out = s
+        .cmd(&["commit", "--allow-empty", "-m", "new"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        error.contains("--allow-empty") && error.contains("unexpected argument"),
+        "{error}"
+    );
+    assert_eq!(s.git(&["rev-parse", "HEAD"]), before);
+    assert_eq!(s.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    assert_eq!(s.index(), index);
+}
+
+#[test]
 fn a05_reword_changes_message_and_keeps_record_facts() {
     let s = Scene::new();
     let old = s.first();
