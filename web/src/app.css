@@ -413,33 +413,61 @@ p { margin: 0; line-height: 1.5; }
 .repo-pages a[aria-current="page"] { border-bottom-color: currentColor; font-weight: 600; }
 button.side-repo-name { font: inherit; color: inherit; background: none; border: 0; padding: 0; width: 100%; text-align: left; cursor: pointer; }
 button.side-repo-name[aria-pressed="true"] { box-shadow: none; font-weight: inherit; }
+.side-repo button.side-repo-name { align-items: center; }
 button.side-repo-name[aria-pressed="true"] > span:first-child { font-weight: 700; text-decoration: underline; }
 
-.records-go { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: 0 0 .5rem; }
+/* The Records graph, after the Commits page of the present viewer. */
+.records-show { align-items: center; }
+.records-go { margin-inline-start: .5rem; }
+.records-explained { margin: 0 0 .5rem; color: var(--muted); }
 .record-rows { list-style: none; margin: 0 0 .75rem; padding: 0; }
-.record-day { font-weight: 600; border-bottom: 1px solid var(--line); margin-top: .75rem; list-style: none; }
-.record-row { display: grid; grid-template-columns: 3rem var(--graph) minmax(0, 1fr) auto 9rem; gap: 0 .5rem; align-items: center; height: 28px; }
-.record-row[data-head] { font-weight: 600; background: var(--hover, #eef3ee); }
+.record-row, .record-day { display: grid; grid-template-columns: 3rem var(--graph) minmax(0, 1fr) 4rem 2.6rem 6rem 9rem; align-items: stretch; }
+.record-row { height: 28px; }
+.record-row > span { display: flex; align-items: center; border-top: 1px solid var(--line); min-width: 0; padding-inline-start: .4rem; }
+.record-day { height: 30px; font-weight: 600; }
+.record-date { grid-column: 3 / -1; align-self: end; padding-inline-start: .4rem; border-bottom: 1px solid var(--line); }
+.record-row > span.record-time { border-top: 0; font-size: .85em; color: var(--muted); padding: 0; }
+.record-graph { display: block; background: var(--quiet-bg); }
+.record-row > span.record-graph { border-top: 0; padding: 0; }
+.record-graph path { fill: none; stroke: var(--muted); stroke-width: 1.3; }
+.record-graph path.record-arrow { fill: var(--muted); stroke: none; }
+.record-node { fill: var(--card); stroke: var(--muted); stroke-width: 1.5; }
+.record-node[data-unassigned] { stroke-dasharray: 2 2; }
+.record-dot { fill: var(--muted); }
+.record-row[data-head] { font-weight: 700; }
+.record-row[data-head] > span:not(.record-graph) { background: var(--commit-bg); }
 .record-open { font-style: italic; }
-.record-time { font-size: .85em; opacity: .7; }
-.record-graph path { fill: none; stroke: #7a8a80; stroke-width: 1.5; }
-.record-graph circle { fill: #3f5a4a; }
-.record-row[data-unassigned] .record-graph circle { fill: #fff; stroke: #3f5a4a; }
-.record-head { display: flex; align-items: center; gap: .4rem; min-width: 0; white-space: nowrap; border-top: 1px solid var(--line); height: 100%; }
-.record-subject { overflow: hidden; text-overflow: ellipsis; color: inherit; }
-#task .record-row .chevron { background: none; border: 0; cursor: pointer; padding: 0 .15rem; font: inherit; }
+.record-head { gap: .5rem; white-space: nowrap; }
+.record-rows a { color: inherit; text-decoration: none; }
+.record-rows a.record-id, #task .record-page .task-place a { color: var(--muted); text-decoration: underline; }
+.record-rows a.record-subject:hover { text-decoration: underline; }
+.record-subject { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+#task .record-row .chevron { background: none; border: 0; cursor: pointer; padding: 0 .15rem; font: inherit; color: var(--muted); }
 #task .record-row button.copy-icon { padding: 0 .1rem; opacity: 0; }
 #task .record-row:is(:hover, :focus-within) button.copy-icon { opacity: 1; }
-.record-label { font-size: .75em; border: 1px solid var(--line); border-radius: .6rem; padding: 0 .4rem; white-space: nowrap; }
-.record-label[data-kind="head"] { background: #17302a; color: #fff; border-color: #17302a; }
-.record-label[data-kind="stream"] { background: #dcebe0; }
-.record-label[data-kind="branch"] { opacity: .7; }
+.record-label { font-size: .75em; border: 1px solid var(--line); border-radius: .3rem; padding: 0 .35rem; white-space: nowrap; }
+.record-label[data-kind="head"] { background: #3d7a52; color: #fff; border-color: #3d7a52; }
+.record-label[data-kind="stream"] { background: var(--quiet-bg); }
+.record-label[data-kind="branch"] { color: var(--muted); }
 .record-label[data-kind="tag"] { background: #f4ecd0; }
-.record-task { display: flex; gap: .4rem; align-items: center; justify-content: end; white-space: nowrap; }
-.record-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; gap: .3rem; align-items: center; }
+.record-files { gap: .2rem; justify-content: end; font-size: .85em; }
+.record-lines { justify-content: end; font-size: .85em; font-family: ui-monospace, monospace; white-space: nowrap; }
+.record-author { gap: .3rem; white-space: nowrap; }
+.record-author > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .record-preview { padding-left: calc(3rem + var(--graph)); }
+.record-legend { list-style: none; display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; margin: .5rem 0 0; padding: .35rem .6rem; border: 1px solid var(--line); border-radius: .45rem; font-size: .85em; }
+.record-legend li { display: flex; align-items: center; gap: .35rem; }
+@media (max-width: 1100px) {
+    .record-row, .record-day { grid-template-columns: 3rem var(--graph) minmax(0, 1fr) 4rem 2.6rem 6rem; }
+    .record-row > span.record-author { display: none; }
+}
 @media (max-width: 700px) {
-    .record-row { grid-template-columns: var(--graph) minmax(0, 1fr) auto; }
-    .record-time, .record-author { display: none; }
+    .record-row, .record-day { grid-template-columns: var(--graph) minmax(0, 1fr) 3.8rem; }
+    .record-row { height: 46px; }
+    .record-row > span.record-time, .record-row > span.record-files, .record-row > span.record-lines, .record-day > span:first-child { display: none; }
+    .record-date { grid-column: 2 / -1; }
+    .record-head { flex-wrap: nowrap; white-space: normal; }
+    .record-subject { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.2; }
+    .record-head :is(.record-label, .record-id) { display: none; }
     .record-preview { padding-left: 0; }
 }

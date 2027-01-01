@@ -6,7 +6,7 @@
     import Markdown from "./Markdown.svelte";
     import { number, series } from "./model.ts";
     import { formatRecords, type RecordsRoute } from "./route.ts";
-    import { when } from "./task.ts";
+    import { stamp } from "./task.ts";
 
     let { at, version }: { at: RecordsRoute; version: number } = $props();
 
@@ -36,9 +36,11 @@
     <header class="task-head record-page">
         <h1>{page.record.subject}</h1>
         <p class="task-facts">
-            <span>{page.record.author} · {when(page.record.time)}</span>
+            <span>{page.record.author} · {stamp(page.record.time)}</span>
+            {#if page.committer}<span>committed by {page.committer}</span>{/if}
             <code>{page.record.id}</code><Copy value={page.record.id} label="Copy Record ID" />
         </p>
+        {#if page.patch_id}<p class="task-place">Patch ID <code>{page.patch_id}</code></p>{/if}
         <p class="task-facts">
             {#each page.labels as label (label.kind + label.name)}<span class="record-label" data-kind={label.kind} title={label.kind}>{label.name}</span>{/each}
             {#if page.unassigned}<span class="change-unsaved">Not assigned to this Task yet</span>{/if}

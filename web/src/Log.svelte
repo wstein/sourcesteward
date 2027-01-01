@@ -7,7 +7,7 @@
     import { clock, day, dayTime, ended, log, LOGGED, onDemand, withEnds, type Filter, type Group } from "./log.ts";
     import { counted, countWhenSeen } from "./counts.svelte.ts";
     import { number, numbers, partial, people, series } from "./model.ts";
-    import { format } from "./route.ts";
+    import { format, address } from "./route.ts";
     import Signs from "./Signs.svelte";
 
     let { overview, filter }: { overview: Overview; filter: Filter } = $props();
@@ -79,7 +79,7 @@
                         {const title = $derived(task.title ?? "Not readable")}
                         {const marked = $derived(focus.has(task.id))}
                         {#if heading}<li class="log-day">{heading}</li>{/if}
-                        <li class="log-row" data-series style:--series-hue={colour.hue} style:--series-lightness="{colour.lightness}%" {@attach countWhenSeen(over && !work ? { key, repo: entry.repo.key, task: task.id } : null)}>
+                        <li class="log-row" data-series style:--series-hue={colour.hue} style:--series-lightness="{colour.lightness}%" {@attach countWhenSeen(over && !work ? { key, source: address({ repo: entry.repo.key, task: task.id }) + "/numbers" } : null)}>
                             <span class="log-time" title={at === null ? "Time unknown" : new Date(at * 1000).toLocaleString()}>{clock(at)}</span>
                                 <span class="log-head">
                                     <span class="change-id" data-series data-closed={task.state === "abandoned"}>{task.short}</span>

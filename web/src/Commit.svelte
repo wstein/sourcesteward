@@ -3,7 +3,7 @@
     import type { WebCommitPage } from "./api.gen.ts";
     import Copy from "./Copy.svelte";
     import Files from "./Files.svelte";
-    import { when } from "./task.ts";
+    import { stamp } from "./task.ts";
 
     let { source, split, layout, version }:
         { source: string; split: boolean; layout: (split: boolean) => void; version: number } = $props();
@@ -30,7 +30,7 @@
     {:else}
         <p class="commit-facts">
             <code>{page.record.id}</code> <Copy value={page.record.id} label="Copy Record ID" />
-            <span>{page.record.author} · {when(page.record.time)}</span>
+            <span>{page.record.author} · {stamp(page.record.time)}</span>
             {#if page.parents.length}<span>parent {page.parents.map(id => id.slice(0, 8)).join(", ")}</span>{/if}
         </p>
         <pre class="commit-message">{page.message}</pre>

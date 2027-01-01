@@ -10,6 +10,7 @@
     import { entries, groups, ORDERS, rowKey, unavailable, type Order } from "./model.ts";
     import Repos from "./Repos.svelte";
     import Records from "./Records.svelte";
+    import RecordsFilter from "./RecordsFilter.svelte";
     import RecordView from "./RecordView.svelte";
     import { formatLog, formatRecords, parse, parseLog, parseRecords, records, switched } from "./route.ts";
     import Row from "./Row.svelte";
@@ -36,6 +37,8 @@
     let route = $state(parse(location.hash));
     let filter = $state(parseLog(location.hash));
     let graph = $state(parseRecords(location.hash));
+    // Where "Go to" leads, told by the list.
+    let jumps = $state.raw<{ name: string; record: string }[]>([]);
     // The repository whose pages the second line leads to. A change of it changes no other page.
     const REPO_KEY = "stw-overview-repository";
     // svelte-ignore state_referenced_locally
@@ -126,7 +129,7 @@
 
 <div class="toolbar">
     <div class="bar-row">
-        <span class="app-name">{NAME}{overview?.workspace ? " · " + overview.workspace : ""}</span>
+        <span class="app-name">{NAME}{overview?.workspace && overview.repositories.length > 1 ? " · " + overview.workspace : ""}</span>
         <nav class="pages" aria-label="Workspace">
             <a href="#overview" aria-current={filter || graph ? undefined : "page"}>Overview</a>
             <a href={logAddress} aria-current={filter ? "page" : undefined}>Tasks</a>
@@ -141,6 +144,7 @@
         </div>
     {/if}
     {#if filter}<LogFilter {filter} />{/if}
+    {#if graph && !graph.record}<RecordsFilter at={graph} {jumps} />{/if}
 </div>
 <div id="shell" data-task={route || filter || graph ? "open" : "none"} data-side={folded ? "folded" : "shown"} data-drawer={drawer ? "open" : "closed"}>
 <nav id="side" aria-label="Overview">
@@ -215,7 +219,7 @@
     {:else if graph}
         <svelte:boundary>
             {#key graph.repo}
-                {#if graph.record}<RecordView at={graph} {version} />{:else}<Records at={graph} {version} />{/if}
+                {#if graph.record}<RecordView at={graph} {version} />{:else}<Records at={graph} {version} onjumps={to => { jumps = to; }} />{/if}
             {/key}
             {#snippet failed(error)}
                 <p class="side-note wait-warning" role="alert">This page cannot show the answer of stw serve: {String(error)}</p>
@@ -232,6 +236,8 @@
         {:else}
             <p class="side-note" role="status">{trouble ? "stw serve does not answer (" + trouble + ")." : "Reading…"}</p>
         {/if}
+    {:else if overview && repository && !work.length}
+        <p class="side-note">Nothing is open. See the <a href="#tasks">History of Tasks</a> or the <a href={formatRecords(records(repository.key))}>Records</a>.</p>
     {:else}
         <p class="side-note">Choose a Task to see its Records and files.</p>
     {/if}

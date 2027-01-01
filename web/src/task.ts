@@ -42,6 +42,12 @@ export function note(page: WebTaskPage): string {
     }
 }
 
+/** The local day and minute, as the page writes them everywhere. */
+export function stamp(seconds: number): string {
+    const at = new Date(seconds * 1000), two = (value: number) => String(value).padStart(2, "0");
+    return at.getFullYear() + "-" + two(at.getMonth() + 1) + "-" + two(at.getDate()) + " " + two(at.getHours()) + ":" + two(at.getMinutes());
+}
+
 export const when = (seconds: number | null) => seconds === null ? "unknown" : new Date(seconds * 1000).toLocaleString();
 
 const list = (value: unknown) => value === null || Array.isArray(value);

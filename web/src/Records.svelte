@@ -1,14 +1,17 @@
-<!-- The Records of a repository as a graph, by day: Streams, branches, tags and Tasks on their Records. -->
+<!-- The Records of a repository as a graph, by day, as the Commits page of the present viewer. -->
 <script lang="ts">
     import type { WebRecords, WebRecordRow } from "./api.gen.ts";
     import Commit from "./Commit.svelte";
     import Copy from "./Copy.svelte";
+    import { counted, countWhenSeen } from "./counts.svelte.ts";
     import { lanes, type Lane } from "./graph.ts";
-    import { series, TOOLS } from "./model.ts";
-    import { formatRecords, SHOWS, type RecordsRoute } from "./route.ts";
-    import { clock, day, dayTitle, when } from "./task.ts";
+    import { number, series, TOOLS } from "./model.ts";
+    import { formatRecords, type RecordsRoute } from "./route.ts";
+    import Sheet from "./Sheet.svelte";
+    import { clock, day, dayTitle, stamp } from "./task.ts";
 
-    let { at, version }: { at: RecordsRoute; version: number } = $props();
+    let { at, version, onjumps }:
+        { at: RecordsRoute; version: number; onjumps: (jumps: { name: string; record: string }[]) => void } = $props();
 
     const STEP = 200;
     let found = $state.raw<WebRecords | null>(null);
@@ -49,39 +52,57 @@
         })().catch(error => { if (!stale) trouble = error.message; });
         return () => { stale = true; };
     });
+    $effect(() => {
+        const head = found?.records.find(row => row.labels.some(label => label.kind === "head"));
+        onjumps([...(head ? [{ name: "HEAD", record: head.id }] : []), ...(found?.streams ?? [])]);
+    });
+
+    // Below 700 px a subject takes two lines, and the graph is as high as its row.
+    const media = matchMedia("(max-width: 700px)");
+    let narrow = $state(media.matches);
+    $effect(() => {
+        const change = () => { narrow = media.matches; };
+        media.addEventListener("change", change);
+        return () => media.removeEventListener("change", change);
+    });
 
     // A filtered list leaves out the commits between its rows, so it draws no lines.
     const filtered = $derived(!!(at.q || at.since || at.until));
     const graph: Lane[] = $derived(!found ? [] : filtered ? found.records.map(() => ({ col: 0, lines: [], width: 1 })) : lanes(found.records));
-    const COL = 12, ROW = 28, MOST = 14;
-    const width = $derived(Math.min(MOST, Math.max(1, ...graph.map(lane => lane.width))) * COL);
-    const x = (col: number) => Math.min(col, MOST - 1) * COL + COL / 2;
-    const path = (line: Lane["lines"][number]) => {
+    const COL = 14, MOST = 12;
+    const ROW = $derived(narrow ? 46 : 28);
+    const width = $derived(Math.min(MOST, Math.max(1, ...graph.map(lane => lane.width))) * COL + 6);
+    const x = (col: number) => Math.min(col, MOST - 1) * COL + COL / 2 + 3;
+    function path(line: Lane["lines"][number]) {
         const [top, end] = line.half === "top" ? [0, ROW / 2] : [ROW / 2, ROW];
-        return "M" + x(line.from) + " " + top + (line.from === line.to ? "V" + end
-            : "C" + x(line.from) + " " + (top + end) / 2 + " " + x(line.to) + " " + (top + end) / 2 + " " + x(line.to) + " " + end);
-    };
+        if (line.from === line.to) return "M" + x(line.from) + " " + top + "V" + end;
+        const bend = (top + end) / 2;
+        return "M" + x(line.from) + " " + top + "C" + x(line.from) + " " + bend + " " + x(line.to) + " " + bend + " " + x(line.to) + " " + end;
+    }
+    // The arrows point from a parent to the commit that follows it, as in the present viewer.
+    function arrow(lane: Lane, line: Lane["lines"][number]) {
+        const at = x(lane.col), mid = ROW / 2;
+        if (line.half !== "bottom" || line.from !== lane.col) return "";
+        if (line.to === lane.col) return "M" + at + " " + (mid + 5) + "l3 5h-6z";
+        const side = Math.sign(x(line.to) - at);
+        return "M" + (at + side * 5) + " " + mid + "l" + side * 5 + " -3v6z";
+    }
+    /** The lanes that run on above a row: what a line between two rows continues. */
+    const passing = (lane: Lane) => lane.lines.filter(line => line.half === "top").map(line => line.from);
     const heading = (rows: WebRecordRow[], index: number) =>
         !index || day(rows[index].time) !== day(rows[index - 1].time) ? dayTitle(day(rows[index].time)) : "";
 
-    function choose(next: Partial<RecordsRoute>) {
-        history.replaceState(null, "", formatRecords({ ...at, ...next }));
+    const streams = $derived(found?.streams.map(stream => stream.name).join(", ") || "HEAD");
+    const explained = $derived(at.show === "all" ? "Every Stream, branch, tag and Task, newest first."
+        : streams + (at.show === "open" ? " and every open Task" : "") + ", newest first.");
+
+    function split(value: boolean) {
+        history.replaceState(null, "", formatRecords({ ...at, split: value }));
         dispatchEvent(new HashChangeEvent("hashchange"));
     }
     const record = (id: string) => formatRecords({ ...at, record: id });
+    const chip = (id: string) => series(id);
 </script>
-
-<div class="bar-row log-filter" role="search" aria-label="Filter">
-    <label>Filter <input type="search" value={at.q} placeholder="Subject, author, ID, Task" aria-label="Filter by text" oninput={event => choose({ q: event.currentTarget.value })} /></label>
-    <label>from <input type="date" value={at.since} aria-label="From this day" onchange={event => choose({ since: event.currentTarget.value })} /></label>
-    <label>to <input type="date" value={at.until} aria-label="Up to this day" onchange={event => choose({ until: event.currentTarget.value })} /></label>
-    <div class="log-states" role="group" aria-label="Show">
-        {#each SHOWS as [key, label]}
-            <button type="button" aria-pressed={at.show === key} onclick={() => choose({ show: key })}>{label}</button>
-        {/each}
-    </div>
-    <button type="button" onclick={() => choose({ q: "", since: "", until: "" })}>Clear</button>
-</div>
 
 {#if trouble}<p class="side-note wait-warning" role="status">{trouble}</p>{/if}
 {#if !found}
@@ -89,20 +110,15 @@
 {:else}
     <div class="records" style:--graph="{width}px">
         <h1 class="sr-only">Records of {found.name}</h1>
-        {#if found.streams.length}
-            {const head = $derived(found.records.find(row => row.labels.some(label => label.kind === "head")))}
-            <p class="records-go">Go to
-                {#if head}<a class="record-label" data-kind="head" href={record(head.id)}>HEAD</a>{/if}
-                {#each found.streams as stream (stream.name)}<a class="record-label" data-kind="stream" href={record(stream.record)}>{stream.name}</a>{/each}
-            </p>
-        {/if}
+        <p class="records-explained">{explained}</p>
         <ul class="record-rows">
             {#each found.uncommitted as work (work.task.id)}
                 {#each [work.files ? "Uncommitted · " + work.files + " file" + (work.files === 1 ? "" : "s") : "", work.unassigned ? "Not assigned to this Task yet (" + work.unassigned + ")" : ""].filter(Boolean) as words (words)}
                     <li class="record-row record-open">
                         <span class="record-time"></span><span class="record-graph"></span>
                         <span class="record-head"><span class="record-subject">{words}</span></span>
-                        <span class="record-task"><a class="change-id" data-series style:--series-hue={series(work.task.id).hue} style:--series-lightness="{series(work.task.id).lightness}%" title={work.task.title ?? "Not readable"} href="#task={at.repo}/{work.task.id}">{work.task.short}</a></span>
+                        <span class="record-task"><a class="change-id" data-series style:--series-hue={chip(work.task.id).hue} style:--series-lightness="{chip(work.task.id).lightness}%" title={work.task.title ?? "Not readable"} href="#task={at.repo}/{work.task.id}">{work.task.short}</a></span>
+                        <span class="record-files"></span><span class="record-lines"></span><span class="record-author"></span>
                     </li>
                 {/each}
             {/each}
@@ -110,29 +126,48 @@
                 {const lane = $derived(graph[index])}
                 {const head = $derived(heading(found!.records, index))}
                 {const here = $derived(row.labels.some(label => label.kind === "head"))}
-                {#if head}<li class="record-day">{head}</li>{/if}
-                <li class="record-row" data-head={here || undefined} data-unassigned={row.unassigned || undefined} title={row.unassigned ? "Not assigned to this Task yet" : undefined}>
-                    <span class="record-time" title={when(row.time)}>{clock(row.time)}</span>
-                    <svg class="record-graph" width={width} height={ROW} aria-hidden="true">
+                {const key = $derived(at.repo + "/" + row.id)}
+                {const work = $derived(counted(key))}
+                {#if head}
+                    <li class="record-day">
+                        <span></span>
+                        <svg class="record-graph" {width} height="30" aria-hidden="true">
+                            {#each passing(lane) as col}<path d="M{x(col)} 0V30" />{/each}
+                        </svg>
+                        <span class="record-date">{head}</span>
+                    </li>
+                {/if}
+                <li class="record-row" id="record-{row.id}" data-head={here || undefined} title={row.unassigned ? "Not assigned to this Task yet" : undefined}
+                    {@attach countWhenSeen({ key, source: "/api/v1/records/" + key + "/numbers" })}>
+                    <span class="record-time" title={stamp(row.time)}>{clock(row.time)}</span>
+                    <svg class="record-graph" {width} height={ROW} aria-hidden="true">
                         {#each lane.lines as line}<path d={path(line)} />{/each}
-                        <circle cx={x(lane.col)} cy={ROW / 2} r="3.5" />
+                        {#each lane.lines as line}<path class="record-arrow" d={arrow(lane, line)} />{/each}
+                        {#if row.on_stream}
+                            <rect class="record-node" x={x(lane.col) - 4} y={ROW / 2 - 4} width="8" height="8" />
+                        {:else}
+                            <circle class="record-node" data-unassigned={row.unassigned || undefined} cx={x(lane.col)} cy={ROW / 2} r="4.5" />
+                        {/if}
+                        {#if row.tip || here}<circle class="record-dot" cx={x(lane.col)} cy={ROW / 2} r="1.8" />{/if}
                     </svg>
                     <span class="record-head">
                         <button type="button" class="chevron" aria-expanded={opened === row.id} aria-label="Preview {row.id.slice(0, 7)}" onclick={() => { opened = opened === row.id ? "" : row.id; }}>{opened === row.id ? "⌄" : "›"}</button>
                         <a class="record-id" href={record(row.id)}><code>{row.id.slice(0, 7)}</code></a>
-                        {#each row.labels as label (label.kind + label.name)}<span class="record-label" data-kind={label.kind} title={label.kind}>{label.name}</span>{/each}
                         <a class="record-subject" href={record(row.id)} title={row.subject}>{row.subject}</a>
+                        {#each row.labels as label (label.kind + label.name)}<span class="record-label" data-kind={label.kind} title={label.kind}>{label.name}</span>{/each}
                         <Copy value={row.id} label="Copy the Record ID" />
                     </span>
                     <span class="record-task">
                         {#if row.unassigned}<span class="sr-only">Not assigned to this Task yet</span>{/if}
-                        {#if row.task}<a class="change-id" data-series style:--series-hue={series(row.task.id).hue} style:--series-lightness="{series(row.task.id).lightness}%" title={row.task.title ?? "Not readable"} href="#task={at.repo}/{row.task.id}">{row.task.short}</a>{/if}
+                        {#if row.task}<a class="change-id" data-series style:--series-hue={chip(row.task.id).hue} style:--series-lightness="{chip(row.task.id).lightness}%" title={row.task.title ?? "Not readable"} href="#task={at.repo}/{row.task.id}">{row.task.short}</a>{/if}
                     </span>
-                    <span class="record-author">{#if row.tool}<span class="side-author claim-tool" data-tool={row.tool} title={TOOLS[row.tool]}></span>{/if}{row.author}</span>
+                    <span class="record-files" title="Changed files"><Sheet />{number(work?.files)}</span>
+                    <span class="record-lines" title="Lines against the first parent">{#if work?.added === 0 && work.removed === 0}+/−0{:else}<span class="add">+{number(work?.added)}</span>/<span class="del">−{number(work?.removed)}</span>{/if}</span>
+                    <span class="record-author">{#if row.tool}<span class="side-author claim-tool" data-tool={row.tool} title={TOOLS[row.tool]}></span>{/if}<span>{row.author}</span></span>
                 </li>
                 {#if opened === row.id}
                     <li class="record-preview">
-                        <Commit source="/api/v1/records/{at.repo}/{row.id}" {version} split={!!at.split} layout={split => choose({ split })} />
+                        <Commit source="/api/v1/records/{at.repo}/{row.id}" {version} split={!!at.split} layout={split} />
                     </li>
                 {/if}
             {:else}
@@ -141,8 +176,14 @@
         </ul>
         {#if found.records.length < found.total}
             <button type="button" onclick={() => { limit += STEP; }}>Older Records ({found.total - found.records.length})</button>
-        {:else if found.total}
-            <p class="side-note">{found.cut ? "The history is longer than is read." : filtered ? "" : "Beginning of history."}</p>
+        {:else if found.total && !filtered}
+            <p class="side-note">{found.cut ? "The history is longer than is read." : "Beginning of history."}</p>
         {/if}
+        <ul class="record-legend" aria-label="Legend">
+            <li><svg width="12" height="12" aria-hidden="true"><rect class="record-node" x="2" y="2" width="8" height="8" /></svg>On a Stream</li>
+            <li><svg width="12" height="12" aria-hidden="true"><circle class="record-node" cx="6" cy="6" r="4.5" /></svg>Not on a Stream</li>
+            <li><svg width="12" height="12" aria-hidden="true"><circle class="record-node" cx="6" cy="6" r="4.5" /><circle class="record-dot" cx="6" cy="6" r="1.8" /></svg>Tip</li>
+            <li><svg width="12" height="12" aria-hidden="true"><circle class="record-node" data-unassigned="true" cx="6" cy="6" r="4.5" /></svg>Not assigned to this Task yet</li>
+        </ul>
     </div>
 {/if}
