@@ -52,7 +52,7 @@ for (const [name, [rows, trunk]] of Object.entries(graphs)) {
                     assert.ok(steps.every(step => step.at[0] <= x(most - 1) + 1e-6), path(lane, line) + " leaves the graph");
                     const arrowed = arrow(lane, line);
                     // Every line from the node to another column has a head, unless both are drawn in one place.
-                    if (line.half === "bottom" && line.from === lane.col && x(line.to) !== x(lane.col)) assert.ok(arrowed, "no head on " + path(lane, line));
+                    if (line.half === "bottom" && line.from === lane.col && x(line.to) !== x(lane.col) && lane.lines.filter(other => other.half === "bottom" && other.from === lane.col).length < 5) assert.ok(arrowed, "no head on " + path(lane, line));
                     if (!arrowed) continue;
                     const [tip, back] = head(arrowed);
                     const off = (at: Point) => Math.hypot(at[0] - tip[0], at[1] - tip[1]);
@@ -89,4 +89,15 @@ test("a phone draws four columns, and the fourth says when it stands for several
     assert.deepEqual(of(4).filter(line => line.from !== found[4].col).map(line => path(found[4], line)),
         ["M" + last + " 0V15", "M" + last + " 31V46"]);
     assert.equal(drawing(28, lanesDrawn(false)).shared(found[4], of(4)[0]), false);
+});
+
+test("of many parents merged from one side only the outer two get a head, so that heads do not run together", () => {
+    for (const parents of [3, 4, 6, 7]) {
+        const ids = [..."abcdefg"].slice(0, parents);
+        const [top] = lanes([row("merge", ...ids), ...ids.map(id => row(id, "base")), row("base")]);
+        const { x, arrow } = drawing(28, 12);
+        const merged = top.lines.filter(line => line.half === "bottom" && line.from === top.col && x(line.to) !== x(top.col));
+        assert.equal(merged.length, parents - 1);
+        assert.equal(merged.filter(line => arrow(top, line)).length, parents > 4 ? 2 : parents - 1, parents + " parents");
+    }
 });

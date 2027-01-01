@@ -80,7 +80,10 @@ export function drawing(row: number, most: number) {
             && Math.sign(x(other.to) - x(other.from)) === side).map(other => other.to))].sort((a, b) => side * (a - b));
         // From straight down, towards the side.
         const degrees = spread(merged.indexOf(line.to), merged.length);
-        return { angle: side * degrees * Math.PI / 180, several: merged.length > 1 };
+        const nth = merged.indexOf(line.to);
+        // From four on the heads stand too close at the node: only the outer two of a side are drawn.
+        const crowded = merged.length > 3 && nth > 0 && nth < merged.length - 1;
+        return { angle: side * degrees * Math.PI / 180, several: merged.length > 1, crowded };
     }
     /** The four points of the curve from one column to another in the upper or the lower half of a row. */
     function curve(lane: Lane, line: Line): [Point, Point, Point, Point] {
@@ -105,7 +108,7 @@ export function drawing(row: number, most: number) {
         const at = x(lane.col);
         if (line.to === lane.col) return upward(at, mid + 5, 3);
         // Two lanes drawn on one run straight, under the head of the first parent.
-        if (x(line.to) === at) return "";
+        if (x(line.to) === at || slant(lane, line)?.crowded) return "";
         const points = curve(lane, line);
         // Narrower where heads stand side by side.
         const wide = slant(lane, line)?.several ? 2 : 3;
