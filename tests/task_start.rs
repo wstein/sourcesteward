@@ -677,6 +677,62 @@ fn a_read_only_parent_names_the_target_and_keeps_the_claim_free() {
 }
 
 #[test]
+fn configured_parents_in_the_checkout_hide_only_the_repository_folder() {
+    for (checkout, parent, owner, folder) in [
+        (".", "user work", ".", "repo"),
+        ("p/lib", "user work", ".", "lib"),
+        ("p/lib", "p/lib/user work", "p/lib", "lib"),
+        ("p/lib", "p/lib/.worktrees", "p/lib", "lib"),
+    ] {
+        let r = Repo::new();
+        if checkout != "." {
+            add_module(&r, checkout);
+            r.git(&["commit", "-m", "module"]);
+        }
+        let cwd = r.0.join(checkout);
+        let custom = r.0.canonicalize().unwrap().join(parent);
+        let info = r.git(&["-C", owner, "rev-parse", "--absolute-git-dir"]);
+        let exclude = std::path::Path::new(&info).join("info/exclude");
+        std::fs::write(&exclude, "notes.out").unwrap();
+        let out = r
+            .cmd(&["task", "create", "configured", "--start", "--json"])
+            .current_dir(&cwd)
+            .env("STW_TASK_WORKTREES", &custom)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let path = std::path::Path::new(doc["worktree"].as_str().unwrap());
+        assert_eq!(path.parent(), Some(custom.join(folder).as_path()));
+        let rule = if parent.ends_with(".worktrees") {
+            ".worktrees/".to_owned()
+        } else {
+            format!("/user work/{folder}/")
+        };
+        assert_eq!(
+            std::fs::read_to_string(exclude).unwrap(),
+            format!("notes.out\n{rule}\n")
+        );
+        assert_eq!(r.git(&["-C", checkout, "status", "--porcelain"]), "");
+        assert_eq!(r.git(&["status", "--porcelain"]), "");
+        r.git(&["add", "-A"]);
+        assert_eq!(r.git(&["diff", "--cached", "--name-only"]), "");
+        if !parent.ends_with(".worktrees") {
+            std::fs::write(custom.join("my notes"), "keep visible").unwrap();
+            assert!(r
+                .git(&[
+                    "-C",
+                    owner,
+                    "status",
+                    "--porcelain",
+                    "--untracked-files=all"
+                ])
+                .contains("my notes"));
+        }
+    }
+}
+
+#[test]
 fn a_unique_nested_checkout_uses_its_plain_name() {
     let r = Repo::new();
     add_module(&r, "products/widget");

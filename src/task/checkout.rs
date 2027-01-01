@@ -122,7 +122,7 @@ fn reject_link(path: &Path) -> Result<()> {
 
 /// Keep the ordinary repository name. Two submodules can have the same
 /// leaf name, even when both were cloned from the same origin.
-fn default_parent(root: &Path, outer: &Path) -> Result<PathBuf> {
+fn repository_folder(root: &Path, outer: &Path) -> Result<std::ffi::OsString> {
     let name = root
         .file_name()
         .ok_or_else(|| Error::preflight("cannot name the repository; set STW_TASK_WORKTREES"))?;
@@ -143,7 +143,7 @@ fn default_parent(root: &Path, outer: &Path) -> Result<PathBuf> {
         .map_err(|e| Error::repository(e.to_string()))?;
         folder.push(format!("-{:.12}", hash.to_string()));
     }
-    Ok(outer.join(crate::tidy_apply::WORKTREES_DIR).join(folder))
+    Ok(folder)
 }
 
 fn exclude_local(outer: &Path) -> Result<()> {
@@ -156,24 +156,104 @@ fn exclude_local(outer: &Path) -> Result<()> {
             return Err(Error::repository(format!("{}: {}", item.path, item.reason)));
         }
     }
-    // A tracked negation in .gitignore outranks info/exclude. Never
-    // create a checkout that a plain git add -A could pick up.
+    require_ignored(&owner, Path::new(crate::tidy_apply::WORKTREES_DIR), outer)
+}
+
+/// A configured parent may be in the superproject, a module or another
+/// checkout. Never hide an existing directory of the user by ignoring it.
+fn custom_parent(dir: &Path, source: &Path, outer: &Path) -> Result<PathBuf> {
+    let mut existing = dir;
+    while !existing.try_exists().map_err(directory_error(dir))? {
+        existing = existing
+            .parent()
+            .ok_or_else(|| Error::preflight("cannot find the worktree parent"))?;
+    }
+    let base = existing.canonicalize().map_err(directory_error(dir))?;
+    let Some(owner) = crate::repo::discover::discover(&base) else {
+        return Ok(dir.to_owned());
+    };
+    let Some(root) = owner.workdir() else {
+        return Ok(dir.to_owned());
+    };
+    let top = root.canonicalize().map_err(directory_error(root))?;
+    let relative = base
+        .strip_prefix(&top)
+        .map_err(|_| Error::preflight("cannot identify the parent worktree"))?
+        .join(dir.strip_prefix(existing).expect("ancestor of directory"));
+    let folder = repository_folder(source, outer)?;
+    let parent = dir.join(&folder);
+    reject_link(&parent)?;
+    if relative == Path::new(crate::tidy_apply::WORKTREES_DIR) {
+        exclude_local(&top)?;
+        return Ok(parent);
+    }
+    let path = relative.join(folder);
+    if require_ignored(&owner, &path, &top).is_ok() {
+        return Ok(parent);
+    }
+    if parent.try_exists().map_err(directory_error(&parent))? {
+        return Err(Error::preflight(format!(
+            "choose an unused worktree directory outside {}",
+            parent.display()
+        )));
+    }
+    append_local_rule(&owner, &path)?;
+    require_ignored(&owner, &path, &top)?;
+    Ok(parent)
+}
+
+/// Anchor the rule at the checkout root and quote Git wildcards in user paths.
+fn append_local_rule(owner: &gix::Repository, path: &Path) -> Result<()> {
+    let literal = path
+        .to_str()
+        .filter(|s| !s.contains(['\n', '\r']))
+        .ok_or_else(|| Error::preflight("cannot exclude the configured path"))?;
+    let mut rule = String::from("/");
+    for c in literal.chars() {
+        if matches!(c, '*' | '?' | '[' | ']' | '\\') {
+            rule.push('\\');
+        }
+        rule.push(c);
+    }
+    rule.push_str("/\n");
+    let info = owner.common_dir().join("info");
+    let file = info.join("exclude");
+    reject_link(&info)?;
+    reject_link(&file)?;
+    std::fs::create_dir_all(&info).map_err(directory_error(&info))?;
+    match std::fs::read(&file) {
+        Ok(old) if !old.is_empty() && !old.ends_with(b"\n") => rule.insert(0, '\n'),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(directory_error(&file)(e))
+        }
+        _ => {}
+    }
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&file)
+        .and_then(|mut f| f.write_all(rule.as_bytes()))
+        .map_err(directory_error(&file))?;
+    Ok(())
+}
+
+fn require_ignored(owner: &gix::Repository, relative: &Path, top: &Path) -> Result<()> {
+    // A tracked negation in .gitignore takes precedence over info/exclude.
     let index = owner.index_or_empty()?;
     let mut excludes = owner.excludes(
         &index,
         None,
         gix::worktree::stack::state::ignore::Source::WorktreeThenIdMappingIfNotSkipped,
     )?;
-    if !excludes
-        .at_path(
-            crate::tidy_apply::WORKTREES_DIR,
-            Some(gix::index::entry::Mode::DIR),
-        )?
-        .is_excluded()
+    if relative.as_os_str().is_empty()
+        || !excludes
+            .at_path(relative, Some(gix::index::entry::Mode::DIR))?
+            .is_excluded()
     {
         return Err(Error::preflight(format!(
-            "Git does not ignore {}. Inspect git check-ignore -v .worktrees/ or set STW_TASK_WORKTREES outside the repository",
-            outer.join(crate::tidy_apply::WORKTREES_DIR).display()
+            "Git can stage a Task worktree in {}. Set STW_TASK_WORKTREES outside the checkout or choose a directory ignored by Git",
+            top.join(relative).display()
         )));
     }
     Ok(())
@@ -195,10 +275,13 @@ impl Checkout {
         } else {
             crate::repo::topmost_superproject(&root)
         };
-        let dir = match std::env::var_os("STW_TASK_WORKTREES") {
+        let custom = std::env::var_os("STW_TASK_WORKTREES");
+        let dir = match &custom {
             Some(path) => PathBuf::from(path),
             None if repo.is_bare() => root.parent().unwrap_or(&root).to_owned(),
-            None => default_parent(&root, &outer)?,
+            None => outer
+                .join(crate::tidy_apply::WORKTREES_DIR)
+                .join(repository_folder(&root, &outer)?),
         };
         if !dir.is_absolute() {
             return Err(Error::preflight(
@@ -212,15 +295,17 @@ impl Checkout {
             exclude_local(&outer)?;
         } else {
             reject_link(&dir)?;
-            if !repo.is_bare() && dir == root.join(crate::tidy_apply::WORKTREES_DIR) {
-                exclude_local(&root)?;
-            }
         }
         if dir.starts_with(&git_dir) {
             return Err(Error::preflight(
                 "keep Task checkouts outside the Git directory",
             ));
         }
+        let dir = if custom.is_some() && !repo.is_bare() {
+            custom_parent(&dir, &root, &outer)?
+        } else {
+            dir
+        };
         std::fs::create_dir_all(&dir).map_err(directory_error(&dir))?;
         let dir = dir.canonicalize().map_err(directory_error(&dir))?;
         if dir.starts_with(&git_dir) {
