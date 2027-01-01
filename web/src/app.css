@@ -599,6 +599,20 @@ a.tree-file:hover { background: var(--quiet-bg); }
 a.layout-button { color: inherit; text-decoration: none; }
 #task .diff-tools a.layout-button[aria-current] { background: var(--commit-bg); color: var(--commit-fg); }
 .file-open { font-size: .75rem; border: 1px solid var(--line); border-radius: .35rem; padding: .12rem .45rem; background: var(--page); }
+.blame-block { display: grid; grid-template-columns: 17rem minmax(0, 1fr); border-bottom: 1px solid var(--line); }
+.blame-block:last-child { border-bottom: 0; }
+.blame-block:nth-child(even) { background: var(--quiet-bg); }
+.blame-block[data-plain] { grid-template-columns: minmax(0, 1fr); }
+.blame-head { display: flex; align-items: center; align-self: start; gap: .3rem; padding-inline: .4rem; min-width: 0; }
+.blame-author { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; unicode-bidi: isolate; }
+.blame-time { color: var(--muted); }
+.blame-head a.record-id { color: var(--muted); text-decoration: underline; }
+.blame-lines { min-width: 0; }
+/* The pane beside the tree is narrower than the window: both views turn by their own width. */
+.blame { container: blame / inline-size; }
+@container blame (width < 44rem) {
+  .blame-block { grid-template-columns: minmax(0, 1fr); }
+}
 .source { border: 1px solid var(--line); border-radius: .3rem; font: .78rem/1.4 ui-monospace, monospace; tab-size: 4; padding-block: .15rem; }
 .source-line { display: grid; grid-template-columns: calc(var(--digits) + 1rem) minmax(0, 1fr); content-visibility: auto; contain-intrinsic-size: auto 1.1rem; }
 .source-line[data-wanted] { outline: 2px solid var(--series-color, var(--muted)); background: var(--commit-bg); }
