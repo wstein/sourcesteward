@@ -177,9 +177,15 @@ pub(super) fn run(
         return Err(fail(error.to_string(), advice));
     }
     let _ = crate::tidy_apply::ensure_worktrees_excluded(&ctx.repo);
-    git_runner::shared()
-        .run(&path, Op::Worktree(WorktreeOp::ApplyStash { oid }))
-        .map_err(|e| fail(e.to_string(), format!("inspect {dir}")))?;
+    let apply = WorktreeOp::ApplyStash { oid };
+    if edits::linked_unverified(&id) {
+        // A sync or undo pin was captured using checkout conversion. Use the
+        // new recovery checkout's conversion rather than forcing LF.
+        git_runner::shared().run_sync_pin(&path, apply)
+    } else {
+        git_runner::shared().run(&path, Op::Worktree(apply))
+    }
+    .map_err(|e| fail(e.to_string(), format!("inspect {dir}")))?;
     report.field("worktree", json!(dir));
     report.field("head", json!(parent.to_string()));
     report.writes = vec!["worktree", "file"];

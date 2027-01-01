@@ -662,8 +662,13 @@ pub(crate) struct SyncPin<'a> {
 
 impl SyncPin<'_> {
     pub(crate) fn hint(&self) -> String {
+        let origin = if super::edits::unverified_pin(&self.backup.name) {
+            " The original linked worktree cannot be verified; recover in a separate worktree."
+        } else {
+            ""
+        };
         format!(
-            "local edits kept at {}. Run {}",
+            "local edits kept at {}.{origin} Run {}",
             self.backup.name,
             super::edits::restore_hint(&self.ctx.top, &self.backup.name, false)
         )

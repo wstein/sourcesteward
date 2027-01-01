@@ -34,8 +34,13 @@ enum Action {
 
 /// Run the suggested command from the superproject root even for a submodule pin.
 pub(crate) fn restore_hint(path: &Path, name: &str, preview: bool) -> String {
-    let mut command = format!("stw edits restore {name}");
-    if preview {
+    let unverified = owner(name).filter(|id| linked_unverified(id));
+    let mut command = if let Some(id) = unverified {
+        format!("stw change recover {id} {name}")
+    } else {
+        format!("stw edits restore {name}")
+    };
+    if preview && unverified.is_none() {
         command.push_str(" --dry-run");
     }
     let cwd = std::env::current_dir().unwrap_or_default();
@@ -74,7 +79,7 @@ pub(crate) fn run(
                     let files = row["files"]
                         .as_u64()
                         .map_or_else(|| "unknown".to_owned(), |n| n.to_string());
-                    let _ = writeln!(
+                    let _ = write!(
                         report.text,
                         "{}  {}  {}  base {}  {} files",
                         row["ref"].as_str().unwrap(),
@@ -83,6 +88,14 @@ pub(crate) fn run(
                         row["base"].as_str().unwrap_or("unknown"),
                         files,
                     );
+                    if row["origin"] == "unverified" {
+                        let _ = write!(
+                            report.text,
+                            "  origin unverified; {}",
+                            row["recovery"].as_str().unwrap()
+                        );
+                    }
+                    report.text.push('\n');
                 }
                 if rows.is_empty() {
                     report.text = "no edits kept aside\n".into();
@@ -113,6 +126,14 @@ fn owner(name: &str) -> Option<&str> {
     (id::is_canonical(owner) || standalone(owner)).then_some(owner)
 }
 
+pub(super) fn linked_unverified(id: &str) -> bool {
+    standalone(id) && id.contains('-')
+}
+
+pub(crate) fn unverified_pin(name: &str) -> bool {
+    owner(name).is_some_and(linked_unverified)
+}
+
 pub(super) fn standalone(id: &str) -> bool {
     if matches!(id, "undo" | "sync") {
         return true;
@@ -131,8 +152,13 @@ fn rows(ctx: &Ctx) -> Result<Vec<Value>> {
     for (name, oid) in ctx.refs_below(recover::PREFIX)? {
         if let Some(id) = owner(&name) {
             let (time, base, files) = metadata(ctx, oid);
-            rows.push(json!({"id":id, "ref":name, "oid":oid.to_string(),
-                "time":time, "base":base, "files":files}));
+            let mut row = json!({"id":id, "ref":name, "oid":oid.to_string(),
+                "time":time, "base":base, "files":files});
+            if linked_unverified(id) {
+                row["origin"] = json!("unverified");
+                row["recovery"] = json!(format!("stw change recover {id} {name}"));
+            }
+            rows.push(row);
         }
     }
     Ok(rows)
@@ -197,7 +223,13 @@ pub(crate) fn sync_pin_advice(dir: &Path) -> std::result::Result<Vec<String>, St
     let pins = sync_pins(dir)?;
     Ok(pins
         .into_iter()
-        .map(|pin| format!("Preserved Edits at {pin}; in this checkout run stw edits list; then run stw edits restore {pin}"))
+        .map(|pin| {
+            if let Some(id) = owner(&pin).filter(|id| linked_unverified(id)) {
+                format!("Preserved Edits at {pin}; origin unverified; run stw edits list, then stw change recover {id} {pin}")
+            } else {
+                format!("Preserved Edits at {pin}; in this checkout run stw edits list; then run stw edits restore {pin}")
+            }
+        })
         .collect())
 }
 
@@ -270,6 +302,13 @@ fn apply(ctx: &Ctx, name: &str, dry: bool) -> Result<Report> {
     }
     let _repo = ctx.repo_lock()?;
     let oid = ctx.reference(name)?.ok_or_else(missing)?;
+    if linked_unverified(id) {
+        return Err(Refusal::new(
+            "worktree-missing",
+            "cannot verify the original linked worktree; the saved edits remain unchanged",
+            format!("stw change recover {id} {name}"),
+        ));
+    }
     let (ws, admin, head) = destination(ctx, id)?;
     let mut report = Report::new(if dry { "preview" } else { "done" });
     report.field("ref", json!(name));

@@ -55,8 +55,11 @@ been proven.
    use `git --literal-pathspecs rm --cached -f --ignore-unmatch -- 'PATH'`,
    again replacing `'PATH'` with the shell-quoted path, and move any remaining
    file to the backup. Do not remove a directory or nested checkout this way.
-5. For each saved ref, run `stw edits restore REF --dry-run`, then
-   `stw edits restore REF` in the original checkout when the preview succeeds.
+5. For each saved ref, check `stw edits list`. For a pin from a standalone
+   linked worktree, the original checkout cannot be verified; use the printed
+   `stw change recover OWNER REF` to inspect the edits in a separate worktree.
+   For other pins, run `stw edits restore REF --dry-run`, then
+   `stw edits restore REF` when the preview succeeds.
    The ref remains available. If a collision or conflict is reported, preserve
    the backup and follow the recovery instructions in
    [Carry local edits](worktrees-and-handoff.md#carry-local-edits-across-a-rebase-or-restack).
@@ -85,8 +88,10 @@ A saved ref adds `unsaved` to `data.repos[].attention` even in a clean checkout.
 Each entry in `data.repos[].edits` gives the owner (`id`), full ref (`ref`) and stash commit (`oid`).
 Use `stw edits list` to find the full ref after an interruption. The list also shows the creation time,
 base Record and number of changed files when known; an unreadable value is `unknown` in text and `null` in
-JSON. A path changed in both layers is counted once. Run `stw edits restore REF --dry-run` to list
-conflicting files. With no tracked changes in the original checkout and no loose file in the way,
+JSON. A path changed in both layers is counted once. For standalone sync or undo pins from a linked
+worktree, the list marks the origin as unverified and names `stw change recover OWNER REF`. That
+command restores the edits in a separate worktree at the saved base. For other pins, run
+`stw edits restore REF --dry-run` to list conflicting files. With no tracked changes in the original checkout and no loose file in the way,
 `stw edits restore REF` returns the staged and unstaged edits to that checkout on the current head.
 Unrelated untracked and ignored files stay in place. You can run it from any worktree of the repository.
 

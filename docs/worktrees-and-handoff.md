@@ -1339,6 +1339,10 @@ the new head, the output names the pin (`autostash[].kept` in JSON) and prints a
 recover it. After an interruption or a conflict, run these commands from any worktree of the
 repository. For a sync or undo outside a Change, use the owner printed by `stw edits list` in the ref
 between `autostash/` and the next slash.
+For a standalone sync or undo pin created in a linked worktree, stw cannot verify that a later
+registration is the original checkout. The list marks its origin as unverified; direct restore
+refuses. Use the printed `stw change recover OWNER REF` to inspect both layers in a separate
+worktree at the saved base. This applies to existing and newly created pins.
 
 - `stw status` shows each Preserved Edits ref. In JSON, `data.repos[].edits` holds the owner (`id`),
   full `ref` and stash object ID (`oid`). `stw edits list` lists the same refs in this repository.
