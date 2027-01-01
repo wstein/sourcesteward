@@ -51,6 +51,8 @@ struct App {
     changed: watch::Sender<u64>,
     numbers: Numbers,
     records: Records,
+    /// One annotation at a time: each one may hold hundreds of megabytes.
+    annotating: Arc<tokio::sync::Mutex<()>>,
 }
 
 pub(super) fn serve(port: u16, roots: Vec<PathBuf>) -> Result<u8> {
@@ -69,6 +71,7 @@ pub(super) fn serve(port: u16, roots: Vec<PathBuf>) -> Result<u8> {
             roots,
             numbers: Numbers::new(changed.clone()),
             records: Records::default(),
+            annotating: Default::default(),
             changed,
         });
         tokio::spawn(poll(app.clone()));
@@ -236,7 +239,10 @@ async fn file_annotation(
     RawQuery(query): RawQuery,
 ) -> Response {
     let wanted = files::Wanted::parse(query.as_deref().unwrap_or_default());
+    // The turn goes with the work: it is free again when the work ends, not when the page stops waiting.
+    let turn = app.annotating.clone().lock_owned().await;
     answer(app, move |app| {
+        let _turn = turn;
         let stand = app
             .records
             .stand(&app.roots, &app.numbers, &repo, wanted.at.as_deref())?;

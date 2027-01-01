@@ -18,13 +18,16 @@ const ENTRIES: usize = 200;
 const SEARCHED: usize = 50_000;
 /// What finding the Records of the lines may read before it gives up.
 const OBJECTS: usize = 1_000_000;
+/// The bytes of file versions that it may read. The diff of gix keeps each version it has read until the answer
+/// is there, so this is also what bounds its memory.
+const BYTES: u64 = 256 << 20;
 const PATIENCE: Duration = Duration::from_secs(10);
 
 pub(super) fn annotate(key: &str, stand: Stand, path: &str) -> Option<WebAnnotation> {
     let record = stand.record?;
     let (kind, body, _) = files::read(&stand.repo, record, path);
     let found = (kind == ContentKind::Text)
-        .then(|| blocks(&stand.repo, record, path, OBJECTS))
+        .then(|| blocks(&stand.repo, record, path, OBJECTS, BYTES))
         .flatten();
     Some(WebAnnotation {
         api: "v1".into(),
@@ -40,10 +43,11 @@ pub(super) fn annotate(key: &str, stand: Stand, path: &str) -> Option<WebAnnotat
 }
 
 /// The objects of a repository, until enough are read or enough time has passed. The blame of gix has no other
-/// way to stop it.
+/// way to stop it. The time is looked at when an object is asked for; one comparison runs to its end.
 struct Budget<'a> {
     objects: &'a gix::OdbHandle,
     left: Cell<usize>,
+    bytes: Cell<u64>,
     until: Instant,
 }
 
@@ -51,13 +55,15 @@ impl Budget<'_> {
     fn spend(&self) -> gix::Result<()> {
         let left = self.left.get();
         if left == 0 || Instant::now() > self.until {
-            return Err(gix::error::Error::from_error(std::io::Error::other(
-                "the budget is used up",
-            )));
+            return Err(used_up());
         }
         self.left.set(left - 1);
         Ok(())
     }
+}
+
+fn used_up() -> gix::Error {
+    gix::error::Error::from_error(std::io::Error::other("the budget is used up"))
 }
 
 impl gix::objs::Find for Budget<'_> {
@@ -67,7 +73,15 @@ impl gix::objs::Find for Budget<'_> {
         buffer: &'a mut Vec<u8>,
     ) -> gix::Result<Option<gix::objs::Data<'a>>> {
         self.spend()?;
-        gix::objs::Find::try_find(self.objects, id, buffer)
+        let found = gix::objs::Find::try_find(self.objects, id, buffer)?;
+        // Only file versions are kept; trees and Records are read into the same buffer again and again.
+        if let Some(data) = &found {
+            if data.kind == gix::objs::Kind::Blob {
+                let left = self.bytes.get().checked_sub(data.data.len() as u64);
+                self.bytes.set(left.ok_or_else(used_up)?);
+            }
+        }
+        Ok(found)
     }
 }
 
@@ -83,12 +97,14 @@ fn blocks(
     record: ObjectId,
     path: &str,
     objects: usize,
+    bytes: u64,
 ) -> Option<Vec<WebBlameBlock>> {
     let mut cache = repo.diff_resource_cache_for_tree_diff().ok()?;
     let found = gix::blame::file(
         Budget {
             objects: &repo.objects,
             left: Cell::new(objects),
+            bytes: Cell::new(bytes),
             until: Instant::now() + PATIENCE,
         },
         gix::blame::Start::Commit(record),
@@ -369,7 +385,10 @@ mod tests {
         // Five commits that each change the one file.
         let mut head = None;
         for n in 0..5 {
-            let blob = repo.write_blob(format!("line {n}\n")).unwrap().detach();
+            let blob = repo
+                .write_blob(format!("first\nline {n}\n"))
+                .unwrap()
+                .detach();
             let entries = vec![Entry {
                 mode: EntryKind::Blob.into(),
                 filename: "a.txt".into(),
@@ -404,7 +423,10 @@ mod tests {
         assert_eq!((exact.entries.len(), exact.more), (5, false));
         let short = walk(&repo, head, "a.txt", 2, 100);
         assert_eq!((short.entries.len(), short.stopped), (2, true));
-        assert!(blocks(&repo, head, "a.txt", OBJECTS).is_some());
-        assert!(blocks(&repo, head, "a.txt", 2).is_none());
+        assert!(blocks(&repo, head, "a.txt", OBJECTS, BYTES).is_some());
+        assert!(blocks(&repo, head, "a.txt", 2, BYTES).is_none());
+        // Five versions of thirteen bytes each: with less than that there is no answer, not a part of one.
+        assert!(blocks(&repo, head, "a.txt", OBJECTS, 1000).is_some());
+        assert!(blocks(&repo, head, "a.txt", OBJECTS, 64).is_none());
     }
 }

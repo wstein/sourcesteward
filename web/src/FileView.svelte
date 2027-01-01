@@ -1,5 +1,6 @@
 <!-- One file at one Record: its text with line numbers or as a Markdown page, its lines by Record, its history. -->
 <script lang="ts">
+    import { untrack } from "svelte";
     import type { WebAnnotation, WebContent, WebHistory } from "./api.gen.ts";
     import Annotate from "./Annotate.svelte";
     import Copy from "./Copy.svelte";
@@ -30,15 +31,25 @@
     const what = $derived(view === "annotate" ? "annotate" : view === "history" ? "history" : "content");
     const source = $derived("/api/v1/files/" + at.repo + "/" + what + "?at=" + record + "&path=" + encodeURIComponent(at.path ?? ""));
 
+    // The addresses that are being read, and those among them to read once more. A call that takes long is waited
+    // for and not asked a second time beside itself.
+    const reading = new Set<string>(), again = new Set<string>();
+    let turn = $state(0);
     $effect(() => {
-        const from = source, _ = version;
-        let stale = false;
+        const from = source, _ = [version, turn];
+        // The lines of a file in one Record do not change.
+        if (untrack(() => answered?.from === from && what === "annotate" && !trouble)) return;
+        if (reading.has(from)) { again.add(from); return; }
+        reading.add(from);
+        const here = () => untrack(() => source) === from;
         fetch(from, { cache: "no-store" }).then(async answer => {
             if (!answer.ok) throw new Error(answer.status === 404 ? "This Record is not here." : "Could not read the file.");
             const next: Answer = await answer.json();
-            if (!stale) { answered = { from, page: next }; trouble = ""; }
-        }).catch(error => { if (!stale) trouble = error.message; });
-        return () => { stale = true; };
+            if (here()) { answered = { from, page: next }; trouble = ""; }
+        }).catch(error => { if (here()) trouble = error.message; }).finally(() => {
+            reading.delete(from);
+            if (again.delete(from)) turn += 1;
+        });
     });
 
     // An answer to another view is not drawn while this one is read.
