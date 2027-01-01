@@ -25,6 +25,7 @@
 .docs-content th, .docs-content td { border: 1px solid var(--border); padding: 8px 12px; text-align: left; vertical-align: top; overflow-wrap: break-word; }
 .docs-content th:first-child, .docs-content td:first-child { white-space: nowrap; width: 1%; overflow-wrap: normal; }
 .docs-content th:not(:first-child), .docs-content td:not(:first-child) { min-width: 12rem; }
+.docs-content .task-types :is(th, td) { min-width: 0; padding: 5px 8px; line-height: 1.45; }
 .docs-index { padding-left: 1.5rem; }
 .docs-index li { margin: .8rem 0; }
 @media (max-width: 600px) { .docs-page { padding-top: 32px; padding-bottom: 48px; } .docs-content pre { padding: 12px; } }
