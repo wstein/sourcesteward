@@ -3,8 +3,8 @@
 import type { Overview } from "./api.gen.ts";
 import { LOGGED } from "./log.ts";
 
-/** About thirty characters of a title. */
-const TITLE = 220;
+/** About 45 characters of a title. */
+const TITLE = 330;
 /** The widest a name beside the signs takes, and what the column of the signs alone takes. */
 const NAMED = 123, SIGNS = 45;
 
@@ -19,6 +19,6 @@ export function limits(room: number, overview: Overview, touch: boolean): { two:
     const columns = 40 + 70 + state + 30 + 46 + 70 + 54 + 77 + (touch ? 50 : 0);
     const repository = (widest: number) => several ? Math.min(name, widest) + 6 : 0;
     const two = room > 0 && (room < 600 || room - columns - repository(72) - SIGNS < TITLE);
-    const tight = !two && room > 0 && (room < 840 || several && room - columns - repository(96) - NAMED < TITLE);
+    const tight = !two && room > 0 && (room < 840 || room - columns - repository(96) - NAMED < TITLE);
     return { two, tight };
 }

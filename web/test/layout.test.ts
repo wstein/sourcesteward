@@ -15,16 +15,17 @@ test("a wide list is one line and names its agents", () => {
 });
 
 test("with several repositories the names give way first", () => {
-    assert.deepEqual(limits(900, one, false), { two: false, tight: false });
-    assert.deepEqual(limits(900, several, false), { two: false, tight: true });
+    assert.deepEqual(limits(1000, one, false), { two: false, tight: false });
+    assert.deepEqual(limits(1000, several, false), { two: false, tight: true });
 });
 
-test("two lines as soon as the title has less than about thirty characters", () => {
-    assert.equal(limits(700, several, false).two, true);
-    assert.equal(limits(700, one, false).two, true);
-    assert.equal(limits(780, one, false).two, false);
+test("two lines as soon as the title has less than about 45 characters", () => {
+    // The list of a 1300 px window with the sidebar open.
+    assert.deepEqual(limits(878, one, false), { two: false, tight: true });
+    assert.deepEqual(limits(878, several, false), { two: true, tight: false });
+    assert.equal(limits(840, one, false).two, true);
     // Where nothing hovers the copy signs take their own room.
-    assert.equal(limits(780, one, true).two, true);
+    assert.equal(limits(878, one, true).two, true);
 });
 
 test("before the list is measured it is one line", () => {

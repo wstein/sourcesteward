@@ -102,7 +102,8 @@
     // The same limits as on the Tasks page, so that the chip stands at one place.
     const two = $derived(room > 0 && room < 600);
     const touch = matchMedia("(hover: none)").matches;
-    const tight = $derived(!two && room > 0 && (room < 840 || !!overview && limits(room, overview, touch).tight));
+    const crowded = $derived(overview ? limits(room, overview, touch) : null);
+    const tight = $derived(!two && room > 0 && (room < 840 || !!crowded && (crowded.two || crowded.tight)));
     const ROW = $derived(two ? 46 : 28);
     const width = $derived(Math.min(MOST, Math.max(1, ...graph.map(lane => lane.width))) * COL + 6);
     const { x, path, arrow, shared } = $derived(drawing(ROW, MOST));
