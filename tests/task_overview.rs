@@ -425,3 +425,94 @@ fn the_activity_walk_ends_after_a_thousand_commits() {
     assert_eq!(row.activity, Vec::<i64>::new());
     assert!(row.created_at.is_some(), "creation is read past the limit");
 }
+
+/// Started, given `records` Records by plain Git, finished and saved; then taken onto the Stream or not.
+fn finish(r: &Repo, title: &str, records: usize, onto_stream: bool) -> String {
+    let id = r.run(&["task", "create", title]);
+    let started = r.run(&["task", "start", &id, "--json"]);
+    let tree = started.split("\"worktree\":\"").nth(1).unwrap();
+    let tree = PathBuf::from(tree.split('"').next().unwrap());
+    let in_tree = |program: &str, args: &[&str]| {
+        let out = Command::new(program)
+            .current_dir(&tree)
+            .env("STW_ACTOR", "starter")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    for n in 0..records {
+        std::fs::write(tree.join(format!("{title}-{n}")), "x\n").unwrap();
+        in_tree("git", &["add", "-A"]);
+        in_tree("git", &["commit", "-q", "-m", "work"]);
+    }
+    in_tree(env!("CARGO_BIN_EXE_stw"), &["task", "finish", "--save"]);
+    if onto_stream {
+        let head = in_tree("git", &["rev-parse", "HEAD"]);
+        r.git(&["merge", "-q", "--ff-only", &head]);
+    }
+    id
+}
+
+#[test]
+fn a_finished_task_is_verified_once_and_again_when_its_objects_change_or_go() {
+    let r = Repo::new();
+    let on = finish(&r, "on", 2, true);
+    let off = finish(&r, "off", 1, false);
+    let look = || tasks(&r.0).unwrap().unwrap();
+    let states = |found: &stw::overview::Overview| {
+        [&on, &off].map(|id| {
+            let task = found.tasks.iter().find(|task| &task.id == id).unwrap();
+            (task.state, task.on_stream)
+        })
+    };
+    let first = look();
+    assert_eq!(first.verified, 2);
+    assert_eq!(
+        states(&first),
+        [(State::Finished, true), (State::Finished, false)]
+    );
+    let second = look();
+    assert_eq!((second.verified, second.reached), (0, 0));
+    assert_eq!(states(&second), states(&first));
+
+    // Three new commits on the Stream are all that is read for it.
+    for _ in 0..3 {
+        r.git(&["commit", "-q", "--allow-empty", "-m", "more"]);
+    }
+    assert_eq!((look().verified, look().reached), (0, 0));
+    r.git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+    let moved = look();
+    assert_eq!((moved.verified, moved.reached), (0, 1));
+    // Taken back, the Task is not on it any more.
+    r.git(&["reset", "-q", "--hard", "HEAD~5"]);
+    assert_eq!(states(&look())[0], (State::Finished, false));
+
+    // Changed evidence is checked again, and is not believed.
+    let event = r.git(&[
+        "ls-tree",
+        "-r",
+        "--name-only",
+        "refs/stw/v2/state",
+        &format!("finished/{off}/events"),
+    ]);
+    let spec = format!("refs/stw/v2/state:{event}");
+    let original = r.git_in(&["cat-file", "blob", &spec], &[], None);
+    let text = String::from_utf8(original.clone()).unwrap();
+    r.put(
+        &event,
+        text.replace("\"version\":1", "\"version\":9").as_bytes(),
+    );
+    let changed = look();
+    assert_eq!(changed.verified, 1);
+    assert_eq!(states(&changed)[1].0, State::Unknown);
+    r.put(&event, &original);
+    assert_eq!(states(&look())[1].0, State::Finished);
+
+    // So is evidence whose object is gone.
+    let blob = r.git(&["rev-parse", &spec]);
+    let file = r.0.join(".git/objects").join(&blob[..2]).join(&blob[2..]);
+    std::fs::remove_file(file).unwrap();
+    assert_eq!(states(&look())[1].0, State::Unknown);
+}

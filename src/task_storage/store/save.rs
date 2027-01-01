@@ -235,6 +235,17 @@ fn read_finished(
     id: &str,
     actor: Option<&str>,
 ) -> Result<FinishedEvidence> {
+    let protected = |head| crate::repo::is_ancestor(repo, head, state).map_err(refusal);
+    check_finished(repo, tree, &protected, id, actor)
+}
+
+fn check_finished(
+    repo: &gix::Repository,
+    tree: &gix::Tree<'_>,
+    protected: &dyn Fn(gix::ObjectId) -> Result<bool>,
+    id: &str,
+    actor: Option<&str>,
+) -> Result<FinishedEvidence> {
     let task_path = format!("tasks/{}/{id}.cbor", &id[..2]);
     let task_data = blob(tree, &task_path).map_err(refusal)?;
     let document = Document::read(&task_data).map_err(refusal)?;
@@ -292,8 +303,8 @@ fn read_finished(
             Error::preflight(format!("Record {name} is missing or unreadable: {error}"))
         })?;
     }
-    let protected = gix::ObjectId::from_hex(head.hex().as_bytes()).map_err(refusal)?;
-    if !crate::repo::is_ancestor(repo, protected, state).map_err(refusal)? {
+    let head_commit = gix::ObjectId::from_hex(head.hex().as_bytes()).map_err(refusal)?;
+    if !protected(head_commit)? {
         return Err(Error::preflight(
             "finished Task head is not protected by metadata",
         ));
@@ -353,13 +364,14 @@ fn read_finished(
 }
 
 /// A state reader does not need to be the author, but it must verify the same Finish evidence.
+/// The caller says whether the metadata reaches a commit, so that it can walk its history once for all Tasks.
 pub(super) fn verified_finished(
     repo: &gix::Repository,
     tree: &gix::Tree<'_>,
-    state: gix::ObjectId,
+    protected: &dyn Fn(gix::ObjectId) -> Result<bool>,
     id: &str,
 ) -> Option<Finish> {
-    read_finished(repo, tree, state, id, None)
+    check_finished(repo, tree, protected, id, None)
         .ok()
         .map(|value| value.finish)
 }

@@ -1,4 +1,5 @@
 //! Every Task of one repository with its derived state. Reads only, from one metadata tree.
+use super::proof::{self, Inputs, Proofs};
 use super::start::Claim;
 use super::walk::walk;
 use super::*;
@@ -20,6 +21,9 @@ pub struct Overview {
     pub tasks: Vec<Task>,
     /// How many metadata commits this answer had to read.
     pub walked: usize,
+    /// How many finished Tasks were verified and how many commits were read to say what is reachable.
+    pub verified: usize,
+    pub reached: usize,
 }
 
 /// Times are Unix seconds. A value that the store does not tell is absent.
@@ -73,7 +77,9 @@ const ACTIVITY_SECONDS: i64 = 3600;
 pub fn tasks(dir: &Path) -> Result<Option<Overview>> {
     let repo = crate::repo::discover::discover(dir)
         .ok_or_else(|| Error::preflight("not a Git repository"))?;
-    let repo = crate::repo::open_isolated(repo.git_dir()).map_err(refusal)?;
+    let mut repo = crate::repo::open_isolated(repo.git_dir()).map_err(refusal)?;
+    // The large folders are read once per finished Task by its verification: keep them decoded.
+    repo.object_cache_size_if_unset(32 * 1024 * 1024);
     let Some(tip) = snapshot(&repo).map_err(refusal)? else {
         return Ok(None);
     };
@@ -88,15 +94,48 @@ pub fn tasks(dir: &Path) -> Result<Option<Overview>> {
         .canonicalize()?;
     // Each folder is read once: looking up every Task by its path reads them again for each.
     let claims = claim_files(&tree).map_err(refusal)?;
-    let tips: Vec<Option<gix::ObjectId>> = (state.streams.iter())
-        .map(|stream| crate::repo::resolve(&repo, &stream.branch))
-        .collect();
-    let mut tasks = BTreeMap::new();
-    for (id, file) in files(&tree).map_err(refusal)? {
-        let claim = claims.get(&id).copied();
-        let row = read(&repo, (&tree, tip), &state, &tips, &id, file, claim);
-        tasks.insert(id, row);
-    }
+    let finished = folders(&tree, "finished").map_err(refusal)?;
+    let revisions = folders(&tree, "revisions").map_err(refusal)?;
+    let registry = ["layout.cbor", "repository.cbor", "streams"].map(|name| {
+        let entry = tree.lookup_entry_by_path(name).ok().flatten();
+        entry.map(|entry| entry.object_id())
+    });
+    let files = files(&tree).map_err(refusal)?;
+    let mut counted = Counted::default();
+    let tasks = proof::with(&repo, |known| {
+        let (read_commits, started_over) = known.state.follow(&repo, tip);
+        counted.reached += read_commits;
+        if started_over {
+            known.finished.clear();
+        }
+        // One walk per Stream tells for all Records whether they are on it.
+        for stream in &state.streams {
+            let reach = known.streams.entry(stream.branch.clone()).or_default();
+            match crate::repo::resolve(&repo, &stream.branch) {
+                Some(tip) => counted.reached += reach.follow(&repo, tip).0,
+                None => *reach = Default::default(),
+            }
+        }
+        let look = Look {
+            repo: &repo,
+            tree: &tree,
+            registration: &state,
+        };
+        let mut tasks = BTreeMap::new();
+        for (id, file) in files {
+            let claim = claims.get(&id).copied();
+            let inputs = Inputs {
+                task: file,
+                finished: finished.get(&id).copied(),
+                revisions: revisions.get(&id).copied(),
+                registry,
+            };
+            let row = look.read(known, &mut counted, &id, inputs, claim);
+            tasks.insert(id, row);
+        }
+        tasks
+    });
+    let mut tasks: BTreeMap<String, Task> = tasks;
     let now = gix::date::Time::now_local_or_utc().seconds;
     let ids: Vec<&str> = tasks.keys().map(String::as_str).collect();
     let (history, walked) = walk(&repo, tip, &ids, now - ACTIVITY_SECONDS).map_err(refusal)?;
@@ -131,7 +170,36 @@ pub fn tasks(dir: &Path) -> Result<Option<Overview>> {
         root,
         tasks: tasks.into_values().collect(),
         walked,
+        verified: counted.verified,
+        reached: counted.reached,
     }))
+}
+
+/// The folders below `name`, by their name.
+fn folders(tree: &gix::Tree<'_>, name: &str) -> StoreResult<HashMap<String, gix::ObjectId>> {
+    let Some(folder) = tree.lookup_entry_by_path(name)? else {
+        return Ok(HashMap::new());
+    };
+    let folder = folder.object()?.try_into_tree()?;
+    let mut found = HashMap::new();
+    for entry in folder.iter() {
+        let entry = entry?;
+        found.insert(entry.filename().to_string(), entry.object_id());
+    }
+    Ok(found)
+}
+
+#[derive(Default)]
+struct Counted {
+    verified: usize,
+    reached: usize,
+}
+
+/// What every row of one look is read from.
+struct Look<'a, 'repo> {
+    repo: &'repo gix::Repository,
+    tree: &'a gix::Tree<'repo>,
+    registration: &'a Registration,
 }
 
 /// A file of the metadata tree; `None` where it is not a regular one.
@@ -201,95 +269,131 @@ fn claim_of(repo: &gix::Repository, id: &str, file: Option<File>) -> StoreResult
     Ok(Some(claim))
 }
 
-fn read(
-    repo: &gix::Repository,
-    (tree, tip): (&gix::Tree<'_>, gix::ObjectId),
-    registration: &Registration,
-    tips: &[Option<gix::ObjectId>],
-    id: &str,
-    file: File,
-    claim: Option<File>,
-) -> Task {
-    let mut row = Task {
-        id: id.to_owned(),
-        title: None,
-        state: State::Unknown,
-        stream: None,
-        branch: None,
-        holder: None,
-        finished_by: None,
-        worktree: None,
-        created_at: None,
-        claimed_at: None,
-        since: None,
-        records: None,
-        history: Vec::new(),
-        predecessor: None,
-        base: None,
-        recorded: None,
-        recorded_at: None,
-        ended_at: None,
-        on_stream: false,
-        author: None,
-        activity: Vec::new(),
-    };
-    let Some(task) = stored(repo, id, file) else {
-        return row;
-    };
-    let at = (registration.streams.iter()).position(|stream| stream.id == task.target);
-    let stream = at.map(|at| &registration.streams[at]);
-    row.stream = stream.map(|stream| stream.name.clone());
-    row.branch = stream.map(|stream| stream.branch.clone());
-    row.records = task.records.as_ref().map(Vec::len);
-    let records: Vec<gix::ObjectId> = (task.records.iter().flatten())
-        .filter_map(|record| gix::ObjectId::from_hex(record.hex().as_bytes()).ok())
-        .collect();
-    row.base = (task.base).and_then(|base| gix::ObjectId::from_hex(base.hex().as_bytes()).ok());
-    row.recorded = records.last().copied().or(row.base);
-    row.recorded_at = records.last().and_then(|record| {
-        let commit = repo.find_commit(*record).ok()?;
-        Some(commit.time().ok()?.seconds)
-    });
-    row.author = author(repo, &records);
-    row.predecessor = task.predecessor.as_ref().map(|before| key(before.task));
-    row.on_stream = at.and_then(|at| tips[at]).is_some_and(|tip| {
-        !records.is_empty()
-            && (records.iter().rev())
-                .all(|record| crate::repo::is_ancestor(repo, *record, tip).unwrap_or(false))
-    });
-    row.history = records;
-    let has_base = task.base.is_some();
-    row.title = Some(task.title);
-    let life = match task.lifecycle {
-        Lifecycle::Open => Life::Open,
-        Lifecycle::Landed => Life::Landed,
-        Lifecycle::Abandoned => Life::Abandoned,
-    };
-    let Ok(claim) = claim_of(repo, id, claim) else {
-        // The end of a Task stands without its claim.
-        if life != Life::Open {
-            row.state = domain::state(life, has_base, None);
+impl Look<'_, '_> {
+    fn read(
+        &self,
+        known: &mut Proofs,
+        counted: &mut Counted,
+        id: &str,
+        inputs: Inputs,
+        claim: Option<File>,
+    ) -> Task {
+        let (repo, registration) = (self.repo, self.registration);
+        let file = inputs.task;
+        let mut row = Task {
+            id: id.to_owned(),
+            title: None,
+            state: State::Unknown,
+            stream: None,
+            branch: None,
+            holder: None,
+            finished_by: None,
+            worktree: None,
+            created_at: None,
+            claimed_at: None,
+            since: None,
+            records: None,
+            history: Vec::new(),
+            predecessor: None,
+            base: None,
+            recorded: None,
+            recorded_at: None,
+            ended_at: None,
+            on_stream: false,
+            author: None,
+            activity: Vec::new(),
+        };
+        let Some(task) = stored(repo, id, file) else {
+            return row;
+        };
+        let at = (registration.streams.iter()).position(|stream| stream.id == task.target);
+        let stream = at.map(|at| &registration.streams[at]);
+        row.stream = stream.map(|stream| stream.name.clone());
+        row.branch = stream.map(|stream| stream.branch.clone());
+        row.records = task.records.as_ref().map(Vec::len);
+        let records: Vec<gix::ObjectId> = (task.records.iter().flatten())
+            .filter_map(|record| gix::ObjectId::from_hex(record.hex().as_bytes()).ok())
+            .collect();
+        row.base = (task.base).and_then(|base| gix::ObjectId::from_hex(base.hex().as_bytes()).ok());
+        row.recorded = records.last().copied().or(row.base);
+        if let Some(file) = file {
+            let (recorded_at, author) = *known.records.entry(file).or_insert_with(|| {
+                let recorded_at = records.last().and_then(|record| {
+                    let commit = repo.find_commit(*record).ok()?;
+                    Some(commit.time().ok()?.seconds)
+                });
+                (recorded_at, author(repo, &records))
+            });
+            (row.recorded_at, row.author) = (recorded_at, author);
         }
-        return row;
-    };
-    if let Some(claim) = claim {
-        row.worktree = checkout::local(repo, id, &claim.generation);
-        row.holder = Some(claim.actor);
-        row.claimed_at = Some(claim.started_at);
-    }
-    let local = row.holder.is_some().then_some(row.worktree.is_some());
-    row.state = domain::state(life, has_base, local);
-    if row.state == State::Unknown && life == Life::Open && local.is_none() {
-        if let Some(finish) = super::save::verified_finished(repo, tree, tip, id) {
-            row.state = State::Finished;
-            row.finished_by = Some(finish.actor);
-            row.since = Some(finish.at);
+        row.predecessor = task.predecessor.as_ref().map(|before| key(before.task));
+        row.on_stream = stream
+            .and_then(|stream| known.streams.get(&stream.branch))
+            .is_some_and(|reach| {
+                !records.is_empty() && records.iter().all(|record| reach.commits.contains(record))
+            });
+        row.history = records;
+        let has_base = task.base.is_some();
+        row.title = Some(task.title);
+        let life = match task.lifecycle {
+            Lifecycle::Open => Life::Open,
+            Lifecycle::Landed => Life::Landed,
+            Lifecycle::Abandoned => Life::Abandoned,
+        };
+        let Ok(claim) = claim_of(repo, id, claim) else {
+            // The end of a Task stands without its claim.
+            if life != Life::Open {
+                row.state = domain::state(life, has_base, None);
+            }
+            return row;
+        };
+        if let Some(claim) = claim {
+            row.worktree = checkout::local(repo, id, &claim.generation);
+            row.holder = Some(claim.actor);
+            row.claimed_at = Some(claim.started_at);
         }
+        let local = row.holder.is_some().then_some(row.worktree.is_some());
+        row.state = domain::state(life, has_base, local);
+        if row.state == State::Unknown && life == Life::Open && local.is_none() {
+            let same = known.finished.get(id).filter(|(seen, ..)| {
+                *seen == inputs
+                    && [inputs.finished, inputs.revisions]
+                        .into_iter()
+                        .flatten()
+                        .all(|folder| proof::intact(repo, folder))
+            });
+            let found = match same {
+                Some((_, actor, at)) => Some((actor.clone(), *at)),
+                None => {
+                    counted.verified += 1;
+                    let state = &known.state.commits;
+                    let protected = |head| Ok(state.contains(&head));
+                    let found = super::save::verified_finished(repo, self.tree, &protected, id)
+                        .map(|finish| (finish.actor, finish.at));
+                    // Only a success is kept: what was missing may come back.
+                    match &found {
+                        Some((actor, at)) => {
+                            let proven = (inputs, actor.clone(), *at);
+                            known.finished.insert(id.to_owned(), proven);
+                        }
+                        None => {
+                            known.finished.remove(id);
+                        }
+                    }
+                    found
+                }
+            };
+            if let Some((actor, at)) = found {
+                row.state = State::Finished;
+                row.finished_by = Some(actor);
+                row.since = Some(at);
+            }
+        }
+        if row.state == State::Active {
+            row.since = row.claimed_at;
+        }
+        row
     }
-    if row.state == State::Active {
-        row.since = row.claimed_at;
-    }
-    row
 }
 
 /// From the youngest Record that names a known co-author; the newest fifty are asked.
