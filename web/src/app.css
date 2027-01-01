@@ -368,6 +368,15 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 /* There the name of the repository stands beside the chip of the Task: the first line has no room for it. */
 .log[data-two][data-several] .log-body[data-give~="7"] .log-grid { --repo-min: 0px; }
 .log[data-two] .log-body[data-give~="7"] .log-row > .log-repo { grid-row: 2; grid-column: repo / -1; }
+/* With the name gone from the first line, the signs of the agents stay there, and from 390 px the number of files too.
+   The columns take only what they hold. */
+.log[data-two][data-several] .log-body[data-give~="7"] .log-grid { --col-task: max-content; --col-who: max-content; }
+.log[data-two][data-several] .log-body[data-give~="7"] .log-person { position: relative; width: auto; height: auto; overflow: visible; clip-path: none; }
+.log[data-two][data-several] .log-body[data-give~="7"] .log-row > :is(.log-state, .log-person) { padding-inline-start: 0; }
+@container log (min-width: 22.5rem) {
+  .log[data-two][data-several] .log-body[data-give~="7"] .log-grid { --files: max-content; }
+  .log[data-two][data-several] .log-body[data-give~="7"] .log-files { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+}
 /* In one line the columns beside the railroad are no wider than what they hold needs, and where a row says no state,
    its title takes that column. */
 .log:not([data-two]) .log-body[data-rail] .log-grid { --col-task: 4rem; --col-files: minmax(2.4rem, max-content); --col-lines: minmax(4rem, max-content); }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { column, convention } from "../src/prefix.ts";
 
@@ -39,4 +40,10 @@ test("one prefix far longer than the others does not widen the column", () => {
     // Its type still has its place.
     assert.ok(found.short.includes("improve(e…):"), found.short);
     assert.ok(column(Array(3).fill("improve(everything-at-once): f"))?.full.includes("everything"));
+});
+
+test("with several repositories a phone shows the files", () => {
+    const css = readFileSync(new URL("../src/app.css", import.meta.url), "utf8");
+    const several = '.log[data-two][data-several] .log-body[data-give~="7"]';
+    assert.ok(css.includes("@container log (min-width: 22.5rem) {\n  " + several + " .log-grid { --files: max-content; }\n  " + several + " .log-files { position: static;"));
 });

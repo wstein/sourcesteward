@@ -14,8 +14,8 @@ export const stated = (overview: Overview): number => Math.max(0, ...overview.re
 
 /** The list of a phone 390 px wide. */
 const PHONE = 362;
-/** With several repositories the list up to that of a phone 430 px wide: there the name beside the ID is cut short. */
-const NAMES_CUT = 402;
+/** With several repositories the list up to that of a window 480 px wide: there the name beside the ID is cut short. */
+const NAMES_CUT = 452;
 /** Beside the railroad, whether the title of a two-line row takes a line of its own: on a phone, and where less than
  *  250 px are left of the list for the row. With several repositories also on a wider phone, for their names. */
 export function titleAlone(room: number, rail: number, several = false): boolean {
