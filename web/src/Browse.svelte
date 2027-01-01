@@ -1,5 +1,6 @@
 <!-- The files of one Record: the list on the left, the chosen file beside it. -->
 <script lang="ts">
+    import Copy from "./Copy.svelte";
     import type { WebTree } from "./api.gen.ts";
     import FileView from "./FileView.svelte";
     import { files, formatFiles, type FilesRoute } from "./route.ts";
@@ -52,7 +53,7 @@
                 {#if file.odd}
                     <span class="tree-file tree-submodule" title="The name holds a control character; the file cannot be opened here.">{file.name}<span class="tree-secret">not opened</span></span>
                 {:else if file.submodule}
-                    <span class="tree-file tree-submodule">{file.name} <code title="Submodule at {file.submodule}">{file.submodule.slice(0, 8)}</code></span>
+                    <span class="tree-file tree-submodule">{file.name} <Copy value={file.submodule} label="Copy the Record ID"><code title="Submodule at {file.submodule}">{file.submodule.slice(0, 8)}</code></Copy></span>
                 {:else if at.path === file.path}
                     <a class="tree-file" aria-current="true" href={to(file.path)} {@attach reveal}>{file.name}{#if file.secret}<span class="tree-secret">secret</span>{/if}</a>
                 {:else}
@@ -77,7 +78,7 @@
                         {#each found.streams as stream (stream.name)}<option value={stream.record}>{stream.name}</option>{/each}
                         {#if at.record && !found.streams.some(stream => stream.record === at.record)}<option value={at.record}>{stand}</option>{/if}
                     </select>
-                {:else}<code>{stand}</code>{/if}
+                {:else if at.record}<Copy value={at.record} label="Copy the Record ID"><code>{stand}</code></Copy>{:else}<code>{stand}</code>{/if}
             </div>
             {#if top && found.entries.length}{@render folder(top)}
             {:else}<p class="side-note">No tracked files are available at {stand}.</p>{/if}

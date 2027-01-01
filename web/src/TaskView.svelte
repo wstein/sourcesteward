@@ -1,5 +1,6 @@
 <!-- One Task beside the overview, laid out as the opened Change of the present viewer. -->
 <script lang="ts">
+    import Chip from "./Chip.svelte";
     import type { WebTaskPage } from "./api.gen.ts";
     import Commit from "./Commit.svelte";
     import Commits from "./Commits.svelte";
@@ -80,7 +81,7 @@
     {#if !trouble}<p class="side-note" role="status">Reading Task…</p>{/if}
 {:else}
     <header class="task-head" style:--series-hue={colour.hue} style:--series-lightness="{colour.lightness}%">
-        <h1><span class="change-id" data-series title={task.id}>{task.short}</span><Copy value={task.id} label="Copy Task ID" />{task.title ?? "Not readable"}</h1>
+        <h1><Chip id={task.id} short={task.short} title={task.id} /><span>{task.title ?? "Not readable"}</span></h1>
         <p class="task-facts">
             <span class="change-review-badge" data-status-tone={badge?.tone ?? "neutral"} title={badge?.hint ?? word}>{word}</span>
             {#if task.work}
@@ -94,18 +95,18 @@
             <span class="side-person" title={people(task)}><Signs {task} words={people(task)} /><span>{task.holder ?? task.finished_by ?? "nobody"}</span></span>
         </p>
         <p class="task-place">
-            <a href={formatRecords({ ...graph(route.repo), show: "all", q: task.id })}>Open in Records</a> · Stream <code>{task.stream ?? "unknown"}</code> · Base
+            <a href={formatRecords({ ...graph(route.repo), show: "all", q: task.id })}>Open in Records</a> · Stream {#if task.stream}<Copy value={task.stream} label="Copy the name {task.stream}"><code>{task.stream}</code></Copy>{:else}<code>unknown</code>{/if} · Base
             {#if page.base}
-                <a href={format({ ...route, tab: "records", commit: page.base.id })}><code>{page.base.id.slice(0, 7)}</code></a> {page.base.subject}
+                <Copy value={page.base.id} label="Copy the Record ID"><a href={format({ ...route, tab: "records", commit: page.base.id })}><code>{page.base.id.slice(0, 7)}</code></a></Copy> {page.base.subject}
             {:else}{planned ? "none yet" : "unknown"}{/if}
             {#if page.predecessor}
-                · Follows <a href={format({ ...route, task: page.predecessor, tab: "records", commit: null })}><code>{page.predecessor.slice(0, 4)}</code></a>
+                · Follows <Copy value={page.predecessor} label="Copy the Task ID"><a href={format({ ...route, task: page.predecessor, tab: "records", commit: null })}><code>{page.predecessor.slice(0, 4)}</code></a></Copy>
             {/if}
         </p>
         {#if page.checkout}
-            <p class="task-place">Worktree <code>{page.checkout}</code>
-                {#if page.checkout_copy !== null}<Copy value={page.checkout_copy} label="Copy path {page.checkout}" />
-                {:else}<span class="wait-warning">No copy: the name holds a control character.</span>{/if}</p>
+            <p class="task-place">Worktree
+                {#if page.checkout_copy !== null}<Copy value={page.checkout_copy} label="Copy path {page.checkout}"><code>{page.checkout}</code></Copy>
+                {:else}<code>{page.checkout}</code> <span class="wait-warning">No copy: the name holds a control character.</span>{/if}</p>
         {/if}
         {#if page.sync || page.branches.length}
             <p class="change-sync">
@@ -115,7 +116,7 @@
                     {:else}<span>{page.sync.ahead} ahead, {page.sync.behind} behind Stream {task.stream}</span>{/if}
                 {/if}
                 {#if page.branches.length}<span>Git branches</span>{/if}
-                {#each page.branches as name (name)}<span class="branch-chip">{name}</span>{/each}
+                {#each page.branches as name (name)}<Copy value={name} label="Copy the name {name}"><span class="branch-chip">{name}</span></Copy>{/each}
             </p>
         {/if}
         {#if page.release}
@@ -160,7 +161,7 @@
                 </div>
             {/if}
             {#if page.base}
-                <p class="base-line">Base <a href={format({ ...route, commit: route.commit === page.base.id ? null : page.base.id })}><code>{page.base.id.slice(0, 7)}</code></a></p>
+                <p class="base-line">Base <Copy value={page.base.id} label="Copy the Record ID"><a href={format({ ...route, commit: route.commit === page.base.id ? null : page.base.id })}><code>{page.base.id.slice(0, 7)}</code></a></Copy></p>
                 {#if route.commit === page.base.id}<Commit repo={route.repo} source="{source}/records/{route.commit}" {version} split={!!route.split}
                     layout={split => { location.hash = format({ ...route, split }); }} />{/if}
             {/if}

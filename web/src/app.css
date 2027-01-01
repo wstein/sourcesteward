@@ -89,7 +89,15 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 .side-group-head .fold:has(+ .side-repo-name) { flex: none; min-width: 28px; justify-content: center; }
 .side-repo-name, .side-change { border-radius: .35rem; color: var(--ink); text-decoration: none; }
 .side-repo-name { display: flex; align-items: center; gap: .4rem; padding: .25rem .45rem; font-weight: 600; }
-.side-repo .side-repo-name { display:grid; grid-template-columns:8px minmax(0,1.78fr) 1.38rem minmax(0,.62fr) 3.1rem repeat(2,1.84rem); align-items:baseline; column-gap:.25rem; min-height:1.55rem; box-sizing:border-box; line-height:1.3; }
+.side-repo { position: relative; }
+.side-repo .side-repo-over { position: absolute; inset-inline: 0; top: 0; pointer-events: none; font-weight: 600; }
+.side-repo-over > .copyable { grid-column: 4; grid-row: 1; pointer-events: auto; cursor: pointer; }
+.side-repo-over .copyable-text { overflow: hidden; }
+.side-repo .side-repo-over.side-repo-over { align-items: center; }
+.side-branch-room, .side-chip-room { visibility: hidden; }
+.side-chip { position: absolute; top: 25px; left: 7px; height: 21px; display: flex; align-items: center; }
+.side-chip .change-id { box-sizing: border-box; min-width: 40px; font-size: 12px; padding-inline: 3px; text-align: center; text-decoration: none; }
+.side-repo :is(.side-repo-name, .side-repo-over) { display:grid; grid-template-columns:8px minmax(0,1.78fr) 1.38rem minmax(0,.62fr) 3.1rem repeat(2,1.84rem); align-items:baseline; column-gap:.25rem; min-height:1.55rem; box-sizing:border-box; line-height:1.3; }
 .side-repo .side-repo-name > :first-child { grid-column:2; grid-row:1; font-size:.84rem; }
 .side-light { align-self:center; justify-self:center; grid-column:1; grid-row:1; font:15px/1 sans-serif; color:#1b7952; }
 .side-repo[data-tone=pending] .side-light { color:#d39511; }
@@ -97,7 +105,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 .side-repo[data-tone=local] .side-light { color:#87918f; }
 .side-repo .side-count { justify-self:center; font-size:.7rem; padding-inline:.26rem; }
 @media (max-width:365px) {
-  .side-repo .side-repo-name { column-gap:.12rem; padding-inline:.32rem;
+  .side-repo :is(.side-repo-name, .side-repo-over) { column-gap:.12rem; padding-inline:.32rem;
     grid-template-columns:8px minmax(0,1.9fr) 1.38rem minmax(0,.5fr) 3.1rem repeat(2,1.84rem); }
   .side-repo .side-repo-name > :first-child { font-size:.78rem; }
   .side-repo :is(.side-branch,.side-mark,.side-ahead,.side-behind) { font-size:.7rem; }
@@ -159,7 +167,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 .focus-star[aria-pressed="true"] .focus-star-shape { fill: #f5b800; stroke: #6b4e00; }
 .copy-icon { flex: none; display: inline-grid; place-content: center; width: 1rem; height: 1.5rem; min-width: 1rem; padding: 0; border: 0; background: none; color: var(--muted-ink, #49615b); vertical-align: middle; cursor: pointer; }
 .copy-icon svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
-.copy-icon .copy-done, .copy-icon[data-state="copied"] .copy-sheets { display: none; }
+.copy-icon .copy-done, .copy-icon .copy-failed, .copy-icon[data-state] .copy-sheets { display: none; }
+.copy-icon[data-state="failed"] .copy-failed { display: block; color: #a82a20; }
 .copy-icon[data-state="copied"] .copy-done { display: block; }
 .side-sub .change-count, .side-sub .side-files, .side-sub > .side-lines { font: 12px ui-monospace, monospace; }
 .side-sub .change-count { display: inline-flex; gap: 2px; align-items: center; color: var(--muted); }
@@ -285,6 +294,23 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 .kind[data-kind="perf"] { color: #7a4f00; }
 .kind[data-breaking] { font-weight: 700; }
 
+/* Around an id or a path the copy sign takes no place: it lies inside, over the end, which gives way. While hidden
+   it takes no click, so that the whole id stays a link. `:is(#task, body)` puts these rules above the buttons of the
+   Task panel, inside it and beside it alike. */
+.copyable { position: relative; display: inline-flex; align-items: center; min-width: 0; max-width: 100%; vertical-align: bottom; }
+.copyable-text { min-width: 0; display: inline-flex; }
+:is(#task, body) .copyable > button.copy-icon { position: absolute; right: 0; top: 50%; transform: translateY(-50%); width: 18px; min-width: 18px; height: 18px; padding: 0; border: 0; background: none; opacity: 0; pointer-events: none; }
+.copyable > .copy-icon svg { width: 11px; height: 11px; }
+:is(#task, body) .copyable:is(:hover, :has(:focus-visible)) > button.copy-icon, :is(#task, body) .copyable > button.copy-icon[data-state] { opacity: 1; pointer-events: auto; }
+:is(#task, body) .copyable[data-done] > button.copy-icon:not([data-state], :focus-visible) { opacity: 0; pointer-events: none; }
+.copyable:not([data-chip], [data-done]):is(:hover, :has(:focus-visible), :has([data-state])) > .copyable-text { mask-image: linear-gradient(to left, transparent 17px, #000 21px); }
+.copyable[data-chip]:not([data-done]):is(:hover, :has(:focus-visible), :has([data-state])) .chip-last { opacity: 0; }
+/* Where nothing can hover the sign stands beside, and nothing gives way. */
+@media (hover: none) {
+  :is(#task, body) .copyable > button.copy-icon.copy-icon { position: static; transform: none; width: 1.5rem; min-width: 1.5rem; height: 1.5rem; opacity: 1; pointer-events: auto; }
+  .copyable > .copy-icon.copy-icon svg { width: 14px; height: 14px; }
+  .copyable > .copyable-text.copyable-text { mask-image: none; }
+  .copyable[data-chip] .chip-last.chip-last { opacity: 1; }
 }
 
 /* The overview on the left, the Task beside it. */
@@ -335,6 +361,9 @@ a.side-change:focus-visible { outline: 2px solid var(--edge-more); outline-offse
 .not-saved { border: 1px solid var(--line); border-radius: .5rem; padding: .1rem .7rem .4rem; margin-block: .4rem; }
 .base-line { margin-block: .2rem; }
 .commits { list-style: none; margin: 0; padding: 0; }
+.commit-row { position: relative; }
+.commit-cover { position: absolute; inset: 0; }
+.commit-row .copyable { z-index: 1; }
 .commits > li { display: grid; grid-template-columns: 2.6rem minmax(0, 1fr); gap: .35rem; align-items: baseline; }
 .commits > li.day { display: block; margin-inline-start: 2.95rem; padding: .25rem 0 .1rem; font-weight: 700; color: var(--muted); border-block-end: 1px solid var(--line); }
 .commit-time { text-align: end; color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }

@@ -1,5 +1,6 @@
 <!-- One open Task in the three lines of the present viewer, its focus star beside them. -->
 <script lang="ts">
+    import Chip from "./Chip.svelte";
     import { focus } from "./focus.svelte.ts";
     import { activity, age, number, numbers, partial, people, series, SHOWN, tone, type Entry } from "./model.ts";
     import { format } from "./route.ts";
@@ -37,7 +38,7 @@
     <a class="side-change" href={format({ repo: entry.repo.key, task: task.id, tab: "records", commit: null })} aria-current={open ? "true" : undefined} title={words} style:--series-hue={colour.hue} style:--series-lightness="{colour.lightness}%" data-series>
         <span class="side-heading"><span class="side-title">{title}</span></span>
         <span class="side-meta">
-            <span class="change-id" data-series>{task.short}</span>
+            <span class="change-id side-chip-room" data-series aria-hidden="true">{task.short}</span>
             <span class="side-person" title={who}>
                 <Signs {task} words={who} />
                 <span class="side-agent">{task.holder ?? task.finished_by ?? ""}</span>
@@ -65,6 +66,8 @@
             </span>
         </span>
     </a>
+    <!-- Over its place in the row: a button cannot stand inside the link. -->
+    <span class="side-chip" style:--series-hue={colour.hue} style:--series-lightness="{colour.lightness}%"><Chip id={task.id} short={task.short} title={task.title ?? "Not readable"} href={format({ repo: entry.repo.key, task: task.id, tab: "records", commit: null })} /></span>
     <button type="button" class="focus-star" aria-pressed={marked} aria-label={mark} title={mark.split(":")[0]} onclick={() => focus.toggle(task.id)}>
         <svg class="focus-star-icon" viewBox="0 0 16 16" aria-hidden="true"><path class="focus-star-shape" d="M8 1.2 L10.1 5.7 L15 6.3 L11.4 9.7 L12.3 14.6 L8 12.2 L3.7 14.6 L4.6 9.7 L1 6.3 L5.9 5.7 Z" /></svg>
     </button>

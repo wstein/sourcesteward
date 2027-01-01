@@ -30,9 +30,9 @@
         {#if !trouble}<p class="side-note">Reading Record…</p>{/if}
     {:else}
         <p class="commit-facts">
-            <code>{page.record.id}</code> <Copy value={page.record.id} label="Copy Record ID" />
+            <Copy value={page.record.id} label="Copy Record ID"><code>{page.record.id}</code></Copy>
             <span>{page.record.author} · {stamp(page.record.time)}</span>
-            {#if page.parents.length}<span>parent {page.parents.map(id => id.slice(0, 8)).join(", ")}</span>{/if}
+            {#if page.parents.length}<span>parent {#each page.parents as id (id)}<Copy value={id} label="Copy the Record ID"><code>{id.slice(0, 8)}</code></Copy>{" "}{/each}</span>{/if}
         </p>
         <pre class="commit-message">{page.message}</pre>
         {#if page.message_cut}<p class="side-note">Message shortened.</p>{/if}

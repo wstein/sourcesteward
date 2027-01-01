@@ -48,9 +48,8 @@
 <article class="file-page">
     {#if at.single}<p class="task-close record-back"><a href={formatRecords({ ...records(at.repo), record })}>← Record</a></p>{/if}
     <div class="file-page-head">
-        <h2><code>{at.path}</code></h2>
-        <Copy value={at.path ?? ""} label="Copy the path" />
-        {#if at.single}<code class="file-at" title={record}>{record.slice(0, 8)}</code>{/if}
+        <h2><Copy value={at.path ?? ""} label="Copy the path"><code>{at.path}</code></Copy></h2>
+        {#if at.single}<Copy value={record} label="Copy the Record ID"><code class="file-at" title={record}>{record.slice(0, 8)}</code></Copy>{/if}
         {#if markdown}
             <span class="diff-tools" role="group" aria-label="View of {at.path}">
                 {#each [["Preview", "preview"], ["File", "file"]] as const as [name, key]}
@@ -63,7 +62,7 @@
     {#if !page}
         {#if !trouble}<p class="side-note" role="status">Reading file…</p>{/if}
     {:else if page.kind !== "text"}
-        <p class="side-note">{NOTICE[page.kind]}{#if page.submodule}{" "}<code>{page.submodule}</code>{/if}</p>
+        <p class="side-note">{NOTICE[page.kind]}{#if page.submodule}{" "}<Copy value={page.submodule} label="Copy the Record ID"><code>{page.submodule}</code></Copy>{/if}</p>
     {:else if !found.length}
         <p class="side-note">The file is empty.</p>
     {:else if view === "preview" && !long}

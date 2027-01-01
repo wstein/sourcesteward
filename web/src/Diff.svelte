@@ -1,6 +1,7 @@
 <!-- One file's diff, unified or side by side, asked for when it comes near the window. Its lines are file content:
 text only. -->
 <script lang="ts">
+    import Copy from "./Copy.svelte";
     import type { WebDiff } from "./api.gen.ts";
     import { NOTICE, pairs, portion, unified, type Row } from "./task.ts";
 
@@ -48,10 +49,12 @@ text only. -->
         {#if !trouble}<p class="side-note">Reading diff…</p>{/if}
     {:else if diff.kind === "submodule"}
         <div class="gitlink">
-            <p>Submodule: <code>{diff.old_record ?? "none"}</code> to <code>{diff.new_record ?? "none or not committed"}</code></p>
+            <p>Submodule:
+                {#if diff.old_record}<Copy value={diff.old_record} label="Copy the Record ID"><code>{diff.old_record}</code></Copy>{:else}<code>none</code>{/if} to
+                {#if diff.new_record}<Copy value={diff.new_record} label="Copy the Record ID"><code>{diff.new_record}</code></Copy>{:else}<code>none or not committed</code>{/if}</p>
             {#if diff.records?.length}
                 <h4>Records in old..new</h4>
-                <ul>{#each diff.records as commit (commit.id)}<li><code>{commit.id.slice(0, 8)}</code> {commit.subject}</li>{/each}</ul>
+                <ul>{#each diff.records as commit (commit.id)}<li><Copy value={commit.id} label="Copy the Record ID"><code>{commit.id.slice(0, 8)}</code></Copy> {commit.subject}</li>{/each}</ul>
                 {#if diff.more}<p>Showing the first {diff.records.length} Records.</p>{/if}
             {:else}
                 <p class="side-note">{diff.records ? "No Record between them." : "The Records between them are not read."}</p>

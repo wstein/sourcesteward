@@ -1,10 +1,11 @@
 <!-- One Record: its message, parents and children, and the diff of each file. -->
 <script lang="ts">
+    import Chip from "./Chip.svelte";
     import type { WebRecordPage } from "./api.gen.ts";
     import Copy from "./Copy.svelte";
     import Files from "./Files.svelte";
     import Markdown from "./Markdown.svelte";
-    import { number, series } from "./model.ts";
+    import { number } from "./model.ts";
     import { fileAt, files as browse, formatFiles, formatRecords, type RecordsRoute } from "./route.ts";
     import { stamp } from "./task.ts";
 
@@ -41,20 +42,23 @@
         <p class="task-facts">
             <span>{page.record.author} · {stamp(page.record.time)}</span>
             {#if page.committer}<span>committed by {page.committer}</span>{/if}
-            <code>{page.record.id}</code><Copy value={page.record.id} label="Copy Record ID" />
+            <Copy value={page.record.id} label="Copy Record ID"><code>{page.record.id}</code></Copy>
         </p>
-        {#if page.patch_id}<p class="task-place">Patch ID <code>{page.patch_id}</code></p>{/if}
+        {#if page.patch_id}<p class="task-place">Patch ID <Copy value={page.patch_id} label="Copy the patch ID"><code>{page.patch_id}</code></Copy></p>{/if}
         <p class="task-facts">
-            {#each page.labels as label (label.kind + label.name)}<span class="record-label" data-kind={label.kind} title={label.kind}>{label.name}</span>{/each}
+            {#each page.labels as label (label.kind + label.name)}
+                {#if label.kind === "head"}<span class="record-label" data-kind={label.kind} title={label.kind}>{label.name}</span>
+                {:else}<Copy value={label.name} label="Copy the name {label.name}"><span class="record-label" data-kind={label.kind} title={label.kind}>{label.name}</span></Copy>{/if}
+            {/each}
             {#if page.unassigned}<span class="change-unsaved">Not assigned to this Task yet</span>{/if}
-            {#if page.task}<a class="change-id" data-series style:--series-hue={series(page.task.id).hue} style:--series-lightness="{series(page.task.id).lightness}%" href="#task={at.repo}/{page.task.id}" title={page.task.title ?? "Not readable"}>{page.task.short}</a> <span>{page.task.title ?? ""}</span>{/if}
+            {#if page.task}<Chip id={page.task.id} short={page.task.short} href="#task={at.repo}/{page.task.id}" title={page.task.title ?? "Not readable"} /> <span>{page.task.title ?? ""}</span>{/if}
             <a href={formatFiles(browse(at.repo, page.record.id))}>Browse files</a>
             <span>{number(page.record.files)} file{page.record.files === 1 ? "" : "s"} <span class="add">+{number(page.record.added)}</span>/<span class="del">−{number(page.record.removed)}</span></span>
         </p>
         {#each [["Parent", page.parents], ["Child", page.children]] as const as [name, ids]}
             {#if ids.length}
                 <p class="task-place">{name}{ids.length === 1 ? "" : name === "Child" ? "ren" : "s"}
-                    {#each ids as id (id)}<a href={to(id)}><code>{id.slice(0, 8)}</code></a>{" "}{/each}</p>
+                    {#each ids as id (id)}<Copy value={id} label="Copy the Record ID"><a href={to(id)}><code>{id.slice(0, 8)}</code></a></Copy>{" "}{/each}</p>
             {/if}
         {/each}
         {#if body}<Markdown text={body} />{/if}
