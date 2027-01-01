@@ -394,7 +394,7 @@ fn sync_pin_restore_respects_the_linked_checkout_lock_and_checkout_line_endings(
         "{pin}"
     );
     let busy = edits(&d, &["restore", pin], 2);
-    assert_eq!(busy["error"]["code"], "worktree-busy", "{busy}");
+    assert_eq!(busy["error"]["code"], "worktree-missing", "{busy}");
     d.w.git(&linked, &["rebase", "--abort"]);
     let lock = std::fs::OpenOptions::new()
         .write(true)
@@ -409,13 +409,26 @@ fn sync_pin_restore_respects_the_linked_checkout_lock_and_checkout_line_endings(
     }
     lock.unlock().unwrap();
     assert_eq!(std::fs::read(&file).unwrap(), b"base\r\n");
-    let restored = edits(&d, &["restore", pin], 0);
+    let refused = edits(&d, &["restore", pin], 2);
+    assert_eq!(refused["error"]["code"], "worktree-missing", "{refused}");
+    let owner = pin.split('/').nth(3).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .fixture_env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", &d.w.home)
+        .current_dir(&d.ws)
+        .args(["change", "recover", owner, pin, "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let recovered: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let recovered = PathBuf::from(recovered["worktree"].as_str().unwrap());
+    assert_eq!(d.w.git(&recovered, &["show", ":base.txt"]), "staged");
     assert_eq!(
-        restored["worktree"],
-        linked.canonicalize().unwrap().to_str().unwrap()
+        std::fs::read(recovered.join("base.txt")).unwrap(),
+        b"pending\r\n"
     );
-    assert_eq!(d.w.git(&linked, &["show", ":base.txt"]), "staged");
-    assert_eq!(std::fs::read(&file).unwrap(), b"pending\r\n");
+    assert_eq!(std::fs::read(&file).unwrap(), b"base\r\n");
     assert_eq!(std::fs::read(d.ws.join("base.txt")).unwrap(), b"base\n");
     assert_eq!(edits(&d, &["list"], 0)["edits"], rows["edits"]);
     edits(&d, &["drop", pin], 0);

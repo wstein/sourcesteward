@@ -144,13 +144,26 @@ fn edits_restore_an_undo_pin_only_in_its_branch_checkout() {
     let pin = "refs/stw/autostash/undo-6272616e6368/sync-20261226T104500Z-123456abcdef-stash-20261226T125000Z-aabbccddeeff";
     git(&ws, &["update-ref", pin, &oid]);
     git(&ws, &["restore", "keep"]);
-    let preview = run(&fx.path, &["edits", "restore", pin, "--dry-run"], 0);
-    assert_eq!(
-        preview["worktree"],
-        ws.canonicalize().unwrap().to_str().unwrap()
+    for args in [
+        vec!["edits", "restore", pin, "--dry-run"],
+        vec!["edits", "restore", pin],
+    ] {
+        let refused = run(&fx.path, &args, 2);
+        assert_eq!(refused["error"]["code"], "worktree-missing", "{refused}");
+        assert!(refused["error"]["next"]
+            .as_str()
+            .unwrap()
+            .contains("stw change recover undo-6272616e6368"));
+        assert_eq!(read(&ws, "keep"), "k\n");
+    }
+    let recovered = run(
+        &fx.path,
+        &["change", "recover", "undo-6272616e6368", pin],
+        0,
     );
-    run(&fx.path, &["edits", "restore", pin], 0);
-    assert_eq!(read(&ws, "keep"), "undo edits\n");
+    let recovered = Path::new(recovered["worktree"].as_str().unwrap());
+    assert_eq!(read(recovered, "keep"), "undo edits\n");
+    assert_eq!(read(&ws, "keep"), "k\n");
     assert_eq!(read(&fx.path, "keep"), "k\n");
     run(&fx.path, &["edits", "drop", pin], 0);
     assert_eq!(git(&ws, &["for-each-ref", "refs/stw/autostash/"]), "");
@@ -216,17 +229,39 @@ fn restore_linked_pin_from_each_checkout(operation: &str) {
             "owner" => &owner,
             _ => &foreign,
         };
-        let preview = run(from, &["edits", "restore", &pin, "--dry-run"], 0);
+        let owner_id = format!("{operation}-{key}");
+        let list = run(from, &["edits", "list"], 0);
+        let listed = list["edits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["ref"] == pin)
+            .unwrap();
+        assert_eq!(listed["origin"], "unverified", "{list}");
         assert_eq!(
-            preview["worktree"],
-            owner.canonicalize().unwrap().to_str().unwrap()
+            listed["recovery"],
+            format!("stw change recover {owner_id} {pin}")
         );
-        run(from, &["edits", "restore", &pin], 0);
-        assert_eq!(git(&owner, &["show", ":keep"]), "saved staged");
+        for args in [
+            vec!["edits", "restore", &pin, "--dry-run"],
+            vec!["edits", "restore", &pin],
+        ] {
+            let refused = run(from, &args, 2);
+            assert_eq!(refused["error"]["code"], "worktree-missing", "{refused}");
+            assert!(refused["error"]["next"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("stw change recover {owner_id} {pin}")));
+            assert_eq!(read(&owner, "keep"), "k\n");
+        }
+        let recovered = run(from, &["change", "recover", &owner_id, &pin], 0);
+        let recovered = Path::new(recovered["worktree"].as_str().unwrap());
+        assert_eq!(git(recovered, &["show", ":keep"]), "saved staged");
         assert_eq!(
-            std::fs::read(owner.join("keep")).unwrap(),
+            std::fs::read(recovered.join("keep")).unwrap(),
             b"saved unstaged\n"
         );
+        assert_eq!(read(&owner, "keep"), "k\n");
         assert_eq!(git(&owner, &["rev-parse", &pin]), oid);
         assert_eq!(git(&fx.path, &["rev-parse", "HEAD"]), original_main);
         assert_eq!(
