@@ -675,3 +675,33 @@ fn a_read_only_parent_names_the_target_and_keeps_the_claim_free() {
     assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), state);
     assert!(std::fs::read_dir(parent).unwrap().next().is_none());
 }
+
+#[test]
+fn a_unique_nested_checkout_uses_its_plain_name() {
+    let r = Repo::new();
+    add_module(&r, "products/widget");
+    r.git(&["commit", "-m", "unique"]);
+    let path = checkout_in(&r, "products/widget");
+    assert_eq!(
+        path.parent(),
+        Some(
+            r.0.canonicalize()
+                .unwrap()
+                .join(".worktrees/widget")
+                .as_path()
+        )
+    );
+}
+
+#[test]
+fn a_direct_module_named_like_the_root_uses_a_stable_disambiguator() {
+    let r = Repo::new();
+    add_module(&r, "repo");
+    r.git(&["commit", "-m", "matching names"]);
+    let main = checkout_in(&r, ".");
+    let linked = checkout_in(&r, "repo");
+    let again = checkout_in(&r, "repo");
+    assert_ne!(main.parent(), linked.parent());
+    assert_eq!(linked.parent(), again.parent());
+    assert_eq!(r.git(&["status", "--porcelain"]), "");
+}

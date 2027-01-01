@@ -127,7 +127,11 @@ fn default_parent(root: &Path, outer: &Path) -> Result<PathBuf> {
         .file_name()
         .ok_or_else(|| Error::preflight("cannot name the repository; set STW_TASK_WORKTREES"))?;
     let mut folder = name.to_owned();
-    if root != outer && (root.parent() != Some(outer) || Some(name) == outer.file_name()) {
+    if root != outer
+        && crate::repo::list_repos_checked(outer)?
+            .iter()
+            .any(|other| other.path != root && other.path.file_name() == Some(name))
+    {
         let relative = root
             .strip_prefix(outer)
             .map_err(|_| Error::preflight("expected a repository below the workspace"))?;
