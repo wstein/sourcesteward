@@ -174,6 +174,18 @@ finished with `--no-change` has nothing to land and stands in History as
 "Finished". With Records on the Stream but not finished, a Task stays in the list as
 "On main, not finished".
 
+Beside the list on the Tasks page a railroad draws what the open Tasks stand on.
+Each repository has a column of squares, one for each Task on its Stream. An open Task is a
+diamond, with a dot once it has a Record, and a line of its own down to the Task
+whose work it builds on: the nearest one found below its base, which need not be
+directly below it. A stack of Tasks stands together. A short dashed end says that this
+Task is not in the list or not known, and the tooltip names the base. An
+abandoned Task is a red cross without a line. A planned Task is a diamond without
+a line, in a column of its own: nobody has claimed it, so it has no worktree and
+no base yet. A Task that was started stands on its base and keeps its line, also
+before its first Record. Pointing at a row, putting
+the keyboard in it or tapping its place in the graph stresses its line.
+
 The second line of the page names one repository, chosen in the list on the left,
 and leads to its pages. "Records" draws its Streams and open Tasks, or everything,
 as a graph with branches and tags on their Records. A Record opens with its
