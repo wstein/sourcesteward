@@ -966,3 +966,17 @@ fn copy_keeps_private_children_and_edited_parent_files() {
         assert_eq!(std::fs::read(r.0.join(path)).unwrap(), b"local only");
     }
 }
+
+#[test]
+fn copy_accepts_unrelated_hidden_index_entries() {
+    for flag in ["--skip-worktree", "--assume-unchanged"] {
+        let (r, src, _, _) = copy_source("add");
+        r.git(&["update-index", flag, "base"]);
+        r.file("base", "private");
+        let marker = r.git(&["ls-files", "-v", "base"]);
+        r.run(&["record", "copy", &src]);
+        assert_eq!(r.git(&["ls-files", "-v", "base"]), marker);
+        assert_eq!(std::fs::read(r.0.join("base")).unwrap(), b"private");
+        assert_eq!(r.git(&["show", "HEAD:source"]), "remote");
+    }
+}

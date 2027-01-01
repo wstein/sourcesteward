@@ -246,17 +246,8 @@ pub(crate) fn apply(
         None,
         gix::worktree::stack::state::ignore::Source::WorktreeThenIdMappingIfNotSkipped,
     )?;
-    for entry in index.entries() {
-        use gix::index::entry::Flags;
-        if entry
-            .flags
-            .intersects(Flags::SKIP_WORKTREE | Flags::ASSUME_VALID)
-        {
-            return Err(Error::preflight(
-                "the index hides local edits; inspect git ls-files -v before copying",
-            ));
-        }
-    }
+    // read-tree checks the paths it will update, including entries whose
+    // worktree stat is hidden from ordinary status.
     let mut added = Vec::new();
     let mut changed = Vec::new();
     for (name, (mode, _)) in &after {
