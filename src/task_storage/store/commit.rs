@@ -53,10 +53,10 @@ pub(crate) fn clear_binding(repo: &gix::Repository, id: &str, generation: &str) 
 /// Check the claim without interpreting Git history. An interrupted operation
 /// can be closed even when a later reset requires a separate ownership check.
 pub(crate) fn require_owner(repo: &gix::Repository, top: &Path, id: &str) -> Result<()> {
-    bound(repo, top, id).map(drop)
+    bound(repo, top, id, &crate::change::claim::claim_agent(None)?).map(drop)
 }
 
-fn bound(repo: &gix::Repository, top: &Path, id: &str) -> Result<Active> {
+fn bound(repo: &gix::Repository, top: &Path, id: &str, actor: &str) -> Result<Active> {
     let old = snapshot(repo)
         .map_err(refusal)?
         .ok_or_else(|| Error::preflight("missing Task state"))?;
@@ -71,7 +71,6 @@ fn bound(repo: &gix::Repository, top: &Path, id: &str) -> Result<Active> {
     let generation = claim["generation"]
         .as_str()
         .ok_or_else(|| Error::preflight("missing generation"))?;
-    let actor = crate::change::claim::claim_agent(None)?;
     let base = task
         .base
         .ok_or_else(|| Error::preflight("missing Task base"))?;
@@ -104,7 +103,20 @@ pub(crate) fn active(
     id: &str,
     head: ObjectId,
 ) -> Result<Active> {
-    let mut active = bound(repo, top, id)?;
+    let actor = crate::change::claim::claim_agent(None)?;
+    inspect(repo, top, id, head, &actor)
+}
+
+/// Reconstruct the Task without locking or publishing. A writer calls this
+/// through active under the lease and checks the snapshot again before CAS.
+pub(crate) fn inspect(
+    repo: &gix::Repository,
+    top: &Path,
+    id: &str,
+    head: ObjectId,
+    actor: &str,
+) -> Result<Active> {
+    let mut active = bound(repo, top, id, actor)?;
     let tree = repo.find_commit(active.old)?.tree()?;
     let registration = registered(&tree).map_err(refusal)?;
     let task = &mut active.task;
@@ -907,14 +919,13 @@ impl Active {
         self.latest(repo, top).map(|_| ())
     }
 
-    /// Close the caller's active Task and protect its final Git head in the State history.
-    pub(crate) fn finish(
-        self,
+    /// The finish refusals before creating the evidence, reading only.
+    pub(crate) fn can_finish(
+        &self,
         repo: &gix::Repository,
-        top: &Path,
         head: ObjectId,
         no_change: bool,
-    ) -> Result<String> {
+    ) -> Result<(Oid, &[Oid])> {
         let base = self
             .task
             .base
@@ -953,6 +964,18 @@ impl Active {
                 ));
             }
         }
+        Ok((base, records))
+    }
+
+    /// Close the caller's active Task and protect its final Git head in the State history.
+    pub(crate) fn finish(
+        self,
+        repo: &gix::Repository,
+        top: &Path,
+        head: ObjectId,
+        no_change: bool,
+    ) -> Result<String> {
+        let (base, records) = self.can_finish(repo, head, no_change)?;
         let actor = self.claim["actor"]
             .as_str()
             .ok_or_else(|| Error::preflight("missing Task author"))?;

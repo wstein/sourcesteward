@@ -318,6 +318,18 @@ fn select(files: &[File], request: &Request) -> Result<Vec<String>, (Unready, Ve
     Ok(taken)
 }
 
+/// The same path selection for a read-only status and the actual commit.
+pub(crate) fn selected(
+    files: &[File],
+    request: &Request,
+) -> Result<Vec<String>, (Unready, Vec<String>)> {
+    let paths = select(files, request)?;
+    if paths.is_empty() && !request.empty {
+        return Err((Unready::Nothing, paths));
+    }
+    Ok(paths)
+}
+
 /// Plan the record, compare it with the plan the user has seen, and write it.
 pub(crate) fn commit<S: RecordStore>(
     store: &mut S,
@@ -325,10 +337,7 @@ pub(crate) fn commit<S: RecordStore>(
 ) -> Result<Recorded<S::Receipt>, NoRecord<S::Error>> {
     let named = request.hunks.as_ref().unwrap_or(&request.named);
     let files = store.changes(named).map_err(NoRecord::Store)?;
-    let paths = select(&files, request).map_err(|(why, paths)| NoRecord::Unready(why, paths))?;
-    if paths.is_empty() && !request.empty {
-        return Err(NoRecord::Unready(Unready::Nothing, paths));
-    }
+    let paths = selected(&files, request).map_err(|(why, paths)| NoRecord::Unready(why, paths))?;
     // the plan: these files as they are now. Preview and record rest on it
     let planned = store.plan_sum(&paths).map_err(NoRecord::Store)?;
     if request.expected.as_ref().is_some_and(|s| *s != planned) {
