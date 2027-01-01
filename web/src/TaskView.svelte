@@ -1,6 +1,6 @@
 <!-- One Task beside the overview, laid out as the opened Change of the present viewer. -->
 <script lang="ts">
-    import { outcome } from "./log.ts";
+    import { stateWords } from "./log.ts";
     import Chip from "./Chip.svelte";
     import type { WebTaskPage } from "./api.gen.ts";
     import Commit from "./Commit.svelte";
@@ -43,7 +43,7 @@
     $effect(() => { if (shown) scrollTo(0, 0); });
     const task = $derived(page?.task);
     const badge = $derived(task ? SHOWN[task.state] : null);
-    const word = $derived(badge ? badge.label + (task?.copied ? " as copies" : "") : task ? outcome(task) : "");
+    const word = $derived(task ? stateWords(task) : "");
     const colour = $derived(series(route.task));
     const unsaved = $derived(page?.files?.files.filter(file => file.unsaved) ?? []);
     const TABS: Tab[] = ["records", "files"];

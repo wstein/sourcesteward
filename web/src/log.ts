@@ -47,6 +47,13 @@ export const outcome = (task: WebTask) => (task.state === "landed" ? "Landed"
     : task.state === "finished-on-stream" ? "Finished, on Stream " + task.stream : LOGGED[task.state].label)
     + (task.copied ? " as copies" : "");
 
+/** The state in words for the page of a Task. The copies are those on the Stream, so they are named with it. */
+export function stateWords(task: WebTask): string {
+    const shown = SHOWN[task.state];
+    if (!shown) return outcome(task);
+    return task.copied ? shown.label.replace("On main", "On main as copies") : shown.label;
+}
+
 export const ended = (task: WebTask) => groupOf(task) !== "open";
 /** The overview does not count these: the page asks for each when its row comes into view. */
 export const onDemand = (task: WebTask) => task.state === "landed" || task.state === "abandoned";

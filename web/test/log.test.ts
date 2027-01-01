@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Overview, WebRepository, WebTask } from "../src/api.gen.ts";
-import { NO_FILTER, date, dayTime, log, onDemand, outcome, recordHint, rows, withEnds, type LogTask } from "../src/log.ts";
+import { NO_FILTER, date, dayTime, log, onDemand, outcome, recordHint, rows, stateWords, withEnds, type LogTask } from "../src/log.ts";
 import { open } from "../src/model.ts";
 import { formatLog, parseLog } from "../src/route.ts";
 
@@ -151,4 +151,7 @@ test("copies are named at the Record of a row and on the page of an ended Task",
     assert.equal(outcome(task("x", "finished-on-stream")), "Finished, on Stream main");
     assert.equal(outcome(task("x", "landed", { copied: true })), "Landed as copies");
     assert.equal(outcome(task("x", "abandoned")), "Abandoned");
+    assert.equal(stateWords(task("x", "on-stream", { copied: true })), "On main as copies, not finished");
+    assert.equal(stateWords(task("x", "on-stream")), "On main, not finished");
+    assert.equal(stateWords(task("x", "landed", { copied: true })), "Landed as copies");
 });
