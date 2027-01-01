@@ -702,3 +702,35 @@ fn copy_rechecks_ignored_destinations_immediately_before_checkout() {
     let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(report["writes"], serde_json::json!([]));
 }
+
+fn commit_on_main(main: &std::path::Path, files: &[&str]) {
+    for args in [
+        vec!["add", "-f", "--"]
+            .into_iter()
+            .chain(files.iter().copied())
+            .collect::<Vec<_>>(),
+        vec!["commit", "-m", "next"],
+    ] {
+        let out = Command::new("git")
+            .current_dir(main)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+}
+
+#[test]
+fn editable_copy_keeps_intent_for_files_ignored_by_the_incoming_rules() {
+    let (r, _, _, main) = copy_source("add");
+    std::fs::write(main.join(".gitignore"), "extra\n").unwrap();
+    std::fs::write(main.join("extra"), "tracked source").unwrap();
+    commit_on_main(&main, &[".gitignore", "extra"]);
+    let source = r.git(&["rev-parse", "main"]);
+    r.run(&["record", "copy", &source, "--no-commit"]);
+    assert_eq!(r.git(&["ls-files", "extra"]), "extra");
+    assert!(r.git(&["diff", "--cached", "--name-only"]).is_empty());
+    r.file("extra", "later edit");
+    r.run(&["commit", "-m", "editable"]);
+    assert_eq!(r.git(&["show", "HEAD:extra"]), "later edit");
+}
