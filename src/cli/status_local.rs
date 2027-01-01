@@ -117,6 +117,18 @@ pub(in crate::cli) fn describe(
             });
         }
     }
+    // Peeling HEAD alone loses whether Git would move a branch on commit.
+    if let Some(name) = checkout.head_name()? {
+        let branch =
+            repo::branch_short(name.as_ref()).unwrap_or_else(|| name.as_bstr().to_string());
+        blockers.push(format!(
+            "HEAD is attached to {branch}; Task finish requires a detached HEAD"
+        ));
+        next.get_or_insert_with(|| stw_model::Next {
+            command: "git checkout --detach".into(),
+            why: format!("Detach at the current commit {head} and leave the branch in place."),
+        });
+    }
     if tip.is_none() {
         blockers.push("Stream tip unavailable".into());
     }
