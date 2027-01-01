@@ -1564,3 +1564,31 @@ fn reword_does_not_take_back_a_commit_that_a_hook_puts_on_top() {
     assert_eq!(s.git(&["log", "-1", "--format=%s", "HEAD^"]), "new");
     assert_ne!(s.git(&["rev-parse", "HEAD^"]), before);
 }
+
+#[test]
+fn reword_copies_notes_between_post_commit_and_post_rewrite() {
+    let s = Scene::new();
+    let before = s.first();
+    s.git(&["config", "notes.rewriteRef", "refs/notes/commits"]);
+    s.git(&["notes", "add", "-m", "note", &before]);
+    let log = s.root.path().join("hooks.log");
+    let seen = |name: &str| {
+        format!(
+            "git notes show HEAD >/dev/null 2>&1 && echo {name}-has-note >> '{0}' || echo {name}-no-note >> '{0}'\n",
+            log.display()
+        )
+    };
+    hook(&s, "post-commit", &seen("post-commit"));
+    hook(
+        &s,
+        "post-rewrite",
+        &format!("[ \"$1\" = amend ] || exit 1\n{}", seen("post-rewrite")),
+    );
+    s.stw(&["reword", "-m", "new"]);
+    assert_ne!(s.git(&["rev-parse", "HEAD"]), before);
+    assert_eq!(s.git(&["notes", "show", "HEAD"]), "note");
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "post-commit-no-note\npost-rewrite-has-note\n"
+    );
+}
