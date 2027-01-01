@@ -114,7 +114,12 @@ fn standalone_status_shows_tasks_records_and_files_without_writing() {
     });
 }
 
-fn check_head_change(change: &[&str], warning: &str, action: &str) {
+enum HistoryChange<'a> {
+    Checkout(&'a [&'a str], &'a str, &'a str),
+    Undo,
+}
+
+fn check_head_change(change: HistoryChange<'_>) {
     fixture(|root, git, run| {
         run(root, &["init"]);
         let planned: Value = serde_json::from_str(&run(
@@ -124,30 +129,64 @@ fn check_head_change(change: &[&str], warning: &str, action: &str) {
         .unwrap();
         let top = planned["worktree"].as_str().unwrap();
         let cwd = std::path::Path::new(top);
+        let mut last = Value::Null;
         for name in ["one", "two"] {
             std::fs::write(cwd.join(name), name).unwrap();
             run(cwd, &["add", name]);
-            run(cwd, &["commit", "-m", name]);
+            last = serde_json::from_str(&run(cwd, &["commit", "-m", name, "--json"])).unwrap();
         }
         let saved = git(&["-C", top, "rev-parse", "HEAD"]);
-        let mut args = vec!["-C", top];
-        args.extend_from_slice(change);
-        git(&args);
+        match change {
+            HistoryChange::Checkout(args, ..) => {
+                let mut cmd = vec!["-C", top];
+                cmd.extend_from_slice(args);
+                git(&cmd);
+            }
+            HistoryChange::Undo => {
+                run(cwd, &["undo", last["operation"].as_str().unwrap()]);
+            }
+        }
         let before = git(&["show-ref"]);
         let head = git(&["-C", top, "rev-parse", "HEAD"]);
         let status: Value = serde_json::from_str(&run(cwd, &["status", "--json"])).unwrap();
-        let task = &status["data"]["task"];
-        assert!(task["blockers"].to_string().contains(warning), "{status}");
-        assert!(
-            status["next"][0]["command"]
-                .as_str()
-                .unwrap()
-                .contains(action),
-            "{status}"
-        );
         let text = run(cwd, &["st"]);
-        for fact in [warning, action, saved.as_str()] {
-            assert!(text.contains(fact), "{text}");
+        let other = |args: &[&str]| {
+            Command::new(env!("CARGO_BIN_EXE_stw"))
+                .current_dir(cwd)
+                .env("STW_ACTOR", "observer")
+                .env_remove("STW_ROOT")
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        let observed = other(&["status", "--json"]);
+        assert!(observed.status.success(), "{observed:?}");
+        let report: Value = serde_json::from_slice(&observed.stdout).unwrap();
+        assert_eq!(report, status);
+        let visible = other(&["st"]);
+        assert!(visible.status.success(), "{visible:?}");
+        assert_eq!(visible.stdout, text.as_bytes());
+        let task = &status["data"]["task"];
+        match change {
+            HistoryChange::Checkout(_, warning, action) => {
+                assert!(task["blockers"].to_string().contains(warning), "{status}");
+                assert!(
+                    status["next"][0]["command"]
+                        .as_str()
+                        .unwrap()
+                        .contains(action),
+                    "{status}"
+                );
+                for fact in [warning, action, saved.as_str()] {
+                    assert!(text.contains(fact), "{text}");
+                }
+            }
+            HistoryChange::Undo => {
+                assert_eq!(task["blockers"], serde_json::json!([]));
+                assert_eq!(status["next"], serde_json::json!([]));
+                assert!(!text.contains("shortened"), "{text}");
+                assert!(!other(&["add", "two"]).status.success());
+            }
         }
         assert_eq!(before, git(&["show-ref"]));
         assert_eq!(head, git(&["-C", top, "rev-parse", "HEAD"]));
@@ -156,16 +195,25 @@ fn check_head_change(change: &[&str], warning: &str, action: &str) {
 
 #[test]
 fn shortened_task_history_names_the_saved_tip_and_recovery() {
-    check_head_change(
+    check_head_change(HistoryChange::Checkout(
         &["checkout", "--detach", "HEAD~1"],
         "shortened",
         "git reflog show HEAD",
-    );
+    ));
 }
 
 #[test]
 fn attached_task_head_names_the_branch_and_detach_action() {
-    check_head_change(&["checkout", "-b", "side"], "side", "git checkout --detach");
+    check_head_change(HistoryChange::Checkout(
+        &["checkout", "-b", "side"],
+        "side",
+        "git checkout --detach",
+    ));
+}
+
+#[test]
+fn journaled_undo_is_visible_to_a_reader_without_write_access() {
+    check_head_change(HistoryChange::Undo);
 }
 
 #[test]
