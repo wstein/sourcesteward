@@ -277,7 +277,9 @@ async fn poll(app: Arc<App>) {
     let mut last = None;
     loop {
         if app.changed.receiver_count() > 0 {
-            let now = read(&app).await;
+            let roots = app.clone();
+            let tips = tokio::task::spawn_blocking(move || records::tips(&roots.roots)).await;
+            let now = Some((read(&app).await, tips.ok()));
             if now != last {
                 last = now;
                 app.changed.send_modify(|n| *n += 1);

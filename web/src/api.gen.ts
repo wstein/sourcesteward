@@ -130,7 +130,7 @@ export interface WebTask {
   worktree: string | null;
 }
 export interface WebUncommitted {
-  files: number;
+  files: number | null;
   head: string | null;
   task: WebRecordTask;
   unassigned: number;
@@ -190,8 +190,10 @@ export interface WebRecords {
   cut: boolean;
   from: number;
   name: string;
+  problem: string | null;
   records: WebRecordRow[];
   repository: string;
+  shallow: boolean;
   streams: WebLabelled[];
   total: number;
   uncommitted: WebUncommitted[];

@@ -362,6 +362,9 @@ fn events_say_only_that_something_changed() {
     assert_eq!(event(10), changed);
     assert_eq!(event(20), changed);
     assert_eq!(event(12), None, "nothing changed");
+    // The overview does not tell of a commit on a branch without an upstream; the Records do.
+    git(&one, &["commit", "-q", "--allow-empty", "-m", "plain"]);
+    assert_eq!(event(20), changed);
     stw(&one, &["task", "create", "new"]);
     assert_eq!(event(20), changed);
 }
@@ -1775,6 +1778,27 @@ fn the_records_of_a_repository_show_streams_tags_tasks_and_one_record() {
     );
     assert_eq!(get(&format!("/{}/numbers", "0".repeat(40))).0, 404);
     assert_eq!(rows[1]["parents"][0], rows[2]["id"]);
+    // What the checkout holds and no Record yet.
+    std::fs::write(tree.join("unsaved"), "u\n").unwrap();
+    // The files of a checkout are counted behind the overview.
+    let mut waiting = serde_json::Value::Null;
+    for _ in 0..200 {
+        server.overview();
+        waiting = get("").1["uncommitted"][0].clone();
+        if waiting["files"] == 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(
+        (
+            &waiting["task"]["id"],
+            &waiting["unassigned"],
+            &waiting["files"]
+        ),
+        (&id.clone().into(), &1.into(), &1.into()),
+        "{waiting}"
+    );
     let labels: Vec<&str> = (rows[2]["labels"].as_array().unwrap().iter())
         .map(|label| label["name"].as_str().unwrap())
         .collect();
@@ -1817,6 +1841,31 @@ fn the_records_of_a_repository_show_streams_tags_tasks_and_one_record() {
     abandon(temp.path(), &one, &id);
     let all = get("?show=all&q=feat%3A+a").1;
     assert_eq!(all["records"][0]["task"]["abandoned"], true, "{all}");
+
+    // The Streams are named, and the days of the filter bound the list on their own side.
+    let all = get("?show=all").1;
+    assert_eq!(all["streams"][0]["name"], "main", "{all}");
+    assert_eq!(all["streams"][0]["record"], merge);
+    let total = &all["total"];
+    assert_eq!(&get("?show=all&since=1").1["total"], total);
+    assert_eq!(get("?show=all&until=1").1["total"], 0);
+    assert_eq!(get("?show=all&since=9999999999").1["total"], 0);
+    assert_eq!(&get("?show=all&until=9999999999").1["total"], total);
+    assert_eq!(
+        (&all["cut"], &all["shallow"], &all["problem"].is_null()),
+        (&false.into(), &false.into(), &true)
+    );
+
+    // A commit that only a branch or a tag holds is in "Everything" and nowhere else.
+    let tree = git(&one, &["rev-parse", "HEAD^{tree}"]);
+    let lonely = |message: &str| git(&one, &["commit-tree", &tree, "-p", "HEAD", "-m", message]);
+    git(&one, &["branch", "away", &lonely("on a branch")]);
+    git(&one, &["tag", "kept", &lonely("on a tag")]);
+    assert_eq!(get("?q=on+a+").1["total"], 0);
+    assert_eq!(get("?show=all&q=on+a+").1["total"], 2);
+    // Files and lines are told of a listed Record only, not of any commit that is there.
+    let dangling = lonely("nowhere");
+    assert_eq!(get(&format!("/{dangling}/numbers")).0, 404);
     assert_eq!(server.get("/api/v1/records/local-0000").0, 404);
 }
 

@@ -133,9 +133,9 @@ record!(WebRepository {
 
 record!(Overview {
     api:String,
-    /// Version of the answering `stw`.
     /// The folder of the served repository that holds all others; absent when none does.
     workspace:Option<String>,
+    /// Version of the answering `stw`.
     version:String,
     /// What the page shows elsewhere and this version does not record.
     unavailable:Vec<Unavailable>,
@@ -333,7 +333,7 @@ record!(WebRecordRow {
 pub struct WebUncommitted {
     pub task: WebRecordTask,
     pub head: Option<String>,
-    pub files: u64,
+    pub files: Option<u64>,
     pub unassigned: u64,
 }
 
@@ -349,7 +349,11 @@ record!(WebRecords {
     /// Streams of the repository, by name.
     streams:Vec<WebLabelled>,
     /// The history is longer than is read.
-    cut:bool
+    cut:bool,
+    /// Older Records are not here, as in a shallow clone.
+    shallow:bool,
+    /// Why Tasks and their Records are missing.
+    problem:Option<String>
 });
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

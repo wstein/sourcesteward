@@ -158,7 +158,10 @@
         "files": {
           "format": "uint64",
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "head": {
           "type": [
@@ -202,6 +205,13 @@
     "name": {
       "type": "string"
     },
+    "problem": {
+      "description": "Why Tasks and their Records are missing.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "records": {
       "items": {
         "$ref": "#/$defs/WebRecordRow"
@@ -210,6 +220,10 @@
     },
     "repository": {
       "type": "string"
+    },
+    "shallow": {
+      "description": "Older Records are not here, as in a shallow clone.",
+      "type": "boolean"
     },
     "streams": {
       "description": "Streams of the repository, by name.",
@@ -236,8 +250,10 @@
     "cut",
     "from",
     "name",
+    "problem",
     "records",
     "repository",
+    "shallow",
     "streams",
     "total",
     "uncommitted"

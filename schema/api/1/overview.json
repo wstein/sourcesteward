@@ -452,10 +452,11 @@
       "type": "array"
     },
     "version": {
+      "description": "Version of the answering `stw`.",
       "type": "string"
     },
     "workspace": {
-      "description": "Version of the answering `stw`.\nThe folder of the served repository that holds all others; absent when none does.",
+      "description": "The folder of the served repository that holds all others; absent when none does.",
       "type": [
         "string",
         "null"

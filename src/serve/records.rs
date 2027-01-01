@@ -18,7 +18,8 @@ use stw_model::web::{
 
 /// Rows of one answer.
 const PAGE: usize = 500;
-/// A longer history is not read further.
+/// The commits that one answer goes through. The tips are always among them, then the youngest before the older ones,
+/// so that the limit only says how far back the list goes.
 const MOST: usize = 100_000;
 
 /// What the browser asks for.
@@ -64,55 +65,84 @@ struct Node {
 #[derive(Default)]
 struct Graph {
     commits: HashMap<ObjectId, Node>,
-    /// The last order and the tips it was made for.
-    tips: Vec<ObjectId>,
+    /// The last order, and the tips and the border of a shallow clone it was made for.
+    made_for: Option<(Vec<ObjectId>, Vec<ObjectId>)>,
     order: Arc<Vec<ObjectId>>,
     /// Of the order: the commits that another listed one follows.
     followed: Arc<HashSet<ObjectId>>,
+    /// The order stops at the limit.
     cut: bool,
+    /// The order stops where commits are not here, as in a shallow clone.
+    border: bool,
+    /// Another limit than `MOST`.
+    most: Option<usize>,
     /// The unassigned commits of a checkout, for the head and the youngest Record they were told for.
     own: HashMap<String, (ObjectId, Option<ObjectId>, Vec<ObjectId>)>,
 }
 
 impl Graph {
-    /// Read what `tips` reach and is not known yet; says how many commits that were.
-    fn follow(&mut self, repo: &gix::Repository, tips: &[ObjectId]) -> usize {
-        let before = self.commits.len();
-        let mut next: Vec<ObjectId> = tips.to_vec();
-        while let Some(id) = next.pop() {
-            if self.commits.contains_key(&id) {
-                continue;
-            }
-            if self.commits.len() >= MOST {
-                self.cut = true;
-                break;
-            }
-            // A missing parent is the border of a shallow clone.
-            let Some(node) = node(repo, id) else { continue };
-            next.extend(&node.parents);
-            self.commits.insert(id, node);
+    /// The time of a commit, which is read unless it is known.
+    fn read(&mut self, repo: &gix::Repository, id: ObjectId) -> Option<i64> {
+        if let Some(known) = self.commits.get(&id) {
+            return Some(known.time);
         }
-        self.commits.len() - before
+        let node = node(repo, id)?;
+        let time = node.time;
+        self.commits.insert(id, node);
+        Some(time)
+    }
+
+    /// The commits that `tips` reach, as far back as the limit goes. A commit that was read stays known and does not
+    /// count against a later answer.
+    fn walk(&mut self, repo: &gix::Repository, tips: &[ObjectId]) -> HashSet<ObjectId> {
+        let most = self.most.unwrap_or(MOST);
+        (self.cut, self.border) = (false, false);
+        let mut seen = HashSet::new();
+        let mut next = BinaryHeap::new();
+        for tip in tips {
+            match self.read(repo, *tip) {
+                Some(time) if seen.insert(*tip) => next.push((time, *tip)),
+                Some(_) => {}
+                None => self.border = true,
+            }
+        }
+        while let Some((_, id)) = next.pop() {
+            for parent in self.commits[&id].parents.clone() {
+                if seen.contains(&parent) {
+                    continue;
+                }
+                if seen.len() >= most {
+                    self.cut = true;
+                    continue;
+                }
+                match self.read(repo, parent) {
+                    Some(time) => {
+                        seen.insert(parent);
+                        next.push((time, parent));
+                    }
+                    None => self.border = true,
+                }
+            }
+        }
+        seen
     }
 
     /// Everything `tips` reach: a child before its parents, otherwise the youngest first.
-    fn ordered(&mut self, tips: &[ObjectId]) -> Arc<Vec<ObjectId>> {
-        if self.tips == tips {
+    fn ordered(&mut self, repo: &gix::Repository, tips: &[ObjectId]) -> Arc<Vec<ObjectId>> {
+        let shallow = (repo.shallow_commits().ok().flatten())
+            .map(|found| found.iter().copied().collect())
+            .unwrap_or_default();
+        let made_for = Some((tips.to_vec(), shallow));
+        if self.made_for == made_for {
             return self.order.clone();
         }
+        let seen = self.walk(repo, tips);
         let mut children: HashMap<ObjectId, usize> = HashMap::new();
-        let mut seen: HashSet<ObjectId> = HashSet::new();
-        let mut next: Vec<ObjectId> = tips.to_vec();
-        while let Some(id) = next.pop() {
-            let Some(node) = self.commits.get(&id) else {
-                continue;
-            };
-            if !seen.insert(id) {
-                continue;
-            }
-            for parent in &node.parents {
-                *children.entry(*parent).or_default() += 1;
-                next.push(*parent);
+        for id in &seen {
+            for parent in &self.commits[id].parents {
+                if seen.contains(parent) {
+                    *children.entry(*parent).or_default() += 1;
+                }
             }
         }
         let mut ready: BinaryHeap<(i64, ObjectId)> = (seen.iter())
@@ -128,9 +158,7 @@ impl Graph {
                 };
                 *left -= 1;
                 if *left == 0 {
-                    if let Some(node) = self.commits.get(parent) {
-                        ready.push((node.time, *parent));
-                    }
+                    ready.push((self.commits[parent].time, *parent));
                 }
             }
         }
@@ -139,7 +167,7 @@ impl Graph {
                 .flat_map(|id| self.commits[id].parents.iter().copied())
                 .collect(),
         );
-        self.tips = tips.to_vec();
+        self.made_for = made_for;
         self.order = Arc::new(order);
         self.order.clone()
     }
@@ -183,6 +211,8 @@ struct Look {
     /// Of a Record or an unassigned commit: its Task, and whether it is not assigned yet.
     tasks: HashMap<ObjectId, (Arc<TaskName>, bool)>,
     uncommitted: Vec<WebUncommitted>,
+    /// Why Tasks are missing here, in the words of the overview.
+    problem: Option<&'static str>,
 }
 
 struct TaskName {
@@ -203,13 +233,41 @@ impl TaskName {
     }
 }
 
+/// Where HEAD, the branches and the tags of the served repositories are, and what a shallow clone leaves out. The
+/// overview does not tell all of it, and the Records change with it.
+pub(super) fn tips(roots: &[PathBuf]) -> Vec<String> {
+    let mut found = Vec::new();
+    for repo in roots.iter().filter_map(|root| repo::open(root).ok()) {
+        found.extend(repo.head_id().ok().map(|id| id.to_string()));
+        found.extend(
+            (repo.shallow_commits().ok().flatten().iter())
+                .flat_map(|shallow| shallow.iter().map(ToString::to_string)),
+        );
+        let Ok(references) = repo.references() else {
+            continue;
+        };
+        for prefix in ["refs/heads/", "refs/tags/"] {
+            let Ok(under) = references.prefixed(prefix) else {
+                continue;
+            };
+            found.extend(under.filter_map(Result::ok).map(|reference| {
+                let target = reference.target();
+                let at = (target.try_id()).map(|id| id.to_owned().to_string());
+                format!("{} {}", reference.name().as_bstr(), at.unwrap_or_default())
+            }));
+        }
+    }
+    found
+}
+
 #[derive(Default)]
 pub(super) struct Records {
     known: Mutex<HashMap<PathBuf, Graph>>,
 }
 
 impl Records {
-    /// Read the repository anew and hand it, with its graph, to `answer`.
+    /// Read the repository anew and hand it, with its graph, to `answer`. What `answer` takes from them it can go on
+    /// with once the graphs of all repositories are free again.
     fn with<T>(
         &self,
         roots: &[PathBuf],
@@ -217,14 +275,14 @@ impl Records {
         key: &str,
         show: &str,
         answer: impl FnOnce(&Look, &mut Graph, Arc<Vec<ObjectId>>) -> Option<T>,
-    ) -> Option<T> {
+    ) -> Option<(Look, T)> {
         let (root, name) = snapshot::served(roots, key)?;
         let mut known = self.known.lock().ok()?;
         let graph = known.entry(root.clone()).or_default();
         let look = look(root, name, numbers, show, graph)?;
-        graph.follow(&look.repo, &look.tips);
-        let order = graph.ordered(&look.tips);
-        answer(&look, graph, order)
+        let order = graph.ordered(&look.repo, &look.tips);
+        let found = answer(&look, graph, order)?;
+        Some((look, found))
     }
 
     pub(super) fn log(
@@ -272,8 +330,11 @@ impl Records {
                 uncommitted: look.uncommitted.clone(),
                 streams: look.streams.clone(),
                 cut: graph.cut,
+                shallow: graph.border,
+                problem: look.problem.map(str::to_owned),
             })
         })
+        .map(|(_, found)| found)
     }
 
     pub(super) fn page(
@@ -284,32 +345,34 @@ impl Records {
         oid: &str,
     ) -> Option<WebRecordPage> {
         let oid = ObjectId::from_hex(oid.as_bytes()).ok()?;
-        self.with(roots, numbers, key, "all", |look, graph, order| {
-            if !order.contains(&oid) {
-                return None;
-            }
-            let node = &graph.commits[&oid];
-            let parts = task_page::record_parts(&look.repo, oid)?;
-            let task = look.tasks.get(&oid);
-            Some(WebRecordPage {
-                api: "v1".into(),
-                repository: key.to_owned(),
-                name: look.name.clone(),
-                record: parts.record,
-                message: parts.message,
-                message_cut: parts.message_cut,
-                committer: parts.committer,
-                patch_id: parts.patch_id,
-                parents: node.parents.iter().map(ToString::to_string).collect(),
-                children: (order.iter())
+        let (look, (parents, children)) =
+            self.with(roots, numbers, key, "all", |_, graph, order| {
+                order.contains(&oid).then_some(())?;
+                let children: Vec<String> = (order.iter())
                     .filter(|id| graph.commits[*id].parents.contains(&oid))
                     .map(ToString::to_string)
-                    .collect(),
-                labels: look.labels.get(&oid).cloned().unwrap_or_default(),
-                task: task.map(|(task, _)| task.web()),
-                unassigned: task.is_some_and(|(_, unassigned)| *unassigned),
-                files: parts.files,
-            })
+                    .collect();
+                let parents = &graph.commits[&oid].parents;
+                Some((parents.iter().map(ToString::to_string).collect(), children))
+            })?;
+        // The files are read with the graphs free: a large Record keeps only its own request waiting.
+        let parts = task_page::record_parts(&look.repo, oid)?;
+        let task = look.tasks.get(&oid);
+        Some(WebRecordPage {
+            api: "v1".into(),
+            repository: key.to_owned(),
+            name: look.name.clone(),
+            record: parts.record,
+            message: parts.message,
+            message_cut: parts.message_cut,
+            committer: parts.committer,
+            patch_id: parts.patch_id,
+            parents,
+            children,
+            labels: look.labels.get(&oid).cloned().unwrap_or_default(),
+            task: task.map(|(task, _)| task.web()),
+            unassigned: task.is_some_and(|(_, unassigned)| *unassigned),
+            files: parts.files,
         })
     }
 
@@ -338,10 +401,10 @@ impl Records {
         file: usize,
     ) -> Option<WebDiff> {
         let oid = ObjectId::from_hex(oid.as_bytes()).ok()?;
-        self.with(roots, numbers, key, "all", |look, _, order| {
-            order.contains(&oid).then_some(())?;
-            task_page::record_diff(&look.repo, &look.root, oid, file)
-        })
+        let (look, ()) = self.with(roots, numbers, key, "all", |_, _, order| {
+            order.contains(&oid).then_some(())
+        })?;
+        task_page::record_diff(&look.repo, &look.root, oid, file)
     }
 }
 
@@ -386,11 +449,14 @@ fn look(
     graph: &mut Graph,
 ) -> Option<Look> {
     let repo = repo::open(&root).ok()?;
-    let found = overview::tasks(&root).ok().flatten();
-    let (tasks, registered) = match found {
-        Some(found) => (found.tasks, found.streams),
-        None => (Vec::new(), Vec::new()),
+    let (tasks, registered, mut problem) = match overview::tasks(&root) {
+        Ok(Some(found)) => (found.tasks, found.streams, None),
+        Ok(None) => (Vec::new(), Vec::new(), None),
+        Err(_) => (Vec::new(), Vec::new(), Some("cannot read the Tasks")),
     };
+    if tasks.iter().any(|task| task.title.is_none()) {
+        problem = Some("cannot read some Tasks");
+    }
     let mut labels: HashMap<ObjectId, Vec<WebLabel>> = HashMap::new();
     let mut label = |id: ObjectId, name: String, kind: LabelKind| {
         labels.entry(id).or_default().push(WebLabel { name, kind });
@@ -472,9 +538,12 @@ fn look(
         for id in unassigned {
             of.entry(id).or_insert((name.clone(), true));
         }
-        let files = numbers.get(&root, &task.id).and_then(|work| work.unsaved);
-        let files = files.unwrap_or(0);
-        if shown && (files > 0 || waiting > 0) {
+        // Nothing is said before the first count; a checkout that cannot be counted is named.
+        let files = match numbers.get(&root, &task.id) {
+            Some(work) => work.unsaved,
+            None => Some(0),
+        };
+        if shown && (files != Some(0) || waiting > 0) {
             uncommitted.push(WebUncommitted {
                 task: name.web(),
                 head: Some(head.to_string()),
@@ -497,6 +566,7 @@ fn look(
         streams,
         tasks: of,
         uncommitted,
+        problem,
     })
 }
 
@@ -561,13 +631,58 @@ mod tests {
         let side = commit(&repo, 500, &[root]);
         let merge = commit(&repo, 1000, &[child, side]);
         let mut graph = Graph::default();
-        assert_eq!(graph.follow(&repo, &[merge]), 5);
-        assert_eq!(*graph.ordered(&[merge]), [merge, side, child, parent, root]);
-        assert_eq!(graph.follow(&repo, &[merge]), 0);
+        assert_eq!(
+            *graph.ordered(&repo, &[merge]),
+            [merge, side, child, parent, root]
+        );
+        assert_eq!(graph.commits.len(), 5);
         let next = commit(&repo, 1100, &[merge]);
-        assert_eq!(graph.follow(&repo, &[next]), 1);
-        assert_eq!(graph.ordered(&[next]).len(), 6);
+        assert_eq!(graph.ordered(&repo, &[next]).len(), 6);
+        assert_eq!(graph.commits.len(), 6);
         // A tip that went away takes what only it reached out of the order.
-        assert_eq!(*graph.ordered(&[side]), [side, root]);
+        assert_eq!(*graph.ordered(&repo, &[side]), [side, root]);
+        assert!(!graph.cut && !graph.border);
+    }
+
+    #[test]
+    fn the_limit_says_how_far_back_and_never_leaves_out_a_tip() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = gix::init(temp.path()).unwrap();
+        let mut main = vec![commit(&repo, 100, &[])];
+        for at in 1..6 {
+            main.push(commit(&repo, 100 + at, &[main[main.len() - 1]]));
+        }
+        // An open Task that is older than everything the limit would reach.
+        let task = commit(&repo, 50, &[main[0]]);
+        let mut graph = Graph {
+            most: Some(3),
+            ..Graph::default()
+        };
+        assert_eq!(
+            *graph.ordered(&repo, &[main[5], task]),
+            [main[5], main[4], task]
+        );
+        assert!(graph.cut);
+        // A new commit after the limit was reached is the first row, not the end of the list.
+        let next = commit(&repo, 200, &[main[5]]);
+        assert_eq!(*graph.ordered(&repo, &[next, task]), [next, main[5], task]);
+    }
+
+    #[test]
+    fn a_commit_that_is_not_here_is_a_border_until_it_arrives() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = gix::init(temp.path()).unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let there = gix::init(other.path()).unwrap();
+        let old = commit(&there, 100, &[]);
+        let young = commit(&repo, 200, &[old]);
+        let mut graph = Graph::default();
+        assert_eq!(*graph.ordered(&repo, &[young]), [young]);
+        assert!(graph.border);
+        // The clone is made whole: its border changes, so the order is made again.
+        assert_eq!(commit(&repo, 100, &[]), old);
+        std::fs::write(repo.git_dir().join("shallow"), format!("{young}\n")).unwrap();
+        assert_eq!(*graph.ordered(&repo, &[young]), [young, old]);
+        assert!(!graph.border);
     }
 }
