@@ -56,3 +56,10 @@ withdraw a direct vote with `stw review withdraw VOTE -m REASON`; this appends a
 new event and leaves the original unchanged. `stw review status TASK/N --json`
 reads the Task's local private history after validating its saved bindings.
 The independence of a vote remains unknown until its authorship is established.
+
+After a vote is recorded, `review finish` releases the matching local review
+binding and leaves the checkout and all its files in place. The output names
+that checkout and asks the reviewer to inspect and preserve its files, including
+ignored files, before removing it. If releasing the binding fails, repeating the
+same finish retries the release without adding a second vote. A failed vote
+append leaves the binding untouched. These steps do not run `tidy`.

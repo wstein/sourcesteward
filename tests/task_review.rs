@@ -2324,7 +2324,7 @@ fn v08a_third_actor_cannot_claim_another_reviewers_voice() {
 }
 
 #[test]
-fn v10_cleanup_failure_keeps_vote_and_foreign_worktree_files() {
+fn v10_preserves_vote_and_foreign_worktree_files() {
     let f = Fixture::saved();
     let start: serde_json::Value = serde_json::from_str(&f.run(
         &f.root,
@@ -2377,7 +2377,7 @@ fn v10_cleanup_failure_keeps_vote_and_foreign_worktree_files() {
 }
 
 #[test]
-fn v10_clean_review_checkout_is_removed_after_the_vote() {
+fn v10_clean_review_checkout_is_preserved_and_binding_released() {
     let f = Fixture::saved();
     let start: serde_json::Value = serde_json::from_str(&f.run(
         &f.root,
@@ -2397,18 +2397,25 @@ fn v10_clean_review_checkout_is_removed_after_the_vote() {
         f.event(2).payload,
         stw::task_storage::ReviewPayload::Vote { value: -1, .. }
     ));
-    assert!(
-        !checkout.exists(),
-        "clean review checkout remains: {}",
-        checkout.display()
-    );
-    assert!(!f
+    assert!(checkout.is_dir());
+    let admin = f.git(&checkout, &["rev-parse", "--absolute-git-dir"]);
+    assert!(!Path::new(&admin).join("stw-task-binding").exists());
+    assert!(f
         .git(&f.root, &["worktree", "list", "--porcelain"])
         .contains(checkout.to_str().unwrap()));
+    assert!(
+        finish["warnings"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row
+                .as_str()
+                .is_some_and(|text| text.contains(checkout.to_str().unwrap())
+                    && text.contains("git worktree")))),
+        "{finish}"
+    );
 }
 
 #[test]
-fn v10_ignored_user_file_prevents_cleanup() {
+fn v10_ignored_user_file_survives_binding_release() {
     let f = Fixture::saved();
     use std::io::Write;
     std::fs::OpenOptions::new()
@@ -2447,7 +2454,7 @@ fn v10_ignored_user_file_prevents_cleanup() {
 }
 
 #[test]
-fn v10_changed_checkout_head_prevents_cleanup() {
+fn v10_changed_checkout_head_survives_binding_release() {
     let f = Fixture::saved();
     let start: serde_json::Value = serde_json::from_str(&f.run(
         &f.root,
@@ -2480,6 +2487,228 @@ fn v10_changed_checkout_head_prevents_cleanup() {
 }
 
 #[test]
+fn v10_text_names_the_preserved_checkout_and_safe_cleanup() {
+    let f = Fixture::saved();
+    let start: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--json"],
+    ))
+    .unwrap();
+    let checkout = PathBuf::from(start["worktree"].as_str().unwrap());
+    let out = f.stw(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--changes", "-m", "Reviewed"],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        text.contains(checkout.to_str().unwrap())
+            && text.contains("preserve")
+            && text.contains("ignored")
+            && text.contains("git worktree remove"),
+        "{text}"
+    );
+    assert!(checkout.is_dir());
+}
+
+#[test]
+fn v10_releases_only_the_reviewers_own_binding() {
+    let f = Fixture::saved();
+    let mut checkouts = Vec::new();
+    for actor in ["reviewer-a", "reviewer-b"] {
+        let start: serde_json::Value = serde_json::from_str(&f.run(
+            &f.root,
+            actor,
+            &["review", "start", &f.revision, "--json"],
+        ))
+        .unwrap();
+        let checkout = PathBuf::from(start["worktree"].as_str().unwrap());
+        let admin = PathBuf::from(f.git(&checkout, &["rev-parse", "--absolute-git-dir"]));
+        checkouts.push((checkout, admin.join("stw-task-binding")));
+    }
+    let other = std::fs::read(&checkouts[1].1).unwrap();
+    f.run(
+        &f.root,
+        "reviewer-a",
+        &["review", "finish", "--changes", "-m", "Reviewed", "--json"],
+    );
+    assert!(!checkouts[0].1.exists());
+    assert_eq!(std::fs::read(&checkouts[1].1).unwrap(), other);
+    assert!(checkouts.iter().all(|(path, _)| path.is_dir()));
+}
+
+#[test]
+fn v10_does_not_remove_a_replaced_binding() {
+    let f = Fixture::saved();
+    let start: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--json"],
+    ))
+    .unwrap();
+    let checkout = PathBuf::from(start["worktree"].as_str().unwrap());
+    let admin = PathBuf::from(f.git(&checkout, &["rev-parse", "--absolute-git-dir"]));
+    let binding = admin.join("stw-task-binding");
+    std::fs::write(&binding, "another binding").unwrap();
+    let finish: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--changes", "-m", "Reviewed", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(finish["vote"], -1);
+    assert!(
+        finish["warnings"]
+            .as_array()
+            .is_some_and(
+                |rows| rows.iter().any(|row| row
+                    .as_str()
+                    .is_some_and(|text| text.contains(checkout.to_str().unwrap())
+                        && text.contains("binding")))
+            ),
+        "{finish}"
+    );
+    assert_eq!(std::fs::read(&binding).unwrap(), b"another binding");
+    assert!(checkout.is_dir());
+}
+
+#[test]
+fn v10_lock_open_failure_names_checkout_and_retries_without_another_vote() {
+    let f = Fixture::saved();
+    let start: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--json"],
+    ))
+    .unwrap();
+    let checkout = PathBuf::from(start["worktree"].as_str().unwrap());
+    let admin = PathBuf::from(f.git(&checkout, &["rev-parse", "--absolute-git-dir"]));
+    let binding = admin.join("stw-task-binding");
+    let lock = f.root.join(".git/stw-task-worktree.flock");
+    let backup = f.root.join(".git/stw-task-worktree.flock.fixture");
+    std::fs::rename(&lock, &backup).unwrap();
+    std::fs::create_dir(&lock).unwrap();
+    let first: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--changes", "-m", "Reviewed", "--json"],
+    ))
+    .unwrap();
+    let tip = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    assert!(
+        first["warnings"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row
+                .as_str()
+                .is_some_and(|text| text.contains(checkout.to_str().unwrap())
+                    && text.contains("binding")
+                    && text.contains("retry")))),
+        "{first}"
+    );
+    assert!(binding.is_file());
+    std::fs::remove_dir(&lock).unwrap();
+    std::fs::rename(&backup, &lock).unwrap();
+    let retry: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--changes", "-m", "Reviewed", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(retry["id"], first["id"]);
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        tip
+    );
+    assert!(!binding.exists());
+    assert!(checkout.is_dir());
+}
+
+#[test]
+fn v10_retry_releases_only_the_binding_after_a_failed_release() {
+    let f = Fixture::saved();
+    let start: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--json"],
+    ))
+    .unwrap();
+    let checkout = PathBuf::from(start["worktree"].as_str().unwrap());
+    let admin = PathBuf::from(f.git(&checkout, &["rev-parse", "--absolute-git-dir"]));
+    let binding = admin.join("stw-task-binding");
+    let backup = admin.join("stw-task-binding.fixture");
+    std::fs::write(checkout.join("user-file.txt"), "keep this file\n").unwrap();
+    std::fs::rename(&binding, &backup).unwrap();
+    std::fs::create_dir(&binding).unwrap();
+    let first: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--changes", "-m", "Reviewed", "--json"],
+    ))
+    .unwrap();
+    assert!(matches!(
+        f.event(2).payload,
+        stw::task_storage::ReviewPayload::Vote { value: -1, .. }
+    ));
+    assert!(
+        first["warnings"]
+            .as_array()
+            .is_some_and(
+                |rows| rows.iter().any(|row| row
+                    .as_str()
+                    .is_some_and(|text| text.contains(checkout.to_str().unwrap())
+                        && text.contains("binding")))
+            ),
+        "{first}"
+    );
+    assert!(binding.is_dir());
+    let newer: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--json"],
+    ))
+    .unwrap();
+    let newer_checkout = PathBuf::from(newer["worktree"].as_str().unwrap());
+    let newer_admin = PathBuf::from(f.git(&newer_checkout, &["rev-parse", "--absolute-git-dir"]));
+    let newer_binding = newer_admin.join("stw-task-binding");
+    let newer_before = std::fs::read(&newer_binding).unwrap();
+    let tip = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let still_pending: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--changes", "-m", "Reviewed", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(still_pending["id"], first["id"]);
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        tip
+    );
+    assert!(binding.is_dir());
+    assert_eq!(std::fs::read(&newer_binding).unwrap(), newer_before);
+    std::fs::remove_dir(&binding).unwrap();
+    std::fs::rename(&backup, &binding).unwrap();
+    let retry: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--changes", "-m", "Reviewed", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(retry["id"], first["id"]);
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        tip
+    );
+    assert!(!binding.exists());
+    assert_eq!(
+        std::fs::read(checkout.join("user-file.txt")).unwrap(),
+        b"keep this file\n"
+    );
+    assert!(checkout.is_dir());
+}
+
+#[test]
 fn v10a_failed_vote_append_keeps_the_review_checkout() {
     let f = Fixture::saved();
     let start: serde_json::Value = serde_json::from_str(&f.run(
@@ -2489,6 +2718,9 @@ fn v10a_failed_vote_append_keeps_the_review_checkout() {
     ))
     .unwrap();
     let checkout = PathBuf::from(start["worktree"].as_str().unwrap());
+    let admin = PathBuf::from(f.git(&checkout, &["rev-parse", "--absolute-git-dir"]));
+    let binding = admin.join("stw-task-binding");
+    let binding_before = std::fs::read(&binding).unwrap();
     std::fs::write(checkout.join("user-file.txt"), "keep this file\n").unwrap();
     let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
     let worktrees = f.git(&f.root, &["worktree", "list", "--porcelain"]);
@@ -2521,6 +2753,7 @@ fn v10a_failed_vote_append_keeps_the_review_checkout() {
         b"keep this file\n"
     );
     assert_eq!(std::fs::read(&lock).unwrap(), b"held by the fixture\n");
+    assert_eq!(std::fs::read(&binding).unwrap(), binding_before);
 }
 
 #[test]

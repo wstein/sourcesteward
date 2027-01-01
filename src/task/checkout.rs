@@ -18,6 +18,125 @@ pub(crate) fn local(repo: &gix::Repository, id: &str, generation: &str) -> Optio
     })
 }
 
+/// Locate the registration for an error message without changing a checkout.
+pub(crate) fn review_location(
+    repo: &gix::Repository,
+    task: &str,
+    generation: &str,
+) -> Option<PathBuf> {
+    if let Some(path) = local(repo, &format!("review-{task}"), generation) {
+        return Some(path);
+    }
+    let registration = format!("review-{task}-{generation}");
+    repo.worktrees()
+        .ok()?
+        .into_iter()
+        .find(|wt| wt.id().is_ok_and(|id| id.to_string() == registration))?
+        .base()
+        .ok()
+}
+
+/// A damaged binding is still pending; it must not permit a second vote.
+pub(crate) fn review_binding_pending(
+    repo: &gix::Repository,
+    task: &str,
+    generation: &str,
+) -> Result<bool> {
+    let expected = format!("review-{task} {generation}");
+    let registration = format!("review-{task}-{generation}");
+    for wt in repo.worktrees()? {
+        let marker = wt.git_dir().join(MARKER);
+        if wt.id().is_ok_and(|id| id.to_string() == registration) {
+            match std::fs::symlink_metadata(&marker) {
+                Ok(_) => return Ok(true),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(Error::repository(format!(
+                        "cannot inspect review binding: {error}"
+                    )))
+                }
+            }
+        }
+        if std::fs::read_to_string(&marker).is_ok_and(|value| value == expected) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Release only the binding of this review, leaving the checkout and its files intact.
+pub(crate) fn release_review(
+    repo: &gix::Repository,
+    task: &str,
+    generation: &str,
+) -> Result<Option<PathBuf>> {
+    let common = repo.common_dir().canonicalize()?;
+    let _lock = worktree_lock(&common)?;
+    let expected = format!("review-{task} {generation}");
+    let registration = format!("review-{task}-{generation}");
+    let mut found = None;
+    for wt in repo.worktrees()? {
+        let marker = wt.git_dir().join(MARKER);
+        let binding = std::fs::read_to_string(&marker);
+        let named = wt.id().is_ok_and(|id| id.to_string() == registration);
+        if !named && !binding.as_deref().is_ok_and(|value| value == expected) {
+            continue;
+        }
+        let path = wt.base().map_err(|e| Error::repository(e.to_string()))?;
+        let linked = crate::repo::open_isolated(&path)?;
+        if linked.git_dir().canonicalize()? != wt.git_dir().canonicalize()? {
+            return Err(Error::repository(format!(
+                "review binding at {} has changed",
+                path.display()
+            )));
+        }
+        if found.is_some() {
+            return Err(Error::repository(
+                "multiple review checkout registrations match",
+            ));
+        }
+        found = Some((path, marker));
+    }
+    let Some((path, marker)) = found else {
+        return Ok(None);
+    };
+    let metadata = match std::fs::symlink_metadata(&marker) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Some(path)),
+        Err(error) => {
+            return Err(Error::repository(format!(
+                "cannot inspect review binding at {}: {error}",
+                path.display()
+            )))
+        }
+    };
+    if !metadata.file_type().is_file() {
+        return Err(Error::repository(format!(
+            "cannot release review binding at {}: not a regular file",
+            path.display()
+        )));
+    }
+    let value = std::fs::read_to_string(&marker).map_err(|error| {
+        Error::repository(format!(
+            "cannot read review binding at {}: {error}",
+            path.display()
+        ))
+    })?;
+    if value != expected {
+        return Err(Error::repository(format!(
+            "review binding at {} has changed",
+            path.display()
+        )));
+    }
+    std::fs::remove_file(&marker).map_err(|error| {
+        Error::repository(format!(
+            "cannot release review binding at {}: {error}",
+            path.display()
+        ))
+    })?;
+    Ok(Some(path))
+}
+
 pub(crate) struct Checkout {
     root: PathBuf,
     git_dir: PathBuf,

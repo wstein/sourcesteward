@@ -915,6 +915,34 @@ fn blocks_clear(classifications: impl IntoIterator<Item = u64>, nit_limit: Optio
     false
 }
 
+fn release_review_checkout(
+    repo: &gix::Repository,
+    start: &crate::task_storage::ReviewEvent,
+) -> Option<String> {
+    use crate::task_storage::ReviewPayload;
+    let ReviewPayload::Start {
+        checkout: Some(generation),
+        ..
+    } = start.payload
+    else {
+        return None;
+    };
+    let task = key(start.task);
+    let generation = key(generation);
+    let location = crate::task::checkout::review_location(repo, &task, &generation);
+    match crate::task::checkout::release_review(repo, &task, &generation) {
+        Ok(Some(path)) => Some(format!(
+            "review worktree remains at {}; inspect and preserve its files, including ignored files, before running git worktree remove -- {}",
+            path.display(), crate::oplog::undo_plan::shell_word(&path.to_string_lossy())
+        )),
+        Ok(None) => Some("review worktree registration was not found; inspect git worktree list".into()),
+        Err(error) => {
+            let location = location.map(|path| path.display().to_string()).unwrap_or_else(|| "unknown location".into());
+            Some(format!("could not release review binding at {location}: {error}; inspect git worktree list and retry finish"))
+        },
+    }
+}
+
 /// Append a vote with unknown independence until authorship can be established.
 pub(crate) fn finish(
     repo: &gix::Repository,
@@ -939,6 +967,75 @@ pub(crate) fn finish(
         let selected = revision
             .map(|reference| subject(repo, reference))
             .transpose()?;
+        // Retry only a still-bound checkout for an already durable identical vote.
+        let mut pending = Vec::new();
+        for vote in &rows {
+            let ReviewPayload::Vote {
+                value: saved_value,
+                reason: ref saved_reason,
+                independent,
+            } = vote.payload
+            else {
+                continue;
+            };
+            if vote.actor != Actor::Declared(actor.into())
+                || saved_value != value
+                || saved_reason != reason
+            {
+                continue;
+            }
+            let Some(start) = rows.iter().find(|row| {
+                row.session == vote.session && matches!(row.payload, ReviewPayload::Start { .. })
+            }) else {
+                return Err(Error::repository("review vote has no session"));
+            };
+            if selected.as_ref().is_some_and(|saved| {
+                start.repository != saved.repository
+                    || start.task != saved.task
+                    || start.occurrence != saved.occurrence
+                    || start.revision != saved.revision
+                    || start.number != saved.number
+            }) {
+                continue;
+            }
+            let ReviewPayload::Start {
+                checkout: Some(generation),
+                ..
+            } = start.payload
+            else {
+                continue;
+            };
+            if crate::task::checkout::review_binding_pending(
+                repo,
+                &key(start.task),
+                &key(generation),
+            )? {
+                pending.push((vote, start, independent));
+            }
+        }
+        match pending.as_slice() {
+            [(vote, start, independent)] => {
+                let reference = format!("{}/{}", key(start.task), start.number);
+                let saved = subject(repo, &reference)?;
+                let mut warnings = target_warnings(repo, &saved)?;
+                if let Some(warning) = release_review_checkout(repo, start) {
+                    warnings.push(warning);
+                }
+                return Ok(Vote {
+                    id: key(vote.id),
+                    revision: reference,
+                    value,
+                    independent: *independent,
+                    warnings,
+                });
+            }
+            [] => {}
+            _ => {
+                return Err(Error::preflight(
+                    "multiple review bindings match; select a Revision",
+                ))
+            }
+        }
         let finished: std::collections::BTreeSet<_> = rows
             .iter()
             .filter_map(|row| {
@@ -983,7 +1080,7 @@ pub(crate) fn finish(
                 "review session no longer matches its saved Revision",
             ));
         }
-        let warnings = target_warnings(repo, &subject)?;
+        let mut warnings = target_warnings(repo, &subject)?;
         if value == 2 {
             let withdrawn: std::collections::BTreeSet<_> = rows
                 .iter()
@@ -1027,6 +1124,9 @@ pub(crate) fn finish(
             },
         };
         if publish(repo, old, rows.len() + 1, &event)? {
+            if let Some(warning) = release_review_checkout(repo, start) {
+                warnings.push(warning);
+            }
             return Ok(Vote {
                 id: key(id),
                 revision,
