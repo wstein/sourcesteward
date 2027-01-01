@@ -313,6 +313,20 @@ fn parents_of(repo: &gix::Repository, commit: ObjectId) -> Result<Vec<ObjectId>>
         .collect())
 }
 
+/// A reflog label is not proof of a Git parent relationship by itself.
+fn direct_record_step(
+    repo: &gix::Repository,
+    before: ObjectId,
+    after: ObjectId,
+    message: &[u8],
+) -> Result<bool> {
+    if message.starts_with(b"commit (amend):") {
+        Ok(parents_of(repo, before)? == parents_of(repo, after)?)
+    } else {
+        Ok(parents_of(repo, after)? == [before])
+    }
+}
+
 /// Author and message: what a rebase keeps of a commit.
 fn written(repo: &gix::Repository, commit: ObjectId) -> Result<(Vec<u8>, Vec<u8>)> {
     let commit = repo.find_commit(commit)?;
@@ -408,6 +422,13 @@ impl Trail {
             if !makes || before == after {
                 reset = None;
                 continue;
+            }
+            if message.starts_with(b"commit:") || message.starts_with(b"commit (amend):") {
+                if !direct_record_step(repo, before, after, &message)? {
+                    return Err(Error::preflight(format!(
+                        "HEAD reflog does not prove a direct Record at {after}; preserve current work and inspect git reflog show HEAD"
+                    )));
+                }
             }
             let mut original = None;
             let folds =
@@ -820,6 +841,12 @@ fn replayed(repo: &gix::Repository, head: ObjectId, from: ObjectId) -> Result<bo
             let line = line.map_err(refusal)?;
             if line.new_oid != cursor || !produces(&line.message) {
                 break;
+            }
+            if (line.message.starts_with(b"commit:")
+                || line.message.starts_with(b"commit (amend):"))
+                && !direct_record_step(repo, line.previous_oid, line.new_oid, &line.message)?
+            {
+                return Ok(false);
             }
             if line.previous_oid == from {
                 return Ok(true);
