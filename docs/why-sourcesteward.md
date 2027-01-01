@@ -8,7 +8,7 @@ empty input? Which version did a reviewer check?
 ## What you can inspect on main
 
 Source Steward gives each active Task its own worktree. In a disposable test repository,
-open the [Task viewer](examples.md#see-the-tasks-in-a-browser) and select the Task.
+open [STW Monitor](examples.md#see-the-tasks-in-a-browser) and select the Task.
 Read its Records and compare the changed files with the diff. You can check whether the
 agent added the test alongside the fix. The diff alone cannot tell you whether it passed.
 

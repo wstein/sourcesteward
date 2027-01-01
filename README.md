@@ -184,7 +184,7 @@ The [examples](docs/examples.md) use `stw` as shorthand for the path to this exe
 
 | Guide | Covers |
 | --- | --- |
-| [The stw working model](docs/working-model.md) | Starting a Change, saving, review, landing, claims and undo on `main` |
+| [The stw working model](docs/working-model.md) | Tasks on `main` (Task review and landing are planned) and the earlier Change workflow |
 | [Glossary](docs/glossary.md) | The terms of `stw`, one or two sentences each |
 | [Worktrees and handoff](docs/worktrees-and-handoff.md) | Absorb, restack conflicts, rebase proof, checkpoints, and committing selected changes |
 | [Status and sync](docs/status-and-sync.md) | Submodules, GitHub issues, JSON output, fast-forward, and sync recovery |

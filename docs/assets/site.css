@@ -192,6 +192,7 @@
 @media (max-width: 700px) {
   .landing .hero, .landing .start, .landing .choose, .landing .guides { padding-block: 36px; }
   .landing .guide-section { flex-direction: column; }
+  .landing .guide-section > div { flex: none; }
 }
 
 /* Full-width footer band, same gray as the feature row. */
