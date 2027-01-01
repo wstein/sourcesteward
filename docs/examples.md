@@ -13,12 +13,14 @@ Preview a plan before applying it.
 ## Start a Task
 
 Run `stw task start ID` in the repository that owns the Task. The command prints the path of a detached
-worktree under `.worktrees/REPOSITORY/` in the outermost checkout. A Task in a submodule uses the
-superproject’s directory. A short suffix distinguishes nested repositories with the same name.
-Only the outer repository’s local Git exclude file lists `.worktrees/`.
+worktree under `.worktrees/REPOSITORY/` in that checkout. Submodules share the outermost
+superproject’s `.worktrees/`. An independent clone inside another checkout keeps its own
+`.worktrees/`. A short suffix distinguishes a submodule whose name matches another repository.
 
 Set `STW_TASK_WORKTREES` to an absolute directory to put new Task worktrees directly there.
-Bare repositories keep their default beside the repository. Existing worktrees stay where they are.
+Inside a checkout, stw adds a dedicated repository folder under that directory and excludes it
+locally in the containing checkout’s `info/exclude`. Bare repositories keep their default beside
+the repository. Existing worktrees stay where they are.
 Use `git worktree list` in the Task’s repository to find them.
 
 ## Put staged fixes into the Records they belong to
