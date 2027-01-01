@@ -7047,3 +7047,78 @@ fn empty_change_is_not_a_parent_of_an_unrelated_change() {
     let result = review(&fx.path, "terra-1", &["check", &id], 0);
     assert_eq!(result["head"], head);
 }
+
+#[test]
+fn a_saved_empty_rewrite_is_not_a_parent_of_an_unrelated_change() {
+    let fx = fixture();
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let (empty, worktree, old_head) = saved(&fx.path);
+    let meta_ref = format!("refs/stw/changes/{empty}/meta");
+    let mut metadata: Value =
+        serde_json::from_str(&git(&fx.path, &["cat-file", "blob", &meta_ref])).unwrap();
+    let facts = metadata["facts"].as_array_mut().unwrap();
+    facts.push(json!({"k":"edge", "old":old_head, "new":base, "kind":"rebase", "number":2}));
+    facts.push(json!({"k":"base", "v":base}));
+    metadata["current"] = json!(2);
+    let file = fx.path.join("legacy-rewrite.json");
+    fs::write(&file, serde_json::to_vec(&metadata).unwrap()).unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(&fx.path, &["update-ref", &meta_ref, &blob]);
+    git(
+        &fx.path,
+        &[
+            "update-ref",
+            &format!("refs/stw/changes/{empty}/head"),
+            &base,
+        ],
+    );
+    let local_file = fx.path.join(format!(".git/stw/changes/{empty}.json"));
+    let mut local: Value = serde_json::from_slice(&fs::read(&local_file).unwrap()).unwrap();
+    local["saved_head"] = json!(base);
+    fs::write(&local_file, serde_json::to_vec(&local).unwrap()).unwrap();
+    git(&worktree, &["checkout", "--detach", &base]);
+    let shown = change(&fx.path, &["show", &empty], 0);
+    assert!(
+        shown["data"]["change"]["patch_sets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|ps| ps["head"] == base && ps["base"]["value"] == base),
+        "{shown}"
+    );
+    let (id, _, head) = saved(&fx.path);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let reason = fx.path.join("other-review-reason");
+    fs::write(&reason, "Reviewed exact patch").unwrap();
+    review(
+        &fx.path,
+        "sol-1",
+        &[
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    let result = review(&fx.path, "terra-1", &["check", &id], 0);
+    assert_eq!(result["head"], head);
+
+    let removed = metadata["facts"].as_array_mut().unwrap().pop().unwrap();
+    assert_eq!(removed["k"], "base");
+    fs::write(&file, serde_json::to_vec(&metadata).unwrap()).unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(&fx.path, &["update-ref", &meta_ref, &blob]);
+    let unknown = review(&fx.path, "terra-1", &["check", &id], 3);
+    assert_eq!(unknown["code"], "incomplete");
+    assert!(
+        unknown["message"]
+            .as_str()
+            .unwrap()
+            .contains("base is unknown"),
+        "{unknown}"
+    );
+}

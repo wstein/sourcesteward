@@ -2318,9 +2318,19 @@ fn stack_blockers(ctx: &Ctx, subject: &Subject) -> Result<Vec<String>> {
     let mut visited = BTreeSet::from([subject.change.id.as_str()]);
     let mut failures = Vec::new();
     loop {
-        let mut parents = subjects
-            .iter()
-            .filter(|candidate| candidate.versions.iter().any(|ps| ps.head == base));
+        let mut parents = Vec::new();
+        for candidate in &subjects {
+            for ps in candidate.versions.iter().filter(|ps| ps.head == base) {
+                match ps.base {
+                    Some(parent_base) if parent_base == ps.head => continue,
+                    Some(_) => parents.push(candidate),
+                    None => {
+                        return Err(Issue::incomplete("parent Change patch-set base is unknown"))
+                    }
+                }
+            }
+        }
+        let mut parents = parents.into_iter();
         let Some(parent) = parents.next() else {
             // an unreadable entry may hold the parent: no decision on a guess
             if let Some(line) = versions::unreadable_holding(ctx, base)? {
