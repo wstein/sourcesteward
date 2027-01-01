@@ -332,7 +332,7 @@ pub(crate) fn selected(
     request: &Request,
 ) -> Result<Vec<String>, (Unready, Vec<String>)> {
     let paths = select(files, request)?;
-    if paths.is_empty() && !request.empty {
+    if paths.is_empty() && request.mode == Mode::Commit {
         return Err((Unready::Nothing, paths));
     }
     Ok(paths)
