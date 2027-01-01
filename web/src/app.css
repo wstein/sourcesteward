@@ -336,6 +336,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 .kind[data-kind="test"] { --kind-color: #6b3fa0; }
 .kind[data-kind="perf"] { --kind-color: #7a4f00; }
 .kind[data-breaking] { font-weight: 700; }
+/* Forced colours would replace "transparent" and paint the text under the drawn prefix, and lay a backplate that
+   cuts the overhang of its italic letters. The prefix keeps its own painting there, in the colour of the link. */
+@media (forced-colors: active) { .kind, .kind[data-kind] { forced-color-adjust: none; --kind-color: LinkText; } }
 
 /* The prefixes of a list stand in one column, as wide as the longest of them: each cell holds them all, unseen and
    without height. A list without a prefix has no column. */
