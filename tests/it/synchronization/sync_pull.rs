@@ -1229,7 +1229,7 @@ fn edits_list_reports_metadata_for_both_layers_and_unknown_objects() {
     );
     let time = row["time"].as_str().expect("creation time");
     let expected_time = d.w.git(&d.ws, &["show", "-s", "--format=%cI", pin]);
-    assert_eq!(time, expected_time, "{row}");
+    assert_eq!(time, expected_time.replace('Z', "+00:00"), "{row}");
     let unknown = rows.iter().find(|row| row["ref"] == missing).unwrap();
     for key in ["time", "base", "files"] {
         assert!(
@@ -1241,6 +1241,7 @@ fn edits_list_reports_metadata_for_both_layers_and_unknown_objects() {
     assert_eq!(
         partial["time"],
         d.w.git(&d.ws, &["show", "-s", "--format=%cI", &root_commit])
+            .replace('Z', "+00:00")
     );
     assert!(
         partial.get("base").is_some_and(Value::is_null)
