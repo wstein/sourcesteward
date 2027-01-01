@@ -327,6 +327,8 @@ STW_ACTOR=claude-1 stw message wait --reply-to MESSAGE --from codex-ws-w10 --tim
   Use `--task` with a full Task ID from this repository. The message keeps that ID
   in `task` in JSON and prints it beside the date in `list` and `read`. `--change`
   resolves an open or closed Change first and accepts a full Task ID if no Change matches.
+  If the reader uses an older version of stw that hides Task links, include the Task
+  ID in the message text as well.
 - `list [--unread|--all]` prints the unread messages of the reader, or every message of
   the repository (messages are not private). `read MESSAGE...` or `read --all` prints
   and marks as read, for this agent only. Send and read need `--as` or
