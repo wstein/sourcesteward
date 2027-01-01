@@ -145,9 +145,9 @@ pub fn change_show(closed: bool) -> Value {
     output::<change::ShowChange>("change show", closed)
 }
 
-/// The CLI returns one workspace, including when a single checkout was selected.
+/// Workspace and local status use the same command envelope.
 pub fn status(closed: bool) -> Value {
-    output::<repository::Workspace>("status", closed)
+    output::<repository::StatusResponse>("status", closed)
 }
 
 pub fn web_overview(closed: bool) -> Value {

@@ -302,3 +302,47 @@ record!(Workspace {
     totals:Counts,repos:Vec<Repository>,agent_rules:AgentRules,rejected_paths:Vec<RejectedPath>,
     stats:Option<Stats>
 });
+
+/// A workspace scan, local status in a registered checkout, or an explicit
+/// file listing in a plain Git checkout. Each uses the status envelope.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum StatusResponse {
+    Workspace(Box<Workspace>),
+    Local(Box<LocalStatus>),
+    Files(LocalFiles),
+}
+
+record!(LocalFile {
+    path: String,
+    status: String
+});
+record!(LocalFiles { files: Vec<LocalFile> });
+record!(LocalStatus {
+    repository: String,
+    tasks: Vec<TaskSummary>,
+    task: Option<CurrentTask>,
+    files: Vec<LocalFile>
+});
+record!(TaskSummary {
+    id: String,
+    title: Option<String>,
+    state: String,
+    stream: Option<String>,
+    holder: Option<String>,
+    records: Option<Vec<String>>,
+    base: Option<String>
+});
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct CurrentTask {
+    #[serde(flatten)]
+    pub summary: TaskSummary,
+    pub head: String,
+    pub checkout_base: Option<String>,
+    pub stream_tip: Option<String>,
+    pub unrecorded: Option<Vec<String>>,
+    pub rewritten_records: Option<usize>,
+    pub review_impact: Option<String>,
+    pub blockers: Vec<String>,
+}

@@ -763,6 +763,110 @@
       ],
       "type": "object"
     },
+    "CurrentTask": {
+      "properties": {
+        "base": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "blockers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "checkout_base": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "head": {
+          "type": "string"
+        },
+        "holder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "records": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "review_impact": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rewritten_records": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "state": {
+          "type": "string"
+        },
+        "stream": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stream_tip": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unrecorded": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "base",
+        "blockers",
+        "checkout_base",
+        "head",
+        "holder",
+        "id",
+        "records",
+        "review_impact",
+        "rewritten_records",
+        "state",
+        "stream",
+        "stream_tip",
+        "title",
+        "unrecorded"
+      ],
+      "type": "object"
+    },
     "Edit": {
       "properties": {
         "id": {
@@ -2412,6 +2516,71 @@
       ],
       "type": "string"
     },
+    "LocalFile": {
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "status"
+      ],
+      "type": "object"
+    },
+    "LocalFiles": {
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/LocalFile"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "files"
+      ],
+      "type": "object"
+    },
+    "LocalStatus": {
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/LocalFile"
+          },
+          "type": "array"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "task": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CurrentTask"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/TaskSummary"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "files",
+        "repository",
+        "task",
+        "tasks"
+      ],
+      "type": "object"
+    },
     "Next": {
       "properties": {
         "command": {
@@ -3484,6 +3653,20 @@
       ],
       "type": "string"
     },
+    "StatusResponse": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Workspace"
+        },
+        {
+          "$ref": "#/$defs/LocalStatus"
+        },
+        {
+          "$ref": "#/$defs/LocalFiles"
+        }
+      ],
+      "description": "A workspace scan, local status in a registered checkout, or an explicit\nfile listing in a plain Git checkout. Each uses the status envelope."
+    },
     "Summary": {
       "properties": {
         "attention": {
@@ -3528,6 +3711,59 @@
         "missing"
       ],
       "type": "string"
+    },
+    "TaskSummary": {
+      "properties": {
+        "base": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "holder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "records": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "state": {
+          "type": "string"
+        },
+        "stream": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "base",
+        "holder",
+        "id",
+        "records",
+        "state",
+        "stream",
+        "title"
+      ],
+      "type": "object"
     },
     "Time": {
       "type": "string"
@@ -3811,7 +4047,7 @@
     "data": {
       "anyOf": [
         {
-          "$ref": "#/$defs/Workspace"
+          "$ref": "#/$defs/StatusResponse"
         },
         {
           "type": "null"

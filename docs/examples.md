@@ -29,6 +29,17 @@ Bare repositories put worktrees beside the repository by default.
 Existing worktrees stay where they are.
 Use `git worktree list` in the Task’s repository to find them.
 
+## Inspect a checkout
+
+Run `stw status` or `stw st` in a Task worktree or a standalone repository registered by
+`stw init`. The command reads the checkout and saved Records locally. An attached branch or
+a checkout behind the saved tip comes with a recovery hint. Inspect the worktree before following it.
+
+Schema 5 `status --json` returns local `data` with `repository`, `tasks`, `task` and `files` in those checkouts.
+`task` is null outside a current Task. In a plain Git checkout, `status --files --json` returns
+only `files` in `data`. A workspace scan with `status --root PATH --json` or `status PATH --json`
+returns the workspace report with `repos`. All three forms use the [status schema](../schema/cli/5/status.json).
+
 ## Put staged fixes into the Records they belong to
 
 ```sh
