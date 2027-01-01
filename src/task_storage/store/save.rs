@@ -131,7 +131,7 @@ fn path_id(id: &str) -> Result<()> {
     Ok(())
 }
 
-fn last_saved(tree: &gix::Tree<'_>, id: &str, task: Id) -> Result<Option<Saved>> {
+pub(super) fn last_saved(tree: &gix::Tree<'_>, id: &str, task: Id) -> Result<Option<Saved>> {
     let prefix = format!("revisions/{id}");
     let latest_path = format!("{prefix}/latest.json");
     if tree
@@ -219,7 +219,7 @@ pub(super) fn unchanged(tree: &gix::Tree<'_>, id: &str, task: &Task) -> Result<b
     Ok(manifest.revision().map_err(refusal)?.digest == saved.digest)
 }
 
-struct FinishedEvidence {
+pub(super) struct FinishedEvidence {
     task: crate::task_storage::Task,
     finish: Finish,
     manifest: Option<Manifest>,
@@ -228,7 +228,7 @@ struct FinishedEvidence {
 }
 
 /// The immutable finished state is authoritative for both save and retry.
-fn read_finished(
+pub(super) fn read_finished(
     repo: &gix::Repository,
     tree: &gix::Tree<'_>,
     state: gix::ObjectId,

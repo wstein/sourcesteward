@@ -1,0 +1,216 @@
+//! Compare consecutive committed metadata trees, including steps that cancel out between polls.
+//! A Finish has the protected head as a second parent. Only the first parent is a previous State.
+use super::*;
+use crate::task_storage::Lifecycle;
+use std::collections::BTreeSet;
+
+#[derive(Debug)]
+pub(crate) enum Action {
+    Created,
+    Started,
+    HolderChanged,
+    Finished,
+    Saved(u64),
+    Landed,
+}
+
+#[derive(Debug)]
+pub(crate) struct Transition {
+    pub task: String,
+    pub action: Action,
+    pub before: Option<String>,
+    pub holder: Option<String>,
+}
+
+/// A first-parent step, including steps without selected events.
+pub(crate) struct Step {
+    pub state: String,
+    pub transitions: Vec<Transition>,
+}
+
+pub(crate) struct History {
+    pub repository: String,
+    pub tip: String,
+    pub steps: Vec<Step>,
+}
+
+/// An absent cursor establishes a baseline. A saved cursor must still be on this history.
+/// Include the cursor commit itself to resume after a partial journal append.
+pub(crate) fn history(
+    dir: &std::path::Path,
+    cursor: Option<(&str, usize)>,
+    only: &[String],
+) -> StoreResult<History> {
+    let found = crate::repo::discover::discover(dir).ok_or("no current Git repository")?;
+    let repo = crate::repo::open_isolated(found.git_dir()).map_err(|e| e.to_string())?;
+    let tip = snapshot(&repo)?.ok_or("run stw init first")?;
+    let state = registered(&repo.find_commit(tip)?.tree()?)?;
+    let mut steps = Vec::new();
+    if let Some((cursor, offset)) = cursor {
+        let stop = gix::ObjectId::from_hex(cursor.as_bytes())?;
+        // The first parent is the previous State. Include it only for an
+        // incomplete commit, so idle polls never read its parent or diff.
+        let mut next = tip;
+        while next != stop || offset != 0 {
+            let commit = repo.find_commit(next)?;
+            let previous = commit.parent_ids().next().map(|id| id.detach());
+            let mut transitions = Vec::new();
+            if let Some(previous) = previous {
+                let old = repo.find_commit(previous)?.tree()?;
+                let new = commit.tree()?;
+                if registered(&new)?.repository != state.repository
+                    || registered(&old)?.repository != state.repository
+                {
+                    return Err("repository identity changed in the State history".into());
+                }
+                transitions = compare(&repo, previous, next, &old, &new, only)?;
+            }
+            steps.push(Step {
+                state: next.to_string(),
+                transitions,
+            });
+            if next == stop {
+                break;
+            }
+            next = previous
+                .ok_or("saved Task cursor is outside this State history; use --baseline")?;
+        }
+        steps.reverse();
+    }
+    Ok(History {
+        repository: key(state.repository),
+        tip: tip.to_string(),
+        steps,
+    })
+}
+
+fn differing_ids(
+    repo: &gix::Repository,
+    old: &gix::Tree<'_>,
+    new: &gix::Tree<'_>,
+) -> StoreResult<BTreeSet<String>> {
+    let mut ids: BTreeSet<_> = walk::changed(repo, old, new)?.into_iter().collect();
+    for dir in ["claims", "finished", "revisions"] {
+        let folder = |tree: &gix::Tree<'_>| tree.find_entry(dir).map(|entry| entry.object_id());
+        if folder(old) != folder(new) {
+            for (file, _, _) in walk::differing(repo, folder(old), folder(new))? {
+                let id = if dir == "claims" {
+                    file.strip_suffix(".json")
+                        .ok_or("unexpected file in claims")?
+                } else {
+                    &file
+                };
+                ids.insert(id.to_owned());
+            }
+        }
+    }
+    Ok(ids)
+}
+
+#[derive(Default)]
+struct Facts {
+    exists: bool,
+    holder: Option<String>,
+    finished: bool,
+    revision: Option<u64>,
+    landed: bool,
+}
+
+fn facts(
+    repo: &gix::Repository,
+    tree: &gix::Tree<'_>,
+    state: gix::ObjectId,
+    id: &str,
+) -> StoreResult<Facts> {
+    let path = format!("tasks/{}/{id}.cbor", &id[..2]);
+    if tree.lookup_entry_by_path(path.as_str())?.is_none() {
+        return Ok(Facts::default());
+    }
+    let bytes = blob(tree, &path)?;
+    let document = Document::read(&bytes)?;
+    let Entry::Task(task) = document.entry()? else {
+        return Err("invalid Task object".into());
+    };
+    if key(task.id) != id {
+        return Err("Task identity mismatch".into());
+    }
+    let claim = tree
+        .lookup_entry_by_path(format!("claims/{id}.json").as_str())?
+        .map(|entry| (entry.mode().kind() == EntryKind::Blob).then(|| entry.object_id()));
+    let holder = read::claim_of(repo, id, claim)?.map(|claim| claim.actor);
+    let revision = save::last_saved(tree, id, task.id)
+        .map_err(|e| e.to_string())?
+        .map(|saved| saved.number);
+    let finished = task.lifecycle == Lifecycle::Open
+        && task.base.is_some()
+        && holder.is_none()
+        && tree
+            .lookup_entry_by_path(format!("finished/{id}/current.json").as_str())?
+            .is_some();
+    if finished {
+        // A missing Record or broken proof must not silently consume a Finish.
+        save::read_finished(repo, tree, state, id, None).map_err(|e| e.to_string())?;
+    }
+    Ok(Facts {
+        exists: true,
+        holder,
+        finished,
+        revision,
+        landed: task.lifecycle == Lifecycle::Landed,
+    })
+}
+
+fn compare(
+    repo: &gix::Repository,
+    previous: gix::ObjectId,
+    state: gix::ObjectId,
+    old: &gix::Tree<'_>,
+    new: &gix::Tree<'_>,
+    only: &[String],
+) -> StoreResult<Vec<Transition>> {
+    let mut result = Vec::new();
+    for id in differing_ids(repo, old, new)? {
+        if id.len() != 21 || crate::change::meta::normalize_id(&id).as_deref() != Some(id.as_str())
+        {
+            return Err("invalid Task key".into());
+        }
+        if !only.is_empty() && !only.contains(&id) {
+            continue;
+        }
+        let before = facts(repo, old, previous, &id)?;
+        let after = facts(repo, new, state, &id)?;
+        if !after.exists {
+            return Err(format!("Task {id} disappeared from the State").into());
+        }
+        let mut emit = |action| {
+            result.push(Transition {
+                task: id.clone(),
+                action,
+                before: before.holder.clone(),
+                holder: after.holder.clone(),
+            })
+        };
+        if !before.exists {
+            emit(Action::Created);
+        }
+        if before.holder.is_none() && after.holder.is_some() {
+            emit(Action::Started);
+        }
+        if !before.finished && after.finished {
+            emit(Action::Finished);
+        }
+        if before.holder != after.holder {
+            emit(Action::HolderChanged);
+        }
+        if let Some(number) = after
+            .revision
+            .filter(|number| Some(*number) != before.revision)
+        {
+            emit(Action::Saved(number));
+        }
+        if !before.landed && after.landed {
+            emit(Action::Landed);
+        }
+    }
+    Ok(result)
+}

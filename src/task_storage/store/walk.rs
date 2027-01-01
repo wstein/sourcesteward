@@ -135,7 +135,7 @@ pub(super) fn walk(
 }
 
 /// The IDs of the Task files that differ. Each folder is read once, an unchanged one not at all.
-fn changed(
+pub(super) fn changed(
     repo: &gix::Repository,
     old: &gix::Tree<'_>,
     new: &gix::Tree<'_>,
@@ -164,10 +164,10 @@ fn entries<'a>(tree: &'a Option<gix::Tree<'_>>) -> StoreResult<Vec<gix::objs::tr
     Ok(tree.decode()?.entries)
 }
 
-type Difference = (String, Option<gix::ObjectId>, Option<gix::ObjectId>);
+pub(super) type Difference = (String, Option<gix::ObjectId>, Option<gix::ObjectId>);
 
 /// The entries of two folders that are not the same, by one pass over both in their stored order.
-fn differing(
+pub(super) fn differing(
     repo: &gix::Repository,
     old: Option<gix::ObjectId>,
     new: Option<gix::ObjectId>,

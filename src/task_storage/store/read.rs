@@ -212,7 +212,7 @@ struct Look<'a, 'repo> {
 }
 
 /// A file of the metadata tree; `None` where it is not a regular one.
-type File = Option<gix::ObjectId>;
+pub(super) type File = Option<gix::ObjectId>;
 
 /// The names and files of a folder.
 fn entries(tree: &gix::Tree<'_>) -> StoreResult<Vec<(String, File)>> {
@@ -267,7 +267,11 @@ fn stored(repo: &gix::Repository, id: &str, file: File) -> Option<Stored> {
 }
 
 /// `Err` for a claim that cannot be trusted, `Ok(None)` for no claim.
-fn claim_of(repo: &gix::Repository, id: &str, file: Option<File>) -> StoreResult<Option<Claim>> {
+pub(super) fn claim_of(
+    repo: &gix::Repository,
+    id: &str,
+    file: Option<File>,
+) -> StoreResult<Option<Claim>> {
     let Some(file) = file else {
         return Ok(None);
     };
