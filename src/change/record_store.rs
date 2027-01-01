@@ -91,7 +91,7 @@ fn task_next(cwd: &Path, mut refusal: Refusal) -> Refusal {
             .ok()
             .is_some_and(|ctx| ctx.repo.try_find_reference(STATE).ok().flatten().is_some())
     {
-        refusal.next = "stw status".into();
+        refusal.next = "git status".into();
     }
     refusal
 }

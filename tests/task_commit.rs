@@ -534,7 +534,8 @@ fn missing_index_names_its_path_and_a_v2_next_step() {
             .contains(index.to_str().unwrap()),
         "{doc}"
     );
-    assert_eq!(doc["error"]["next"], "stw status", "{doc}");
+    assert_eq!(doc["error"]["next"], "git status", "{doc}");
+    r.git(&["status", "--short"]);
     assert_eq!(r.git(&["rev-parse", "HEAD"]), before);
     assert_eq!(std::fs::read(r.0.join("file")).unwrap(), b"content");
 }
