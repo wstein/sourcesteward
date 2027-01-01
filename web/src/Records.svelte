@@ -91,7 +91,9 @@
     // A filtered list leaves out the commits between its rows, so it draws no lines.
     const filtered = $derived(!!(at.q || at.since || at.until));
     const graph: Lane[] = $derived(!found ? [] : filtered ? found.records.map(() => ({ col: 0, lines: [], width: 1 })) : lanes(found.records, found.streams[0]?.record));
-    const COL = 14, MOST = 12;
+    const COL = 14;
+    // On a phone the graph leaves the subject its place: further lanes lie on the last one drawn.
+    const MOST = $derived(narrow ? 4 : 12);
     const ROW = $derived(narrow ? 46 : 28);
     const width = $derived(Math.min(MOST, Math.max(1, ...graph.map(lane => lane.width))) * COL + 6);
     const x = (col: number) => Math.min(col, MOST - 1) * COL + COL / 2 + 3;
