@@ -162,6 +162,9 @@ pub(super) fn render(event: &Event) -> String {
         Details::WatchStalled(d) => format!("no success since {}", esc(&d.since)),
         Details::Task(d) => {
             let mut fields = Vec::new();
+            if !d.title.is_empty() {
+                fields.push(d.title.clone());
+            }
             if let Some(holder) = &d.holder {
                 fields.push(format!("holder={}", esc(holder)));
             }
@@ -172,6 +175,18 @@ pub(super) fn render(event: &Event) -> String {
                 fields.push(format!("revision={number}"));
             }
             fields.join(" ")
+        }
+        Details::Change(d)
+            if d.kind == super::event::Kind::MessagePosted && d.detail.get("task").is_some() =>
+        {
+            let text = |key: &str| d.detail[key].as_str().unwrap_or("");
+            let link = text("task");
+            let task = if link.is_empty() {
+                String::new()
+            } else {
+                format!("Task {} ", esc(link))
+            };
+            format!("{task}{} -> {}: {}", d.actor, text("to"), text("text"))
         }
         Details::Change(d) => super::changes::summary(d),
     };

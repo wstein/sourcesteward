@@ -17,6 +17,7 @@ pub(crate) enum Action {
 #[derive(Debug)]
 pub(crate) struct Transition {
     pub task: String,
+    pub title: String,
     pub action: Action,
     pub before: Option<String>,
     pub holder: Option<String>,
@@ -123,6 +124,7 @@ fn differing_ids(
 #[derive(Default)]
 pub(crate) struct Facts {
     pub exists: bool,
+    title: String,
     pub started: bool,
     holder: Option<String>,
     finished_by: Option<String>,
@@ -181,6 +183,7 @@ fn facts(
     };
     Ok(Facts {
         exists: true,
+        title: task.title.clone(),
         started: task.base.is_some(),
         finished_by,
         holder,
@@ -221,6 +224,7 @@ fn compare(
         let mut emit = |action| {
             result.push(Transition {
                 task: id.clone(),
+                title: after.title.clone(),
                 action,
                 before: before.holder.clone(),
                 holder: after.holder.clone(),

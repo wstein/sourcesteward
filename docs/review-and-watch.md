@@ -965,6 +965,8 @@ repository that cannot be read. Its cursor stays put while the others advance.
 The next successful poll emits `watch-recovered` and catches up from its own cursor.
 Use `--for AGENT` to see unread messages addressed to that agent (including broadcasts)
 and transitions where the agent holds the Task before or after the step or recorded its Finish.
+In `--human`, a Task line includes its ID and title at the event. A message
+names the sender, recipient and text, plus the linked Task ID when present.
 The first snapshot includes unread messages for the agent. Each selection has its own state directory.
 New local messages appear as `message-posted`. Their `detail.task` is the linked Task ID or null.
 With `--task ID` only messages about a selected Task appear. A wait for

@@ -22,6 +22,8 @@ pub struct TaskEvent {
     #[serde(skip, default = "snapshot")]
     pub kind: Kind,
     pub task: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
     pub holder: Option<String>,
     pub previous_holder: Option<String>,
     pub revision: Option<u64>,
@@ -93,8 +95,15 @@ pub(super) fn already_met(
 }
 
 fn event(now: i64, cursor: Cursor, transition: Option<Transition>) -> Event {
-    let (kind, task, previous_holder, holder, revision) = match transition {
-        None => (Kind::TaskSnapshot, String::new(), None, None, None),
+    let (kind, task, title, previous_holder, holder, revision) = match transition {
+        None => (
+            Kind::TaskSnapshot,
+            String::new(),
+            String::new(),
+            None,
+            None,
+            None,
+        ),
         Some(step) => {
             let (kind, revision) = match step.action {
                 Action::Created => (Kind::TaskCreated, None),
@@ -108,6 +117,7 @@ fn event(now: i64, cursor: Cursor, transition: Option<Transition>) -> Event {
             (
                 kind,
                 step.task,
+                super::changes::clean(&step.title),
                 step.before.map(clean),
                 step.holder.map(clean),
                 revision,
@@ -123,6 +133,7 @@ fn event(now: i64, cursor: Cursor, transition: Option<Transition>) -> Event {
         Details::Task(TaskEvent {
             kind,
             task,
+            title,
             holder,
             previous_holder,
             revision,

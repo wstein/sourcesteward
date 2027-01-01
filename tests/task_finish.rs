@@ -3218,3 +3218,46 @@ fn task_watch_workspace_keeps_each_repository_cursor_through_a_read_error() {
     std::fs::remove_file(repo.1.path().join("task-cursor/state.json")).unwrap();
     assert!(watch().is_empty());
 }
+
+#[test]
+fn task_watch_human_names_the_task_and_the_message_participants() {
+    let repo = Repo::new();
+    let watch = || {
+        let out = repo
+            .cmd(&["watch", "--tasks", "--once", "--human", "--state-dir"])
+            .arg(repo.1.path().join("human"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    watch();
+    let id = repo.run(&["task", "create", "blue lantern"]);
+    repo.run(&[
+        "message",
+        "send",
+        "--to",
+        "reader",
+        "--task",
+        &id,
+        "-m",
+        "line one\nline two",
+    ]);
+    let text = watch();
+    let task = text
+        .lines()
+        .find(|line| line.contains("task-created"))
+        .unwrap();
+    assert!(
+        task.contains(&id) && task.contains("blue lantern"),
+        "{text}"
+    );
+    let msg = text
+        .lines()
+        .find(|line| line.contains("message-posted"))
+        .unwrap();
+    for field in ["starter", "reader", "line one", "line two", &id] {
+        assert!(msg.contains(field), "{text}");
+    }
+    assert_eq!(text.lines().count(), 2, "{text}");
+}
