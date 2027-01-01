@@ -75,6 +75,7 @@ impl State {
                 return;
             }
             Details::Task(details) => {
+                self.messages.extend(details.messages.iter().cloned());
                 self.task_cursor = Some(details.cursor.clone());
                 return;
             }

@@ -959,6 +959,9 @@ identical actions do not write another fact.
 Start the watcher once in a registered Git repository. This first run prints a
 `task-snapshot` with the current State commit. Use the same state directory
 from the main checkout or a Task checkout on subsequent runs.
+New local messages appear as `message-posted`. Their `detail.task` is the linked Task ID or null.
+With `--task ID` only messages about a selected Task appear. A wait for
+`message-posted:ID` needs a new or replayed message about that Task.
 
 ```bash
 stw watch --tasks --once

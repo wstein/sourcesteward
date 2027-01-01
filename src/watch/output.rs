@@ -73,6 +73,7 @@ pub(super) fn line(event: &Event, change_repo: Option<&Repo>) -> Result<String, 
     // immutable State ID to inspect the event at the same point in history.
     if let super::event::Details::Task(task) = &event.details {
         details.remove("cursor");
+        details.remove("messages");
         details.insert(
             "state".into(),
             serde_json::Value::String(task.cursor.state.clone()),

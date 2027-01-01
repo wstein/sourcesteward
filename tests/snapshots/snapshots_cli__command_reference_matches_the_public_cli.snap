@@ -5517,7 +5517,7 @@ stw watch --changes watches the local Changes instead of GitHub (no network, no 
   Interval: --interval DURATION from 1s [default: 2s].
 
 stw watch --tasks reads the first-parent history of the local State.
-  task-created, task-started, task-finished, task-saved, task-landed, task-holder-changed.
+  task-created, task-started, task-finished, task-saved, task-landed, task-holder-changed, message-posted.
   Use --until-event KIND or KIND:ID to wait. The first run prints a task-snapshot.
 
 See https://github.com/wstein/sourcesteward/blob/main/docs/review-and-watch.md

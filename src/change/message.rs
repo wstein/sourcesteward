@@ -1104,6 +1104,7 @@ pub(crate) struct Seen {
     pub to: String,
     pub text: String,
     pub change: Option<String>,
+    pub task: Option<String>,
     pub reply_to: Option<String>,
     /// The message passes `--change` and, with `--for`, is unread and for that agent.
     pub wanted: bool,
@@ -1115,9 +1116,11 @@ pub(crate) fn watch_messages(
     known: &BTreeSet<String>,
     agent: Option<&str>,
     only: &[String],
+    tasks: bool,
 ) -> std::result::Result<Vec<Seen>, String> {
     let ctx = Ctx::open(dir).map_err(|r| r.message)?;
-    let only = only
+    let changes = if tasks { &[][..] } else { only };
+    let changes = changes
         .iter()
         .map(|typed| ctx.resolve(typed).map_err(|r| r.message))
         .collect::<std::result::Result<BTreeSet<_>, _>>()?;
@@ -1126,7 +1129,12 @@ pub(crate) fn watch_messages(
         .into_iter()
         .map(|message| {
             let wanted = agent.is_none_or(|agent| message.unread(agent))
-                && (only.is_empty() || message.change.as_ref().is_some_and(|c| only.contains(c)));
+                && if tasks {
+                    only.is_empty() || message.task.as_ref().is_some_and(|id| only.contains(id))
+                } else {
+                    changes.is_empty()
+                        || message.change.as_ref().is_some_and(|c| changes.contains(c))
+                };
             Seen {
                 wanted,
                 id: message.id,
@@ -1134,6 +1142,7 @@ pub(crate) fn watch_messages(
                 to: message.to,
                 text: message.text,
                 change: message.change,
+                task: message.task,
                 reply_to: message.reply_to,
             }
         })

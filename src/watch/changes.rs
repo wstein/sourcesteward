@@ -135,6 +135,12 @@ impl Until {
                     || events.iter().any(|ev| {
                         ev.kind() == *kind
                             && id.as_ref().is_none_or(|id| match &ev.details {
+                                Details::Change(d)
+                                    if *kind == Kind::MessagePosted
+                                        && d.detail.get("task").is_some() =>
+                                {
+                                    d.detail["task"] == *id
+                                }
                                 Details::Change(d) => names(state, &d.change, id),
                                 Details::Task(d) => d.task == *id,
                                 _ => false,
@@ -418,7 +424,33 @@ fn cycle(core: &mut Core, config: &Config, now: i64) -> Result<Vec<Event>, Strin
                 "this state directory already watches Changes; use a different --state-dir".into(),
             );
         }
-        return super::tasks::cycle(core, config, now);
+        let build = Builder {
+            time: format_utc(now),
+            now,
+        };
+        let news = message_news(&build, config, &core.state.messages, None)?;
+        let first = core.state.task_cursor.is_none();
+        let mut events = super::tasks::cycle(core, config, now)?;
+        let mut seen = news.other;
+        if first && config.agent.is_none() {
+            seen.extend(news.shown_ids);
+        } else {
+            events.extend(news.shown);
+        }
+        if let Some(Event {
+            details: Details::Task(snapshot),
+            ..
+        }) = events.first_mut().filter(|_| first)
+        {
+            snapshot.messages.clone_from(&seen);
+        }
+        core.state.messages.extend(seen);
+        for event in &events {
+            if event.kind() == Kind::MessagePosted {
+                core.state.apply(event);
+            }
+        }
+        return Ok(events);
     }
     if core.state.task_cursor.is_some() {
         return Err(
@@ -465,7 +497,7 @@ fn cycle(core: &mut Core, config: &Config, now: i64) -> Result<Vec<Event>, Strin
         now,
     };
     let mut events = Vec::new();
-    let messages = message_news(&build, config, &core.state.messages, &observation)?;
+    let messages = message_news(&build, config, &core.state.messages, Some(&observation))?;
     if !core.state.changes_baselined {
         let items: Vec<Value> = observation
             .changes
@@ -561,7 +593,7 @@ fn message_news(
     build: &Builder,
     config: &Config,
     known: &BTreeSet<String>,
-    observation: &source::Observation,
+    observation: Option<&source::Observation>,
 ) -> Result<MessageNews, String> {
     let agent = config.agent.as_deref();
     let filtered = config.topic.is_some() || config.work_item.is_some();
@@ -570,15 +602,21 @@ fn message_news(
         shown_ids: Vec::new(),
         other: Vec::new(),
     };
-    for message in crate::change::watch_messages(&config.repo, known, agent, &config.only)? {
+    for message in
+        crate::change::watch_messages(&config.repo, known, agent, &config.only, config.tasks)?
+    {
         let change = message.change.unwrap_or_default();
-        let selected = !filtered || observation.changes.iter().any(|o| o.id == change);
+        let selected =
+            !filtered || observation.is_some_and(|obs| obs.changes.iter().any(|o| o.id == change));
         if !(message.wanted && selected) {
             news.other.push(message.id);
             continue;
         }
         let mut detail = json!({"message": message.id, "to": clean(&message.to),
             "reply_to": message.reply_to.unwrap_or_default(), "text": clean(&message.text)});
+        if config.tasks {
+            detail["task"] = json!(message.task);
+        }
         if agent.is_some() {
             detail["attention"] = json!("message");
         }

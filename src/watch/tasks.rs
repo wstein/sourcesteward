@@ -25,6 +25,8 @@ pub struct TaskEvent {
     pub previous_holder: Option<String>,
     pub revision: Option<u64>,
     pub cursor: Cursor,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub messages: Vec<String>,
 }
 
 fn snapshot() -> Kind {
@@ -43,7 +45,10 @@ pub(crate) fn parse_until(entry: &str) -> Result<Until, String> {
         None => (entry, None),
     };
     let kind = Kind::parse(kind)
-        .filter(|kind| Kind::TASKS.contains(kind) && *kind != Kind::TaskSnapshot)
+        .filter(|kind| {
+            (Kind::TASKS.contains(kind) && *kind != Kind::TaskSnapshot)
+                || *kind == Kind::MessagePosted
+        })
         .ok_or_else(|| format!("--until-event {entry:?}: expected a Task event kind"))?;
     Ok(Until::Kind(kind, task))
 }
@@ -60,7 +65,7 @@ pub(super) fn already_met(
         let Until::Kind(kind, Some(id)) = entry else {
             continue;
         };
-        if *kind == Kind::TaskHolderChanged {
+        if matches!(kind, Kind::TaskHolderChanged | Kind::MessagePosted) {
             continue;
         }
         let task = task_at(&config.repo, &cursor.state, id).map_err(|error| error.to_string())?;
@@ -114,6 +119,7 @@ fn event(now: i64, cursor: Cursor, transition: Option<Transition>) -> Event {
             previous_holder,
             revision,
             cursor,
+            messages: Vec::new(),
         }),
     )
 }
