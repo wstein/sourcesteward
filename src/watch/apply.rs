@@ -13,6 +13,17 @@ impl State {
     /// run-level state; events of a repository whose record is missing (a rebuild of lost state) create it, because the
     /// counters of its ids still matter.
     pub fn apply(&mut self, ev: &Event) {
+        if let Some(repo) = &ev.repo {
+            if matches!(ev.details, Details::Task(_))
+                || ev.kind() == super::event::Kind::MessagePosted
+            {
+                self.task_repos
+                    .entry(repo.clone())
+                    .or_default()
+                    .replay(&ev.details);
+                return;
+            }
+        }
         match &ev.details {
             Details::BranchHeadChanged(details) => {
                 if let Some(repo) = &ev.repo {

@@ -959,6 +959,10 @@ identical actions do not write another fact.
 Start the watcher once in a registered Git repository. This first run prints a
 `task-snapshot` with the current State commit. Use the same state directory
 from the main checkout or a Task checkout on subsequent runs.
+With `--workspace --tasks` one process follows the root repository and its checked-out
+submodules. Each event names the repository in `repo`. A `watch-error` names a
+repository that cannot be read. Its cursor stays put while the others advance.
+The next successful poll emits `watch-recovered` and catches up from its own cursor.
 Use `--for AGENT` to see unread messages addressed to that agent (including broadcasts)
 and transitions where the agent holds the Task before or after the step or recorded its Finish.
 The first snapshot includes unread messages for the agent. Each selection has its own state directory.
@@ -968,6 +972,7 @@ With `--task ID` only messages about a selected Task appear. A wait for
 
 ```bash
 stw watch --tasks --once
+stw watch --workspace --tasks --for reader --stream
 stw watch --tasks --until-event task-finished --timeout 5m
 stw watch --tasks --stream --human
 ```

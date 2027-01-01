@@ -35,6 +35,7 @@ pub mod reader;
 pub mod state;
 pub mod statedir;
 pub mod stop;
+mod task_workspace;
 pub(crate) mod tasks;
 pub mod templates;
 pub mod watch_toml;

@@ -101,6 +101,13 @@ pub(super) fn run(a: WatchArgs, json: bool) -> Result<u8> {
         0
     };
     let cwd = std::env::current_dir()?;
+    let cwd = if a.workspace {
+        crate::repo::default_root(&cwd)
+            .or_else(|| crate::repo::top_level(&cwd))
+            .ok_or_else(|| Error::usage("no workspace root for --tasks"))?
+    } else {
+        cwd
+    };
     let repo = crate::repo::discover::discover(&cwd)
         .ok_or_else(|| Error::usage("no current Git repository"))?;
     let git_dir = repo
@@ -120,6 +127,9 @@ pub(super) fn run(a: WatchArgs, json: bool) -> Result<u8> {
             );
             let selection = if a.tasks {
                 let mut key = format!("tasks={}", only.join(","));
+                if a.workspace {
+                    key.push_str("\nworkspace");
+                }
                 if let Some(agent) = &a.for_agent {
                     key.push_str(&format!("\nfor={agent}"));
                 }
@@ -134,6 +144,7 @@ pub(super) fn run(a: WatchArgs, json: bool) -> Result<u8> {
     let config = changes::Config {
         repo: cwd,
         tasks: a.tasks,
+        workspace: a.workspace,
         agent: a.for_agent.clone(),
         only,
         topic: a.topic.clone(),

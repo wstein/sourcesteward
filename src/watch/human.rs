@@ -46,7 +46,9 @@ pub(super) fn render(event: &Event) -> String {
         .unwrap_or(&event.time);
     let repo = event.repo.as_deref().map(esc).unwrap_or_else(|| "-".into());
     let scope = match (&event.details, event.repo.is_some(), event.pr) {
+        (Details::Task(d), true, _) if !d.task.is_empty() => format!("{repo} {}", esc(&d.task)),
         (Details::Task(d), _, _) if !d.task.is_empty() => esc(&d.task),
+        (Details::Change(d), true, _) if d.kind == super::event::Kind::MessagePosted => repo,
         (Details::Change(d), _, _) if !d.change.is_empty() => esc(&d.change),
         (_, true, Some(pr)) => format!("{repo}#{pr}"),
         _ => repo,

@@ -44,7 +44,7 @@ pub(super) struct WatchArgs {
     #[arg(long, conflicts_with_all = ["all", "status", "prs", "workflows", "issues", "reviews", "discussions", "wiki", "branch", "all_branches", "repo", "workspace", "config", "ignore_author", "ignore_label", "max_open_prs", "detail_every"])]
     pub(super) changes: bool,
     /// Watch local Task events in the State history. No network and no gh.
-    #[arg(long, conflicts_with_all = ["changes", "all", "status", "prs", "workflows", "issues", "reviews", "discussions", "wiki", "branch", "all_branches", "repo", "workspace", "config", "ignore_author", "ignore_label", "max_open_prs", "detail_every"])]
+    #[arg(long, conflicts_with_all = ["changes", "all", "status", "prs", "workflows", "issues", "reviews", "discussions", "wiki", "branch", "all_branches", "repo", "config", "ignore_author", "ignore_label", "max_open_prs", "detail_every"])]
     pub(super) tasks: bool,
     /// With --tasks: select a full Task ID. Repeatable.
     #[arg(long, value_name = "ID", requires = "tasks")]
@@ -99,6 +99,7 @@ pub(super) struct WatchArgs {
     #[arg(long = "repo")]
     pub(super) repo: Vec<String>,
     /// Watch all GitHub repositories in the workspace, or the current standalone Git repository.
+    /// With --tasks: follow the root and checked-out submodules locally.
     #[arg(long)]
     pub(super) workspace: bool,
     /// Read this watch.toml instead of `.stw/watch.toml`.

@@ -2,7 +2,6 @@
 //! also names the part of its metadata commit already appended in case a write stops.
 use super::changes::{Config, Until};
 use super::event::{event_id, format_utc, Details, Event, Kind};
-use super::Core;
 use crate::task_storage::store::events::{history, Action, Transition};
 use serde::{Deserialize, Serialize};
 
@@ -133,8 +132,12 @@ fn event(now: i64, cursor: Cursor, transition: Option<Transition>) -> Event {
     )
 }
 
-pub(super) fn cycle(core: &mut Core, config: &Config, now: i64) -> Result<Vec<Event>, String> {
-    let previous = core.state.task_cursor.as_ref();
+pub(super) fn cycle(
+    saved: &mut Option<Cursor>,
+    config: &Config,
+    now: i64,
+) -> Result<Vec<Event>, String> {
+    let previous = saved.as_ref();
     if previous
         .is_some_and(|cursor| cursor.selection != config.only || cursor.agent != config.agent)
     {
@@ -151,8 +154,8 @@ pub(super) fn cycle(core: &mut Core, config: &Config, now: i64) -> Result<Vec<Ev
         offset: 0,
     };
     let Some(previous) = previous else {
-        let baseline = event(now, cursor, None);
-        core.state.apply(&baseline);
+        let baseline = event(now, cursor.clone(), None);
+        *saved = Some(cursor);
         return Ok(vec![baseline]);
     };
     if previous.repository != cursor.repository {
@@ -181,6 +184,6 @@ pub(super) fn cycle(core: &mut Core, config: &Config, now: i64) -> Result<Vec<Ev
     // On partial replay the journal restores the exact event position instead.
     cursor.state = history.tip;
     cursor.offset = 0;
-    core.state.task_cursor = Some(cursor);
+    *saved = Some(cursor);
     Ok(events)
 }

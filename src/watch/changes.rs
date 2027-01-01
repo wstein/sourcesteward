@@ -50,10 +50,12 @@ pub struct ChangeCursor {
 }
 
 /// What the local Change or Task poll is asked to watch.
+#[derive(Clone)]
 pub struct Config {
     /// A directory of the repository (the Changes are read there).
     pub repo: PathBuf,
     pub tasks: bool,
+    pub workspace: bool,
     pub agent: Option<String>,
     pub only: Vec<String>,
     pub topic: Option<String>,
@@ -175,7 +177,7 @@ pub struct Limits {
 }
 
 /// A text from the data: control, ANSI, invisible and direction characters escaped, at most `MAX_TEXT` characters.
-fn clean(text: &str) -> String {
+pub(super) fn clean(text: &str) -> String {
     crate::tidy_similarity::mask_bytes(text.as_bytes(), MAX_TEXT)
 }
 
@@ -416,6 +418,41 @@ pub(super) fn summary(d: &ChangeEvent) -> String {
     parts.join(" ")
 }
 
+pub(super) fn task_cycle(
+    cursor: &mut Option<super::tasks::Cursor>,
+    messages: &mut BTreeSet<String>,
+    config: &Config,
+    now: i64,
+) -> Result<Vec<Event>, String> {
+    let build = Builder {
+        time: format_utc(now),
+        now,
+    };
+    let news = message_news(&build, config, messages, None)?;
+    let first = cursor.is_none();
+    let mut events = super::tasks::cycle(cursor, config, now)?;
+    let mut seen = news.other;
+    if first && config.agent.is_none() {
+        seen.extend(news.shown_ids);
+    } else {
+        events.extend(news.shown);
+    }
+    if let Some(Event {
+        details: Details::Task(snapshot),
+        ..
+    }) = events.first_mut().filter(|_| first)
+    {
+        snapshot.messages.clone_from(&seen);
+    }
+    messages.extend(seen);
+    for event in &events {
+        if let Details::Change(details) = &event.details {
+            messages.insert(text_field(&details.detail, "message"));
+        }
+    }
+    Ok(events)
+}
+
 /// One cycle: observe, compare with the cursors, apply and return the events to print.
 fn cycle(core: &mut Core, config: &Config, now: i64) -> Result<Vec<Event>, String> {
     if config.tasks {
@@ -424,33 +461,12 @@ fn cycle(core: &mut Core, config: &Config, now: i64) -> Result<Vec<Event>, Strin
                 "this state directory already watches Changes; use a different --state-dir".into(),
             );
         }
-        let build = Builder {
-            time: format_utc(now),
+        return task_cycle(
+            &mut core.state.task_cursor,
+            &mut core.state.messages,
+            config,
             now,
-        };
-        let news = message_news(&build, config, &core.state.messages, None)?;
-        let first = core.state.task_cursor.is_none();
-        let mut events = super::tasks::cycle(core, config, now)?;
-        let mut seen = news.other;
-        if first && config.agent.is_none() {
-            seen.extend(news.shown_ids);
-        } else {
-            events.extend(news.shown);
-        }
-        if let Some(Event {
-            details: Details::Task(snapshot),
-            ..
-        }) = events.first_mut().filter(|_| first)
-        {
-            snapshot.messages.clone_from(&seen);
-        }
-        core.state.messages.extend(seen);
-        for event in &events {
-            if event.kind() == Kind::MessagePosted {
-                core.state.apply(event);
-            }
-        }
-        return Ok(events);
+        );
     }
     if core.state.task_cursor.is_some() {
         return Err(
@@ -1027,6 +1043,7 @@ pub fn run(
         // exact cursor, including how far an interrupted commit got.
         if limits.baseline {
             core.state.task_cursor = None;
+            core.state.task_repos.clear();
         }
         core.state.changes.clear();
         core.state.changes_baselined = false;
@@ -1057,7 +1074,23 @@ pub fn run(
                 return Ok(EXIT_TIMEOUT);
             }
         }
-        let events = match cycle(&mut core, config, now) {
+        let mut workspace_met = false;
+        let result = if config.workspace {
+            super::task_workspace::cycle(&mut core.state, config, now, &limits.until).map(
+                |(events, met)| {
+                    workspace_met = met;
+                    events
+                },
+            )
+        } else if !core.state.task_repos.is_empty() {
+            Err(
+                "this state directory already watches a workspace; use a different --state-dir"
+                    .into(),
+            )
+        } else {
+            cycle(&mut core, config, now)
+        };
+        let events = match result {
             Ok(events) => events,
             Err(message) => {
                 core.close();
@@ -1086,7 +1119,9 @@ pub fn run(
                 .until
                 .iter()
                 .any(|entry| entry.met(&written, &core.state));
-        let present = if config.tasks && !matched && !limits.until.is_empty() {
+        let present = if config.workspace {
+            workspace_met
+        } else if config.tasks && !matched && !limits.until.is_empty() {
             let cursor = core
                 .state
                 .task_cursor

@@ -3120,3 +3120,101 @@ fn task_watch_for_keeps_own_finish_and_addressed_messages_only() {
         .status
         .success());
 }
+
+#[test]
+fn task_watch_workspace_keeps_each_repository_cursor_through_a_read_error() {
+    let repo = Repo::new();
+    repo.git(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "./",
+        "module",
+    ]);
+    repo.git(&["commit", "-m", "workspace"]);
+    repo.git(&["-C", "module", "config", "user.name", "Example"]);
+    repo.git(&[
+        "-C",
+        "module",
+        "config",
+        "user.email",
+        "example@example.test",
+    ]);
+    let sub = repo.0.join("module");
+    let in_sub = |args: &[&str]| {
+        let out = repo.cmd(args).current_dir(&sub).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let watch = || repo.watch_tasks(&["--workspace", "--once"]);
+    let first = watch();
+    assert_eq!(first.len(), 2, "{first:?}");
+    assert!(
+        first
+            .iter()
+            .any(|e| e["kind"] == "watch-error" && e["repo"] == "module"),
+        "{first:?}"
+    );
+    assert!(
+        first
+            .iter()
+            .any(|e| e["kind"] == "task-snapshot" && e["repo"] == "repo"),
+        "{first:?}"
+    );
+    let root_task = repo.run(&["task", "create", "root before repair"]);
+    let next = watch();
+    assert!(
+        next.iter()
+            .any(|e| e["repo"] == "repo" && e["details"]["task"] == root_task),
+        "{next:?}"
+    );
+    repo.git(&[
+        "-C",
+        "module",
+        "fetch",
+        "origin",
+        "refs/stw/v2/state:refs/stw/v2/state",
+    ]);
+    assert!(watch()
+        .iter()
+        .any(|e| e["kind"] == "task-snapshot" && e["repo"] == "module"));
+    let sub_task = in_sub(&["task", "create", "child"]);
+    let module_git = sub.join(".git");
+    let parked = sub.join("broken");
+    std::fs::rename(&module_git, &parked).unwrap();
+    std::fs::write(&module_git, "gitdir: missing\n").unwrap();
+    repo.run(&[
+        "message",
+        "send",
+        "--to",
+        "other",
+        "-m",
+        "root still active",
+    ]);
+    let broken = watch();
+    assert!(
+        broken
+            .iter()
+            .any(|e| e["kind"] == "watch-error" && e["repo"] == "module"),
+        "{broken:?}"
+    );
+    assert!(
+        broken
+            .iter()
+            .any(|e| e["kind"] == "message-posted" && e["repo"] == "repo"),
+        "{broken:?}"
+    );
+    std::fs::rename(&parked, &module_git).unwrap();
+    let later = watch();
+    assert!(
+        later
+            .iter()
+            .any(|e| e["repo"] == "module" && e["details"]["task"] == sub_task),
+        "{later:?}"
+    );
+    assert!(later.iter().all(|e| e["repo"] == "module"), "{later:?}");
+    assert!(watch().is_empty());
+    std::fs::remove_file(repo.1.path().join("task-cursor/state.json")).unwrap();
+    assert!(watch().is_empty());
+}
