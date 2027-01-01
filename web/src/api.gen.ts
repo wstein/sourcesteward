@@ -75,6 +75,7 @@ export interface WebRecordRow {
   unassigned: boolean;
 }
 export interface WebRecordTask {
+  abandoned: boolean;
   id: string;
   short: string;
   title: string | null;

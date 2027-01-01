@@ -440,6 +440,8 @@ button.side-repo-name[aria-pressed="true"] > span:first-child { font-weight: 700
 .record-row[data-head] { font-weight: 700; }
 .record-row[data-head] > span:not(.record-graph) { background: var(--commit-bg); }
 .record-open { font-style: italic; }
+.record-abandoned { color: var(--error); }
+.record-row .change-id[data-abandoned] { border-style: dashed; background: none; margin-inline-start: .3rem; }
 .record-head { gap: .5rem; white-space: nowrap; }
 .record-rows a { color: inherit; text-decoration: none; }
 .record-rows a.record-id, #task .record-page .task-place a { color: var(--muted); text-decoration: underline; }

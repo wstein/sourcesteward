@@ -189,6 +189,7 @@ struct TaskName {
     id: String,
     short: String,
     title: Option<String>,
+    abandoned: bool,
 }
 
 impl TaskName {
@@ -197,6 +198,7 @@ impl TaskName {
             id: self.id.clone(),
             short: self.short.clone(),
             title: self.title.clone(),
+            abandoned: self.abandoned,
         }
     }
 }
@@ -443,6 +445,7 @@ fn look(
                 id: task.id.clone(),
                 short,
                 title: task.title.clone(),
+                abandoned: task.state == State::Abandoned,
             }),
         );
     }

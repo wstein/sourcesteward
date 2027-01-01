@@ -1801,6 +1801,22 @@ fn the_records_of_a_repository_show_streams_tags_tasks_and_one_record() {
     assert_eq!(get(&format!("/{record}/diff/7")).0, 404);
     assert_eq!(get(&format!("/{}", "0".repeat(40))).0, 404);
     assert_eq!(get("/nonsense").0, 404);
+
+    // A merge is compared with its first parent, and an abandoned Task is named as one.
+    git(&one, &["switch", "-q", "-c", "other"]);
+    git(&one, &["commit", "-q", "--allow-empty", "-m", "on other"]);
+    std::fs::write(one.join("c"), "c\n").unwrap();
+    git(&one, &["add", "c"]);
+    git(&one, &["commit", "-q", "-m", "c"]);
+    git(&one, &["switch", "-q", "main"]);
+    git(&one, &["merge", "-q", "--no-ff", "--no-edit", "other"]);
+    let merge = git(&one, &["rev-parse", "HEAD"]);
+    let page = get(&format!("/{merge}")).1;
+    assert_eq!(page["patch_id"].as_str().map(str::len), Some(40), "{page}");
+    assert_eq!(rows[1]["task"]["abandoned"], false);
+    abandon(temp.path(), &one, &id);
+    let all = get("?show=all&q=feat%3A+a").1;
+    assert_eq!(all["records"][0]["task"]["abandoned"], true, "{all}");
     assert_eq!(server.get("/api/v1/records/local-0000").0, 404);
 }
 

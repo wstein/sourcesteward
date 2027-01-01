@@ -169,7 +169,8 @@
                     </span>
                     <span class="record-task">
                         {#if row.unassigned}<span class="sr-only">Not assigned to this Task yet</span>{/if}
-                        {#if row.task}<a class="change-id" data-series style:--series-hue={chip(row.task.id).hue} style:--series-lightness="{chip(row.task.id).lightness}%" title={row.task.title ?? "Not readable"} href="#task={at.repo}/{row.task.id}">{row.task.short}</a>{/if}
+                        {#if row.task?.abandoned}<span class="record-abandoned" title="Abandoned Task" aria-label="Abandoned Task">✕</span>{/if}
+                        {#if row.task}<a class="change-id" data-abandoned={row.task.abandoned || undefined} data-series style:--series-hue={chip(row.task.id).hue} style:--series-lightness="{chip(row.task.id).lightness}%" title={row.task.title ?? "Not readable"} href="#task={at.repo}/{row.task.id}">{row.task.short}</a>{/if}
                     </span>
                     <span class="record-files" title="Changed files"><Sheet />{number(work?.files)}</span>
                     <span class="record-lines" title="Lines against the first parent">{#if work?.added === 0 && work.removed === 0}+/−0{:else}<span class="add">+{number(work?.added)}</span>/<span class="del">−{number(work?.removed)}</span>{/if}</span>
@@ -201,6 +202,7 @@
             <li><svg width="12" height="12" aria-hidden="true"><circle class="record-node" cx="6" cy="6" r="4.5" /></svg>Not on a Stream</li>
             <li><svg width="12" height="12" aria-hidden="true"><circle class="record-node" cx="6" cy="6" r="4.5" /><circle class="record-dot" cx="6" cy="6" r="1.8" /></svg>Tip</li>
             <li><svg width="12" height="12" aria-hidden="true"><circle class="record-node" data-unassigned="true" cx="6" cy="6" r="4.5" /></svg>Not assigned to this Task yet</li>
+            <li><span class="record-abandoned">✕</span>Abandoned Task</li>
         </ul>
     </div>
 {/if}

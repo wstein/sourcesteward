@@ -306,6 +306,7 @@ pub struct WebRecordTask {
     pub id: String,
     pub short: String,
     pub title: Option<String>,
+    pub abandoned: bool,
 }
 
 record!(WebRecordRow {

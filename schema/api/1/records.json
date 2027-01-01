@@ -128,6 +128,9 @@
     "WebRecordTask": {
       "description": "The Task a Record or an unassigned commit belongs to.",
       "properties": {
+        "abandoned": {
+          "type": "boolean"
+        },
         "id": {
           "type": "string"
         },
@@ -142,6 +145,7 @@
         }
       },
       "required": [
+        "abandoned",
         "id",
         "short",
         "title"

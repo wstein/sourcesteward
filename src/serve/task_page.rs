@@ -606,6 +606,17 @@ pub(super) struct Parts {
     pub files: Option<WebFiles>,
 }
 
+/// Of a merge, against its first parent, as its files are shown.
+fn patch_id(repo: &gix::Repository, oid: ObjectId) -> Option<ObjectId> {
+    let commit = repo.find_commit(oid).ok()?;
+    let parents: Vec<_> = commit.parent_ids().collect();
+    if parents.len() < 2 {
+        return crate::patch_id::commit_patch_id(repo, oid).ok().flatten();
+    }
+    let before = repo.find_commit(parents[0].detach()).ok()?.tree().ok()?;
+    crate::patch_id::tree_diff_patch_id(repo, &before, &commit.tree().ok()?).ok()
+}
+
 pub(super) fn record_parts(repo: &gix::Repository, oid: ObjectId) -> Option<Parts> {
     let deadline = Instant::now() + BUDGET;
     let raw = repo.find_commit(oid).ok()?;
@@ -619,10 +630,7 @@ pub(super) fn record_parts(repo: &gix::Repository, oid: ObjectId) -> Option<Part
             .ok()
             .map(|who| who.name.to_str_lossy().into_owned())
             .filter(|who| raw.author().is_ok_and(|author| author.name != who.as_str())),
-        patch_id: crate::patch_id::commit_patch_id(repo, oid)
-            .ok()
-            .flatten()
-            .map(|id| id.to_string()),
+        patch_id: patch_id(repo, oid).map(|id| id.to_string()),
         files: of_commit(repo, oid, deadline).map(|entries| files(repo, &entries, None, deadline)),
     })
 }
