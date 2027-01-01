@@ -238,12 +238,12 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 /* The columns from the chip on are as wide here as in the list of Records, so that the chip stands at one place. */
 :root { --col-time: 2.5rem; --col-task: 4.4rem; --col-files: 3.4rem; --col-lines: 4.8rem; --col-who: 7.7rem; }
 /* The middle width, one line still: the names beside the signs are only read out and in the tooltip. */
-:is(.log, .records)[data-tight] { --col-task: 4.4rem; --col-files: 3.3rem; --col-lines: 4.8rem; --col-who: 2.8rem; }
+:is(.log, .records, .past)[data-tight] { --col-task: 4.4rem; --col-files: 3.3rem; --col-lines: 4.8rem; --col-who: 2.8rem; }
 /* Without a pointer the sign stands beside the chip and the column holds both. */
-@media (hover: none) { :root, :is(.log, .records)[data-tight] { --col-task: 6rem; } }
-.log[data-tight] .log-person > span:last-child, .records[data-tight] .record-author > span:not(.claim-tool) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.log[data-tight] .log-row > :not(.log-time, .log-task), .records[data-tight] .record-row > span:not(.record-time, .record-graph, .record-task) { padding-inline-start: .25rem; }
-.log[data-tight] .log-person, .records[data-tight] .record-author { position: relative; }
+@media (hover: none) { :root, :is(.log, .records, .past)[data-tight] { --col-task: 6rem; } }
+.log[data-tight] .log-person > span:last-child, :is(.records, .past)[data-tight] .record-author > span:not(.claim-tool) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.log[data-tight] .log-row > :not(.log-time, .log-task), :is(.records, .past)[data-tight] .record-row > span:not(.record-time, .record-graph, .record-task) { padding-inline-start: .25rem; }
+.log[data-tight] .log-person, :is(.records, .past)[data-tight] .record-author { position: relative; }
 .log-grid { --repo: ; display: grid; grid-template-columns: var(--col-time) minmax(0, 1fr) var(--repo) max-content 1.5rem max-content var(--col-task) var(--col-files) var(--col-lines) var(--col-who); }
 .log[data-several] .log-grid { --repo: max-content; }
 .log-grid section, .log-rows { display: contents; }
@@ -574,6 +574,28 @@ button.side-repo-name[aria-pressed="true"] > span:first-child { font-weight: 700
     .records[data-two] .record-row > span.record-time, .records[data-two] .record-day > span:first-child, .records[data-two] .record-preview > span:first-child { display: none; }
     .records[data-two] .record-date, .records[data-two] .record-preview > :not(span, svg) { grid-column: 2 / -1; }
 }
+/* The history of a file has the rows of Records, without a graph: time, ID and title, kind of change, Task, author, file. */
+.past .record-rows { grid-template-columns: var(--col-time) minmax(0, 1fr) fit-content(13rem) var(--col-task) var(--col-who) auto; }
+.past[data-tight] .record-rows { grid-template-columns: var(--col-time) minmax(0, 1fr) fit-content(9rem) var(--col-task) var(--col-who) auto; }
+.past .record-date { grid-column: 2 / -1; }
+.past-change { gap: .3rem; color: var(--muted); font-size: .85em; white-space: nowrap; min-width: 0; }
+.past-from { overflow: hidden; text-overflow: ellipsis; min-width: 0; unicode-bidi: isolate; }
+.past-file { justify-content: end; }
+.past[data-two] .record-rows { grid-template-columns: 3rem minmax(0, 1fr) var(--col-task); }
+.past[data-two] .record-row { height: 46px; }
+.past[data-two] .record-row > span.past-side { flex-direction: column; justify-content: center; align-items: end; }
+.past-side .record-task { display: flex; align-items: center; gap: .2rem; }
+/* The second line: the author gives way first; beside the old path of a rename only the agent's sign stays. */
+.past[data-two] .record-second > .past-change { flex: 0 1 auto; font-size: .85em; }
+.past[data-two] .record-second > .past-change:has(.copyable) { min-width: 8.5rem; }
+.past .record-head .past-change > .copyable:not(:has(.record-id)) { flex: 0 1 auto; }
+.past[data-two] .record-second:has(.past-from) > .record-author > span:not(.claim-tool) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.past[data-two] .record-second > .record-author { position: relative; flex: 0 1000 auto; min-width: 15px; justify-content: start; font-size: .85em; overflow: hidden; }
+@media (max-width: 700px) {
+    .past[data-two] .record-rows { grid-template-columns: minmax(0, 1fr) var(--col-task); }
+    .past[data-two] .record-row > span.record-time, .past[data-two] .record-day > span:first-child { display: none; }
+    .past[data-two] .record-date { grid-column: 1 / -1; }
+}
 .log-copies { margin-inline-start: .25rem; font-size: .75rem; color: var(--muted); }
 
 /* The files of one Record: the list beside the file, above it on a narrow screen. */
@@ -599,6 +621,11 @@ a.tree-file:hover { background: var(--quiet-bg); }
 a.layout-button { color: inherit; text-decoration: none; }
 #task .diff-tools a.layout-button[aria-current] { background: var(--commit-bg); color: var(--commit-fg); }
 .file-open { font-size: .75rem; border: 1px solid var(--line); border-radius: .35rem; padding: .12rem .45rem; background: var(--page); }
+.source { border: 1px solid var(--line); border-radius: .3rem; font: .78rem/1.4 ui-monospace, monospace; tab-size: 4; padding-block: .15rem; }
+.source-line { display: grid; grid-template-columns: calc(var(--digits) + 1rem) minmax(0, 1fr); content-visibility: auto; contain-intrinsic-size: auto 1.1rem; }
+.source-line[data-wanted] { outline: 2px solid var(--series-color, var(--muted)); background: var(--commit-bg); }
+.source-number { text-align: end; padding-inline-end: .4rem; color: var(--muted); text-decoration: none; background: var(--quiet-bg); user-select: none; }
+.file-views { display: inline-flex; gap: .25rem; }
 .blame-block { display: grid; grid-template-columns: 17rem minmax(0, 1fr); border-bottom: 1px solid var(--line); }
 .blame-block:last-child { border-bottom: 0; }
 .blame-block:nth-child(even) { background: var(--quiet-bg); }
@@ -613,10 +640,6 @@ a.layout-button { color: inherit; text-decoration: none; }
 @container blame (width < 44rem) {
   .blame-block { grid-template-columns: minmax(0, 1fr); }
 }
-.source { border: 1px solid var(--line); border-radius: .3rem; font: .78rem/1.4 ui-monospace, monospace; tab-size: 4; padding-block: .15rem; }
-.source-line { display: grid; grid-template-columns: calc(var(--digits) + 1rem) minmax(0, 1fr); content-visibility: auto; contain-intrinsic-size: auto 1.1rem; }
-.source-line[data-wanted] { outline: 2px solid var(--series-color, var(--muted)); background: var(--commit-bg); }
-.source-number { text-align: end; padding-inline-end: .4rem; color: var(--muted); text-decoration: none; background: var(--quiet-bg); user-select: none; }
 .source-code { white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: isolate; padding-inline-start: .5rem; }
 @media (max-width: 700px) {
   .browse { grid-template-columns: minmax(0, 1fr); }

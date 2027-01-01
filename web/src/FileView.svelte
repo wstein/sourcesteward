@@ -1,7 +1,9 @@
-<!-- One file at one Record: its text with line numbers, or as a Markdown page. -->
+<!-- One file at one Record: its text with line numbers or as a Markdown page, its lines by Record, its history. -->
 <script lang="ts">
-    import type { WebContent } from "./api.gen.ts";
+    import type { WebAnnotation, WebContent, WebHistory } from "./api.gen.ts";
+    import Annotate from "./Annotate.svelte";
     import Copy from "./Copy.svelte";
+    import History from "./History.svelte";
     import Markdown from "./Markdown.svelte";
     import { formatFiles, formatRecords, records, type FilesRoute, type View } from "./route.ts";
     import { lines, markdownName } from "./tree.ts";
@@ -20,24 +22,31 @@
         unread: "The content cannot be read.",
     };
 
-    let page = $state.raw<WebContent | null>(null);
+    type Answer = WebContent | WebAnnotation | WebHistory;
+    let answered = $state.raw<{ from: string; page: Answer } | null>(null);
     let trouble = $state("");
-    const source = $derived("/api/v1/files/" + at.repo + "/content?at=" + record + "&path=" + encodeURIComponent(at.path ?? ""));
+    const markdown = $derived(markdownName(at.path ?? ""));
+    const view = $derived<View>(markdown ? at.view ?? (at.line ? "file" : "preview") : at.view === "preview" ? "file" : at.view ?? "file");
+    const what = $derived(view === "annotate" ? "annotate" : view === "history" ? "history" : "content");
+    const source = $derived("/api/v1/files/" + at.repo + "/" + what + "?at=" + record + "&path=" + encodeURIComponent(at.path ?? ""));
 
     $effect(() => {
         const from = source, _ = version;
         let stale = false;
         fetch(from, { cache: "no-store" }).then(async answer => {
             if (!answer.ok) throw new Error(answer.status === 404 ? "This Record is not here." : "Could not read the file.");
-            const next: WebContent = await answer.json();
-            if (!stale) { page = next; trouble = ""; }
+            const next: Answer = await answer.json();
+            if (!stale) { answered = { from, page: next }; trouble = ""; }
         }).catch(error => { if (!stale) trouble = error.message; });
         return () => { stale = true; };
     });
 
+    // An answer to another view is not drawn while this one is read.
+    const got = $derived(answered?.from === source ? answered.page : null);
+    const page = $derived(what === "content" ? got as WebContent | null : null);
+    const blamed = $derived(what === "annotate" ? got as WebAnnotation | null : null);
+    const past = $derived(what === "history" ? got as WebHistory | null : null);
     const found = $derived(page?.kind === "text" ? lines(page.body ?? "") : []);
-    const markdown = $derived(markdownName(at.path ?? ""));
-    const view = $derived<View>(markdown ? at.view ?? (at.line ? "file" : "preview") : "file");
     const long = $derived(found.length > PREVIEW);
     const to = (next: Partial<FilesRoute>) => formatFiles({ ...at, ...next });
     // A page of one file begins at its top, or at the line its address names.
@@ -50,24 +59,28 @@
     <div class="file-page-head">
         <h2><Copy value={at.path ?? ""} label="Copy the path"><code>{at.path}</code></Copy></h2>
         {#if at.single}<Copy value={record} label="Copy the Record ID"><code class="file-at" title={record}>{record.slice(0, 8)}</code></Copy>{/if}
-        {#if markdown}
-            <span class="diff-tools" role="group" aria-label="View of {at.path}">
-                {#each [["Preview", "preview"], ["File", "file"]] as const as [name, key]}
-                    <a class="layout-button" aria-current={view === key ? "true" : undefined} href={to({ view: key, line: null })}>{name}</a>
-                {/each}
-            </span>
-        {/if}
+        <span class="diff-tools" role="group" aria-label="View of {at.path}">
+            {#each [["Preview", "preview"], ["File", "file"], ["Annotate", "annotate"], ["History", "history"]] as const as [name, key]}
+                {#if key !== "preview" || markdown}<a class="layout-button" aria-current={view === key ? "true" : undefined} href={to({ view: key, line: null })}>{name}</a>{/if}
+            {/each}
+        </span>
     </div>
     {#if trouble}<p class="side-note wait-warning" role="status">{trouble}</p>{/if}
-    {#if !page}
-        {#if !trouble}<p class="side-note" role="status">Reading file…</p>{/if}
-    {:else if page.kind !== "text"}
+    {#if !got}
+        {#if !trouble}<p class="side-note" role="status">{view === "history" ? "Reading history…" : view === "annotate" ? "Reading annotation…" : "Reading file…"}</p>{/if}
+    {:else if past}
+        <History {at} page={past} />
+    {:else if blamed}
+        {#if blamed.kind !== "text"}<p class="side-note">{NOTICE[blamed.kind]}</p>
+        {:else if !blamed.body}<p class="side-note">The file is empty.</p>
+        {:else}<Annotate {at} page={blamed} />{/if}
+    {:else if page && page.kind !== "text"}
         <p class="side-note">{NOTICE[page.kind]}{#if page.submodule}{" "}<Copy value={page.submodule} label="Copy the Record ID"><code>{page.submodule}</code></Copy>{/if}</p>
-    {:else if !found.length}
+    {:else if page && !found.length}
         <p class="side-note">The file is empty.</p>
-    {:else if view === "preview" && !long}
+    {:else if page && view === "preview" && !long}
         <Markdown text={page.body ?? ""} document />
-    {:else}
+    {:else if page}
         {#if view === "preview"}<p class="side-note">Too long for the preview; the source is shown.</p>{/if}
         <div class="source" style:--digits="{String(found.length).length}ch">
             {#each found as line, index}

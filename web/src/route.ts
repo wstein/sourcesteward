@@ -86,7 +86,7 @@ export const address = (route: Pick<Route, "repo" | "task">) => "/api/v1/tasks/"
 export interface FilesRoute {
     repo: string; record: string | null; path: string | null; view: View | null; line: number | null; single: boolean;
 }
-export const VIEWS = ["preview", "file"] as const;
+export const VIEWS = ["preview", "file", "annotate", "history"] as const;
 export type View = (typeof VIEWS)[number];
 
 export function parseFiles(hash: string): FilesRoute | null {

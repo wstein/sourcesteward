@@ -35,7 +35,13 @@
                 <span class="file-count">{figure(file)}</span>
             </div>
             {const whole = $derived(file.status === "deleted" || file.kind === "binary" || file.kind === "submodule" || file.path.includes("\ufffd") ? null : page?.(file))}
-            {#if whole}<a class="layout-button file-open" href={whole} aria-label="File {file.path}">File</a>{/if}
+            {#if whole}
+                <span class="file-views">
+                    {#each [["File", ""], ["Annotate", "&view=annotate"], ["History", "&view=history"]] as const as [name, view]}
+                        <a class="layout-button file-open" href={whole + view} aria-label="{name} {file.path}">{name}</a>
+                    {/each}
+                </span>
+            {/if}
             {#if file.kind === "text"}
                 <span class="diff-tools" role="group" aria-label="Diff layout for {file.path}">
                     {#each layouts as [label, side]}
