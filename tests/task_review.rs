@@ -137,6 +137,28 @@ fn s01_start_pins_saved_revision_in_a_separate_worktree() {
 }
 
 #[test]
+fn s07a_start_from_author_worktree_preserves_its_files() {
+    let f = Fixture::saved();
+    let sentinel = f.author.join("user-notes.txt");
+    std::fs::write(&sentinel, "keep this file\n").unwrap();
+    let before_head = f.git(&f.author, &["rev-parse", "HEAD"]);
+    let result: serde_json::Value = serde_json::from_str(&f.run(
+        &f.author,
+        "reviewer",
+        &["review", "start", &f.revision, "--json"],
+    ))
+    .unwrap();
+    let checkout = PathBuf::from(result["worktree"].as_str().expect("review worktree"));
+    assert_ne!(checkout, f.author);
+    assert_eq!(f.git(&checkout, &["rev-parse", "HEAD"]), f.head);
+    assert_eq!(f.git(&f.author, &["rev-parse", "HEAD"]), before_head);
+    assert_eq!(
+        std::fs::read_to_string(sentinel).unwrap(),
+        "keep this file\n"
+    );
+}
+
+#[test]
 fn s02_start_without_worktree_pins_the_same_revision() {
     let f = Fixture::saved();
     let before = f.git(&f.root, &["worktree", "list", "--porcelain"]);
