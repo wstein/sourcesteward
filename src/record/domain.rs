@@ -189,6 +189,15 @@ pub(crate) enum Unready {
     Changed,
 }
 
+/// The kind of Record operation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Mode {
+    #[default]
+    Commit,
+    Amend,
+    Reword,
+}
+
 /// What a new record is asked to take.
 #[derive(Debug, Default)]
 pub(crate) struct Request {
@@ -198,8 +207,7 @@ pub(crate) struct Request {
     pub(crate) hunks: Option<Vec<String>>,
     /// Leave untracked files out instead of refusing them.
     pub(crate) tracked: bool,
-    /// The record may take no path (a new message only).
-    pub(crate) empty: bool,
+    pub(crate) mode: Mode,
     pub(crate) dry_run: bool,
     /// The sum of the plan the user has seen.
     pub(crate) expected: Option<String>,
@@ -336,8 +344,14 @@ pub(crate) fn commit<S: RecordStore>(
     request: &Request,
 ) -> Result<Recorded<S::Receipt>, NoRecord<S::Error>> {
     let named = request.hunks.as_ref().unwrap_or(&request.named);
-    let files = store.changes(named).map_err(NoRecord::Store)?;
-    let paths = selected(&files, request).map_err(|(why, paths)| NoRecord::Unready(why, paths))?;
+    let (files, paths) = if request.mode == Mode::Reword {
+        (Vec::new(), Vec::new())
+    } else {
+        let files = store.changes(named).map_err(NoRecord::Store)?;
+        let paths =
+            selected(&files, request).map_err(|(why, paths)| NoRecord::Unready(why, paths))?;
+        (files, paths)
+    };
     // the plan: these files as they are now. Preview and record rest on it
     let planned = store.plan_sum(&paths).map_err(NoRecord::Store)?;
     if request.expected.as_ref().is_some_and(|s| *s != planned) {
@@ -349,7 +363,10 @@ pub(crate) fn commit<S: RecordStore>(
             sum: planned,
         });
     }
-    if request.empty && paths.is_empty() && store.says_the_same().map_err(NoRecord::Store)? {
+    if request.mode != Mode::Commit
+        && paths.is_empty()
+        && store.says_the_same().map_err(NoRecord::Store)?
+    {
         return Ok(Recorded::Unchanged);
     }
     let prepared = match store.prepare(&paths) {
@@ -364,7 +381,11 @@ pub(crate) fn commit<S: RecordStore>(
     };
     // files may have changed since: what gets written must be what was planned
     let held = store.holds(&prepared, &paths).map_err(NoRecord::Store)?;
-    let now = store.inspect(&paths).map_err(NoRecord::Store)?;
+    let now = if request.mode == Mode::Reword {
+        Vec::new()
+    } else {
+        store.inspect(&paths).map_err(NoRecord::Store)?
+    };
     let moved = now
         .iter()
         .any(|a| files.iter().any(|b| a.path == b.path && a.disk != b.disk));

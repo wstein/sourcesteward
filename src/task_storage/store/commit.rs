@@ -149,7 +149,10 @@ pub(crate) fn inspect(
             .collect::<Result<Vec<_>>>()?;
         let trail = Trail::read(repo, head, &saved)?;
         validate_replay_target(repo, head, recorded, &targets, &trail)?;
-        let kept = after_undo(repo, top, id, previous, base, Oid::hex)?;
+        let kept = after_undo(repo, top, id, &saved, object(base)?)?
+            .into_iter()
+            .map(oid)
+            .collect::<Result<Vec<_>>>()?;
         let tip = kept.last().copied().unwrap_or(base);
         let (new_base, records) = sequence(
             repo,
@@ -159,7 +162,7 @@ pub(crate) fn inspect(
             base,
             tip,
             &targets,
-            kept,
+            &kept,
             &trail,
         )?;
         (new_base, records, trail)
@@ -374,7 +377,9 @@ impl Trail {
         let mut cursor = head;
         if let Some(lines) = log.rev()? {
             for line in lines {
-                let line = line.map_err(refusal)?;
+                let line = line.map_err(|error| Error::preflight(format!(
+                    "cannot read HEAD reflog: {error}; preserve current work and inspect git reflog show HEAD"
+                )))?;
                 if line.new_oid != cursor {
                     break;
                 }
@@ -507,6 +512,18 @@ impl Trail {
         }
         false
     }
+}
+
+/// Whether this checkout's verified history shows `original` replaced by `candidate`.
+/// The caller still checks that both Records belong to the relevant Task and revision.
+pub(crate) fn proves_record_successor(
+    repo: &gix::Repository,
+    checkout_head: ObjectId,
+    original: ObjectId,
+    candidate: ObjectId,
+) -> Result<bool> {
+    let trail = Trail::read(repo, checkout_head, &[original])?;
+    Ok(trail.leads_to(original, &[candidate]))
 }
 
 /// The commits above `base` that carry the patch of one saved Record, where one of each does.
@@ -960,33 +977,51 @@ fn produces(message: &[u8]) -> bool {
             || message.starts_with(b"am:"))
 }
 
-/// A journaled undo is already effective when Git adds replacement commits.
-pub(crate) fn after_undo<'a, T>(
+/// The saved Records as the journaled undos left them: an undone commit leaves the list, and an
+/// undone replacement gives way to the Record it replaced. Git adds its own replacements later.
+pub(crate) fn after_undo(
     repo: &gix::Repository,
     top: &Path,
     id: &str,
-    mut previous: &'a [T],
-    base: T,
-    hex: impl Fn(&T) -> String,
-) -> Result<&'a [T]> {
+    records: &[ObjectId],
+    base: ObjectId,
+) -> Result<Vec<ObjectId>> {
     let history = crate::journal::list(repo).map_err(refusal)?;
-    while let Some((last, rest)) = previous.split_last() {
-        let from = hex(last);
-        let to = hex(rest.last().unwrap_or(&base));
-        if !history.iter().any(|op| {
+    let worktree = crate::output::p2s(top);
+    let undone: Vec<(ObjectId, ObjectId)> = history
+        .iter()
+        .filter(|op| {
             op.change == id
                 && op.is_head()
-                && !op.undone_by.is_empty()
-                && op.worktree == crate::output::p2s(top)
-                && op
-                    .completed()
-                    .any(|e| e.before.as_ref() == Some(&to) && e.after.as_ref() == Some(&from))
-        }) {
+                && op.worktree == worktree
+                && crate::undo::is_undone(&history, op)
+        })
+        .flat_map(|op| op.completed())
+        .filter_map(|e| {
+            let parse = |v: &Option<String>| ObjectId::from_hex(v.as_ref()?.as_bytes()).ok();
+            Some((parse(&e.before)?, parse(&e.after)?))
+        })
+        .collect();
+    let mut kept = records.to_vec();
+    // Two undone replacements can name each other; no Record is looked at twice.
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(&last) = kept.last() {
+        if !seen.insert(last) {
             break;
         }
-        previous = rest;
+        let below = kept.len().checked_sub(2).map_or(base, |at| kept[at]);
+        let mut before = undone.iter().filter(|(_, after)| *after == last);
+        if before.clone().any(|(before, _)| *before == below) {
+            kept.pop();
+        } else if let Some((old, _)) = before
+            .find(|(before, _)| parents_of(repo, *before).is_ok_and(|parents| parents == [below]))
+        {
+            *kept.last_mut().expect("a Record") = *old;
+        } else {
+            break;
+        }
     }
-    Ok(previous)
+    Ok(kept)
 }
 
 /// A replacement may add unrelated files, but every change made by the
@@ -1188,6 +1223,78 @@ impl Active {
         Ok((path, bytes))
     }
 
+    /// Only the last own Record above the target Stream can be replaced.
+    pub(crate) fn require_replacement(
+        &self,
+        repo: &gix::Repository,
+        before: ObjectId,
+    ) -> Result<()> {
+        if self
+            .task
+            .records
+            .as_ref()
+            .and_then(|records| records.last())
+            .copied()
+            != Some(oid(before)?)
+        {
+            return Err(Error::preflight(format!(
+                "{before} is not the last own Record of this Task"
+            )));
+        }
+        if parents_of(repo, before)?.len() != 1 {
+            return Err(Error::preflight(
+                "the last Record must have exactly one parent",
+            ));
+        }
+        let tree = repo.find_commit(self.old)?.tree()?;
+        let registration = registered(&tree).map_err(refusal)?;
+        let stream = registration
+            .streams
+            .iter()
+            .find(|stream| stream.id == self.task.target)
+            .ok_or_else(|| Error::preflight("unknown target Stream"))?;
+        let tip = repo
+            .find_reference(stream.branch.as_str())?
+            .peel_to_commit()?
+            .id;
+        let tips = StreamTips {
+            local: tip,
+            tracking: tracking_tip(repo, &stream.name),
+        };
+        if on_stream(repo, before, &tips)? {
+            return Err(Error::preflight(format!(
+                "Record {before} is already on the Stream"
+            )));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn replace(
+        mut self,
+        repo: &gix::Repository,
+        top: &Path,
+        before: ObjectId,
+        head: ObjectId,
+    ) -> Result<()> {
+        self.check(repo, top)?;
+        self.require_replacement(repo, before)?;
+        if parents_of(repo, before)? != parents_of(repo, head)?
+            || !proves_record_successor(repo, head, before, head)?
+        {
+            return Err(Error::preflight(
+                "cannot prove replacement of the last own Record",
+            ));
+        }
+        *self
+            .task
+            .records
+            .as_mut()
+            .expect("active task")
+            .last_mut()
+            .expect("own Record") = oid(head)?;
+        self.publish_records(repo, top, head, None)
+    }
+
     pub(crate) fn advance(
         self,
         repo: &gix::Repository,
@@ -1220,6 +1327,16 @@ impl Active {
             .as_mut()
             .expect("active task")
             .push(oid(head)?);
+        self.publish_records(repo, top, head, source)
+    }
+
+    fn publish_records(
+        mut self,
+        repo: &gix::Repository,
+        top: &Path,
+        head: ObjectId,
+        source: Option<ObjectId>,
+    ) -> Result<()> {
         let data = Entry::Task(self.task.clone()).bytes().map_err(refusal)?;
         self.claim["base"] = self.task.base.expect("active base").hex().into();
         let binding = serde_json::to_vec(&self.claim).map_err(refusal)?;

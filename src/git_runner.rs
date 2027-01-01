@@ -551,6 +551,7 @@ pub enum WorktreeOp {
     CommitChange {
         index: PathBuf,
         amend: bool,
+        message_only: bool,
         /// Whether Git signs: said on its command line, which its hooks do not inherit.
         sign: bool,
     },
@@ -716,17 +717,24 @@ impl WorktreeOp {
                 "--parse",
                 "--no-divider",
             ]),
-            Self::CommitChange { amend, sign, .. } => {
-                let mut args = v(&[
-                    "--literal-pathspecs",
-                    "commit",
-                    "--cleanup=verbatim",
-                    "-F",
-                    "-",
-                ]);
+            Self::CommitChange {
+                amend,
+                message_only,
+                sign,
+                ..
+            } => {
+                let mut args = v(&["--literal-pathspecs"]);
+                if *message_only {
+                    args.extend(v(&["-c", "i18n.commitEncoding=UTF-8"]));
+                }
+                args.extend(v(&["commit", "--cleanup=verbatim", "-F", "-"]));
                 args.push(if *sign { "--gpg-sign" } else { "--no-gpg-sign" }.into());
                 if *amend {
                     args.push("--amend".into());
+                }
+                if *message_only {
+                    // The tree stays, so an empty Record stays empty; Git would refuse it otherwise.
+                    args.push("--allow-empty".into());
                 }
                 args
             }
@@ -3283,6 +3291,7 @@ mod commit_change_args {
             let args = WorktreeOp::CommitChange {
                 index: "index.lock".into(),
                 amend: false,
+                message_only: false,
                 sign,
             }
             .args();

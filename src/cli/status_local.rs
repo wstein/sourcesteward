@@ -84,15 +84,9 @@ fn history<'a>(
     if found.missing.is_empty() {
         return Ok(found);
     }
-    let kept = store::commit::after_undo(
-        repo,
-        top,
-        &task.id,
-        &task.history,
-        base,
-        ToString::to_string,
-    )?;
-    found.undone = &task.history[present.max(kept.len())..];
+    let kept = store::commit::after_undo(repo, top, &task.id, &task.history, base)?;
+    let same = task.history.iter().zip(&kept).take_while(|(a, b)| a == b);
+    found.undone = &task.history[present.max(same.count())..];
     let saved = kept.last().copied().unwrap_or(base);
     if head != saved && repo::is_ancestor(repo, head, saved)? {
         found.shortened = Some(saved);

@@ -563,7 +563,7 @@ fn sealed(records: &[Record], rec: &Record, at: &Path) -> bool {
 
 /// `rec` is undone: an undo marks it (`undone_by`) and that undo was not redone since (a redone undo leaves the
 /// operation as it was, so it can be undone again). The mark `outside` and a mark whose undo is gone count as undone.
-fn is_undone(records: &[Record], rec: &Record) -> bool {
+pub(crate) fn is_undone(records: &[Record], rec: &Record) -> bool {
     if rec.undone_by.is_empty() {
         return false;
     }
@@ -954,6 +954,27 @@ fn plan_for(
                     ),
                     format!("stw change show {}", stand.cid),
                 ));
+            }
+        }
+        // A native Record that reached its Stream must not be removed from its Task by undo.
+        if cmd == Cmd::Undo && !done && e.name == "HEAD" && target.command == "commit" {
+            let top = Path::new(&e.worktree);
+            let there = crate::repo::open(top).map_err(failed)?;
+            if there.git_dir().join("stw-task-binding").exists() {
+                let id = crate::task_storage::store::commit::binding(&there).map_err(failed)?;
+                let head = was
+                    .as_deref()
+                    .ok_or_else(|| failed("missing Record HEAD"))?;
+                let head = journal::parse_oid(head).map_err(failed)?;
+                let active = crate::task_storage::store::commit::active(&there, top, &id, head)
+                    .map_err(failed)?;
+                active.require_replacement(&there, head).map_err(|error| {
+                    refuse(
+                        "task-required",
+                        format!("cannot undo Record {head}: {error}; nothing was written"),
+                        "stw status",
+                    )
+                })?;
             }
         }
         let mut kind = Kind::RefOnly;

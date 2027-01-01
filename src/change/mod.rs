@@ -253,7 +253,8 @@ fn execute(
             "stw task create --help",
         ));
     }
-    let mut report = (|| match args.command {
+    let mut report = (|| {
+        match args.command {
         None => overview(&ctx, args.all, &[], None, None),
         Some(ChangeCommand::List {
             all,
@@ -358,8 +359,8 @@ fn execute(
         {
             Err(Refusal::new(
                 "task-reword",
-                "for the current Task tip use git commit --amend",
-                "git commit --amend",
+                "for the current Task tip use stw reword for its message and stw amend for its content",
+                "stw reword --help",
             ))
         }
         Some(ChangeCommand::Rewrite {
@@ -559,6 +560,7 @@ fn execute(
                 refusal
             })
         }
+    }
     })()?;
     if json && update::handles(command) {
         project_update(&ctx, command, preview, &mut report)?;

@@ -285,6 +285,21 @@ fn a16_reword_does_not_invent_or_change_historical_trailers() {
 }
 
 #[test]
+fn reword_keeps_an_empty_record() {
+    let s = Scene::new();
+    let first = s.first();
+    s.git(&["commit", "--allow-empty", "-m", "empty"]);
+    s.stw(&["reword", "-m", "renamed"]);
+    let renamed = s.git(&["rev-parse", "HEAD"]);
+    assert_eq!(s.records(), [first, renamed]);
+    assert_eq!(s.git(&["log", "-1", "--format=%s"]), "renamed");
+    assert_eq!(
+        s.git(&["rev-parse", "HEAD^{tree}"]),
+        s.git(&["rev-parse", "HEAD^^{tree}"])
+    );
+}
+
+#[test]
 fn a11_rebase_then_native_amend_keeps_stream_outside_the_task() {
     let mut s = Scene::new();
     s.first();
@@ -358,6 +373,131 @@ fn a14_reword_supports_current_undo_and_redo() {
     assert_eq!(s.git(&["rev-parse", "HEAD"]), before);
     s.stw(&["redo"]);
     assert_eq!(s.git(&["rev-parse", "HEAD"]), after);
+}
+
+/// Amends the last Record with new content, walks back and forth, and writes on both stands.
+fn undo_and_redo_of_an_amend(second: bool, new_file: bool) {
+    let s = Scene::new();
+    let mut below = Vec::new();
+    if second {
+        below.push(s.first());
+        s.file("other", "base\n");
+        s.git(&["add", "other"]);
+        s.stw(&["commit", "-m", "second"]);
+    } else {
+        s.first();
+    }
+    let old = s.git(&["rev-parse", "HEAD"]);
+    let changed = if new_file { "added" } else { "file" };
+    s.file(changed, "amended\n");
+    if new_file {
+        s.git(&["add", changed]);
+    }
+    s.stw(&["amend", "--tracked"]);
+    let new = s.git(&["rev-parse", "HEAD"]);
+    for _ in 0..2 {
+        s.stw(&["undo"]);
+        assert_eq!(s.git(&["rev-parse", "HEAD"]), old);
+        let undone = format!("Record {new} (absent from HEAD) (undone)");
+        let status = s.stw(&["status"]);
+        assert!(status.contains(&undone), "{status}");
+        s.stw(&["redo"]);
+        assert_eq!(s.git(&["rev-parse", "HEAD"]), new);
+    }
+    s.stw(&["undo"]);
+    // The old Record is the last one again, for an amend and for a commit on top of it.
+    s.stw(&["amend", "--tracked", "-m", "again"]);
+    let again = s.git(&["rev-parse", "HEAD"]);
+    assert_eq!(s.records(), [below.as_slice(), &[again.clone()]].concat());
+    s.stw(&["undo"]);
+    assert_eq!(s.git(&["rev-parse", "HEAD"]), old);
+    s.stw(&["reword", "-m", "renamed"]);
+    let renamed = s.git(&["rev-parse", "HEAD"]);
+    assert_eq!(s.records(), [below.as_slice(), &[renamed.clone()]].concat());
+    s.stw(&["undo"]);
+    assert_eq!(s.git(&["rev-parse", "HEAD"]), old);
+    s.file("later", "later\n");
+    s.git(&["add", "later"]);
+    s.stw(&["commit", "-m", "later"]);
+    let later = s.git(&["rev-parse", "HEAD"]);
+    assert_eq!(s.records(), [below.as_slice(), &[old, later]].concat());
+}
+
+#[test]
+fn undo_and_redo_of_an_amend_of_the_first_record() {
+    undo_and_redo_of_an_amend(false, false);
+}
+
+#[test]
+fn undo_and_redo_of_an_amend_of_the_second_record() {
+    undo_and_redo_of_an_amend(true, false);
+}
+
+#[test]
+fn undo_and_redo_of_an_amend_that_adds_a_file() {
+    undo_and_redo_of_an_amend(false, true);
+}
+
+#[test]
+fn undo_takes_back_two_amends_one_after_the_other() {
+    let s = Scene::new();
+    let first = s.first();
+    s.file("file", "two\n");
+    s.stw(&["amend", "--tracked"]);
+    let second = s.git(&["rev-parse", "HEAD"]);
+    s.file("file", "three\n");
+    s.stw(&["amend", "--tracked"]);
+    s.stw(&["undo"]);
+    assert_eq!(s.git(&["rev-parse", "HEAD"]), second);
+    s.stw(&["undo"]);
+    assert_eq!(s.git(&["rev-parse", "HEAD"]), first);
+    s.stw(&["reword", "-m", "renamed"]);
+    assert_eq!(s.records(), [s.git(&["rev-parse", "HEAD"])]);
+}
+
+#[test]
+fn an_undo_of_another_worktree_does_not_bring_a_replaced_record_back() {
+    let s = Scene::new();
+    s.first();
+    s.file("file", "two\n");
+    s.stw(&["amend", "--tracked"]);
+    let records = s.records();
+    s.stw(&["undo"]);
+    let here = s.tree.to_str().unwrap();
+    let mut rewritten = 0;
+    for entry in std::fs::read_dir(s.main.join(".git/stw/journal")).unwrap() {
+        let path = entry.unwrap().path();
+        let text = std::fs::read_to_string(&path).unwrap();
+        if text.contains(here) {
+            std::fs::write(&path, text.replace(here, "/elsewhere")).unwrap();
+            rewritten += 1;
+        }
+    }
+    assert!(rewritten > 0);
+    let out = s.cmd(&["reword", "-m", "renamed"]).output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert_eq!(s.records(), records);
+}
+
+#[test]
+fn a_git_commit_after_undo_and_redo_of_an_amend_is_taken_over() {
+    let s = Scene::new();
+    s.first();
+    s.file("file", "two\n");
+    s.stw(&["amend", "--tracked"]);
+    let amended = s.git(&["rev-parse", "HEAD"]);
+    s.stw(&["undo"]);
+    s.stw(&["redo"]);
+    // Without the reflog of the amend, only the journal could say that it was undone.
+    s.git(&["reflog", "expire", "--expire=now", "HEAD"]);
+    s.git(&["commit", "--allow-empty", "-m", "by git"]);
+    let by_git = s.git(&["rev-parse", "HEAD"]);
+    s.file("file", "three\n");
+    s.stw(&["commit", "--tracked", "-m", "by stw"]);
+    assert_eq!(
+        s.records(),
+        [amended, by_git, s.git(&["rev-parse", "HEAD"])]
+    );
 }
 
 #[test]
@@ -454,6 +594,11 @@ fn n06_reword_refuses_empty_or_missing_message_without_writes() {
         assert_eq!(s.git(&["rev-parse", "HEAD"]), head);
         assert_eq!(s.index(), index);
     }
+    let out = s.cmd(&["amend", "-m", ""]).output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("stw amend --help"), "{said}");
+    assert_eq!(s.git(&["rev-parse", "HEAD"]), head);
 }
 
 #[test]

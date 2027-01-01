@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use gix::ObjectId;
 use serde_json::{json, Value};
 
-use super::domain::{File, FileStore, RecordStore, Step};
+use super::domain::{File, FileStore, Mode, RecordStore, Step};
 use super::git::GitFiles;
 use super::publish::{path_failed, CommitIndex, Content, Refusal, Result};
 use crate::commit_write::Signer;
@@ -31,7 +31,7 @@ pub(crate) struct GitRecord<L> {
     top: PathBuf,
     admin: PathBuf,
     before: ObjectId,
-    amend: bool,
+    mode: Mode,
     files: GitFiles,
     /// The index as it was when the paths were chosen.
     original: Vec<u8>,
@@ -51,7 +51,7 @@ impl<L: Ledger> GitRecord<L> {
         top: &Path,
         admin: &Path,
         before: ObjectId,
-        amend: bool,
+        mode: Mode,
         chosen: Vec<String>,
         message: Vec<u8>,
         ledger: L,
@@ -71,7 +71,7 @@ impl<L: Ledger> GitRecord<L> {
             top: top.to_owned(),
             admin: admin.to_owned(),
             before,
-            amend,
+            mode,
             files: GitFiles::new(top.to_owned()),
             original,
             chosen,
@@ -134,6 +134,10 @@ impl<L: Ledger> RecordStore for GitRecord<L> {
     type Receipt = L::Receipt;
 
     fn plan_sum(&mut self, paths: &[String]) -> Result<String> {
+        if self.mode == Mode::Reword {
+            let plan = json!([self.before.to_string(), "reword", self.message]);
+            return Ok(crate::sha256::hex(plan.to_string().as_bytes()));
+        }
         // the index entries of these files, not the whole index: staging another file changes nothing here
         let repo = crate::repo::open(&self.top).map_err(store_failed)?;
         let index_path = self.admin.join("index");
@@ -187,7 +191,12 @@ impl<L: Ledger> RecordStore for GitRecord<L> {
                 Ok(json!([path, content, staged]))
             })
             .collect::<Result<_>>()?;
-        let plan = json!([self.before.to_string(), self.amend, self.chosen, items,]);
+        let plan = json!([
+            self.before.to_string(),
+            self.mode != Mode::Commit,
+            self.chosen,
+            items,
+        ]);
         Ok(crate::sha256::hex(plan.to_string().as_bytes()))
     }
 
@@ -231,7 +240,7 @@ impl<L: Ledger> RecordStore for GitRecord<L> {
             return Ok(false);
         }
         // parts of files are exactly the chosen patches
-        if !self.chosen.is_empty() {
+        if paths.is_empty() || !self.chosen.is_empty() {
             return Ok(true);
         }
         let edited = self.files.edited(&index.committed).map_err(store_failed)?;
@@ -240,7 +249,7 @@ impl<L: Ledger> RecordStore for GitRecord<L> {
 
     fn write(&mut self, (signer, mut index): Self::Prepared) -> Result<L::Receipt> {
         let before = self.before;
-        if self.amend && index.adds_nothing_to_parent_of(before)? {
+        if self.mode == Mode::Amend && index.adds_nothing_to_parent_of(before)? {
             let mut failure = Refusal::new(
                 "nothing-to-commit",
                 "The amend would leave the commit without a change; nothing was written.",
@@ -254,7 +263,8 @@ impl<L: Ledger> RecordStore for GitRecord<L> {
         let result = git_runner::shared().run_with_stdin(
             &self.top,
             Op::Worktree(WorktreeOp::CommitChange {
-                amend: self.amend,
+                amend: self.mode != Mode::Commit,
+                message_only: self.mode == Mode::Reword,
                 index: index.committed.clone(),
                 sign: signer.on(),
             }),

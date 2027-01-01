@@ -8,7 +8,7 @@ use crate::record::git;
 use crate::record::publish::Refusal;
 
 pub(super) const AMEND_HELP: &str =
-    "Without -m or -F the message stays. For an earlier message see stw change rewrite reword.";
+    "Without -m or -F the message stays. Use stw reword to change only the message.";
 
 #[derive(clap::Subcommand)]
 pub(super) enum RecordAction {
@@ -24,6 +24,31 @@ pub(super) enum RecordAction {
     /// Changes the Task: replace your own head commit; without -m or -F its message stays
     #[command(before_help = AMEND_HELP, after_help = super::EXIT_CODES)]
     Amend(CommitArgs),
+    /// Changes the Task: replace only the last own Record's message
+    #[command(after_help = super::EXIT_CODES)]
+    Reword(RewordArgs),
+}
+
+#[derive(clap::Args)]
+pub(super) struct RewordArgs {
+    /// Optional guard: this must name the last own Record
+    #[arg(default_value = "HEAD")]
+    oid: String,
+    /// Message; repeat for further paragraphs
+    #[arg(short, long, value_name = "TEXT")]
+    message: Vec<String>,
+    /// Read the message from a file, "-" for standard input
+    #[arg(short = 'F', long, value_name = "PATH", conflicts_with = "message")]
+    message_file: Option<PathBuf>,
+    /// Preview without writing
+    #[arg(long)]
+    dry_run: bool,
+    /// Refuse if the plan changed since preview
+    #[arg(long, value_name = "SUM", conflicts_with = "dry_run")]
+    plan_sum: Option<String>,
+    /// Print one JSON object instead of text
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(clap::Args)]
@@ -123,10 +148,10 @@ pub(super) struct CommitArgs {
 }
 
 /// `None`: no message source was chosen.
-fn message(args: &CommitArgs) -> Result<Option<String>> {
-    let Some(path) = &args.message_file else {
-        let given = !args.message.is_empty();
-        return Ok(given.then(|| args.message.join("\n\n")));
+fn message(parts: &[String], file: &Option<PathBuf>) -> Result<Option<String>> {
+    let Some(path) = file else {
+        let given = !parts.is_empty();
+        return Ok(given.then(|| parts.join("\n\n")));
     };
     let mut text = String::new();
     if path.as_os_str() == "-" {
@@ -173,7 +198,7 @@ pub(super) fn commit(args: CommitArgs, amend: bool) -> Result<u8> {
     if args.list_hunks {
         return Ok(record_store::list_hunks(&cwd, &named));
     }
-    let message = match message(&args) {
+    let message = match message(&args.message, &args.message_file) {
         Ok(message) => message,
         Err(error) => return refuse("file-required", error.to_string(), help),
     };
@@ -183,6 +208,7 @@ pub(super) fn commit(args: CommitArgs, amend: bool) -> Result<u8> {
         hunks: args.hunk,
         tracked: args.tracked,
         amend,
+        reword: None,
         dry_run: args.dry_run,
         plan_sum: args.plan_sum,
     };
@@ -234,4 +260,26 @@ fn apply(args: CopyArgs, progress: &mut crate::record::copy::Progress) -> Result
         println!("applied {source} to the worktree; edit the files and run stw commit");
     }
     Ok(crate::error::exit::OK)
+}
+
+pub(super) fn reword(args: RewordArgs) -> Result<u8> {
+    let cwd = std::env::current_dir()?.canonicalize()?;
+    let message = match message(&args.message, &args.message_file) {
+        Ok(message) => message,
+        Err(error) => {
+            return Ok(record_store::refuse_reword(
+                args.json,
+                Refusal::new("file-required", error.to_string(), "stw reword --help"),
+            ))
+        }
+    };
+    let ask = Ask {
+        amend: true,
+        reword: Some(args.oid),
+        message,
+        dry_run: args.dry_run,
+        plan_sum: args.plan_sum,
+        ..Default::default()
+    };
+    Ok(record_store::record(&cwd, ask, args.json))
 }

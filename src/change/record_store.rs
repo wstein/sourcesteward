@@ -12,7 +12,7 @@ use crate::task_storage::store::{commit as native, STATE};
 use super::store::Ctx;
 use super::trailer::{self, AdviceAt, REVIEW_LIMIT};
 use crate::record::commit::{self, GitRecord, Ledger};
-use crate::record::domain::{self, NoRecord, Recorded, Request};
+use crate::record::domain::{self, Mode, NoRecord, Recorded, Request};
 use crate::record::{publish, refusals};
 
 fn task_error(error: impl std::fmt::Display) -> Refusal {
@@ -26,6 +26,8 @@ pub(crate) struct Ask {
     pub(crate) hunks: Vec<String>,
     pub(crate) tracked: bool,
     pub(crate) amend: bool,
+    /// Optional fixed target for a message-only replacement.
+    pub(crate) reword: Option<String>,
     /// `None`: an amend keeps the message of the commit it replaces.
     pub(crate) message: Option<String>,
     pub(crate) dry_run: bool,
@@ -85,6 +87,10 @@ pub(crate) fn refuse(amend: bool, json: bool, refusal: Refusal) -> u8 {
     render_report(command(amend), json, Err(refusal))
 }
 
+pub(crate) fn refuse_reword(json: bool, refusal: Refusal) -> u8 {
+    render_report("record reword", json, Err(refusal))
+}
+
 fn task_next(cwd: &Path, mut refusal: Refusal) -> Refusal {
     if refusal.next == "stw change"
         && Ctx::open(cwd)
@@ -98,7 +104,11 @@ fn task_next(cwd: &Path, mut refusal: Refusal) -> Refusal {
 
 /// `stw record commit` in the worktree at `cwd`.
 pub(crate) fn record(cwd: &Path, ask: Ask, json: bool) -> u8 {
-    let command = command(ask.amend);
+    let command = if ask.reword.is_some() {
+        "record reword"
+    } else {
+        command(ask.amend)
+    };
     let result = Ctx::open(cwd)
         .and_then(|ctx| commit(&ctx, ask))
         .map_err(|refusal| task_next(cwd, refusal));
@@ -113,12 +123,15 @@ fn commit(ctx: &Ctx, ask: Ask) -> Result<Report> {
         .map_err(task_error)?
         .is_some()
     {
-        if ask.amend {
-            return Err(task_error(
-                "to amend this Task commit run git commit --amend",
-            ));
-        }
-        let cid = native::binding(&ctx.repo).map_err(task_error)?;
+        let cid = native::binding(&ctx.repo).map_err(|error| {
+            if ask.amend {
+                task_error(format!(
+                    "{error}; a finished Task will be editable after task reopen is available"
+                ))
+            } else {
+                task_error(error)
+            }
+        })?;
         let _lock = ctx.lock(&cid)?;
         crate::signals::arm_stop().map_err(Refusal::failed)?;
         let admin = ctx.repo.git_dir().canonicalize().map_err(task_error)?;
@@ -134,23 +147,57 @@ fn commit(ctx: &Ctx, ask: Ask) -> Result<Report> {
         }
         let before = trailer::detached_head(ctx, &admin)?;
         let task = native::active(&ctx.repo, &ctx.top, &cid, before).map_err(task_error)?;
-        let prepared = if ask.dry_run {
+        if ask.amend {
+            task.require_replacement(&ctx.repo, before)
+                .map_err(task_error)?;
+        }
+        if let Some(target) = &ask.reword {
+            let target = ctx
+                .repo
+                .rev_parse_single(target.as_str())
+                .ok()
+                .and_then(|id| id.object().ok()?.peel_to_commit().ok())
+                .map(|commit| commit.id)
+                .ok_or_else(|| task_error("the target does not name one Record"))?;
+            if target != before {
+                return Err(task_error(format!(
+                    "{target} is not the last own Record at {before}"
+                )));
+            }
+        }
+        let prepared = if ask.dry_run && ask.reword.is_none() {
             Vec::new()
         } else {
-            let message = ask
-                .message
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .ok_or_else(|| {
-                    Refusal::usage(
+            match ask.message.as_deref() {
+                Some(message) if !message.trim().is_empty() => {
+                    line_ended(message.trim_end_matches('\n').as_bytes().to_vec())
+                }
+                None if ask.amend && ask.reword.is_none() => {
+                    ctx.repo.find_commit(before)?.message_raw()?.to_vec()
+                }
+                _ => {
+                    return Err(Refusal::usage(
                         "empty-message",
-                        "provide a commit subject",
-                        "stw commit --help",
-                    )
-                })?;
-            line_ended(message.trim_end_matches('\n').as_bytes().to_vec())
+                        "provide a Record message",
+                        if ask.reword.is_some() {
+                            "stw reword --help"
+                        } else if ask.amend {
+                            "stw amend --help"
+                        } else {
+                            "stw commit --help"
+                        },
+                    ))
+                }
+            }
         };
         return write(ctx, &cid, &admin, before, ask, prepared, Some(task));
+    }
+    if ask.reword.is_some() {
+        return Err(Refusal::new(
+            "task-required",
+            "record reword needs a native Task",
+            "stw change rewrite reword --help",
+        ));
     }
     let cid = trailer::selected_id(ctx, None, shortid::Access::Write).map_err(|refusal| {
         if refusal.code != "usage" {
@@ -213,6 +260,14 @@ fn write(
     task: Option<native::Active>,
 ) -> Result<Report> {
     trailer::require_same_head(ctx, admin, before)?;
+    let messages = if ask.dry_run && ask.reword.is_some() {
+        Some((
+            ctx.repo.find_commit(before)?.message_raw()?.to_vec(),
+            prepared.clone(),
+        ))
+    } else {
+        None
+    };
     let ledger = RecordLedger {
         ctx,
         cid,
@@ -220,15 +275,22 @@ fn write(
         before,
         journal: None,
         task,
+        replace: ask.amend,
     };
-    let (mut store, hunks) = GitRecord::new(
-        &ctx.top, admin, before, ask.amend, ask.hunks, prepared, ledger,
-    )?;
+    let mode = if ask.reword.is_some() {
+        Mode::Reword
+    } else if ask.amend {
+        Mode::Amend
+    } else {
+        Mode::Commit
+    };
+    let (mut store, hunks) =
+        GitRecord::new(&ctx.top, admin, before, mode, ask.hunks, prepared, ledger)?;
     let request = Request {
         named: ask.named,
         hunks,
         tracked: ask.tracked,
-        empty: ask.amend,
+        mode,
         dry_run: ask.dry_run,
         expected: ask.plan_sum,
     };
@@ -256,6 +318,15 @@ fn write(
                 .map(|path| format!("{path}\n"))
                 .chain([format!("plan_sum {sum}\n")])
                 .collect();
+            if let Some((old, new)) = messages {
+                let old = String::from_utf8_lossy(&old);
+                let new = String::from_utf8_lossy(&new);
+                report.field("old_message", json!(old));
+                report.field("new_message", json!(new));
+                report
+                    .text
+                    .push_str(&format!("old message:\n{old}new message:\n{new}"));
+            }
             Ok(report)
         }
         Err(NoRecord::Unready(why, paths)) => Err(refusals::unready(why, &paths, ask.amend)),
@@ -285,6 +356,7 @@ struct RecordLedger<'a> {
     before: ObjectId,
     journal: Option<CommitRecord>,
     task: Option<native::Active>,
+    replace: bool,
 }
 
 impl Ledger for RecordLedger<'_> {
@@ -321,8 +393,13 @@ impl Ledger for RecordLedger<'_> {
         let result = if let Some(task) = self.task.take() {
             crate::journal::kill_point("before-task-record");
             trailer::require_same_head(ctx, self.admin, head).and_then(|_| {
-                task.advance(&ctx.repo, &ctx.top, self.before, head)
-                    .map_err(task_error)
+                if self.replace {
+                    task.replace(&ctx.repo, &ctx.top, self.before, head)
+                        .map_err(task_error)
+                } else {
+                    task.advance(&ctx.repo, &ctx.top, self.before, head)
+                        .map_err(task_error)
+                }
             })
         } else {
             trailer::verify(ctx, cid, head)
