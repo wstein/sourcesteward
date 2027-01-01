@@ -60,7 +60,7 @@ pub(super) fn command_reference() -> String {
     let mut command = cli_command();
     command.build();
     let mut output = String::from(
-        "# SourceSteward command reference\n\nGenerated from the Rust CLI by `stw dev command-reference`.\n\n",
+        "# Source Steward command reference\n\nGenerated from the Rust CLI by `stw dev command-reference`.\n\n",
     );
     render(&mut command, "stw", &mut output);
     output.pop();

@@ -2,14 +2,14 @@
 source: tests/snapshots_cli.rs
 expression: reference
 ---
-# SourceSteward command reference
+# Source Steward command reference
 
 Generated from the Rust CLI by `stw dev command-reference`.
 
 ## `stw`
 
 ```text
-SourceSteward: Plan Git changes, inspect branch history, and hand off work across repositories.
+Source Steward is a Git-native version control and collaboration system for people and autonomous coding agents.
 
 Usage: stw <COMMAND>
 

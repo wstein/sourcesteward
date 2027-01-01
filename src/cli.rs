@@ -116,7 +116,7 @@ const AGENT_HELP: &str = "For AI agents: https://wstein.github.io/sourcesteward/
 #[command(
     name = "stw",
     version,
-    about = "SourceSteward: Plan Git changes, inspect branch history, and hand off work across repositories.",
+    about = "Source Steward is a Git-native version control and collaboration system for people and autonomous coding agents.",
     after_help = EXIT_CODES,
     subcommand_required = true,
     arg_required_else_help = true
