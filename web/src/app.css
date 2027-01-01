@@ -145,7 +145,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 .side-turn .turn-hand, .side-book { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: round; stroke-linecap: round; }
 .side-heading > :first-child { flex: 0 1 auto; font-size: 14px; font-weight: 700; }
 /* The title of a Task reads as in the lists: medium, its prefix by kind. */
-.side-heading > .side-title { font-weight: 500; -webkit-text-stroke: .3px currentColor; }
+.side-heading > .side-title { font-weight: 500; }
 :where(.side-heading, .change-meta, .timeline .description) > .change-wi {
   display: inline-block; font: bold 12px/1.2 system-ui, sans-serif; border-radius: 3px; padding: 0 5px;
   color: var(--card); background: var(--ink); white-space: nowrap; max-width: none; flex: none;
@@ -259,7 +259,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 .log-row > :not(.log-time) { padding-inline-start: .35rem; }
 .log-head { display: flex; align-items: center; gap: .5rem; }
 .log-record { display: flex; align-items: center; flex: none; min-width: 7ch; padding: 0; font: .82rem ui-monospace, monospace; color: var(--muted); }
-.log-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); text-decoration: none; font-weight: 500; -webkit-text-stroke: .3px currentColor; }
+.log-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); text-decoration: none; font-weight: 500; }
 .log-title:hover { text-decoration: underline; }
 .log-record a.record-id { color: var(--muted); text-decoration: underline; }
 .log[data-tight] .log-repo { max-width: 4.5rem; }
@@ -329,7 +329,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 .log[data-two] .log-person:focus-visible > span:last-child:not(:empty), .log[data-tight] .log-person:focus-visible > span:last-child:not(:empty) { position: absolute; right: 0; bottom: 100%; z-index: 3; width: auto; height: auto; clip-path: none; overflow: visible; white-space: nowrap; background: var(--card); border: 1px solid var(--line); border-radius: .3rem; padding: .1rem .4rem; }
 
 /* A title with its convention prefix: the kind by colour and the words, a break also bold. */
-.kind { font-style: italic; -webkit-text-stroke: 0; font-weight: 400; color: var(--muted); }
+.kind { font-style: italic; font-weight: 400; color: var(--muted); }
 .kind[data-kind="fix"] { color: #a82a20; }
 .kind[data-kind="feat"] { color: #2b6a45; }
 .kind[data-kind="docs"] { color: #2a5784; }
@@ -541,7 +541,7 @@ button.side-repo-name[aria-pressed="true"] > span:first-child { font-weight: 700
 .copyable:has(.record-id) { flex: none; }
 .record-rows a.record-id, #task .record-page .task-place a { color: var(--muted); text-decoration: underline; }
 .record-rows a.record-subject:hover { text-decoration: underline; }
-.record-subject { overflow: hidden; text-overflow: ellipsis; min-width: 0; font-weight: 500; -webkit-text-stroke: .3px currentColor; }
+.record-subject { overflow: hidden; text-overflow: ellipsis; min-width: 0; font-weight: 500; }
 .record-head .record-id code { font-size: .82rem; }
 #task .record-row .chevron { background: none; border: 0; cursor: pointer; padding: 0 .15rem; font: inherit; color: var(--muted); }
 .record-label { font-size: .75em; border: 1px solid var(--line); border-radius: .3rem; padding: 0 .35rem; white-space: nowrap; }
