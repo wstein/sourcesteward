@@ -1434,3 +1434,133 @@ fn aborted_reword_reports_non_utf8_hook_index_path_without_loss() {
         "{staged:?}"
     );
 }
+
+/// Installs an executable hook in the repository of the scene.
+fn hook(s: &Scene, name: &str, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let hook = s.main.join(".git/hooks").join(name);
+    std::fs::write(&hook, format!("#!/bin/sh\n{body}")).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// A pre-commit hook that does nothing the first time and `then` the second time.
+fn second_time(s: &Scene, then: &str) -> PathBuf {
+    let count = s.root.path().join("count");
+    let body = format!(
+        "echo x >> '{0}'\n[ $(wc -l < '{0}') -lt 2 ] && exit 0\n{then}",
+        count.display()
+    );
+    hook(s, "pre-commit", &body);
+    count
+}
+
+#[test]
+fn reword_is_taken_back_when_a_hook_changes_content_only_the_second_time() {
+    let s = Scene::new();
+    let before = s.first();
+    let records = s.records();
+    let index = s.index();
+    let count = second_time(&s, "echo late > extra\ngit add extra\n");
+    let out = s.cmd(&["reword", "-m", "new", "--json"]).output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert_eq!(std::fs::read_to_string(&count).unwrap(), "x\nx\n");
+    assert_eq!(s.git(&["rev-parse", "HEAD"]), before);
+    assert_eq!(s.records(), records);
+    assert_eq!(s.index(), index);
+    assert_eq!(
+        std::fs::read_to_string(s.tree.join("extra")).unwrap(),
+        "late\n"
+    );
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["code"], "reword-hook-tree", "{report}");
+    let written = s.git(&["rev-parse", "HEAD@{1}"]);
+    let message = report["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains(&written) && message.contains("extra"),
+        "{message}"
+    );
+    std::fs::remove_file(s.main.join(".git/hooks/pre-commit")).unwrap();
+    s.stw(&["reword", "-m", "new"]);
+    assert_eq!(s.git(&["show", "--format=", "--name-only", "HEAD"]), "file");
+    assert_eq!(s.records(), [s.git(&["rev-parse", "HEAD"])]);
+}
+
+#[test]
+fn reword_names_what_a_hook_stages_before_it_fails_the_second_time() {
+    let s = Scene::new();
+    let before = s.first();
+    let index = s.index();
+    second_time(&s, "echo late > extra\ngit add extra\nexit 1\n");
+    let out = s.cmd(&["reword", "-m", "new", "--json"]).output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert_eq!(s.git(&["rev-parse", "HEAD"]), before);
+    assert_eq!(s.index(), index);
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["code"], "reword-hook-tree", "{report}");
+    let message = report["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("extra") && message.contains("index is kept at"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_reword_killed_before_the_take_back_is_not_taken_over() {
+    let s = Scene::new();
+    s.first();
+    let records = s.records();
+    second_time(&s, "echo late > extra\ngit add extra\n");
+    // The parent of the hook is git, whose parent is stw.
+    hook(&s, "post-commit", "kill -9 $(ps -o ppid= -p $PPID)\n");
+    let out = s.cmd(&["reword", "-m", "new"]).output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    for name in ["pre-commit", "post-commit"] {
+        std::fs::remove_file(s.main.join(".git/hooks").join(name)).unwrap();
+    }
+    let out = s.cmd(&["reword", "-m", "next", "--json"]).output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["code"], "commit-interrupted", "{report}");
+    assert_eq!(s.records(), records);
+}
+
+#[test]
+fn reword_does_not_take_back_a_head_that_moved_while_git_failed() {
+    let s = Scene::new();
+    s.first();
+    let blob = s.git(&["rev-parse", "HEAD:file"]);
+    s.file("other", "one\n");
+    s.git(&["add", "other"]);
+    let tree = s.git(&["write-tree"]);
+    s.git(&["rm", "-q", "-f", "other"]);
+    let other = s.git(&["commit-tree", &tree, "-p", "HEAD^", "-m", "other"]);
+    assert_eq!(s.git(&["rev-parse", "HEAD:file"]), blob);
+    hook(
+        &s,
+        "commit-msg",
+        &format!("git update-ref --no-deref HEAD {other}\n"),
+    );
+    let out = s.cmd(&["reword", "-m", "new"]).output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert_eq!(s.git(&["rev-parse", "HEAD"]), other);
+}
+
+#[test]
+fn reword_does_not_take_back_a_commit_that_a_hook_puts_on_top() {
+    let s = Scene::new();
+    let before = s.first();
+    let done = s.root.path().join("done");
+    hook(
+        &s,
+        "post-commit",
+        &format!(
+            "[ -e '{0}' ] && exit 0\ntouch '{0}'\necho top > top\ngit add top\ngit commit -q --no-verify -m top\n",
+            done.display()
+        ),
+    );
+    s.cmd(&["reword", "-m", "new"]).output().unwrap();
+    assert_eq!(s.git(&["log", "-1", "--format=%s"]), "top");
+    assert_eq!(s.git(&["log", "-1", "--format=%s", "HEAD^"]), "new");
+    assert_ne!(s.git(&["rev-parse", "HEAD^"]), before);
+}

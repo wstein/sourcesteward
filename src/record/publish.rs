@@ -413,6 +413,21 @@ impl CommitIndex {
         self.take(self.changed()?)
     }
 
+    /// Whether `written` has the parents of `before` and another tree.
+    pub(super) fn replaced_with_other_content(
+        &self,
+        before: ObjectId,
+        written: ObjectId,
+    ) -> Result<bool> {
+        let repo = crate::repo::open(&self.top).map_err(failed)?;
+        let parents = |id| -> Result<Vec<ObjectId>> {
+            let commit = repo.find_commit(id).map_err(failed)?;
+            Ok(commit.parent_ids().map(gix::Id::detach).collect())
+        };
+        Ok(parents(before)? == parents(written)?
+            && tree_of(&self.top, before)? != tree_of(&self.top, written)?)
+    }
+
     /// While the index for `git commit` holds the tree of `before`: nothing. Otherwise a copy of
     /// it is kept beside the real index, and the paths that differ and the copy are named.
     pub(super) fn keep_changed(&self, before: ObjectId) -> Result<Option<String>> {
@@ -533,6 +548,34 @@ impl CommitIndex {
     }
 }
 
+/// Move the detached HEAD from `from` back to `to`, only while it is still at `from`.
+pub(super) fn take_back(top: &Path, from: ObjectId, to: ObjectId) -> Result<()> {
+    use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
+    use gix::refs::Target;
+    let repo = crate::repo::open(top).map_err(failed)?;
+    repo.edit_reference(RefEdit {
+        name: "HEAD".try_into().map_err(failed)?,
+        deref: false,
+        change: Change::Update {
+            log: LogChange {
+                mode: RefLog::AndReference,
+                force_create_reflog: true,
+                message: "reset: reword refused".into(),
+            },
+            expected: PreviousValue::MustExistAndMatch(Target::Object(from)),
+            new: Target::Object(to),
+        },
+    })
+    .map(|_| ())
+    .map_err(|error| {
+        let mut failure = Refusal::failed(format!(
+            "A hook changed the content in {from}, and HEAD could not be moved back to {to}: {error}. The Task still lists {to}, and the next stw command that writes the Task takes over what HEAD holds. To return to the Record as it was instead, run git branch backup-task HEAD, then git reset --soft {to}."
+        ));
+        failure.writes = vec!["worktree-head"];
+        failure
+    })
+}
+
 fn tree_of(top: &Path, commit: ObjectId) -> Result<ObjectId> {
     let repo = crate::repo::open(top).map_err(failed)?;
     let commit = repo.find_commit(commit).map_err(failed)?;
@@ -574,5 +617,42 @@ impl Drop for CommitIndex {
         ] {
             let _ = fs::remove_file(file);
         }
+    }
+}
+
+#[cfg(test)]
+mod take_back_tests {
+    use super::*;
+
+    #[test]
+    fn head_goes_back_only_from_the_expected_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        gix::init(dir.path()).unwrap();
+        let config = dir.path().join(".git/config");
+        let mut text = fs::read_to_string(&config).unwrap();
+        text.push_str("[user]\n\tname = T\n\temail = t@example.test\n");
+        fs::write(&config, text).unwrap();
+        let repo = crate::repo::open(dir.path()).unwrap();
+        let tree = repo
+            .write_object(gix::objs::Tree::empty())
+            .unwrap()
+            .detach();
+        let commit = |message| {
+            let parents: [ObjectId; 0] = [];
+            repo.new_commit(message, tree, parents).unwrap().id
+        };
+        let (before, written, other) = (commit("before"), commit("written"), commit("other"));
+        let head = dir.path().join(".git/HEAD");
+        let at = || fs::read_to_string(&head).unwrap().trim().to_owned();
+
+        fs::write(&head, format!("{other}\n")).unwrap();
+        let refusal = take_back(dir.path(), written, before).unwrap_err();
+        assert_eq!(at(), other.to_string());
+        let way_back = format!("git reset --soft {before}");
+        assert!(refusal.message.contains(&way_back), "{}", refusal.message);
+
+        fs::write(&head, format!("{written}\n")).unwrap();
+        assert!(take_back(dir.path(), written, before).is_ok());
+        assert_eq!(at(), before.to_string());
     }
 }

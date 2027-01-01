@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use super::domain::{File, FileStore, Mode, RecordStore, Step};
 use super::git::GitFiles;
-use super::publish::{path_failed, CommitIndex, Content, Refusal, Result};
+use super::publish::{path_failed, take_back, CommitIndex, Content, Refusal, Result};
 use crate::commit_write::Signer;
 use crate::git_runner::{self, Op, WorktreeOp};
 
@@ -296,6 +296,31 @@ impl<L: Ledger> RecordStore for GitRecord<L> {
             Some(&self.message),
         );
         let (after, branch) = self.ledger.head().inspect_err(|_| index.keep = true)?;
+        // Only a hook that acts differently the second time changes anything here.
+        if self.mode == Mode::Reword && !branch {
+            if after == Some(before) && result.is_err() {
+                if let Some(changes) = index.keep_changed(before)? {
+                    self.ledger.end(None);
+                    let error = result.err().map(|error| error.to_string());
+                    return Err(hook_refusal(format!(
+                        "A hook changed the content, which a reword does not take. {changes} The Record and the files stay as they are. Use stw amend to take changes into the Record. Git failed: {}",
+                        error.unwrap_or_default()
+                    )));
+                }
+            } else if let Some(written) = after.filter(|_| result.is_ok()) {
+                // Not a commit on top, and not a HEAD that somebody else moved while Git failed.
+                if index.replaced_with_other_content(before, written)? {
+                    take_back(&self.top, written, before)?;
+                    self.ledger.end(None);
+                    let changes = index.keep_changed(before)?.unwrap_or_default();
+                    let mut failure = hook_refusal(format!(
+                        "A hook changed the content while Git wrote the message. HEAD was moved to {written} and is back at {before}; hooks that run after a commit, such as post-commit, have seen {written}. Compare them with git diff {before} {written}. {changes}"
+                    ));
+                    failure.writes.push("worktree-head");
+                    return Err(failure);
+                }
+            }
+        }
         if after != Some(before) || result.is_ok() {
             // from here on a failure leaves both indexes for the recovery
             index.keep = true;
