@@ -53,7 +53,8 @@ pub(super) struct WatchArgs {
     #[arg(long, conflicts_with_all = ["human", "template", "template_string"])]
     pub(super) json: bool,
     /// With --changes: only what needs the attention of this agent (the kinds of `stw review inbox`; `human` for decisions).
-    #[arg(long = "for", value_name = "AGENT", requires = "changes")]
+    /// With --tasks: messages for this agent and events of Tasks it holds or finished.
+    #[arg(long = "for", value_name = "AGENT")]
     pub(super) for_agent: Option<String>,
     /// With --changes: only this Change (id or prefix). Repeatable.
     #[arg(long = "change", value_name = "ID", requires = "changes")]
@@ -260,6 +261,9 @@ fn run_watch_inner(a: WatchArgs, json: bool) -> Result<u8> {
     use crate::watch_reader::http::WatchHttp;
     if a.changes || a.tasks {
         return super::watch_changes::run(a, json);
+    }
+    if a.for_agent.is_some() {
+        return Err(Error::usage("--for requires --changes or --tasks"));
     }
     let until = !a.until_event.is_empty();
     let modes = [a.once, a.stream, until, a.status]

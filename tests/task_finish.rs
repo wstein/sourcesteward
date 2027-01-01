@@ -3043,3 +3043,80 @@ fn interactive_rebase_reconciles_assigned_and_plain_git_records() {
     }
     assert!(failed.is_empty(), "{failed:#?}");
 }
+
+#[test]
+fn task_watch_for_keeps_own_finish_and_addressed_messages_only() {
+    let repo = Repo::new();
+    let send = |to: &str, body: &str| repo.run(&["message", "send", "--to", to, "-m", body]);
+    send("starter", "waiting");
+    send("unrelated", "other");
+    let first = repo.watch_tasks(&["--once", "--for", "starter"]);
+    assert_eq!(first.len(), 2, "{first:?}");
+    assert_eq!(first[1]["details"]["detail"]["text"], "waiting");
+    let own = repo.run(&["task", "create", "own"]);
+    let info: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &own, "--json"])).unwrap();
+    let cwd = std::path::Path::new(info["worktree"].as_str().unwrap());
+    repo.git(&[
+        "-C",
+        cwd.to_str().unwrap(),
+        "commit",
+        "--allow-empty",
+        "-m",
+        "own work",
+    ]);
+    assert!(repo
+        .cmd(&["task", "finish"])
+        .current_dir(cwd)
+        .output()
+        .unwrap()
+        .status
+        .success());
+    repo.run(&["task", "save", &own]);
+    let other = repo.run(&["task", "create", "different"]);
+    assert!(repo
+        .cmd(&["task", "start", &other])
+        .env("STW_ACTOR", "unrelated")
+        .output()
+        .unwrap()
+        .status
+        .success());
+    send("unrelated", "ignore");
+    send("starter", "now");
+    let events = repo.watch_tasks(&["--once", "--for", "starter"]);
+    let mut kinds = Vec::new();
+    for event in &events {
+        if event["kind"] == "message-posted" {
+            assert_eq!(event["details"]["detail"]["text"], "now");
+        } else {
+            assert_eq!(event["details"]["task"], own, "{event}");
+        }
+        kinds.push(event["kind"].as_str().unwrap());
+    }
+    assert_eq!(
+        kinds,
+        [
+            "task-started",
+            "task-holder-changed",
+            "task-finished",
+            "task-holder-changed",
+            "task-saved",
+            "message-posted"
+        ]
+    );
+    assert!(repo.watch_tasks(&["--once", "--for", "starter"]).is_empty());
+    assert!(!repo
+        .cmd(&[
+            "watch",
+            "--tasks",
+            "--once",
+            "--for",
+            "unrelated",
+            "--state-dir"
+        ])
+        .arg(repo.1.path().join("task-cursor"))
+        .output()
+        .unwrap()
+        .status
+        .success());
+}

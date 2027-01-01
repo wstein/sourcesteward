@@ -119,7 +119,11 @@ pub(super) fn run(a: WatchArgs, json: bool) -> Result<u8> {
                 wi.as_deref().unwrap_or("")
             );
             let selection = if a.tasks {
-                format!("tasks={}", only.join(","))
+                let mut key = format!("tasks={}", only.join(","));
+                if let Some(agent) = &a.for_agent {
+                    key.push_str(&format!("\nfor={agent}"));
+                }
+                key
             } else {
                 selection
             };

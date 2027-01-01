@@ -221,7 +221,7 @@ pub(super) fn unchanged(tree: &gix::Tree<'_>, id: &str, task: &Task) -> Result<b
 
 pub(super) struct FinishedEvidence {
     task: crate::task_storage::Task,
-    finish: Finish,
+    pub(super) finish: Finish,
     manifest: Option<Manifest>,
     current: Option<Saved>,
     original: (Vec<u8>, Vec<u8>, Vec<u8>),

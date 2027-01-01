@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 pub struct Cursor {
     pub repository: String,
     pub selection: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     pub state: String,
     pub offset: usize,
 }
@@ -69,6 +71,13 @@ pub(super) fn already_met(
             continue;
         }
         let task = task_at(&config.repo, &cursor.state, id).map_err(|error| error.to_string())?;
+        if config
+            .agent
+            .as_ref()
+            .is_some_and(|agent| !task.belongs_to(agent))
+        {
+            continue;
+        }
         let met = match kind {
             Kind::TaskCreated => task.exists,
             Kind::TaskStarted => task.started,
@@ -126,14 +135,18 @@ fn event(now: i64, cursor: Cursor, transition: Option<Transition>) -> Event {
 
 pub(super) fn cycle(core: &mut Core, config: &Config, now: i64) -> Result<Vec<Event>, String> {
     let previous = core.state.task_cursor.as_ref();
-    if previous.is_some_and(|cursor| cursor.selection != config.only) {
+    if previous
+        .is_some_and(|cursor| cursor.selection != config.only || cursor.agent != config.agent)
+    {
         return Err("this state directory belongs to another Task selection".into());
     }
     let seen = previous.map(|cursor| (cursor.state.as_str(), cursor.offset));
-    let history = history(&config.repo, seen, &config.only).map_err(|e| e.to_string())?;
+    let history = history(&config.repo, seen, &config.only, config.agent.as_deref())
+        .map_err(|e| e.to_string())?;
     let mut cursor = Cursor {
         repository: history.repository,
         selection: config.only.clone(),
+        agent: config.agent.clone(),
         state: history.tip.clone(),
         offset: 0,
     };

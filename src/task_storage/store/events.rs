@@ -53,6 +53,7 @@ pub(crate) fn history(
     dir: &std::path::Path,
     cursor: Option<(&str, usize)>,
     only: &[String],
+    agent: Option<&str>,
 ) -> StoreResult<History> {
     let repo = open_history(dir)?;
     let tip = snapshot(&repo)?.ok_or("run stw init first")?;
@@ -75,7 +76,7 @@ pub(crate) fn history(
                 {
                     return Err("repository identity changed in the State history".into());
                 }
-                transitions = compare(&repo, previous, next, &old, &new, only)?;
+                transitions = compare(&repo, previous, next, &old, &new, only, agent)?;
             }
             steps.push(Step {
                 state: next.to_string(),
@@ -124,9 +125,16 @@ pub(crate) struct Facts {
     pub exists: bool,
     pub started: bool,
     holder: Option<String>,
+    finished_by: Option<String>,
     pub finished: bool,
     pub revision: Option<u64>,
     pub landed: bool,
+}
+
+impl Facts {
+    pub(crate) fn belongs_to(&self, agent: &str) -> bool {
+        self.holder.as_deref() == Some(agent) || self.finished_by.as_deref() == Some(agent)
+    }
 }
 
 fn facts(
@@ -160,13 +168,21 @@ fn facts(
         && tree
             .lookup_entry_by_path(format!("finished/{id}/current.json").as_str())?
             .is_some();
-    if finished {
+    let finished_by = if finished {
         // A missing Record or broken proof must not silently consume a Finish.
-        save::read_finished(repo, tree, state, id, None).map_err(|e| e.to_string())?;
-    }
+        Some(
+            save::read_finished(repo, tree, state, id, None)
+                .map_err(|e| e.to_string())?
+                .finish
+                .actor,
+        )
+    } else {
+        None
+    };
     Ok(Facts {
         exists: true,
         started: task.base.is_some(),
+        finished_by,
         holder,
         finished,
         revision,
@@ -181,6 +197,7 @@ fn compare(
     old: &gix::Tree<'_>,
     new: &gix::Tree<'_>,
     only: &[String],
+    agent: Option<&str>,
 ) -> StoreResult<Vec<Transition>> {
     let mut result = Vec::new();
     for id in differing_ids(repo, old, new)? {
@@ -195,6 +212,11 @@ fn compare(
         let after = facts(repo, new, state, &id)?;
         if !after.exists {
             return Err(format!("Task {id} disappeared from the State").into());
+        }
+        // Keep the release as well as the acquisition, even when the
+        // claim has already disappeared by the time the watcher polls.
+        if agent.is_some_and(|who| !before.belongs_to(who) && !after.belongs_to(who)) {
+            continue;
         }
         let mut emit = |action| {
             result.push(Transition {
