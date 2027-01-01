@@ -187,9 +187,16 @@ fn assert_deadline_notices(text: &str, notices: &[Value]) {
     let (count, lines) = text_notices(text);
     assert_eq!(count, notices.len());
     assert_eq!(lines.len(), count);
-    assert!(notices
-        .iter()
-        .all(|n| n["message"].as_str().is_some_and(|s| !s.is_empty())));
+    let names_limit = |message: &str| {
+        message.contains("deadline: the --timeout of 1s") || message.contains("timeout: global")
+    };
+    assert!(lines.iter().all(|line| names_limit(line)), "{lines:?}");
+    assert!(
+        notices
+            .iter()
+            .all(|notice| notice["message"].as_str().is_some_and(names_limit)),
+        "{notices:?}"
+    );
     assert_eq!(
         codes(notices),
         ["prs-not-read", "issues-not-read", "ci-not-read"]
@@ -197,12 +204,28 @@ fn assert_deadline_notices(text: &str, notices: &[Value]) {
 }
 
 #[test]
-fn deadline_comparison_allows_independent_timeout_details() {
-    let text = "Notices (3)\n  deadline: prs\n  deadline: issues\n  deadline: ci";
+fn deadline_comparison_rejects_missing_time_limits() {
+    let good = "Notices (3)\n  deadline: the --timeout of 1s passed: prs\n  timeout: global: issues\n  deadline: the --timeout of 1s passed: ci";
     let notices = vec![
-        serde_json::json!({"code":"prs-not-read","message":"client timeout: prs"}),
-        serde_json::json!({"code":"issues-not-read","message":"deadline: issues"}),
-        serde_json::json!({"code":"ci-not-read","message":"deadline: ci"}),
+        serde_json::json!({"code":"prs-not-read","message":"deadline: the --timeout of 1s passed: prs"}),
+        serde_json::json!({"code":"issues-not-read","message":"timeout: global: issues"}),
+        serde_json::json!({"code":"ci-not-read","message":"deadline: the --timeout of 1s passed: ci"}),
+    ];
+    assert_deadline_notices(good, &notices);
+    let missing_text = good.replace("timeout: global: issues", "deadline: issues");
+    assert!(std::panic::catch_unwind(|| assert_deadline_notices(&missing_text, &notices)).is_err());
+    let mut missing_json = notices.clone();
+    missing_json[1]["message"] = serde_json::json!("deadline: issues");
+    assert!(std::panic::catch_unwind(|| assert_deadline_notices(good, &missing_json)).is_err());
+}
+
+#[test]
+fn deadline_comparison_allows_independent_timeout_details() {
+    let text = "Notices (3)\n  deadline: the --timeout of 1s passed: prs\n  timeout: global: issues\n  deadline: the --timeout of 1s passed: ci";
+    let notices = vec![
+        serde_json::json!({"code":"prs-not-read","message":"timeout: global: prs"}),
+        serde_json::json!({"code":"issues-not-read","message":"deadline: the --timeout of 1s passed: issues"}),
+        serde_json::json!({"code":"ci-not-read","message":"deadline: the --timeout of 1s passed: ci"}),
     ];
     assert_deadline_notices(text, &notices);
 }
