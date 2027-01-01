@@ -130,7 +130,7 @@ stw serve path/to/repo another/repo
 ```
 
 `stw serve` shows the Tasks of the named repositories (default: the current
-one) at `http://127.0.0.1:8780/`. It lists what waits for you, the open Tasks and the
+one) at `http://127.0.0.1:8780/`. It lists what is your turn, the open Tasks and the
 repositories. Folders of the same name are shown with their parent folder.
 A click on a Task opens it beside the list with its Records, changed files and
 diffs. Records of its checkout that are not assigned to the Task yet are listed
@@ -143,7 +143,7 @@ bars count what stw recorded about the Task in the last hour (create, start,
 commit). A Record made with plain Git counts once `stw` verifies that it belongs
 to this Task and assigns it.
 A star marks a Task in this browser. Records of a local default Stream that its
-upstream lacks wait at the top, with the command to push them. The foot of the
+upstream lacks are your turn at the top, with the command to push them. The foot of the
 page names what it does not have yet.
 
 The read-only page accepts only GET requests on this machine, under the names

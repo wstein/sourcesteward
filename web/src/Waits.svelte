@@ -1,4 +1,4 @@
-<!-- "Waits for you": pushes of local default branches. Nothing waits, no block. -->
+<!-- "Your turn": pushes of local default branches. Nothing waits, no block. -->
 <script lang="ts">
     import type { WebRepository } from "./api.gen.ts";
     import Copy from "./Copy.svelte";
@@ -11,7 +11,7 @@
 
 {#if waiting.length}
     <section class="waits">
-        <Fold id="waits" title="Waits for you · {waiting.length}">
+        <Fold id="waits" title="Your turn · {waiting.length}">
             {#each waiting as repo (repo.key)}
                 {const push = $derived(repo.push!)}
                 <div>
