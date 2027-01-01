@@ -2493,3 +2493,27 @@ fn a_task_is_not_what_it_stands_on() {
     assert_eq!(task["records"], 2, "the dated commit counts: {task}");
     assert_eq!(task["base"]["task"], serde_json::Value::Null, "{task}");
 }
+
+#[test]
+fn what_a_task_stands_on_is_found_anew_once_the_records_change() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    stw(&one, &["init"]);
+    // A commit of the Stream that no Task knows yet: the Record it is a copy of is written afterwards.
+    let (source, tree) = started(&one, "source", "starter");
+    std::fs::write(one.join("x"), "x\n").unwrap();
+    git(&one, &["add", "x"]);
+    git(&one, &["commit", "-q", "-m", "feat: x", DATED]);
+    let (above, _) = started(&one, "above", "starter");
+
+    let server = Server::start(&[&one]);
+    let below = || {
+        let found = server.overview();
+        let tasks = found["repositories"][0]["tasks"].as_array().unwrap();
+        let task = tasks.iter().find(|task| task["id"] == above).unwrap();
+        task["base"]["task"].clone()
+    };
+    assert_eq!(below(), serde_json::Value::Null);
+    dated_record(&tree, "x");
+    assert_eq!(below(), source.as_str());
+}
