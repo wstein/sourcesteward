@@ -663,6 +663,11 @@ mod tests {
             [main[5], main[4], task]
         );
         assert!(graph.cut);
+        // Tips alone past the limit are all listed.
+        graph.most = Some(1);
+        graph.made_for = None;
+        assert_eq!(*graph.ordered(&repo, &[main[5], task]), [main[5], task]);
+        graph.most = Some(3);
         // A new commit after the limit was reached is the first row, not the end of the list.
         let next = commit(&repo, 200, &[main[5]]);
         assert_eq!(*graph.ordered(&repo, &[next, task]), [next, main[5], task]);
