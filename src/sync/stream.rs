@@ -242,7 +242,7 @@ impl Report {
         println!(
             "{}  {}",
             escape_untrusted(label, 256).0,
-            escape_untrusted(&text, 512).0
+            escape_untrusted(&text, 1024).0
         );
     }
 

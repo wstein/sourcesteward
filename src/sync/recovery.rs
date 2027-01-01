@@ -85,7 +85,13 @@ pub(super) fn guard(r: &gix::Repository, apply: bool) -> Result<(), String> {
                 .map(|change| format!("{:?}", change.path.to_string()))
                 .collect::<Vec<_>>();
             if !paths.is_empty() {
-                return Err(format!("interrupted {}: HEAD moved but index or files differ at {}. Keep a backup of your work. Inspect git diff HEAD. Only for files without your own edits, run git restore --source=HEAD --staged --worktree -- PATHS with those paths, then retry",op.id,paths.join(", ")));
+                let joined = paths.join(", ");
+                let shown = if joined.chars().count() > 512 {
+                    format!("{}...", joined.chars().take(509).collect::<String>())
+                } else {
+                    joined
+                };
+                return Err(format!("interrupted {}: HEAD moved but index or files differ at {}. Keep a backup of your work. Inspect git diff --name-only --no-renames {} HEAD and git diff HEAD. Save your own edits separately before continuing. Only for files without your own edits, run git restore --source=HEAD --staged --worktree -- PATHS with those paths, then retry",op.id,shown,previous));
             }
             if apply {
                 let mut writer = Journal::from_record(r, op.clone());
