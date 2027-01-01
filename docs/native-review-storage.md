@@ -56,6 +56,8 @@ withdraw a direct vote with `stw review withdraw VOTE -m REASON`; this appends a
 new event and leaves the original unchanged. `stw review status TASK/N --json`
 reads the Task's local private history after validating its saved bindings.
 The independence of a vote remains unknown until its authorship is established.
+A +2 with unknown independence is recorded as informational, not as CLEAR;
+finish explains the missing authorship evidence in text and JSON.
 
 After a vote is recorded, `review finish` releases the matching local review
 binding and leaves the checkout and all its files in place. The output names

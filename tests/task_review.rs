@@ -2231,8 +2231,133 @@ fn v07_author_vote_is_informative_not_independent_clear() {
     ))
     .unwrap();
     assert_eq!(vote["vote"], 2);
-    assert_eq!(vote["independent"], false);
+    assert!(vote["independent"].is_null());
     assert_eq!(vote["clear"], false);
+    assert!(
+        vote["warnings"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row
+                .as_str()
+                .is_some_and(|text| text.contains("authorship")
+                    && text.contains("unknown")
+                    && text.contains("informational")))),
+        "{vote}"
+    );
+    assert!(matches!(
+        f.event(2).payload,
+        stw::task_storage::ReviewPayload::Vote {
+            value: 2,
+            independent: None,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn v01_incomplete_authorship_keeps_positive_vote_informational() {
+    let (f, vote) = finish_fixture(&["--clear"]);
+    assert_eq!(vote["vote"], 2);
+    assert!(vote["independent"].is_null());
+    assert_eq!(vote["clear"], false);
+    assert!(
+        vote["warnings"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row
+                .as_str()
+                .is_some_and(|text| text.contains("authorship")
+                    && text.contains("unknown")
+                    && text.contains("informational")))),
+        "{vote}"
+    );
+    assert!(matches!(
+        f.event(2).payload,
+        stw::task_storage::ReviewPayload::Vote {
+            value: 2,
+            independent: None,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn v01_text_explains_why_positive_vote_is_informational() {
+    let f = open_review_fixture();
+    let output = f.stw(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--clear", "-m", "Reviewed"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        text.contains("authorship") && text.contains("unknown") && text.contains("informational"),
+        "{text}"
+    );
+    assert!(matches!(
+        f.event(2).payload,
+        stw::task_storage::ReviewPayload::Vote {
+            value: 2,
+            independent: None,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn v01_retry_preserves_unknown_independence_and_its_explanation() {
+    let f = Fixture::saved();
+    let start: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--json"],
+    ))
+    .unwrap();
+    let checkout = PathBuf::from(start["worktree"].as_str().unwrap());
+    let admin = PathBuf::from(f.git(&checkout, &["rev-parse", "--absolute-git-dir"]));
+    let binding = admin.join("stw-task-binding");
+    let lock = f.root.join(".git/stw-task-worktree.flock");
+    let backup = f.root.join(".git/stw-task-worktree.flock.fixture");
+    std::fs::rename(&lock, &backup).unwrap();
+    std::fs::create_dir(&lock).unwrap();
+    let first: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--clear", "-m", "Reviewed", "--json"],
+    ))
+    .unwrap();
+    assert!(binding.is_file());
+    std::fs::remove_dir(&lock).unwrap();
+    std::fs::rename(&backup, &lock).unwrap();
+    let retry: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--clear", "-m", "Reviewed", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(retry["id"], first["id"]);
+    for result in [&first, &retry] {
+        assert!(result["independent"].is_null());
+        assert_eq!(result["clear"], false);
+        assert!(
+            result["warnings"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|row| row
+                    .as_str()
+                    .is_some_and(|text| text.contains("authorship")
+                        && text.contains("unknown")
+                        && text.contains("informational")))),
+            "{result}"
+        );
+    }
+    assert!(!binding.exists());
+    assert!(matches!(
+        f.event(2).payload,
+        stw::task_storage::ReviewPayload::Vote {
+            value: 2,
+            independent: None,
+            ..
+        }
+    ));
 }
 
 #[test]

@@ -943,6 +943,12 @@ fn release_review_checkout(
     }
 }
 
+fn independence_warning(value: i64, independent: Option<bool>) -> Option<&'static str> {
+    (value == 2 && independent.is_none()).then_some(
+        "authorship history is incomplete; independence is unknown, so this vote is informational and does not grant CLEAR",
+    )
+}
+
 /// Append a vote with unknown independence until authorship can be established.
 pub(crate) fn finish(
     repo: &gix::Repository,
@@ -1028,6 +1034,9 @@ pub(crate) fn finish(
                 let reference = format!("{}/{}", key(start.task), start.number);
                 let saved = subject(repo, &reference)?;
                 let mut warnings = target_warnings(repo, &saved)?;
+                if let Some(warning) = independence_warning(value, *independent) {
+                    warnings.push(warning.into());
+                }
                 if let Some(warning) = release_review_checkout(repo, start) {
                     warnings.push(warning);
                 }
@@ -1119,6 +1128,9 @@ pub(crate) fn finish(
             }
         }
         let independent = None;
+        if let Some(warning) = independence_warning(value, independent) {
+            warnings.push(warning.into());
+        }
         let event = ReviewEvent {
             id,
             session: start.session,

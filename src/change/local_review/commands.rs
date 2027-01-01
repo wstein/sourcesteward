@@ -349,11 +349,8 @@ impl Command {
                     message,
                     revision.as_deref(),
                 )?;
-                let clear = if value == 2 {
-                    result.independent
-                } else {
-                    Some(false)
-                };
+                // An unknown independence cannot establish a direct CLEAR.
+                let clear = value == 2 && result.independent == Some(true);
                 Ok(
                     json!({"id":result.id,"revision":result.revision,"actor":actor,"vote":result.value,
                     "independent":result.independent,"clear":clear,"warnings":result.warnings}),
