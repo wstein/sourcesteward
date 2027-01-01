@@ -159,7 +159,7 @@ fn check_head_change(change: HistoryChange<'_>) {
         }
         let before = git(&["show-ref"]);
         let head = git(&["-C", top, "rev-parse", "HEAD"]);
-        let status: Value = serde_json::from_str(&run(cwd, &["status", "--json"])).unwrap();
+        let mut status: Value = serde_json::from_str(&run(cwd, &["status", "--json"])).unwrap();
         let text = run(cwd, &["st"]);
         let invoke = |actor: &str, args: &[&str]| {
             Command::new(env!("CARGO_BIN_EXE_stw"))
@@ -175,7 +175,16 @@ fn check_head_change(change: HistoryChange<'_>) {
         let report: Value = serde_json::from_slice(&observed.stdout).unwrap();
         // The journal and ownership facts are shared. Permission to act is personal.
         let mut observed = report.clone();
-        observed["data"]["task"]["blockers"] = status["data"]["task"]["blockers"].clone();
+        assert_eq!(observed["data"]["task"]["no_op"], serde_json::json!([]));
+        for report in [&mut observed, &mut status] {
+            report["data"]["task"]["info"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|v| !v.as_str().unwrap().starts_with("stw commit:"));
+        }
+        for field in ["blockers", "no_op"] {
+            observed["data"]["task"][field] = status["data"]["task"][field].clone();
+        }
         assert_eq!(observed, status);
         assert!(report["data"]["task"]["blockers"]
             .to_string()
@@ -185,7 +194,7 @@ fn check_head_change(change: HistoryChange<'_>) {
         let visible = String::from_utf8(visible.stdout).unwrap();
         let facts = |s: &str| {
             s.lines()
-                .filter(|l| !l.starts_with("Blocked: "))
+                .filter(|l| !l.starts_with("Blocked: ") && !l.starts_with("Info: stw commit:"))
                 .map(str::to_owned)
                 .collect::<Vec<_>>()
         };
@@ -204,10 +213,10 @@ fn check_head_change(change: HistoryChange<'_>) {
             HistoryChange::Checkout(_, warning, action) => {
                 assert!(task["blockers"].to_string().contains(warning), "{status}");
                 assert!(
-                    task["blockers"][0]
+                    task["blockers"].as_array().unwrap().iter().any(|line| line
                         .as_str()
                         .unwrap()
-                        .starts_with("Cannot run stw task finish:"),
+                        .starts_with("Cannot run stw task finish:")),
                     "{status}"
                 );
                 assert!(
@@ -281,6 +290,7 @@ fn local_and_workspace_status_follow_the_same_envelope_contract() {
     let properties = &published["$defs"]["CurrentTask"]["properties"];
     for field in [
         "info",
+        "no_op",
         "warnings",
         "blockers",
         "missing_records",
@@ -576,6 +586,7 @@ enum Situation {
     Unborn,
     Local,
     Untracked,
+    Clean,
     EmptyTask,
 }
 
@@ -685,7 +696,12 @@ fn parity(situation: Situation, finish: bool) {
             }
             _ => {}
         }
-        if !finish && !matches!(situation, Untracked | Conflict | Unborn | Local) {
+        if !finish
+            && !matches!(
+                situation,
+                Untracked | Conflict | Unborn | Local | Clean | EmptyTask
+            )
+        {
             std::fs::write(cwd.join("to-commit"), "tracked").unwrap();
             here(&["add", "to-commit"]);
         }
@@ -728,7 +744,8 @@ fn parity(situation: Situation, finish: bool) {
         let actual = invoke(action);
         let expected = match situation {
             Ready | Drift | OnStream | PlainGit => true,
-            Local | EmptyTask => !finish,
+            Local => !finish,
+            Clean => finish,
             _ => false,
         };
         assert_eq!(
@@ -736,13 +753,41 @@ fn parity(situation: Situation, finish: bool) {
             expected,
             "{situation:?} {op} {actual:?}"
         );
+        let task = &data["data"]["task"];
+        let idle = situation == EmptyTask || (situation == Clean && !finish);
+        let tag = if finish { "finish" } else { "commit" };
+        assert_eq!(
+            task["no_op"].as_array().unwrap().iter().any(|id| id == tag),
+            idle,
+            "{data}"
+        );
+        if idle {
+            let note = format!("{op}: ");
+            assert!(rendered.contains(&format!("Info: {note}")), "{rendered}");
+            assert!(task["info"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v.as_str().unwrap().starts_with(&note)));
+            assert!(blockers.is_empty(), "{data}");
+            if finish {
+                assert!(rendered.contains("--no-change"));
+            }
+        }
+        if situation == Untracked {
+            assert!(!rendered.contains("use stw commit"));
+            assert!(blockers[0]
+                .as_str()
+                .unwrap()
+                .starts_with("Cannot run stw commit:"));
+        }
         let prefix = format!("Cannot run {op}:");
         let refused = blockers
             .iter()
             .any(|message| message.as_str().unwrap().starts_with(&prefix));
         assert_eq!(
             refused,
-            !actual.status.success(),
+            !actual.status.success() && !idle,
             "{situation:?} {op} {rendered} {actual:?}"
         );
         assert_eq!(
@@ -751,7 +796,7 @@ fn parity(situation: Situation, finish: bool) {
             "{situation:?} {op} {rendered}"
         );
         if situation == Local {
-            assert!(rendered.contains("stw commit"), "{rendered}");
+            assert!(rendered.contains("use stw commit"), "{rendered}");
         }
         if situation == Unborn {
             assert!(data["data"]["task"]["head"].is_null(), "{data}");
@@ -771,6 +816,7 @@ fn status_and_both_writers_agree_about_history_operations_and_ownership() {
         PlainGit,
         Local,
         Untracked,
+        Clean,
         EmptyTask,
         Attached,
         Dropped,

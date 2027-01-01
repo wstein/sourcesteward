@@ -23,19 +23,21 @@ fn head(ctx: &Ctx, admin: &Path) -> Result<gix::ObjectId> {
     })
 }
 
-fn clean(repo: &gix::Repository) -> Result<()> {
+fn clean(repo: &gix::Repository, suggest_commit: bool) -> Result<()> {
     let changes = crate::status::changes(repo, true)?;
     if changes.staged + changes.unstaged + changes.untracked + changes.conflicts != 0 {
-        return Err(Error::preflight(
-            "local changes remain; use stw commit or leave the Task active",
-        ));
+        return Err(Error::preflight(if suggest_commit {
+            "local changes remain; use stw commit or leave the Task active"
+        } else {
+            "local changes remain; leave the Task active"
+        }));
     }
     Ok(())
 }
 
 pub(crate) struct Readiness {
-    pub finish: Option<String>,
-    pub commit: Option<String>,
+    pub finish: Result<bool>,
+    pub commit: Result<bool>,
 }
 
 /// A snapshot of the two commands, never a permit. In particular, do not
@@ -48,21 +50,21 @@ pub(crate) fn readiness(top: &Path, files: &[crate::record::domain::File]) -> Re
     let head = trailer::detached_head(&ctx, &admin).map_err(|e| Error::preflight(e.message))?;
     let actor = super::claim::claim_agent(None)?;
     let task = native::inspect(&ctx.repo, &ctx.top, &id, head, &actor);
-    let finish = clean(&ctx.repo).and_then(|_| {
-        task.as_ref()
-            .map_err(refusal)?
+    let commit = task.as_ref().map_err(refusal).and_then(|_| {
+        match domain::selected(files, &domain::Request::default()) {
+            Ok(_) => Ok(true),
+            Err((domain::Unready::Nothing, _)) => Ok(false),
+            Err((why, names)) => Err(Error::preflight(
+                refusals::unready(why, &names, false).message,
+            )),
+        }
+    });
+    let finish = clean(&ctx.repo, matches!(commit, Ok(true))).and_then(|_| {
+        task?
             .can_finish(&ctx.repo, head, false)
-            .map(|_| ())
+            .map(|plan| plan.is_some())
     });
-    let commit = task.and_then(|_| {
-        domain::selected(files, &domain::Request::default())
-            .map(|_| ())
-            .map_err(|(why, names)| Error::preflight(refusals::unready(why, &names, false).message))
-    });
-    Ok(Readiness {
-        finish: finish.err().map(|e| e.to_string()),
-        commit: commit.err().map(|e| e.to_string()),
-    })
+    Ok(Readiness { finish, commit })
 }
 
 pub(crate) fn finish(cwd: &Path, no_change: bool) -> Result<String> {
@@ -111,7 +113,7 @@ pub(crate) fn finish(cwd: &Path, no_change: bool) -> Result<String> {
     crate::record::publish::recover(&ctx.top, &admin).map_err(|e| Error::preflight(e.message))?;
     let locks = locks::Locks::acquire(&admin, &binding)?;
     let head = head(&ctx, &admin)?;
-    clean(&ctx.repo)?;
+    clean(&ctx.repo, true)?;
     let active = native::active(&ctx.repo, &ctx.top, &id, head)?;
     #[cfg(debug_assertions)]
     test_gate("STW_TEST_FINISH_GATE", &id)?;

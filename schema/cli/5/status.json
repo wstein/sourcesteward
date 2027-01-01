@@ -772,7 +772,7 @@
           ]
         },
         "blockers": {
-          "description": "Each reason names the operation that refuses the current state.",
+          "description": "Each reason names an operation that needs action before proceeding.",
           "items": {
             "type": "string"
           },
@@ -809,6 +809,14 @@
         },
         "missing_records": {
           "description": "Saved Record IDs absent from the current HEAD history, including undone Records.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "no_op": {
+          "default": [],
+          "description": "Operations with nothing to do (commit or finish), also reported as info.",
           "items": {
             "type": "string"
           },
@@ -891,6 +899,7 @@
         "id",
         "info",
         "missing_records",
+        "no_op",
         "records",
         "review_impact",
         "rewritten_records",

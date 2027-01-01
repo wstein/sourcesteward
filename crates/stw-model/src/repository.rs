@@ -353,6 +353,9 @@ pub struct CurrentTask {
     pub info: Vec<String>,
     /// Proceeding is possible but carries a relevant risk.
     pub warnings: Vec<String>,
-    /// Each reason names the operation that refuses the current state.
+    /// Operations with nothing to do (commit or finish), also reported as info.
+    #[serde(default)]
+    pub no_op: Vec<String>,
+    /// Each reason names an operation that needs action before proceeding.
     pub blockers: Vec<String>,
 }

@@ -925,7 +925,7 @@ impl Active {
         repo: &gix::Repository,
         head: ObjectId,
         no_change: bool,
-    ) -> Result<(Oid, &[Oid])> {
+    ) -> Result<Option<(Oid, &[Oid])>> {
         let base = self
             .task
             .base
@@ -952,9 +952,7 @@ impl Active {
             }
         }
         if records.is_empty() && !no_change {
-            return Err(Error::preflight(
-                "no Records to finish; use stw task finish --no-change",
-            ));
+            return Ok(None);
         }
         if no_change {
             let tree = repo.find_commit(self.old)?.tree()?;
@@ -964,7 +962,7 @@ impl Active {
                 ));
             }
         }
-        Ok((base, records))
+        Ok(Some((base, records)))
     }
 
     /// Close the caller's active Task and protect its final Git head in the State history.
@@ -975,7 +973,9 @@ impl Active {
         head: ObjectId,
         no_change: bool,
     ) -> Result<String> {
-        let (base, records) = self.can_finish(repo, head, no_change)?;
+        let (base, records) = self.can_finish(repo, head, no_change)?.ok_or_else(|| {
+            Error::preflight("no Records to finish; use stw task finish --no-change")
+        })?;
         let actor = self.claim["actor"]
             .as_str()
             .ok_or_else(|| Error::preflight("missing Task author"))?;

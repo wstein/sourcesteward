@@ -148,21 +148,41 @@ pub(in crate::cli) fn describe(
     };
     let rewritten = work.as_ref().and_then(|own| own.rewritten);
     let mut blockers = Vec::new();
+    let mut info = Vec::new();
+    let mut no_op = Vec::new();
     let mut next = None;
     let available = crate::change::native_task::readiness(top, files).unwrap_or_else(|error| {
         crate::change::native_task::Readiness {
-            finish: Some(error.to_string()),
-            commit: Some(error.to_string()),
+            finish: Err(crate::error::Error::preflight(error.to_string())),
+            commit: Err(crate::error::Error::preflight(error.to_string())),
         }
     });
     let branch = checkout.head_name()?.map(|name| {
         repo::branch_short(name.as_ref()).unwrap_or_else(|| name.as_bstr().to_string())
     });
-    for (command, refused) in [
-        ("stw task finish", available.finish),
-        ("stw commit", available.commit),
+    for (id, command, check, note) in [
+        (
+            "commit",
+            "stw commit",
+            available.commit,
+            "nothing to record",
+        ),
+        (
+            "finish",
+            "stw task finish",
+            available.finish,
+            "no Records to finish; use stw task finish --no-change",
+        ),
     ] {
-        let Some(reason) = refused else { continue };
+        let reason = match check {
+            Ok(true) => continue,
+            Ok(false) => {
+                no_op.push(id);
+                info.push(format!("{command}: {note}"));
+                continue;
+            }
+            Err(error) => error,
+        };
         let mut line = format!("Cannot run {command}: {reason}");
         if let Some(name) = &branch {
             line.push_str(&format!(" (attached to {name})"));
@@ -185,15 +205,15 @@ pub(in crate::cli) fn describe(
     if base.is_none() && !on_stream {
         warnings.push("cannot distinguish Task work from other commits");
     }
-    let mut info = Vec::new();
+
     if tip.is_some() && base.is_some() && base != tip {
-        info.push("Task base differs from Stream tip");
+        info.push("Task base differs from Stream tip".into());
     }
     if on_stream {
-        info.push("Records already on the Stream");
+        info.push("Records already on the Stream".into());
     }
     if unrecorded.is_some_and(|ids| !ids.is_empty()) {
-        info.push("unrecorded commits");
+        info.push("unrecorded commits".into());
     }
     if json {
         let mut detail = row(task);
@@ -216,6 +236,7 @@ pub(in crate::cli) fn describe(
         // No native review evidence is available in this storage version.
         detail["review_impact"] = Value::Null;
         detail["info"] = json!(info);
+        detail["no_op"] = json!(no_op);
         detail["warnings"] = json!(warnings);
         detail["blockers"] = json!(blockers);
         data["task"] = detail;
