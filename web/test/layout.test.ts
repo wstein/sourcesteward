@@ -34,6 +34,12 @@ test("a row that does not name its state leaves that room to the title", () => {
     assert.equal(limits(840, done, false).two, false);
 });
 
+test("what the railroad takes counts against the title", () => {
+    assert.deepEqual(limits(900, one, false), { two: false, tight: true });
+    // The same list holds the title no longer where a wide railroad stands beside it.
+    assert.equal(limits(900, one, false, 210).two, true);
+});
+
 test("before the list is measured it is one line", () => {
     assert.deepEqual(limits(0, several, false), { two: false, tight: false });
 });

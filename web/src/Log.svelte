@@ -5,11 +5,15 @@
     import Copy from "./Copy.svelte";
     import { focus } from "./focus.svelte.ts";
     import { folds } from "./folds.svelte.ts";
-    import { limits } from "./layout.ts";
-    import { clock, day, dayTime, ended, log, LOGGED, onDemand, placedAt, recordHint, withEnds, type Filter, type Group } from "./log.ts";
+    import { rail, railSize } from "./graph.ts";
+    import { limits, stated } from "./layout.ts";
+    import { byKeyboard, clock, day, dayTime, ended, log, LOGGED, NO_FILTER, onDemand, placedAt, railRow, recordHint, stressed, withEnds, type Filter, type Group } from "./log.ts";
     import { counted, countWhenSeen } from "./counts.svelte.ts";
-    import { number, numbers, partial, people, series } from "./model.ts";
+    import { number, numbers, partial, people, rowKey, series, type Entry } from "./model.ts";
     import { address, format, formatRecords, records } from "./route.ts";
+    import Rail from "./Rail.svelte";
+    import Sign from "./Sign.svelte";
+    import { SIGN_NAMES, type SignKind } from "./signs.ts";
     import Signs from "./Signs.svelte";
     import Subject from "./Subject.svelte";
     import { prefixed } from "./prefix.ts";
@@ -36,8 +40,15 @@
     // Narrower, first the names beside the signs leave; two lines only where one no longer holds the title.
     let room = $state(0);
     const touch = matchMedia("(hover: none)").matches;
-    const layout = $derived(limits(room, overview, touch));
+    // The railroad is as wide as all Tasks need, so that a filter or a fold does not move the list.
+    const railed = (entry: Entry) => railRow(entry, overview.repositories.findIndex(repo => repo.key === entry.repo.key));
+    const all = $derived(log(withEnds(overview, ends), NO_FILTER).flatMap(group => group.entries.map(railed)));
+    const size = $derived(railSize(rail(all, overview.repositories.length).count, room > 0 && room < 600));
+    const beside = $derived(groups.length ? size.width + 4 : 0);
+    const layout = $derived(limits(room, overview, touch, beside));
     const two = $derived(layout.two);
+    // Two lines give way at the widths of the list without the railroad; with it, less is left.
+    const give = $derived(two && beside ? [640, 544, 510, several ? 352 : (touch ? 252 : 232) + stated(overview), 280, 170 + stated(overview)].flatMap((width, step) => room - beside < width ? [step + 1] : []).join(" ") : "");
     const tight = $derived(layout.tight);
     // Abandoned starts closed; asked for by the filter it is open.
     let opened = $state(false);
@@ -64,11 +75,31 @@
             return { group, lines };
         });
     });
+    // The rows of the railroad: those listed, in their order.
+    const listed = $derived(shown.flatMap(part => part.lines.map(line => line.entry)));
+    const drawn = $derived(listed.map(railed));
+    const plan = $derived(rail(drawn, overview.repositories.length));
+    // A line that ends open says in words what its Task stands on.
+    const standing = $derived.by(() => {
+        return new Map(listed.flatMap((entry, index) => {
+            const base = entry.task.base;
+            const words = !base ? "" : drawn[index].node === "unknown" ? SIGN_NAMES.unknown + ": " + base.commit.slice(0, 7)
+                : plan.under[index] === null ? "Stands on " + base.commit.slice(0, 7) + (base.task ? ", which is not in this list" : ", whose Task is not known") : "";
+            return words ? [[drawn[index].key, words] as const] : [];
+        }));
+    });
+    // The legend names the signs that are drawn.
+    const legend = $derived((["stream", "task", "tip", "unknown", "abandoned", "open"] as const).filter((kind: SignKind) =>
+        kind === "open" ? plan.under.includes(null) : drawn.some(row => kind === "tip" ? row.node === "task" && row.tip : row.node === kind)));
+    // The line that is stressed.
+    let focused = $state<string | null>(null), hovered = $state<string | null>(null), picked = $state<string | null>(null);
+    const lit = $derived(stressed(hovered, focused, picked));
     const hidden = $derived(groups.filter(open).reduce((sum, group) => sum + group.entries.length, 0)
         - shown.reduce((sum, part) => sum + part.lines.length, 0));
 </script>
 
 <div class="log" data-several={several ? "" : undefined} data-two={two || undefined} data-tight={tight || undefined} bind:clientWidth={room}>
+<div class="log-body" data-rail={beside ? "" : undefined} data-give={give || undefined} style:--rail="{beside}px">
 <div class="log-grid" {@attach prefixed(titles)}>
     <h1 class="sr-only">Tasks</h1>
     {#each shown as { group, lines } (group.key)}
@@ -92,13 +123,14 @@
                         {const proof = $derived(state.label + (task.copied ? ", as copies with other IDs" : ""))}
                         {const marked = $derived(focus.has(task.id))}
                         {#if heading}<li class="log-day">{heading}</li>{/if}
-                        <li class="log-row" data-series style:--series-hue={colour.hue} style:--series-lightness="{colour.lightness}%" {@attach countWhenSeen(over && !work ? { key, source: address({ repo: entry.repo.key, task: task.id }) + "/numbers" } : null)}>
+                        <li class="log-row" onpointerenter={event => { if (event.pointerType === "mouse") hovered = rowKey(entry); }} onpointerleave={() => { hovered = null; }}
+                            onfocusin={event => { focused = byKeyboard(event.target) ? rowKey(entry) : null; }} onfocusout={() => { focused = null; }} data-series style:--series-hue={colour.hue} style:--series-lightness="{colour.lightness}%" {@attach countWhenSeen(over && !work ? { key, source: address({ repo: entry.repo.key, task: task.id }) + "/numbers" } : null)}>
                             {#snippet ident()}
                                 <span class="log-record">
                                     {#if task.record}<Copy value={task.record} label="Copy the Record ID"><a class="record-id" title={recordHint(task)} href={formatRecords({ ...records(entry.repo.key), record: task.record })}><code>{task.record.slice(0, 7)}</code></a></Copy>{:else}–{/if}
                                 </span>
                             {/snippet}
-                            {#snippet name()}<a class="log-title" href={format({ repo: entry.repo.key, task: task.id, tab: "records", commit: null })} title={[title, state.silent ? proof : "", "Stream " + (task.stream ?? "unknown")].filter(Boolean).join("\n")}><Subject {title} /></a>{/snippet}
+                            {#snippet name()}<a class="log-title" href={format({ repo: entry.repo.key, task: task.id, tab: "records", commit: null })} title={[title, state.silent ? proof : "", "Stream " + (task.stream ?? "unknown"), standing.get(rowKey(entry)) ?? ""].filter(Boolean).join("\n")}><Subject {title} /></a>{/snippet}
                             {#snippet stated()}<span class="log-state">{#if state.silent}<span class="sr-only">{proof}</span>{:else}<span class="change-review-badge" data-status-tone={state.tone} title={state.hint ?? state.label}>{state.badge}</span>{/if}</span>{/snippet}
                             {#snippet chip()}<span class="log-task"><Chip id={task.id} short={task.short} abandoned={task.state === "abandoned"} /></span>{/snippet}
                             {#snippet count()}<span class="log-count" title={said[0]} aria-label={said[0]}><svg viewBox="0 0 14 12" width="12" height="11" aria-hidden="true"><path d="M0 6h4m6 0h4M10 6a3 3 0 1 0-6 0a3 3 0 1 0 6 0" fill="none" stroke="currentColor" stroke-width="1.3" /></svg>{task.records ?? (task.state === "planned" ? 0 : "?")}{rest}{#if work?.unassigned}<span class="change-unsaved">+{work.unassigned}</span>{/if}</span>{/snippet}
@@ -133,6 +165,19 @@
         <p class="side-note log-wide">{filter.q || filter.state || filter.since || filter.until ? "No Task matches the filter." : "No Tasks."}</p>
     {/each}
 </div>
+{#if beside}
+    <Rail rows={drawn} repos={overview.repositories.length} {size} {lit} ids={listed.map(entry => entry.task.id)}
+        titles={listed.map(entry => standing.get(rowKey(entry)) ?? "")}
+        onhover={key => { hovered = key; }} onpick={key => { picked = picked === key ? null : key; }} />
+{/if}
+</div>
+    {#if legend.length}
+        <ul class="record-legend" aria-label="Legend">
+            {#each legend as kind (kind)}
+                <li><svg class="record-graph" width="12" height="12" aria-hidden="true">{#if kind === "tip"}<Sign kind="task" x={6} y={6} />{/if}<Sign {kind} x={6} y={6} /></svg>{SIGN_NAMES[kind]}</li>
+            {/each}
+        </ul>
+    {/if}
     {#if hidden > 0}
         <button type="button" onclick={() => { limit += PAGE; }}>Older Tasks ({hidden})</button>
     {/if}

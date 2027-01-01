@@ -54,6 +54,10 @@ const EDGE = 4.5;
 /** How far before and after the middle of a node a line that is not its own stays away. */
 const GAP = 8;
 type Point = [number, number];
+/** The angles, from straight down, at which the lines of one side leave a node, the nearest lane steepest. */
+const spread = (index: number, count: number) => count < 2 ? 58 : 32 + index * 70 / (count - 1);
+/** A head that points up, its tip at the point. */
+const upward = (x: number, y: number, half: number) => "M" + x + " " + y + "l" + half + " 5h" + -2 * half + "z";
 /** The columns a list draws: on a phone the graph leaves the subject its place. */
 export const lanesDrawn = (narrow: boolean) => narrow ? 4 : 12;
 
@@ -75,7 +79,7 @@ export function drawing(row: number, most: number) {
         const merged = [...new Set(lane.lines.filter(other => other.half === "bottom" && other.from === lane.col
             && Math.sign(x(other.to) - x(other.from)) === side).map(other => other.to))].sort((a, b) => side * (a - b));
         // From straight down, towards the side.
-        const degrees = merged.length < 2 ? 58 : 32 + merged.indexOf(line.to) * 70 / (merged.length - 1);
+        const degrees = spread(merged.indexOf(line.to), merged.length);
         return { angle: side * degrees * Math.PI / 180, several: merged.length > 1 };
     }
     /** The four points of the curve from one column to another in the upper or the lower half of a row. */
@@ -99,7 +103,7 @@ export function drawing(row: number, most: number) {
     function arrow(lane: Lane, line: Line) {
         if (line.half !== "bottom" || line.from !== lane.col) return "";
         const at = x(lane.col);
-        if (line.to === lane.col) return "M" + at + " " + (mid + 5) + "l3 5h-6z";
+        if (line.to === lane.col) return upward(at, mid + 5, 3);
         // Two lanes drawn on one run straight, under the head of the first parent.
         if (x(line.to) === at) return "";
         const points = curve(lane, line);
@@ -138,4 +142,106 @@ export function joined<Row extends { id: string }>(rows: readonly Row[], more: r
 /** What a list that is not the whole history says about what is not in it. */
 export function beyond(found: { cut: boolean; shallow: boolean }): string {
     return found.cut ? "The history is longer than is read." : found.shallow ? "Older Records are not in this clone." : "";
+}
+
+// The railroad beside the list of Tasks: a column per Stream and a lane per Task that stands on a row below it. It is
+// one drawing over the whole list, so that a line runs on through the headings.
+
+/** What a row of the list is in the railroad. `on` is the row its line comes from: `null` where that is not in the
+ * list, absent where the row has no line. `repo` is the place of its repository among those served. */
+export interface RailRow { key: string; repo: number; node: "stream" | "task" | "unknown" | "abandoned" | "none"; tip: boolean; on?: string | null }
+/** `col` of each row, the row its line starts at (`null`: the line ends open), and the number of columns. */
+export interface Rail { col: number[]; under: (number | null | undefined)[]; count: number }
+
+/** `repos` is how many Streams there are: they keep the left columns. */
+export function rail(rows: readonly RailRow[], repos: number): Rail {
+    const at = new Map(rows.map((row, index) => [row.key, index]));
+    // The last row each lane is taken for.
+    const busy: number[] = [];
+    let count = Math.max(1, repos);
+    const under: Rail["under"] = [];
+    const col = rows.map((row, index) => {
+        if (row.node === "stream") return row.repo;
+        // A line starts at a sign further down; one to anything else ends open.
+        const below = row.on === undefined ? undefined : at.get(row.on ?? "") ?? -1;
+        under[index] = below === undefined ? undefined
+            : below > index && rows[below].node !== "abandoned" && rows[below].node !== "none" ? below : null;
+        if (row.node === "none") return repos;
+        let lane = repos;
+        while (busy[lane] >= index) lane++;
+        // An open end reaches into the next row, which keeps clear of it.
+        const end = under[index];
+        busy[lane] = end === undefined ? index : end === null ? index + 1 : end - 1;
+        count = Math.max(count, lane + 1);
+        return lane;
+    });
+    return { col, under, count };
+}
+
+/** The widest the column of the railroad is, on a phone from and to. */
+const WIDE = 174, NARROW = [62, 76] as const;
+export interface RailSize { width: number; step: number; edge: number }
+
+/** The lanes stand closer the more there are: the column never grows beyond its widest. */
+export function railSize(count: number, narrow: boolean): RailSize {
+    const edge = narrow ? 7 : 10;
+    const cap = narrow ? Math.max(NARROW[0], Math.min(NARROW[1], 2 * edge + (count - 1) * 6)) : WIDE;
+    const step = count > 1 ? Math.min(COL, (cap - 2 * edge) / (count - 1)) : COL;
+    return { width: narrow ? cap : Math.round(2 * edge + (count - 1) * step), step, edge };
+}
+
+/** A path of the railroad. `of` is the row whose line it is; the lines of the Streams have none. */
+export interface Track { d: string; kind: "line" | "head" | "open"; of?: number }
+
+/** Every line turns off its upright at the same height above the sign it goes to, with the same radius. */
+const TURN = { height: 22, radius: 10 };
+
+/** A line from its node down to another column: upright, the corner and straight on into the middle of the sign. The
+ * corners are all as high, so the lines of one sign come at angles of their own and meet only there. */
+function corner(from: number, top: number, to: number, foot: number) {
+    const side = Math.sign(from - to);
+    const { radius } = TURN, bend = Math.max(top, foot - TURN.height);
+    // Seen from the centre of the corner: where its circle lets go towards the sign.
+    const u = side * (to - from) + radius, v = foot - bend;
+    const turn = Math.atan2(v, u) - Math.acos(Math.min(1, radius / Math.hypot(u, v)));
+    const leave = [from - side * radius * (1 - Math.cos(turn)), bend + radius * Math.sin(turn)];
+    return "M" + from + " " + top + "V" + bend + "A" + radius + " " + radius + " 0 0 " + (side > 0 ? 1 : 0) + " "
+        + leave[0].toFixed(1) + " " + leave[1].toFixed(1) + "L" + to + " " + foot;
+}
+
+/** `places` are the middle and the height of each row. */
+export function tracks(rows: readonly RailRow[], plan: Rail, places: readonly { y: number; height: number }[], size: RailSize) {
+    const x = (col: number) => +(size.edge + Math.min(col, plan.count - 1) * size.step).toFixed(2);
+    const head = Math.max(1.2, Math.min(3, size.step / 2));
+    const found: Track[] = [];
+    // Each Stream from one of its Tasks down to the next, and a little beyond the last.
+    const last = new Map<number, number>();
+    rows.forEach((row, index) => {
+        if (row.node !== "stream") return;
+        const before = last.get(row.repo);
+        if (before !== undefined) found.push({ kind: "line", d: "M" + x(row.repo) + " " + places[before].y + "V" + places[index].y });
+        found.push({ kind: "head", d: upward(x(row.repo), places[index].y + 5, 3) });
+        last.set(row.repo, index);
+    });
+    for (const [repo, index] of last) {
+        const { y, height } = places[index];
+        found.push({ kind: "line", d: "M" + x(repo) + " " + y + "v" + (height / 2 + 6) });
+    }
+    const arrivals = new Map<number, number[]>();
+    plan.under.forEach((below, index) => {
+        const { y, height } = places[index];
+        if (below === null) found.push({ kind: "open", of: index, d: "M" + x(plan.col[index]) + " " + y + "v" + (height / 2 + 2) });
+        else if (below !== undefined) arrivals.set(below, [...arrivals.get(below) ?? [], index]);
+    });
+    // Each line goes down its lane, turns at the corner that all share and runs straight into its sign.
+    for (const [below, above] of arrivals) {
+        const to = x(plan.col[below]), foot = places[below].y;
+        above.sort((a, b) => Math.abs(x(plan.col[a]) - to) - Math.abs(x(plan.col[b]) - to));
+        above.forEach((index, nth) => {
+            const from = x(plan.col[index]), top = places[index].y, side = Math.sign(from - to);
+            const d = !side ? "M" + from + " " + top + "V" + foot : corner(from, top, to, foot);
+            found.push({ kind: "line", of: index, d }, { kind: "head", of: index, d: upward(from, top + 6, head) });
+        });
+    }
+    return { x, found };
 }

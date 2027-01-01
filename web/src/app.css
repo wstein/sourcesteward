@@ -249,6 +249,30 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 .log-grid { --repo: ; display: grid; grid-template-columns: var(--col-time) minmax(0, 1fr) var(--repo) max-content 1.5rem max-content var(--col-task) var(--col-files) var(--col-lines) var(--col-who); }
 .log[data-several] .log-grid { --repo: max-content; }
 .log-grid section, .log-rows { display: contents; }
+/* The railroad lies over the column of the time, which is wider by it; rows and headings begin after it. */
+.log-body { position: relative; --time: 2.5rem; }
+.log-grid { --col-time: calc(var(--time) + var(--rail, 0px)); }
+.log-body[data-rail] h2 { padding-inline-start: var(--col-time); }
+.record-graph.rail { position: absolute; top: 0; left: var(--time); overflow: visible; background: none; pointer-events: none; }
+.rail-hit { fill: transparent; pointer-events: auto; cursor: pointer; }
+.rail [data-of] path, .rail path[data-of] { transition: opacity .1s; }
+.rail [data-dim] { opacity: .18; }
+.record-graph.rail path.rail-line[data-lit] { stroke-width: 2.5; }
+.record-graph.rail path.rail-open, .record-legend path.rail-open { stroke-dasharray: 2 3; }
+.record-legend path.rail-open { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+/* The rim keeps the lines of other lanes out of a sign. */
+.rail .rail-rim { fill: var(--card); stroke: var(--card); stroke-width: 4; }
+.record-graph path.rail-cross, .record-legend path.rail-cross { fill: none; stroke: var(--error); stroke-width: 1.8; }
+.record-graph path.rail-mark, .record-legend path.rail-mark { fill: none; stroke: var(--muted); stroke-width: 1.3; }
+.record-graph path.rail-point, .record-legend path.rail-point { fill: var(--muted); stroke: none; }
+.record-graph path.record-dot { fill: var(--muted); stroke: none; }
+.record-graph [data-series] path.record-dot { fill: var(--series-color); }
+@media (forced-colors: active) {
+    .record-graph.rail path, .record-graph.rail [data-series] path { stroke: CanvasText; }
+    .record-graph.rail path.record-node, .record-graph.rail .rail-rim { fill: Canvas; }
+    .record-graph.rail .rail-rim { stroke: Canvas; }
+    .record-graph.rail :is(path.record-dot, path.rail-point, path.rail-head) { fill: CanvasText; stroke: none; }
+}
 .log h2, .log-day, .log-wide { grid-column: 1 / -1; }
 .log h2 { margin: .5rem 0 0; font-size: .95rem; border-bottom: 2px solid var(--ink); }
 #task .log h2 button.fold { border: 0; background: none; padding: .15rem 0; font-weight: 700; }
@@ -307,11 +331,11 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
   .log[data-two] .log-count { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 @container log (max-width: 30rem) {
-  .log[data-two] .log-grid { --col-time: 0px; --col-who: 2.4rem; --files: max-content; --lines: max-content; }
+  .log[data-two] .log-body { --time: 0px; }
+  .log[data-two] .log-grid { --col-who: 2.4rem; --files: max-content; --lines: max-content; }
   /* The name of the repository keeps a width in which it can be told. */
   .log[data-two][data-several] .log-grid { --repo-min: 3.6rem; }
   .log[data-two] .log-row > :not(.log-time) { padding-inline-start: .2rem; }
-  .log[data-two] .log-row { background-size: 100% 1px, auto; background-image: linear-gradient(var(--line), var(--line)), linear-gradient(var(--series-rest), var(--series-rest)); }
   .log[data-two] .log-time { display: none; }
   /* With several repositories the changed lines leave too, for the name of the repository. */
   .log[data-two][data-several] .log-grid { --lines: 0px; }
@@ -322,6 +346,29 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
   .log[data-two][data-several] .log-grid { --lines: 0px; }
   .log[data-two][data-several] .log-lines { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 } }
+/* Beside the railroad the same things leave, in the same order, by the width that it leaves to the rows:
+   1 the names of the agents, 2 the count, 3 the lines with several repositories, 4 the lines, with several
+   repositories the files too, 5 the files. */
+.log[data-two] .log-body[data-rail] .log-grid { grid-template-columns: [time] var(--col-time) [id] var(--col-task) [repo] minmax(var(--repo-min), 1fr) [state] max-content var(--review) [count] var(--count) [files] var(--files) [lines] var(--lines) [who] var(--col-who) [star] 1.5rem; }
+.log[data-two] .log-body[data-give~="1"] .log-grid { --col-who: 2.8rem; }
+.log[data-two] .log-body[data-give~="1"] .log-person > span:last-child, .log[data-two] .log-body[data-give~="2"] .log-count,
+.log[data-two][data-several] .log-body[data-give~="3"] .log-lines, .log[data-two] .log-body[data-give~="4"] .log-lines,
+.log[data-two][data-several] .log-body[data-give~="4"] .log-files, .log[data-two] .log-body[data-give~="5"] .log-files { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.log[data-two] .log-body[data-give~="2"] .log-grid { --count: 0px; }
+.log[data-two][data-several] .log-body[data-give~="3"] .log-grid, .log[data-two] .log-body[data-give~="4"] .log-grid { --lines: 0px; }
+.log[data-two][data-several] .log-body[data-give~="4"] .log-grid { --files: 0px; --repo-min: 0px; --col-who: 2.4rem; }
+.log[data-two][data-several] .log-body[data-give~="4"] .log-row > .log-repo { padding-inline-start: 0; }
+.log[data-two] .log-body[data-give~="5"] .log-grid { --files: 0px; --col-who: 2.4rem; }
+/* Over the rule for several repositories, which would keep the column. */
+.log[data-two] .log-body[data-give~="6"] .log-grid, .log[data-two][data-several] .log-body[data-give~="6"] .log-grid { --col-who: 0px; }
+.log[data-two] .log-body[data-give~="6"] .log-person { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* In one line the columns beside the railroad are no wider than what they hold needs, and where a row says no state,
+   its title takes that column. */
+.log:not([data-two]) .log-body[data-rail] .log-grid { --col-task: 4rem; --col-files: minmax(2.4rem, max-content); --col-lines: minmax(4rem, max-content); }
+.log:not([data-two]) .log-body[data-rail] .log-row > .log-task { padding-inline-start: .35rem; }
+.log:not([data-two], [data-several]) .log-body[data-rail] .log-row:has(> .log-state > .sr-only) > .log-head { grid-column: 2 / span 2; }
+.log:not([data-two], [data-several]) .log-body[data-rail] .log-state:has(> .sr-only) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (hover: none) { .log:not([data-two]) .log-body[data-rail] .log-grid { --col-task: 6rem; } }
 /* Where nothing hovers, the two signs of a row stand one above the other and must not meet. */
 @media (hover: none) { :is(#task, body) .log[data-two] .copyable > button.copy-icon.copy-icon { height: 1.25rem; } }
 /* The narrowest list gives the title some of the ID column; a chip and its sign still fit. */
@@ -591,6 +638,8 @@ button.side-repo-name[aria-pressed="true"] > span:first-child { font-weight: 700
 .record-back a, #task .side-note a { color: var(--ink); }
 .record-legend { list-style: none; display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; margin: .5rem 0 0; padding: .35rem .6rem; border: 1px solid var(--line); border-radius: .45rem; font-size: .85em; }
 .record-legend li { display: flex; align-items: center; gap: .35rem; }
+.record-legend .record-graph { background: none; }
+.record-legend .record-graph path.record-node { fill: var(--card); stroke: var(--muted); stroke-width: 1.5; }
 /* Two lines where the columns do not fit: prefix and title above, ID, numbers and labels below. */
 .records[data-two] .record-rows { grid-template-columns: 3rem var(--graph) minmax(0, 1fr) var(--col-task); }
 .records[data-two] .record-row { height: 46px; }

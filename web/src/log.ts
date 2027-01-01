@@ -1,5 +1,6 @@
 // The Task log: which group a Task stands in, which day, and what the filter keeps. No state is derived here.
 import type { Overview, TaskState, WebEnds, WebTask } from "./api.gen.ts";
+import type { RailRow } from "./graph.ts";
 import { SHOWN, rowKey, type Entry } from "./model.ts";
 
 export const LOG_STATES = [["open", "Open"], ["on-stream", "On Stream"], ["finished", "Finished"], ["landed", "Landed"], ["abandoned", "Abandoned"]] as const;
@@ -130,6 +131,32 @@ function stacked(entries: Entry[]): Entry[] {
         // A stack stands under one day.
         return stack.length > 1 ? stack.map(entry => ({ ...entry, placed: at < 0 ? null : at })) : stack;
     });
+}
+
+/** The row whose line is stressed: the one under the pointer, else the one the keyboard is in, else the tapped one. */
+export const stressed = (hovered: string | null, focused: string | null, picked: string | null) => hovered ?? focused ?? picked;
+
+/** Whether a focus came from the keyboard. A click leaves the focus on its button, which says nothing of a row. */
+export const byKeyboard = (target: EventTarget | null) => !!(target as Element | null)?.matches(":focus-visible");
+
+/** What the row of a Task is in the railroad; `repo` is the place of its repository. */
+export function railRow(entry: Entry, repo: number): RailRow {
+    const { task } = entry;
+    const row: RailRow = { key: rowKey(entry), repo, node: "none", tip: false };
+    const group = groupOf(task);
+    if (task.state === "abandoned") return { ...row, node: "abandoned" };
+    // The sign tells where the work is: on the Stream also while the Task is open.
+    if (task.state === "landed" || task.state === "finished-on-stream" || task.state === "on-stream")
+        return { ...row, node: "stream" };
+    // Without a base there is nothing to tell yet.
+    if (group !== "open" || !task.base) return row;
+    const under = task.base.task;
+    return {
+        ...row,
+        node: !under && task.base.on_stream === null ? "unknown" : "task",
+        tip: (task.records ?? 0) > 0,
+        on: under ? entry.repo.key + "/" + under : null,
+    };
 }
 
 export const rows = (groups: Group[]) => groups.reduce((sum, group) => sum + group.entries.length, 0);
