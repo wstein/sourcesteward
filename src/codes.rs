@@ -28,6 +28,7 @@ pub const ALL: &[(&str, &str)] = &[
     ("bad-reason", "a reason has at most … characters and no control character"),
     ("bad-recipient", "the review needs an individual recipient"),
     ("bad-remote", "… is no remote name"),
+    ("bad-task", "expected a full Task ID"),
     ("bad-topic", "a topic has 1-… lowercase ASCII letters, digits or single inner hyphens, not …"),
     ("bad-work-item", "a work item is WI-<digits> or <owner>/<repo>#<number>, not …"),
     ("base-foreign-commit", "A commit between the base and head does not name this Change."),
