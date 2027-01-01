@@ -20,6 +20,10 @@ fn fixture(check: impl FnOnce(&std::path::Path, &dyn Fn(&[&str]) -> String, &Run
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     };
     git(&["init", "-b", "main"]);
+    // Background maintenance after a fixture commit can touch .git/objects
+    // while status checks the administration area for writes.
+    git(&["config", "maintenance.auto", "false"]);
+    git(&["config", "gc.auto", "0"]);
     git(&["config", "user.name", "Example"]);
     git(&["config", "user.email", "example@example.test"]);
     git(&["commit", "--allow-empty", "-m", "first"]);
