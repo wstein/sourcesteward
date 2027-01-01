@@ -761,3 +761,57 @@ fn a_direct_module_named_like_the_root_uses_a_stable_disambiguator() {
     assert_eq!(linked.parent(), again.parent());
     assert_eq!(r.git(&["status", "--porcelain"]), "");
 }
+
+#[test]
+fn configured_parent_preserves_visible_user_files() {
+    let r = Repo::new();
+    let dir = r.0.canonicalize().unwrap().join("custom");
+    std::fs::create_dir_all(dir.join("repo")).unwrap();
+    std::fs::write(dir.join("repo/notes"), "visible").unwrap();
+    let out = r
+        .cmd(&["task", "create", "existing", "--start"])
+        .env("STW_TASK_WORKTREES", dir)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert!(r
+        .git(&["status", "--porcelain", "--untracked-files=all"])
+        .contains("custom/repo/notes"));
+}
+
+#[test]
+fn configured_parent_quotes_wildcards_in_the_local_rule() {
+    let r = Repo::new();
+    let root = r.0.canonicalize().unwrap();
+    let out = r
+        .cmd(&["task", "create", "literal", "--start"])
+        .env("STW_TASK_WORKTREES", root.join("tasks[12]*?"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    std::fs::create_dir_all(root.join("tasks10/repo")).unwrap();
+    std::fs::write(root.join("tasks10/repo/notes"), "visible").unwrap();
+    assert_eq!(
+        r.git(&["status", "--porcelain", "--untracked-files=all"]),
+        "?? tasks10/repo/notes"
+    );
+}
+
+#[test]
+fn configured_parent_checks_a_tracked_negation_after_writing_the_rule() {
+    let r = Repo::new();
+    std::fs::write(r.0.join(".gitignore"), "!/custom/repo/\n").unwrap();
+    r.git(&["add", ".gitignore"]);
+    r.git(&["commit", "-m", "expose the configured folder"]);
+    let dir = r.0.canonicalize().unwrap().join("custom");
+    let out = r
+        .cmd(&["task", "create", "negation", "--start"])
+        .env("STW_TASK_WORKTREES", &dir)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert!(std::fs::read_to_string(r.0.join(".git/info/exclude"))
+        .unwrap()
+        .ends_with("/custom/repo/\n"));
+    assert!(!dir.exists());
+}
