@@ -5533,6 +5533,119 @@ fn f05_new_claim_owner_can_address_an_existing_task_record() {
 }
 
 #[test]
+fn v07a_claim_transition_does_not_upgrade_an_earlier_vote() {
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "author",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    f.run(
+        &f.root,
+        "author",
+        &["review", "finish", "--clear", "-m", "Own work"],
+    );
+    let vote = f.event(2);
+    assert!(matches!(
+        vote.payload,
+        stw::task_storage::ReviewPayload::Vote {
+            value: 2,
+            independent: None,
+            ..
+        }
+    ));
+    let review = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    reopen_review_task(&f);
+    let before: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "observer",
+        &["review", "status", &f.revision, "--json"],
+    ))
+    .unwrap();
+    assert!(before["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["kind"] == "vote")
+        .unwrap()["independent"]
+        .is_null());
+    let task = f.revision.split('/').next().unwrap();
+    let old = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let raw = f.git(
+        &f.root,
+        &["show", &format!("refs/stw/v2/state:claims/{task}.json")],
+    );
+    let mut claim: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(claim["actor"], "author");
+    claim["actor"] = "successor".into();
+    let claim_path = f._dir.path().join("v07a-claim.json");
+    std::fs::write(&claim_path, serde_json::to_vec(&claim).unwrap()).unwrap();
+    let blob = f.git(
+        &f.root,
+        &["hash-object", "-w", claim_path.to_str().unwrap()],
+    );
+    let index = f._dir.path().join("v07a-index");
+    let indexed = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(&f.root)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    indexed(&["read-tree", &old]);
+    indexed(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{blob},claims/{task}.json"),
+    ]);
+    let tree = indexed(&["write-tree"]);
+    let state = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &old,
+            "-m",
+            "fixture actor transition",
+        ],
+    );
+    f.git(&f.root, &["update-ref", "refs/stw/v2/state", &state, &old]);
+    let updated = f.git(
+        &f.root,
+        &["show", &format!("refs/stw/v2/state:claims/{task}.json")],
+    );
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&updated).unwrap()["actor"],
+        "successor"
+    );
+    let history: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "observer",
+        &["review", "status", &f.revision, "--json"],
+    ))
+    .unwrap();
+    let actual = history["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["kind"] == "vote")
+        .unwrap();
+    assert_eq!(actual["actor"], "author");
+    assert_eq!(actual["value"], 2);
+    assert!(actual["independent"].is_null(), "{history}");
+    assert_eq!(f.event(2), vote);
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        review
+    );
+}
+
+#[test]
 fn f06a_record_made_before_the_finding_can_still_address_it() {
     let f = Fixture::saved();
     reopen_review_task(&f);
