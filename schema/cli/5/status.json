@@ -801,6 +801,12 @@
           },
           "type": "array"
         },
+        "missing_records": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "records": {
           "items": {
             "type": "string"
@@ -845,6 +851,12 @@
             "null"
           ]
         },
+        "undone_records": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "unrecorded": {
           "items": {
             "type": "string"
@@ -869,6 +881,7 @@
         "holder",
         "id",
         "info",
+        "missing_records",
         "records",
         "review_impact",
         "rewritten_records",
@@ -876,6 +889,7 @@
         "stream",
         "stream_tip",
         "title",
+        "undone_records",
         "unrecorded",
         "warnings"
       ],

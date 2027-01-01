@@ -692,6 +692,8 @@ pub(crate) struct Own {
     pub base: Option<ObjectId>,
     /// Commits that are no Record, youngest first; `None` when not to be told.
     pub unassigned: Option<Vec<ObjectId>>,
+    /// Stored Records with reflog evidence of a replacement in the unassigned commits.
+    pub rewritten: Option<usize>,
     /// The Records' work, replayed here, is on the Stream though stw has not recorded how it got there.
     pub on_stream: bool,
 }
@@ -713,6 +715,7 @@ pub(crate) fn own(
     let unknown = |on_stream| Own {
         base: None,
         unassigned: None,
+        rewritten: None,
         on_stream,
     };
     let recorded = records.last().copied().unwrap_or(base);
@@ -720,6 +723,7 @@ pub(crate) fn own(
         return Own {
             base: Some(base),
             unassigned: Some(Vec::new()),
+            rewritten: Some(0),
             on_stream: false,
         };
     }
@@ -778,8 +782,17 @@ pub(crate) fn own(
         above.truncate(first);
     }
     above.retain(|id| !records.contains(id));
+    let rewritten = if above.is_empty() {
+        0
+    } else {
+        records
+            .iter()
+            .filter(|id| trail.leads_to(**id, &above))
+            .count()
+    };
     Own {
         base: Some(from),
+        rewritten: Some(rewritten),
         unassigned: Some(above),
         on_stream: replayed_all && on_stream(repo, head, &tips).unwrap_or(false),
     }

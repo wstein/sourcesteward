@@ -343,6 +343,8 @@ pub struct CurrentTask {
     pub stream_tip: Option<String>,
     pub unrecorded: Option<Vec<String>>,
     pub rewritten_records: Option<usize>,
+    pub missing_records: Vec<String>,
+    pub undone_records: Vec<String>,
     pub review_impact: Option<String>,
     pub info: Vec<String>,
     pub warnings: Vec<String>,

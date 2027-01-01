@@ -49,30 +49,35 @@ fn row(task: &read::Task) -> Value {
     })
 }
 
-// A Task's Records form a chain. A new commit on top leaves every old ID
-// reachable. An amend or rebase replaces the suffix after the last survivor.
-fn replaced(repo: &gix::Repository, task: &read::Task, head: gix::ObjectId) -> Option<usize> {
-    for (count, &record) in task.history.iter().rev().enumerate() {
-        if repo::is_ancestor(repo, record, head).ok()? {
-            return Some(count);
-        }
-    }
-    task.records
+// A Task's Records form a chain. A saved ID can disappear after undo,
+// checkout, amend or rebase. Only the last two replace a Record.
+#[derive(Default)]
+struct History<'a> {
+    missing: &'a [gix::ObjectId],
+    undone: &'a [gix::ObjectId],
+    shortened: Option<gix::ObjectId>,
 }
 
-// A Git checkout and a journaled undo can leave the same HEAD. Compare
-// with the saved tip after the journaled steps, whoever is reading status.
-fn shortened_tip(
+fn history<'a>(
     repo: &gix::Repository,
     top: &Path,
-    task: &read::Task,
+    task: &'a read::Task,
     head: gix::ObjectId,
-) -> Result<Option<gix::ObjectId>> {
+) -> Result<History<'a>> {
+    let mut found = History::default();
     let (Some(base), Some(&saved)) = (task.base, task.history.last()) else {
-        return Ok(None);
+        return Ok(found);
     };
-    if head == saved || !repo::is_ancestor(repo, head, saved)? {
-        return Ok(None);
+    if head == saved {
+        return Ok(found);
+    }
+    let mut present = task.history.len();
+    while present > 0 && !repo::is_ancestor(repo, task.history[present - 1], head)? {
+        present -= 1;
+    }
+    found.missing = &task.history[present..];
+    if found.missing.is_empty() {
+        return Ok(found);
     }
     let kept = store::commit::after_undo(
         repo,
@@ -82,8 +87,12 @@ fn shortened_tip(
         base,
         ToString::to_string,
     )?;
-    let tip = kept.last().copied().unwrap_or(base);
-    Ok((head != tip && repo::is_ancestor(repo, head, tip)?).then_some(tip))
+    found.undone = &task.history[present.max(kept.len())..];
+    let saved = kept.last().copied().unwrap_or(base);
+    if head != saved && repo::is_ancestor(repo, head, saved)? {
+        found.shortened = Some(saved);
+    }
+    Ok(found)
 }
 
 pub(in crate::cli) fn describe(
@@ -131,10 +140,11 @@ pub(in crate::cli) fn describe(
         .map(|base| crate::task::work::own(&checkout, task, head, base, &others));
     let base = work.as_ref().and_then(|w| w.base);
     let unrecorded = work.as_ref().and_then(|w| w.unassigned.as_ref());
-    let rewritten = unrecorded.and_then(|_| replaced(&checkout, task, head));
+    let records = history(&checkout, top, task, head)?;
+    let rewritten = work.as_ref().and_then(|own| own.rewritten);
     let mut blockers = Vec::new();
     let mut next = None;
-    if let Some(saved) = shortened_tip(&checkout, top, task, head)? {
+    if let Some(saved) = records.shortened {
         blockers.push(format!(
             "stw task finish: Task history shortened before saved tip {saved}"
         ));
@@ -181,6 +191,16 @@ pub(in crate::cli) fn describe(
         detail["unrecorded"] =
             json!(unrecorded.map(|ids| ids.iter().map(ToString::to_string).collect::<Vec<_>>()));
         detail["rewritten_records"] = json!(rewritten);
+        detail["missing_records"] = json!(records
+            .missing
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>());
+        detail["undone_records"] = json!(records
+            .undone
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>());
         // No native review evidence is available in this storage version.
         detail["review_impact"] = Value::Null;
         detail["info"] = json!(info);
@@ -210,8 +230,17 @@ pub(in crate::cli) fn describe(
             "Rewritten Records: {}  Review impact: unknown",
             rewritten.map_or_else(|| "unknown".into(), |n| n.to_string())
         );
-        for id in &task.history {
+        let visible = task.history.len() - records.missing.len();
+        for id in &task.history[..visible] {
             println!("Record {id}");
+        }
+        for id in records.missing {
+            let note = if records.undone.contains(id) {
+                " (undone)"
+            } else {
+                ""
+            };
+            println!("Record {id} (absent from HEAD){note}");
         }
         for id in unrecorded.into_iter().flatten() {
             println!("Unrecorded {id}");

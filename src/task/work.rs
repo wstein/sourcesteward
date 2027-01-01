@@ -78,6 +78,7 @@ pub(crate) fn own(
         _ => Own {
             base: None,
             unassigned: None,
+            rewritten: None,
             on_stream: false,
         },
     }
