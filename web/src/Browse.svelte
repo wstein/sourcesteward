@@ -49,7 +49,9 @@
         {/each}
         {#each one.files as file (file.path)}
             <li>
-                {#if file.submodule}
+                {#if file.odd}
+                    <span class="tree-file tree-submodule" title="The name holds a control character; the file cannot be opened here.">{file.name}<span class="tree-secret">not opened</span></span>
+                {:else if file.submodule}
                     <span class="tree-file tree-submodule">{file.name} <code title="Submodule at {file.submodule}">{file.submodule.slice(0, 8)}</code></span>
                 {:else if at.path === file.path}
                     <a class="tree-file" aria-current="true" href={to(file.path)} {@attach reveal}>{file.name}{#if file.secret}<span class="tree-secret">secret</span>{/if}</a>

@@ -132,6 +132,7 @@ export interface WebTask {
   worktree: string | null;
 }
 export interface WebTreeEntry {
+  odd: boolean;
   path: string;
   secret: boolean;
   submodule: string | null;

@@ -389,7 +389,9 @@ record!(WebTreeEntry {
     /// The Record of another repository that stands at this path.
     submodule:Option<String>,
     /// A secret name: the name is listed, the content is not shown.
-    secret:bool
+    secret:bool,
+    /// The name holds a control or direction character: it shows with a sign in its place and cannot be asked for.
+    odd:bool
 });
 
 // The files of one Record. Symbolic links and files that are never text, by their ending, are not listed.

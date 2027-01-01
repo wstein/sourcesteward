@@ -17,6 +17,10 @@
     },
     "WebTreeEntry": {
       "properties": {
+        "odd": {
+          "description": "The name holds a control or direction character: it shows with a sign in its place and cannot be asked for.",
+          "type": "boolean"
+        },
         "path": {
           "description": "From the top of the repository, with `/` between the names.",
           "type": "string"
@@ -34,6 +38,7 @@
         }
       },
       "required": [
+        "odd",
         "path",
         "secret",
         "submodule"

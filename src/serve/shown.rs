@@ -43,7 +43,7 @@ fn clean(value: &mut Value, field: &str) {
 }
 
 /// C0 and C1 controls, line and paragraph separators, and the characters that turn the direction of text.
-fn hidden(c: char) -> bool {
+pub(super) fn hidden(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }

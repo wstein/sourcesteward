@@ -1,5 +1,6 @@
 //! The files of one Record: their list, and the text of one. Reads the tree of the Record, never a checkout.
 use super::records::Stand;
+use super::shown;
 use crate::task::changes;
 use gix::bstr::{BString, ByteSlice};
 use gix::object::tree::EntryKind;
@@ -60,9 +61,15 @@ pub(super) fn tree(key: &str, stand: Stand) -> Option<WebTree> {
         .tree_id()
         .ok()?
         .detach();
+    list(&stand.repo, root, ENTRIES, &mut out)?;
+    Some(out)
+}
+
+/// The files under `root`, at most `most` of them, into `out`.
+fn list(repo: &gix::Repository, root: ObjectId, most: usize, out: &mut WebTree) -> Option<()> {
     let mut folders: Vec<(ObjectId, String)> = vec![(root, String::new())];
     'folders: while let Some((id, above)) = folders.pop() {
-        let folder = stand.repo.find_tree(id).ok()?;
+        let folder = repo.find_tree(id).ok()?;
         for entry in folder.iter() {
             let entry = entry.ok()?;
             let Ok(name) = entry.filename().to_str() else {
@@ -85,20 +92,22 @@ pub(super) fn tree(key: &str, stand: Stand) -> Option<WebTree> {
                     None
                 }
             };
-            if out.entries.len() >= ENTRIES {
+            if out.entries.len() >= most {
                 out.cut = true;
                 break 'folders;
             }
             let secret = submodule.is_none() && changes::is_sensitive(&BString::from(name));
+            let odd = path.chars().any(shown::hidden);
             out.entries.push(WebTreeEntry {
                 path,
                 submodule,
                 secret,
+                odd,
             });
         }
     }
     out.entries.sort_by(|a, b| a.path.cmp(&b.path));
-    Some(out)
+    Some(())
 }
 
 pub(super) fn content(key: &str, stand: Stand, path: &str) -> Option<WebContent> {
@@ -161,5 +170,62 @@ fn read(
                 )
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::ffi::OsStrExt;
+
+    #[test]
+    fn a_list_says_what_it_leaves_out() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .current_dir(dir)
+                .args(["-c", "core.hooksPath=/dev/null"])
+                .args(args)
+                .env("HOME", dir)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_AUTHOR_NAME", "Test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+                .env("GIT_COMMITTER_NAME", "Test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {out:?}");
+        };
+        git(&["init", "-q"]);
+        for name in [&b"a"[..], b"b", b"c", b"t\tab", b"bad\xff"] {
+            std::fs::write(dir.join(std::ffi::OsStr::from_bytes(name)), "x").unwrap();
+        }
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "files"]);
+        let repo = gix::open(dir).unwrap();
+        let root = repo.head_commit().unwrap().tree_id().unwrap().detach();
+        let listed = |most| {
+            let mut out = WebTree {
+                api: "v1".into(),
+                repository: String::new(),
+                name: String::new(),
+                at: None,
+                streams: Vec::new(),
+                entries: Vec::new(),
+                cut: false,
+                unnamed: 0,
+            };
+            list(&repo, root, most, &mut out).unwrap();
+            out
+        };
+        let all = listed(10);
+        assert_eq!((all.entries.len(), all.cut, all.unnamed), (4, false, 1));
+        let odd: Vec<bool> = all.entries.iter().map(|entry| entry.odd).collect();
+        assert_eq!(odd, [false, false, false, true]);
+        let few = listed(2);
+        assert_eq!((few.entries.len(), few.cut), (2, true));
+        assert!(!listed(4).cut);
     }
 }

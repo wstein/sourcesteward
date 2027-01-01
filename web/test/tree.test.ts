@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { fileAt, files, formatFiles, parseFiles } from "../src/route.ts";
 import { above, lines, tree } from "../src/tree.ts";
 
-const entry = (path: string) => ({ path, submodule: null, secret: false });
+const entry = (path: string) => ({ path, submodule: null, secret: false, odd: false });
 
 test("folders come first and numbers count by value", () => {
     const top = tree(["b10.txt", "b9.txt", "src/z.rs", "src/a/x.rs", "a.txt"].map(entry));

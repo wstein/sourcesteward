@@ -28,7 +28,7 @@
                 {#if mark(file)}<span class="change-unsaved">{mark(file)}</span>{/if}
                 <span class="file-count">{figure(file)}</span>
             </button>
-            {const whole = $derived(file.status === "deleted" || file.kind === "binary" || file.kind === "submodule" ? null : page?.(file))}
+            {const whole = $derived(file.status === "deleted" || file.kind === "binary" || file.kind === "submodule" || file.path.includes("\ufffd") ? null : page?.(file))}
             {#if whole}<a class="layout-button file-open" href={whole} aria-label="File {file.path}">File</a>{/if}
             {#if file.kind === "text"}
                 <span class="diff-tools" role="group" aria-label="Diff layout for {file.path}">
