@@ -402,6 +402,23 @@ fn repository_status_counts_finished_tasks_and_keeps_the_current_one() {
             }
             ids.push(id.to_owned());
         }
+        let current: Value = serde_json::from_str(&run(
+            root,
+            &["task", "create", "work in progress", "--start", "--json"],
+        ))
+        .unwrap();
+        let path = std::path::Path::new(current["worktree"].as_str().unwrap());
+        let details = run(path, &["status", "--files", "--long"]);
+        assert!(details.contains("claimed by starter"), "{details}");
+        assert!(details.contains("still planned"), "{details}");
+        assert_eq!(
+            details
+                .lines()
+                .filter(|line| line.starts_with("Task "))
+                .count(),
+            4,
+            "{details}"
+        );
         let text = run(root, &["st"]);
         assert!(text.contains("still planned"), "{text}");
         assert_eq!(
@@ -415,10 +432,11 @@ fn repository_status_counts_finished_tasks_and_keeps_the_current_one() {
             serde_json::from_str(&run(root, &["status", "--files", "--long", "--json"])).unwrap();
         assert_eq!(expanded["data"], json["data"]);
         let tasks = json["data"]["tasks"].as_array().unwrap();
-        assert_eq!(tasks.len(), 3);
+        assert_eq!(tasks.len(), 4);
         for id in ids {
             assert!(!text.contains(&id), "{text}");
             assert!(all.contains(&id), "{all}");
+            assert!(details.contains(&id), "{details}");
             assert!(tasks
                 .iter()
                 .any(|t| t["id"] == id && t["state"] == "finished"));

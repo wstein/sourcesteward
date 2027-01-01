@@ -118,11 +118,15 @@ pub(in crate::cli) fn describe(
         data["repository"] = json!(view.repository);
         data["tasks"] = Value::Array(view.tasks.iter().map(row).collect());
         data["task"] = json!(null);
-    } else if current.is_none() {
+    } else if long || current.is_none() {
         println!("Repository {}", view.repository);
         let own = finished_here();
         let mut finished = 0;
         for t in &view.tasks {
+            // The current Task has its own detailed entry below.
+            if current.is_some_and(|task| task.id == t.id) {
+                continue;
+            }
             if !long
                 && matches!(
                     t.state,
