@@ -413,6 +413,10 @@ pub enum ReviewPayload {
         reason: String,
         independent: Option<bool>,
     },
+    WithdrawVote {
+        vote: Id,
+        reason: String,
+    },
 }
 
 impl Wire for ReviewPayload {
@@ -461,6 +465,11 @@ impl Wire for ReviewPayload {
                 reason.add(&mut fields, 2);
                 independent.add(&mut fields, 3);
             }
+            Self::WithdrawVote { vote, reason } => {
+                6u64.add(&mut fields, 0);
+                vote.add(&mut fields, 1);
+                reason.add(&mut fields, 2);
+            }
         }
         Value::Map(fields)
     }
@@ -492,6 +501,10 @@ impl Wire for ReviewPayload {
                 value: Wire::field(&mut fields, 1)?,
                 reason: Wire::field(&mut fields, 2)?,
                 independent: Wire::field(&mut fields, 3)?,
+            },
+            6 => Self::WithdrawVote {
+                vote: Wire::field(&mut fields, 1)?,
+                reason: Wire::field(&mut fields, 2)?,
             },
             _ => return Err("unsupported review event kind"),
         };
@@ -714,6 +727,7 @@ impl Entry {
                         return Err("invalid review reply")
                     }
                     ReviewPayload::WithdrawFinding { reason, .. }
+                    | ReviewPayload::WithdrawVote { reason, .. }
                         if reason.trim().is_empty() || reason.chars().count() > 2000 =>
                     {
                         return Err("invalid withdrawal reason")

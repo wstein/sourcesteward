@@ -162,3 +162,27 @@ fn vote_has_an_independent_profile_one_vector() {
     );
     assert_eq!(Document::read(&bytes).unwrap(), Document::Known(entry));
 }
+
+#[test]
+fn vote_withdrawal_has_an_independent_profile_one_vector() {
+    let mut event = start();
+    event.id = Id([8; 13]);
+    event.payload = ReviewPayload::WithdrawVote {
+        vote: Id([7; 13]),
+        reason: "noted".into(),
+    };
+    let entry = Entry::ReviewEvent(event);
+    let bytes = entry.bytes().unwrap();
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(
+        hex,
+        concat!(
+            "ad000101140201034d08080808080808080808080808044d06060606060606060606060606",
+            "054d02020202020202020202020202064d01010101010101010101010101074d0303030303",
+            "030303030303030308a3004d01010101010101010101010101010202582004040404040404",
+            "0404040404040404040404040404040404040404040404040409a200010161520a182a",
+            "0ba30006014d0707070707070707070707070702656e6f7465640c01"
+        )
+    );
+    assert_eq!(Document::read(&bytes).unwrap(), Document::Known(entry));
+}
