@@ -206,7 +206,7 @@
                         {/if}
                     {/snippet}
                     {#snippet files()}<span class="record-files" title="Changed files"><Sheet />{number(work?.files)}</span>{/snippet}
-                    {#snippet lines()}<span class="record-lines" title="Lines against the first parent">{#if work?.added === 0 && work.removed === 0}+/−0{:else}<span class="add">+{number(work?.added)}</span>/<span class="del">−{number(work?.removed)}</span>{/if}</span>{/snippet}
+                    {#snippet lines()}<span class="record-lines" title="Lines against the first parent">{#if work?.added === 0 && work.removed === 0}+0/−0{:else}<span class="add">+{number(work?.added)}</span>/<span class="del">−{number(work?.removed)}</span>{/if}</span>{/snippet}
                     <span class="record-head">
                         <button type="button" class="chevron" aria-expanded={opened === row.id} aria-label="Preview {row.id.slice(0, 7)}" onclick={() => { opened = opened === row.id ? "" : row.id; }}>{opened === row.id ? "⌄" : "›"}</button>
                         {#if two}

@@ -63,7 +63,7 @@
                 <span>{number(work === null ? undefined : work.files)}{rest}{#if work?.unsaved}<span class="change-unsaved">+{work.unsaved}</span>{/if}</span>
             </span>
             <span class="side-lines" title={work?.unsaved ? "Numbers include work not saved" : said[2]} aria-label={said[2]}>
-                {#if none && !rest}+/−0{:else}<span class={work?.added == null ? "" : "add"}>+{number(work === null ? undefined : work.added)}</span>/<span class={work?.removed == null ? "" : "del"}>−{number(work === null ? undefined : work.removed)}</span>{rest}{/if}
+                {#if none && !rest}+0/−0{:else}<span class={work?.added == null ? "" : "add"}>+{number(work === null ? undefined : work.added)}</span>/<span class={work?.removed == null ? "" : "del"}>−{number(work === null ? undefined : work.removed)}</span>{rest}{/if}
             </span>
         </span>
     </a>
