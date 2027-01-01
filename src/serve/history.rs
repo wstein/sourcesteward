@@ -1,12 +1,21 @@
-//! Where the lines of a file come from. Reads objects only, never a checkout.
+//! Where the lines of a file come from, and the Records that changed it. Reads objects only, never a checkout.
 use super::files;
 use super::records::Stand;
-use gix::bstr::ByteSlice;
+use super::snapshot;
+use crate::overview::Tool;
+use gix::bstr::{BString, ByteSlice};
+use gix::object::tree::EntryKind;
 use gix::ObjectId;
 use std::cell::Cell;
+use std::collections::{BinaryHeap, HashMap};
 use std::time::{Duration, Instant};
-use stw_model::web::{ContentKind, WebAnnotation, WebBlameBlock};
+use stw_model::web::{
+    ContentKind, FileChange, WebAnnotation, WebBlameBlock, WebHistory, WebHistoryEntry,
+};
 
+/// The entries that one history holds, and the Records that one search reads.
+const ENTRIES: usize = 200;
+const SEARCHED: usize = 50_000;
 /// What finding the Records of the lines may read before it gives up.
 const OBJECTS: usize = 1_000_000;
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -128,13 +137,232 @@ fn subject(commit: &gix::Commit<'_>) -> String {
     message.lines().next().unwrap_or_default().to_owned()
 }
 
+pub(super) fn history(key: &str, stand: Stand, path: &str) -> Option<WebHistory> {
+    let record = stand.record?;
+    let found = walk(&stand.repo, record, path, SEARCHED, ENTRIES);
+    Some(WebHistory {
+        api: "v1".into(),
+        repository: key.to_owned(),
+        at: record.to_string(),
+        path: path.to_owned(),
+        entries: found
+            .entries
+            .into_iter()
+            .map(|(id, mut entry)| {
+                entry.task = stand.task(&id);
+                entry
+            })
+            .collect(),
+        name: stand.name,
+        more: found.more,
+        stopped: found.stopped,
+        unread: found.unread,
+    })
+}
+
+#[derive(Default)]
+struct Walked {
+    entries: Vec<(ObjectId, WebHistoryEntry)>,
+    more: bool,
+    stopped: bool,
+    unread: bool,
+}
+
+/// The file at `path` in a Record: its kind and object.
+fn held(
+    repo: &gix::Repository,
+    tree: ObjectId,
+    path: &str,
+) -> Option<Option<(EntryKind, ObjectId)>> {
+    let tree = repo.find_tree(tree).ok()?;
+    let entry = tree.lookup_entry(path.split('/')).ok()?;
+    Some(
+        entry
+            .map(|entry| (entry.mode().kind(), entry.object_id()))
+            .filter(|(kind, _)| *kind != EntryKind::Tree),
+    )
+}
+
+/// The name that `path` of the tree `new` had in `old`, and whether the file was copied from there.
+fn came_from(
+    repo: &gix::Repository,
+    old: ObjectId,
+    new: ObjectId,
+    path: &str,
+) -> Option<(String, bool)> {
+    use gix::diff::rewrites::{Copies, CopySource};
+    use gix::diff::tree_with_rewrites::Change;
+    let (old, new) = (repo.find_tree(old).ok()?, repo.find_tree(new).ok()?);
+    let rewrites = gix::diff::Rewrites {
+        copies: Some(Copies {
+            source: CopySource::FromSetOfModifiedFilesAndAllSources,
+            percentage: Some(0.5),
+        }),
+        percentage: Some(0.5),
+        limit: 1000,
+        track_empty: false,
+    };
+    let options = gix::diff::Options::default().with_rewrites(Some(rewrites));
+    let changes = repo.diff_tree_to_tree(&old, &new, options).ok()?;
+    changes.into_iter().find_map(|change| match change {
+        Change::Rewrite {
+            source_location,
+            location,
+            copy,
+            ..
+        } if location == BString::from(path) => {
+            Some((source_location.to_str().ok()?.to_owned(), copy))
+        }
+        _ => None,
+    })
+}
+
+/// From `start` backwards, newest first, with the name the file has on each line of history. A merge is not an
+/// entry: what it brought is listed at the Records that made it.
+fn walk(
+    repo: &gix::Repository,
+    start: ObjectId,
+    path: &str,
+    searched: usize,
+    wanted: usize,
+) -> Walked {
+    let mut out = Walked::default();
+    let time_of = |id: ObjectId| repo.find_commit(id).ok()?.time().ok().map(|t| t.seconds);
+    // The name to look for in each Record that is still to be read.
+    let mut names: HashMap<ObjectId, String> = HashMap::from([(start, path.to_owned())]);
+    let mut queue = BinaryHeap::new();
+    queue.push((
+        time_of(start).unwrap_or_default(),
+        std::cmp::Reverse(0usize),
+        start,
+    ));
+    let mut queued = 0;
+    let mut read = 0;
+    while let Some((time, _, id)) = queue.pop() {
+        if read >= searched {
+            out.stopped = true;
+            break;
+        }
+        read += 1;
+        let Some(name) = names.get(&id).cloned() else {
+            continue;
+        };
+        let Ok(commit) = repo.find_commit(id) else {
+            out.unread = true;
+            continue;
+        };
+        let Ok(tree) = commit.tree_id().map(|tree| tree.detach()) else {
+            out.unread = true;
+            continue;
+        };
+        let parents: Vec<ObjectId> = commit.parent_ids().map(|id| id.detach()).collect();
+        let mut olds = Vec::with_capacity(parents.len());
+        for parent in &parents {
+            let old = repo
+                .find_commit(*parent)
+                .ok()
+                .and_then(|commit| commit.tree_id().ok().map(|tree| tree.detach()));
+            match old {
+                Some(old) => olds.push(Some((*parent, old))),
+                None => {
+                    out.unread = true;
+                    olds.push(None);
+                }
+            }
+        }
+        // The same tree as the only parent: nothing changed here.
+        let same = matches!(olds.as_slice(), [Some((_, old))] if *old == tree);
+        let here = if same { None } else { held(repo, tree, &name) };
+        let mut follow: Vec<(ObjectId, String)> = Vec::new();
+        let mut change = None;
+        match olds.as_slice() {
+            [Some((parent, _))] if same => follow.push((*parent, name.clone())),
+            [] => {
+                if parents.is_empty() && matches!(here, Some(Some(_))) {
+                    change = Some((FileChange::Added, None));
+                }
+            }
+            [Some((parent, old))] => {
+                let before = held(repo, *old, &name);
+                let mut next = name.clone();
+                match (here, before) {
+                    (Some(now), Some(before)) if now == before => {}
+                    (Some(Some(_)), Some(Some(_))) => change = Some((FileChange::Modified, None)),
+                    (Some(None), Some(Some(_))) => change = Some((FileChange::Deleted, None)),
+                    (Some(Some(_)), Some(None)) => match came_from(repo, *old, tree, &name) {
+                        Some((source, copy)) => {
+                            let how = if copy {
+                                FileChange::Copied
+                            } else {
+                                FileChange::Renamed
+                            };
+                            change = Some((how, Some(source.clone())));
+                            next = source;
+                        }
+                        None => change = Some((FileChange::Added, None)),
+                    },
+                    (Some(None), Some(None)) => {}
+                    _ => out.unread = true,
+                }
+                follow.push((*parent, next));
+            }
+            merged => {
+                for (parent, old) in merged.iter().flatten() {
+                    let next = match (here, held(repo, *old, &name)) {
+                        (Some(Some(_)), Some(None)) => came_from(repo, *old, tree, &name)
+                            .map_or_else(|| name.clone(), |(source, _)| source),
+                        _ => name.clone(),
+                    };
+                    follow.push((*parent, next));
+                }
+            }
+        }
+        if let Some((change, from)) = change {
+            if out.entries.len() >= wanted {
+                out.more = true;
+                break;
+            }
+            let author = commit.author().ok();
+            out.entries.push((
+                id,
+                WebHistoryEntry {
+                    record: id.to_string(),
+                    time,
+                    author: author
+                        .map(|author| author.name.to_str_lossy().into_owned())
+                        .unwrap_or_default(),
+                    tool: Tool::of_message(&commit.message_raw_sloppy().to_str_lossy())
+                        .map(snapshot::tool),
+                    subject: subject(&commit),
+                    change,
+                    path: name.clone(),
+                    from,
+                    task: None,
+                },
+            ));
+        }
+        for (parent, name) in follow {
+            if let std::collections::hash_map::Entry::Vacant(free) = names.entry(parent) {
+                free.insert(name);
+                queued += 1;
+                queue.push((
+                    time_of(parent).unwrap_or_default(),
+                    std::cmp::Reverse(queued),
+                    parent,
+                ));
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use gix::objs::tree::{Entry, EntryKind};
 
     #[test]
-    fn a_blame_gives_up_at_its_budget() {
+    fn a_history_stops_at_its_limits_and_says_so_and_a_blame_gives_up_at_its_budget() {
         let temp = tempfile::tempdir().unwrap();
         gix::init(temp.path()).unwrap();
         let repo = crate::repo::open(temp.path()).unwrap();
@@ -165,6 +393,17 @@ mod tests {
             head = Some(repo.write_object(commit).unwrap().detach());
         }
         let head = head.unwrap();
+        let all = walk(&repo, head, "a.txt", 100, 100);
+        assert_eq!(
+            (all.entries.len(), all.more, all.stopped),
+            (5, false, false)
+        );
+        let few = walk(&repo, head, "a.txt", 100, 3);
+        assert_eq!((few.entries.len(), few.more, few.stopped), (3, true, false));
+        let exact = walk(&repo, head, "a.txt", 100, 5);
+        assert_eq!((exact.entries.len(), exact.more), (5, false));
+        let short = walk(&repo, head, "a.txt", 2, 100);
+        assert_eq!((short.entries.len(), short.stopped), (2, true));
         assert!(blocks(&repo, head, "a.txt", OBJECTS).is_some());
         assert!(blocks(&repo, head, "a.txt", 2).is_none());
     }

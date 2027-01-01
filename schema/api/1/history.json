@@ -1,0 +1,164 @@
+{
+  "$defs": {
+    "AgentTool": {
+      "examples": [
+        "claude",
+        "codex",
+        "grok",
+        "agy"
+      ],
+      "type": "string"
+    },
+    "FileChange": {
+      "examples": [
+        "added",
+        "modified",
+        "deleted",
+        "renamed",
+        "copied"
+      ],
+      "type": "string"
+    },
+    "WebHistoryEntry": {
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "change": {
+          "$ref": "#/$defs/FileChange"
+        },
+        "from": {
+          "description": "The name it had before, for a rename or a copy.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "The name of the file after this Record.",
+          "type": "string"
+        },
+        "record": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "task": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WebRecordTask"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "time": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentTool"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The agent the message names."
+        }
+      },
+      "required": [
+        "author",
+        "change",
+        "from",
+        "path",
+        "record",
+        "subject",
+        "task",
+        "time",
+        "tool"
+      ],
+      "type": "object"
+    },
+    "WebRecordTask": {
+      "description": "The Task a Record or an unassigned commit belongs to.",
+      "properties": {
+        "abandoned": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "short": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "abandoned",
+        "id",
+        "short",
+        "title"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/api/1/history.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "api": {
+      "type": "string"
+    },
+    "at": {
+      "type": "string"
+    },
+    "entries": {
+      "items": {
+        "$ref": "#/$defs/WebHistoryEntry"
+      },
+      "type": "array"
+    },
+    "more": {
+      "description": "Older Records changed the file too.",
+      "type": "boolean"
+    },
+    "name": {
+      "type": "string"
+    },
+    "path": {
+      "type": "string"
+    },
+    "repository": {
+      "type": "string"
+    },
+    "stopped": {
+      "description": "The search ended before the beginning of the history.",
+      "type": "boolean"
+    },
+    "unread": {
+      "description": "Records are missing here, so the history ends early.",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "api",
+    "at",
+    "entries",
+    "more",
+    "name",
+    "path",
+    "repository",
+    "stopped",
+    "unread"
+  ],
+  "title": "WebHistory",
+  "type": "object"
+}

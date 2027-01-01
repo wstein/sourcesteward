@@ -96,6 +96,7 @@ fn the_types_are_current() {
         ("WebTree", stw_model::schema::web_tree(true)),
         ("WebContent", stw_model::schema::web_content(true)),
         ("WebAnnotation", stw_model::schema::web_annotation(true)),
+        ("WebHistory", stw_model::schema::web_history(true)),
     ];
     let mut shapes = std::collections::BTreeMap::new();
     for (_, schema) in &answers {

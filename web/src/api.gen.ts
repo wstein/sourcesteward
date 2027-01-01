@@ -1,6 +1,7 @@
 // Generated from crates/stw-model by tests/web_types.rs. Do not edit.
 export type AgentTool = "claude" | "codex" | "grok" | "agy";
 export type ContentKind = "text" | "secret" | "binary" | "submodule" | "large" | "link" | "missing" | "unread";
+export type FileChange = "added" | "modified" | "deleted" | "renamed" | "copied";
 export type FileKind = "text" | "binary" | "submodule" | "large" | "secret" | "filtered" | "unread";
 export type FileStatus = "added" | "modified" | "deleted" | "renamed";
 export type LabelKind = "head" | "stream" | "branch" | "tag";
@@ -47,6 +48,17 @@ export interface WebFile {
 export interface WebFiles {
   files: WebFile[];
   total: number;
+}
+export interface WebHistoryEntry {
+  author: string;
+  change: FileChange;
+  from: string | null;
+  path: string;
+  record: string;
+  subject: string;
+  task: WebRecordTask | null;
+  time: number;
+  tool: AgentTool | null;
 }
 export interface WebLabel {
   kind: LabelKind;
@@ -260,4 +272,15 @@ export interface WebAnnotation {
   path: string;
   repository: string;
   unavailable: boolean;
+}
+export interface WebHistory {
+  api: string;
+  at: string;
+  entries: WebHistoryEntry[];
+  more: boolean;
+  name: string;
+  path: string;
+  repository: string;
+  stopped: boolean;
+  unread: boolean;
 }

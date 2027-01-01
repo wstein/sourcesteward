@@ -468,3 +468,45 @@ record!(WebAnnotation {
     /// The text is shown without its Records: they cannot be read, or finding them took too long.
     unavailable:bool
 });
+
+// One Record in the history of a file.
+record!(WebHistoryEntry {
+    record:String,
+    time:i64,
+    author:String,
+    /// The agent the message names.
+    tool:Option<AgentTool>,
+    subject:String,
+    change:FileChange,
+    /// The name of the file after this Record.
+    path:String,
+    /// The name it had before, for a rename or a copy.
+    from:Option<String>,
+    task:Option<WebRecordTask>
+});
+
+// The Records that changed a file, newest first, through its renames and copies.
+record!(WebHistory {
+    api:String,
+    repository:String,
+    name:String,
+    at:String,
+    path:String,
+    entries:Vec<WebHistoryEntry>,
+    /// Older Records changed the file too.
+    more:bool,
+    /// The search ended before the beginning of the history.
+    stopped:bool,
+    /// Records are missing here, so the history ends early.
+    unread:bool
+});
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum FileChange {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+    Copied,
+}

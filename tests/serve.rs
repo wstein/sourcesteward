@@ -2148,7 +2148,7 @@ fn the_files_of_a_record_are_listed_and_read() {
 }
 
 #[test]
-fn a_file_is_annotated_through_a_rename() {
+fn a_file_is_annotated_and_its_history_follows_a_rename() {
     let temp = tempfile::tempdir().unwrap();
     let one = repository(&temp, "one");
     let commit = |message: &str| {
@@ -2160,9 +2160,9 @@ fn a_file_is_annotated_through_a_rename() {
     std::fs::write(one.join(".env"), "TOKEN=hidden\n").unwrap();
     let born = commit("born");
     git(&one, &["mv", "old.txt", "new.txt"]);
-    commit("moved");
+    let moved = commit("moved");
     std::fs::write(one.join("new.txt"), "a\nb\nc\nd\nE\n").unwrap();
-    let changed = commit("changed");
+    let changed = commit("changed\n\nCo-Authored-By: Claude <noreply@anthropic.com>");
     std::fs::write(one.join("other"), "x\n").unwrap();
     commit("unrelated");
 
@@ -2192,5 +2192,39 @@ fn a_file_is_annotated_through_a_rename() {
     let secret = get("annotate", "path=.env");
     assert_eq!(secret["kind"], "secret", "{secret}");
     assert!(secret["body"].is_null() && secret["blocks"].as_array().unwrap().is_empty());
+    assert!(!secret.to_string().contains("hidden"), "{secret}");
+
+    let history = get("history", "path=new.txt");
+    let entries: Vec<_> = history["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            format!(
+                "{} {} {} {}",
+                e["subject"].as_str().unwrap(),
+                e["change"].as_str().unwrap(),
+                e["path"].as_str().unwrap(),
+                e["from"].as_str().unwrap_or("-")
+            )
+        })
+        .collect();
+    assert_eq!(
+        entries,
+        [
+            "changed modified new.txt -",
+            "moved renamed new.txt old.txt",
+            "born added old.txt -",
+        ],
+        "{history}"
+    );
+    // The agent a message names, and none where it names none.
+    assert_eq!(history["entries"][0]["tool"], "claude", "{history}");
+    assert!(history["entries"][1]["tool"].is_null(), "{history}");
+    // The state is a parameter: at the rename there is nothing newer.
+    let earlier = get("history", &format!("at={moved}&path=new.txt"));
+    assert_eq!(earlier["entries"].as_array().unwrap().len(), 2, "{earlier}");
+    let secret = get("history", "path=.env");
+    assert_eq!(secret["entries"].as_array().unwrap().len(), 1, "{secret}");
     assert!(!secret.to_string().contains("hidden"), "{secret}");
 }

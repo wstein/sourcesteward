@@ -313,6 +313,14 @@ pub(super) struct Stand {
     pub name: String,
     pub streams: Vec<WebLabelled>,
     pub record: Option<ObjectId>,
+    tasks: HashMap<ObjectId, (Arc<TaskName>, bool)>,
+}
+
+impl Stand {
+    /// The Task of a Record, as the list of Records names it.
+    pub(super) fn task(&self, record: &ObjectId) -> Option<WebRecordTask> {
+        self.tasks.get(record).map(|(task, _)| task.web())
+    }
 }
 
 #[derive(Default)]
@@ -454,6 +462,7 @@ impl Records {
             name: look.name,
             streams: look.streams,
             record,
+            tasks: look.tasks,
         })
     }
 
