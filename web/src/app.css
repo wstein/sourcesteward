@@ -301,6 +301,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 }
 /* Where nothing hovers, the two signs of a row stand one above the other and must not meet. */
 @media (hover: none) { :is(#task, body) .log[data-two] .copyable > button.copy-icon.copy-icon { height: 1.25rem; } }
+/* The narrowest list gives the title some of the ID column; a chip and its sign still fit. */
+@media (hover: none) { @container log (max-width: 30rem) { .log[data-two] .log-row { --col-task: 5.5rem; } } }
 /* A hidden or cut name is shown to the keyboard over its signs. */
 .log-row > .log-person:focus-visible, .log-first > .log-person:focus-visible { position: relative; overflow: visible; }
 .log[data-two] .log-person:focus-visible > span:last-child:not(:empty), .log[data-tight] .log-person:focus-visible > span:last-child:not(:empty) { position: absolute; right: 0; bottom: 100%; z-index: 3; width: auto; height: auto; clip-path: none; overflow: visible; white-space: nowrap; background: var(--card); border: 1px solid var(--line); border-radius: .3rem; padding: .1rem .4rem; }
