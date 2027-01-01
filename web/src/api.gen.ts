@@ -9,6 +9,11 @@ export type LineKind = "context" | "added" | "removed" | "hunk" | "note";
 export type PushIdentity = "same" | "author" | "committer" | "both" | "unknown";
 export type TaskState = "not-started" | "in-work" | "planned" | "elsewhere" | "finished" | "landed" | "abandoned" | "unreadable" | "on-stream" | "unread" | "unsaved" | "finished-on-stream";
 export type Unavailable = "votes" | "findings" | "review-states" | "needs-owner" | "postponed" | "work-item" | "stale-claim" | "author";
+export interface WebBase {
+  commit: string;
+  on_stream: boolean | null;
+  task: string | null;
+}
 export interface WebBlameBlock {
   author: string;
   len: number;
@@ -133,6 +138,7 @@ export interface WebSync {
 export interface WebTask {
   activity: number[];
   author: AgentTool | null;
+  base: WebBase | null;
   claimed_at: number | null;
   copied: boolean;
   created_at: number | null;

@@ -80,6 +80,16 @@ record!(WebPush {
     command_copy:Option<String>
 });
 
+record!(WebBase {
+    /// The commit the Task started from.
+    commit:String,
+    /// Whether that commit is on the Stream; absent when the history cannot be read to its end.
+    on_stream:Option<bool>,
+    /// The Task it stands on: the one whose Record that commit is, or for a commit on the Stream the nearest one
+    /// below it. Absent when none is found.
+    task:Option<String>
+});
+
 record!(WebTask {
     id:String,
     /// The shortest prefix of the ID that is unique in its repository, at least four characters.
@@ -92,6 +102,8 @@ record!(WebTask {
     records:Option<u64>,
     /// Finished, and on the Stream only as copies of the Records, with other IDs.
     copied:bool,
+    /// What a Task that is neither landed nor abandoned stands on; absent before it has a base.
+    base:Option<WebBase>,
     /// The youngest Record.
     record:Option<String>, record_at:Option<i64>,
     /// The tool that the youngest Record with a known co-author names.

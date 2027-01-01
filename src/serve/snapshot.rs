@@ -8,7 +8,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex;
 use stw_model::web::{
-    AgentTool, Overview, TaskState, Unavailable, WebEnd, WebEnds, WebRepository, WebTask, WebWork,
+    AgentTool, Overview, TaskState, Unavailable, WebBase, WebEnd, WebEnds, WebRepository, WebTask,
+    WebWork,
 };
 
 const UNAVAILABLE: [Unavailable; 8] = [
@@ -376,6 +377,14 @@ fn tasks(found: Vec<overview::Task>, work: impl Fn(&str) -> Option<Work>) -> Vec
                 records: task.records.map(|n| n as u64),
                 copied: state == TaskState::FinishedOnStream
                     && work.is_some_and(|work| work.copied),
+                base: task
+                    .base
+                    .filter(|_| !matches!(task.state, State::Landed | State::Abandoned))
+                    .map(|base| WebBase {
+                        commit: base.to_string(),
+                        on_stream: task.base_on_stream,
+                        task: task.stands_on,
+                    }),
                 record: task.history.last().map(ToString::to_string),
                 record_at: task.recorded_at,
                 activity: task.activity,

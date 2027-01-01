@@ -56,6 +56,11 @@ pub struct Task {
     pub predecessor: Option<String>,
     /// The commit the Task started from.
     pub base: Option<gix::ObjectId>,
+    /// Of an open Task: whether its base is on the local Stream; absent when the history cannot be read to its end.
+    pub base_on_stream: Option<bool>,
+    /// Of an open Task: the Task it stands on, the one whose Record its base is, or for a base on the Stream the
+    /// nearest one below it.
+    pub stands_on: Option<String>,
     /// The last Record, else the base.
     pub recorded: Option<gix::ObjectId>,
     /// Whether every Record, at least one, is on the local Stream.
@@ -135,6 +140,7 @@ pub fn tasks(dir: &Path) -> Result<Option<Overview>> {
             let row = look.read(known, &mut counted, &id, inputs, claim);
             tasks.insert(id, row);
         }
+        stand(&repo, known, &mut tasks);
         tasks
     });
     let mut tasks: BTreeMap<String, Task> = tasks;
@@ -182,6 +188,43 @@ pub fn tasks(dir: &Path) -> Result<Option<Overview>> {
         verified: counted.verified,
         reached: counted.reached,
     }))
+}
+
+/// How far below its base the Task that a Task stands on is looked for.
+const BELOW: usize = 200;
+
+/// Says of each open Task which one it stands on.
+fn stand(repo: &gix::Repository, known: &mut Proofs, tasks: &mut BTreeMap<String, Task>) {
+    let mut owners = HashMap::new();
+    for task in tasks.values() {
+        owners.extend(task.history.iter().map(|record| (*record, task.id.clone())));
+    }
+    for task in tasks.values_mut() {
+        let open = !matches!(task.state, State::Landed | State::Abandoned);
+        let Some(base) = task.base.filter(|_| open) else {
+            continue;
+        };
+        task.stands_on = owners.get(&base).cloned();
+        if task.stands_on.is_some() || task.base_on_stream != Some(true) {
+            continue;
+        }
+        let chain = known.below.entry(base).or_insert_with(|| {
+            let mut chain = vec![base];
+            while chain.len() < BELOW {
+                let last = chain[chain.len() - 1];
+                let parent = (repo.find_commit(last).ok())
+                    .filter(|_| !known.shallow.contains(&last))
+                    .and_then(|commit| commit.parent_ids().next().map(|id| id.detach()));
+                let Some(parent) = parent else { break };
+                chain.push(parent);
+            }
+            chain
+        });
+        task.stands_on = (chain.iter())
+            .filter_map(|commit| owners.get(commit))
+            .find(|owner| **owner != task.id)
+            .cloned();
+    }
 }
 
 /// The folders below `name`, by their name.
@@ -309,6 +352,8 @@ impl Look<'_, '_> {
             history: Vec::new(),
             predecessor: None,
             base: None,
+            base_on_stream: None,
+            stands_on: None,
             recorded: None,
             recorded_at: None,
             ended_at: None,
@@ -351,6 +396,13 @@ impl Look<'_, '_> {
                 !records.is_empty() && records.iter().all(|record| reach.commits.contains(record))
             });
         row.history = records;
+        if task.lifecycle == Lifecycle::Open {
+            let reach = stream.and_then(|stream| known.streams.get(&stream.branch));
+            row.base_on_stream = row.base.zip(reach).and_then(|(base, reach)| {
+                let found = reach.commits.contains(&base);
+                (found || reach.complete() && known.shallow.is_empty()).then_some(found)
+            });
+        }
         let has_base = task.base.is_some();
         row.title = Some(task.title);
         let life = match task.lifecycle {

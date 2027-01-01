@@ -2324,3 +2324,45 @@ fn a_history_tells_copies_deletions_merged_renames_tasks_and_missing_records() {
     assert_eq!(found["unread"], true, "{found}");
     assert!(found["entries"].as_array().unwrap().is_empty(), "{found}");
 }
+
+#[test]
+fn an_open_task_says_what_it_stands_on() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    stw(&one, &["init"]);
+    let planned = stw(&one, &["task", "create", "planned"]);
+    let (early, _) = started(&one, "early", "starter");
+    let (lower, tree) = started(&one, "lower", "starter");
+    write_record(&tree, "starter", "a");
+    let record = git(&tree, &["rev-parse", "HEAD"]);
+    git(&one, &["merge", "-q", "--ff-only", &record]);
+    let (upper, _) = started(&one, "upper", "starter");
+    git(&one, &["commit", "-q", "--allow-empty", "-m", "no Task"]);
+    let plain = git(&one, &["rev-parse", "HEAD"]);
+    let (above, _) = started(&one, "above", "starter");
+
+    let server = Server::start(&[&one]);
+    let base = |id: &str| {
+        let found = server.overview();
+        let tasks = found["repositories"][0]["tasks"].as_array().unwrap();
+        tasks.iter().find(|task| task["id"] == id).unwrap()["base"].clone()
+    };
+    let stands = |commit: &str, on_stream: Option<bool>, task: Option<&str>| serde_json::json!({ "commit": commit, "on_stream": on_stream, "task": task });
+    let first = git(&one, &["rev-list", "--max-parents=0", "HEAD"]);
+    assert_eq!(base(&planned), serde_json::Value::Null);
+    // Nothing of a Task is below the first commit.
+    assert_eq!(base(&early), stands(&first, Some(true), None));
+    assert_eq!(base(&upper), stands(&record, Some(true), Some(&lower)));
+    assert_eq!(base(&above), stands(&plain, Some(true), Some(&lower)));
+
+    // The Stream is set back behind a base: that base is outside it, and nothing below it counts.
+    git(&one, &["reset", "-q", "--hard", &record]);
+    assert_eq!(base(&above), stands(&plain, Some(false), None));
+    // A Record is a Task's wherever it is.
+    git(&one, &["reset", "-q", "--hard", &first]);
+    assert_eq!(base(&upper), stands(&record, Some(false), Some(&lower)));
+    // A history that cannot be read to its end does not tell.
+    git(&one, &["reset", "-q", "--hard", &plain]);
+    std::fs::write(one.join(".git/shallow"), format!("{plain}\n")).unwrap();
+    assert_eq!(base(&early), stands(&first, None, None));
+}

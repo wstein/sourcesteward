@@ -16,6 +16,11 @@ pub(super) struct Reach {
 }
 
 impl Reach {
+    /// Whether the tip is followed to every end, so that a commit not found is not reached.
+    pub fn complete(&self) -> bool {
+        self.tip.is_some() && !self.gapped
+    }
+
     /// Follow the tip. Returns how many commits were read, and whether what was known had to be given up.
     /// `border` names the commits of a shallow clone, whose parents are not meant to be there.
     pub fn follow(
@@ -80,6 +85,8 @@ pub(super) struct Proofs {
     pub finished: HashMap<String, (Inputs, String, i64)>,
     /// What the Records of a Task file say: the time of the youngest and the tool.
     pub records: HashMap<gix::ObjectId, (Option<i64>, Option<Tool>)>,
+    /// A commit and its first parents, the youngest first: read once for each base of an open Task.
+    pub below: HashMap<gix::ObjectId, Vec<gix::ObjectId>>,
 }
 
 /// Per repository, keyed by its Git directory.

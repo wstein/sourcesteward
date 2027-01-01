@@ -104,6 +104,34 @@
         }
       ]
     },
+    "WebBase": {
+      "properties": {
+        "commit": {
+          "description": "The commit the Task started from.",
+          "type": "string"
+        },
+        "on_stream": {
+          "description": "Whether that commit is on the Stream; absent when the history cannot be read to its end.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "task": {
+          "description": "The Task it stands on: the one whose Record that commit is, or for a commit on the Stream the nearest one\nbelow it. Absent when none is found.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "commit",
+        "on_stream",
+        "task"
+      ],
+      "type": "object"
+    },
     "WebCommit": {
       "properties": {
         "added": {
@@ -340,6 +368,17 @@
           ],
           "description": "The tool that the youngest Record with a known co-author names."
         },
+        "base": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WebBase"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What a Task that is neither landed nor abandoned stands on; absent before it has a base."
+        },
         "claimed_at": {
           "format": "int64",
           "type": [
@@ -455,6 +494,7 @@
       "required": [
         "activity",
         "author",
+        "base",
         "claimed_at",
         "copied",
         "created_at",
