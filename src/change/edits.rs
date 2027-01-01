@@ -156,7 +156,10 @@ fn destination(ctx: &Ctx, owner: &str) -> Result<(PathBuf, PathBuf, ObjectId)> {
         return Ok((path, admin, change.head));
     }
     let (path, admin) = if let Some((_, key)) = owner.split_once('-') {
-        let linked = crate::repo::worktrees::scan(&ctx.repo)?
+        // Enumerate registrations from the main checkout: a scan rooted at a
+        // linked checkout can omit that very checkout.
+        let main = crate::repo::open(&ctx.main)?;
+        let linked = crate::repo::worktrees::scan(&main)?
             .linked
             .into_iter()
             .find(|w| linked_key(&w.id) == key)
