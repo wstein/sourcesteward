@@ -417,6 +417,16 @@ pub enum ReviewPayload {
         vote: Id,
         reason: String,
     },
+    Address {
+        finding: Id,
+        fix_task: Id,
+        record: Oid,
+    },
+    Confirmation {
+        finding: Id,
+        address: Id,
+        record: Oid,
+    },
 }
 
 impl Wire for ReviewPayload {
@@ -470,6 +480,26 @@ impl Wire for ReviewPayload {
                 vote.add(&mut fields, 1);
                 reason.add(&mut fields, 2);
             }
+            Self::Address {
+                finding,
+                fix_task,
+                record,
+            } => {
+                7u64.add(&mut fields, 0);
+                finding.add(&mut fields, 1);
+                fix_task.add(&mut fields, 2);
+                record.add(&mut fields, 3);
+            }
+            Self::Confirmation {
+                finding,
+                address,
+                record,
+            } => {
+                8u64.add(&mut fields, 0);
+                finding.add(&mut fields, 1);
+                address.add(&mut fields, 2);
+                record.add(&mut fields, 3);
+            }
         }
         Value::Map(fields)
     }
@@ -505,6 +535,16 @@ impl Wire for ReviewPayload {
             6 => Self::WithdrawVote {
                 vote: Wire::field(&mut fields, 1)?,
                 reason: Wire::field(&mut fields, 2)?,
+            },
+            7 => Self::Address {
+                finding: Wire::field(&mut fields, 1)?,
+                fix_task: Wire::field(&mut fields, 2)?,
+                record: Wire::field(&mut fields, 3)?,
+            },
+            8 => Self::Confirmation {
+                finding: Wire::field(&mut fields, 1)?,
+                address: Wire::field(&mut fields, 2)?,
+                record: Wire::field(&mut fields, 3)?,
             },
             _ => return Err("unsupported review event kind"),
         };

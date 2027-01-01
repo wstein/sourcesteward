@@ -1424,6 +1424,229 @@ fn finding_fixture(kind: Option<&str>) -> (Fixture, serde_json::Value) {
     (f, result)
 }
 
+fn append_synthetic_review_event(f: &Fixture, event: stw::task_storage::ReviewEvent) {
+    use std::io::Write;
+    use std::process::Stdio;
+    let bytes = stw::task_storage::Entry::ReviewEvent(event)
+        .bytes()
+        .unwrap();
+    let mut child = Command::new("git")
+        .current_dir(&f.root)
+        .args(["hash-object", "-w", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&bytes).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let blob = String::from_utf8(output.stdout).unwrap().trim().to_owned();
+    let tip = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let index = f._dir.path().join("synthetic-event-index");
+    let indexed = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&f.root)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    indexed(&["read-tree", &tip]);
+    let count: usize = f
+        .git(&f.root, &["rev-list", "--count", &tip])
+        .parse()
+        .unwrap();
+    indexed(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{blob},events/{:020}.cbor", count + 1),
+    ]);
+    let tree = indexed(&["write-tree"]);
+    let next = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &tip,
+            "-m",
+            "synthetic review event",
+        ],
+    );
+    f.git(
+        &f.root,
+        &["update-ref", "refs/stw/v2/private-review", &next, &tip],
+    );
+}
+
+fn synthetic_address(f: &Fixture) -> stw::task_storage::ReviewEvent {
+    let mut event = f.event(2);
+    let finding = event.id;
+    let stw::task_storage::ReviewPayload::Start { head, .. } = f.event(1).payload else {
+        panic!("expected review start")
+    };
+    event.id = stw::task_storage::Id([81; 13]);
+    event.actor = stw::task_storage::Actor::Declared("author".into());
+    event.payload = stw::task_storage::ReviewPayload::Address {
+        finding,
+        fix_task: event.task,
+        record: head,
+    };
+    event
+}
+
+#[test]
+fn address_history_retains_unknown_provenance_without_closing_the_finding() {
+    let (f, finding) = finding_fixture(Some("--blocking"));
+    append_synthetic_review_event(&f, synthetic_address(&f));
+    let history: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "observer",
+        &["review", "status", &f.revision, "--json"],
+    ))
+    .unwrap();
+    let event = history["events"].as_array().unwrap().last().unwrap();
+    assert_eq!(event["kind"], "address");
+    assert_eq!(event["finding"], finding["id"]);
+    assert_eq!(event["provenance"], "unknown");
+    let result = f.stw(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--clear", "-m", "reviewed", "--json"],
+    );
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains("blocking"),
+        "{error}"
+    );
+}
+
+#[test]
+fn address_history_rejects_an_unknown_finding() {
+    let (f, _) = finding_fixture(Some("--blocking"));
+    let mut event = synthetic_address(&f);
+    let stw::task_storage::ReviewPayload::Address {
+        ref mut finding, ..
+    } = event.payload
+    else {
+        unreachable!()
+    };
+    *finding = stw::task_storage::Id([82; 13]);
+    append_synthetic_review_event(&f, event);
+    let result = f.stw(
+        &f.root,
+        "observer",
+        &["review", "status", &f.revision, "--json"],
+    );
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("no original finding"),
+        "{error}"
+    );
+}
+
+#[test]
+fn address_history_rejects_an_unrelated_session() {
+    let (f, _) = finding_fixture(Some("--blocking"));
+    let mut event = synthetic_address(&f);
+    event.session = stw::task_storage::Id([84; 13]);
+    append_synthetic_review_event(&f, event);
+    let result = f.stw(
+        &f.root,
+        "observer",
+        &["review", "status", &f.revision, "--json"],
+    );
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("does not match an open finding"),
+        "{error}"
+    );
+}
+
+#[test]
+fn address_history_rejects_a_withdrawn_finding() {
+    let (f, finding) = finding_fixture(Some("--blocking"));
+    f.run(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "resolve",
+            finding["id"].as_str().unwrap(),
+            "--withdrawn",
+            "--note",
+            "obsolete",
+        ],
+    );
+    append_synthetic_review_event(&f, synthetic_address(&f));
+    let result = f.stw(
+        &f.root,
+        "observer",
+        &["review", "status", &f.revision, "--json"],
+    );
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("does not match an open finding"),
+        "{error}"
+    );
+}
+
+#[test]
+fn confirmation_without_a_proven_binding_cannot_close_a_finding() {
+    let (f, _) = finding_fixture(Some("--blocking"));
+    let address = synthetic_address(&f);
+    append_synthetic_review_event(&f, address.clone());
+    let mut event = f.event(2);
+    event.id = stw::task_storage::Id([83; 13]);
+    let stw::task_storage::ReviewPayload::Address {
+        finding, record, ..
+    } = address.payload
+    else {
+        unreachable!()
+    };
+    event.payload = stw::task_storage::ReviewPayload::Confirmation {
+        finding,
+        address: address.id,
+        record,
+    };
+    append_synthetic_review_event(&f, event);
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let result = f.stw(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--clear", "-m", "reviewed", "--json"],
+    );
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("cannot verify finding confirmation"),
+        "{error}"
+    );
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        before
+    );
+}
+
 #[test]
 fn f01_comment_defaults_to_info_on_pinned_line() {
     let (f, finding) = finding_fixture(None);

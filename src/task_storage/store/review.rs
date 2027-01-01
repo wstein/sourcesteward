@@ -602,6 +602,24 @@ fn history(
                     return Err(Error::repository("invalid vote withdrawal"));
                 }
             }
+            crate::task_storage::ReviewPayload::Address { finding, .. } => {
+                let parent: &&crate::task_storage::ReviewEvent = findings
+                    .get(finding)
+                    .ok_or_else(|| Error::repository("address has no original finding"))?;
+                if event.session != parent.session
+                    || event.repository != parent.repository
+                    || event.task != parent.task
+                    || event.occurrence != parent.occurrence
+                    || event.revision != parent.revision
+                    || event.number != parent.number
+                    || withdrawn.contains(finding)
+                {
+                    return Err(Error::repository("address does not match an open finding"));
+                }
+            }
+            crate::task_storage::ReviewPayload::Confirmation { .. } => {
+                return Err(Error::repository("cannot verify finding confirmation"));
+            }
         }
     }
     Ok(rows)
@@ -834,6 +852,20 @@ pub(crate) fn read_history(repo: &gix::Repository, reference: &str) -> Result<se
             } => json!({"kind":"vote", "value":value, "reason":reason, "independent":independent}),
             ReviewPayload::WithdrawVote { vote, reason } => {
                 json!({"kind":"vote-withdrawal", "vote":key(*vote), "reason":reason})
+            }
+            ReviewPayload::Address {
+                finding,
+                fix_task,
+                record,
+            } => {
+                json!({"kind":"address", "finding":key(*finding), "fix_task":key(*fix_task), "record":record.hex(), "provenance":"unknown"})
+            }
+            ReviewPayload::Confirmation {
+                finding,
+                address,
+                record,
+            } => {
+                json!({"kind":"confirmation", "finding":key(*finding), "address":key(*address), "record":record.hex()})
             }
         };
         let mut row = payload.as_object().expect("payload is an object").clone();

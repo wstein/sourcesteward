@@ -186,3 +186,50 @@ fn vote_withdrawal_has_an_independent_profile_one_vector() {
     );
     assert_eq!(Document::read(&bytes).unwrap(), Document::Known(entry));
 }
+fn review_transition_vector(payload: &str) -> Vec<u8> {
+    let prefix = concat!(
+        "ad000101140201034d08080808080808080808080808044d06060606060606060606060606",
+        "054d02020202020202020202020202064d01010101010101010101010101074d0303030303",
+        "030303030303030308a3004d01010101010101010101010101010202582004040404040404",
+        "0404040404040404040404040404040404040404040404040409a200010161520a182a0b"
+    );
+    let hex = format!("{prefix}{payload}0c01");
+    hex.as_bytes()
+        .chunks_exact(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+        .collect()
+}
+
+#[test]
+fn address_has_an_independent_profile_one_vector() {
+    let bytes = review_transition_vector(concat!(
+        "a40007014d07070707070707070707070707024d01010101010101010101010101",
+        "03a2000101540909090909090909090909090909090909090909"
+    ));
+    let Document::Known(entry) = Document::read(&bytes).unwrap() else {
+        panic!("expected known address")
+    };
+    assert!(
+        matches!(&entry, Entry::ReviewEvent(event) if event.payload == ReviewPayload::Address {
+            finding: Id([7; 13]), fix_task: Id([1; 13]), record: Oid::Sha1([9; 20]),
+        })
+    );
+    assert_eq!(entry.bytes().unwrap(), bytes);
+}
+
+#[test]
+fn confirmation_has_an_independent_profile_one_vector() {
+    let bytes = review_transition_vector(concat!(
+        "a40008014d07070707070707070707070707024d08080808080808080808080808",
+        "03a2000101540909090909090909090909090909090909090909"
+    ));
+    let Document::Known(entry) = Document::read(&bytes).unwrap() else {
+        panic!("expected known confirmation")
+    };
+    assert!(
+        matches!(&entry, Entry::ReviewEvent(event) if event.payload == ReviewPayload::Confirmation {
+            finding: Id([7; 13]), address: Id([8; 13]), record: Oid::Sha1([9; 20]),
+        })
+    );
+    assert_eq!(entry.bytes().unwrap(), bytes);
+}
