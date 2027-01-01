@@ -25,7 +25,8 @@
     const record = (id: string) => formatRecords({ ...records(at.repo), record: id });
 </script>
 
-{#if !page.entries.length}<p class="side-note">No Record changed this file.</p>{/if}
+<!-- Only a search that saw everything can say that no Record changed the file. -->
+{#if !page.entries.length && !page.stopped && !page.unread}<p class="side-note">No Record changed this file.</p>{/if}
 <div class="past" data-two={two || undefined} data-tight={tight || undefined} bind:clientWidth={room}>
     <ul class="record-rows">
         {#each page.entries as entry, index (entry.record)}
@@ -78,5 +79,5 @@
     </ul>
 </div>
 {#if page.more}<p class="side-note wait-warning">Only the newest {page.entries.length} Records are listed.</p>{/if}
-{#if page.stopped}<p class="side-note wait-warning">The search ended after 50,000 Records; older ones are not listed.</p>{/if}
+{#if page.stopped}<p class="side-note wait-warning">The search ended early; older Records are not listed.</p>{/if}
 {#if page.unread}<p class="side-note wait-warning">Records are missing here; the history may end early.</p>{/if}

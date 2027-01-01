@@ -13,7 +13,7 @@ use stw_model::web::{
     ContentKind, FileChange, WebAnnotation, WebBlameBlock, WebHistory, WebHistoryEntry,
 };
 
-/// The entries that one history holds, and the Records that one search reads.
+/// The entries that one history holds, and the Records that one search reads, for as long as `PATIENCE`.
 const ENTRIES: usize = 200;
 const SEARCHED: usize = 50_000;
 /// What finding the Records of the lines may read before it gives up.
@@ -155,7 +155,8 @@ fn subject(commit: &gix::Commit<'_>) -> String {
 
 pub(super) fn history(key: &str, stand: Stand, path: &str) -> Option<WebHistory> {
     let record = stand.record?;
-    let found = walk(&stand.repo, record, path, SEARCHED, ENTRIES);
+    let until = Instant::now() + PATIENCE;
+    let found = walk(&stand.repo, record, path, SEARCHED, ENTRIES, until);
     Some(WebHistory {
         api: "v1".into(),
         repository: key.to_owned(),
@@ -241,6 +242,7 @@ fn walk(
     path: &str,
     searched: usize,
     wanted: usize,
+    until: Instant,
 ) -> Walked {
     let mut out = Walked::default();
     let time_of = |id: ObjectId| repo.find_commit(id).ok()?.time().ok().map(|t| t.seconds);
@@ -255,7 +257,7 @@ fn walk(
     let mut queued = 0;
     let mut read = 0;
     while let Some((time, _, id)) = queue.pop() {
-        if read >= searched {
+        if read >= searched || Instant::now() > until {
             out.stopped = true;
             break;
         }
@@ -324,6 +326,11 @@ fn walk(
             }
             merged => {
                 for (parent, old) in merged.iter().flatten() {
+                    // Each side may have to be compared with all its files.
+                    if Instant::now() > until {
+                        out.stopped = true;
+                        return out;
+                    }
                     let next = match (here, held(repo, *old, &name)) {
                         (Some(Some(_)), Some(None)) => came_from(repo, *old, tree, &name)
                             .map_or_else(|| name.clone(), |(source, _)| source),
@@ -412,17 +419,21 @@ mod tests {
             head = Some(repo.write_object(commit).unwrap().detach());
         }
         let head = head.unwrap();
-        let all = walk(&repo, head, "a.txt", 100, 100);
+        let later = Instant::now() + PATIENCE;
+        let all = walk(&repo, head, "a.txt", 100, 100, later);
         assert_eq!(
             (all.entries.len(), all.more, all.stopped),
             (5, false, false)
         );
-        let few = walk(&repo, head, "a.txt", 100, 3);
+        let few = walk(&repo, head, "a.txt", 100, 3, later);
         assert_eq!((few.entries.len(), few.more, few.stopped), (3, true, false));
-        let exact = walk(&repo, head, "a.txt", 100, 5);
+        let exact = walk(&repo, head, "a.txt", 100, 5, later);
         assert_eq!((exact.entries.len(), exact.more), (5, false));
-        let short = walk(&repo, head, "a.txt", 2, 100);
+        let short = walk(&repo, head, "a.txt", 2, 100, later);
         assert_eq!((short.entries.len(), short.stopped), (2, true));
+        // No time left: nothing is listed, and the answer says that the search ended.
+        let late = walk(&repo, head, "a.txt", 100, 100, Instant::now() - PATIENCE);
+        assert_eq!((late.entries.len(), late.stopped), (0, true));
         assert!(blocks(&repo, head, "a.txt", OBJECTS, BYTES).is_some());
         assert!(blocks(&repo, head, "a.txt", 2, BYTES).is_none());
         // Five versions of thirteen bytes each: with less than that there is no answer, not a part of one.
