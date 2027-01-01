@@ -16,6 +16,7 @@
 
     let { overview, filter }: { overview: Overview; filter: Filter } = $props();
 
+    const COPIED = "Its Records are on the Stream as copies with other IDs.";
     const PAGE = 200;
     let limit = $state(PAGE);
     // Another filter starts with the first page again.
@@ -98,7 +99,7 @@
                                 </span>
                             {/snippet}
                             {#snippet name()}<a class="log-title" href={format({ repo: entry.repo.key, task: task.id, tab: "records", commit: null })} title={title + "\nStream " + (task.stream ?? "unknown")}><Subject {title} /></a>{/snippet}
-                            {#snippet stated()}<span class="log-state"><span class="change-review-badge" data-status-tone={state.tone} title={state.hint ?? state.label}>{state.badge}</span>{#if task.copied}<span class="log-copies" title="Its Records are on the Stream as copies with other IDs.">copies</span>{/if}</span>{/snippet}
+                            {#snippet stated()}<span class="log-state"><span class="change-review-badge" data-status-tone={state.tone} title={[state.hint ?? state.label, task.copied ? COPIED : ""].filter(Boolean).join(". ")}>{state.badge}</span>{#if task.copied}<span class="log-copies" title={COPIED}>copies</span>{/if}</span>{/snippet}
                             {#snippet chip()}<span class="log-task"><Chip id={task.id} short={task.short} abandoned={task.state === "abandoned"} /></span>{/snippet}
                             {#snippet count()}<span class="log-count" title={said[0]} aria-label={said[0]}><svg viewBox="0 0 14 12" width="12" height="11" aria-hidden="true"><path d="M0 6h4m6 0h4M10 6a3 3 0 1 0-6 0a3 3 0 1 0 6 0" fill="none" stroke="currentColor" stroke-width="1.3" /></svg>{task.records ?? (task.state === "planned" ? 0 : "?")}{rest}{#if work?.unassigned}<span class="change-unsaved">+{work.unassigned}</span>{/if}</span>{/snippet}
                             {#snippet sheets()}<span class="log-files" title={said[1]} aria-label={said[1]}><svg viewBox="0 0 12 14" width="9" height="11" aria-hidden="true"><path d="M1 1h6l4 4v8H1z M7 1v4h4" fill="none" stroke="currentColor" stroke-width="1.3" /></svg>{number(work === null ? undefined : files)}{rest}{#if work?.unsaved}<span class="change-unsaved">+{work.unsaved}</span>{/if}</span>{/snippet}
