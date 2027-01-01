@@ -40,13 +40,14 @@ struct Plan<'a> {
     task: Vec<u8>,
 }
 
-fn read<'a>(
-    repo: &'a gix::Repository,
-    id: &str,
-    actor: &str,
-    path: &str,
-    claim: &str,
-) -> Result<Plan<'a>> {
+struct TaskSnapshot<'a> {
+    old: gix::ObjectId,
+    tree: gix::Tree<'a>,
+    state: Registration,
+    task: crate::task_storage::Task,
+}
+
+fn task_snapshot<'a>(repo: &'a gix::Repository, id: &str, path: &str) -> Result<TaskSnapshot<'a>> {
     let old = snapshot(repo)
         .map_err(refusal)?
         .ok_or_else(|| Error::preflight("run stw init first"))?;
@@ -60,12 +61,33 @@ fn read<'a>(
         return Err(Error::preflight(format!("no Task {id}")));
     }
     let raw = blob(&tree, path).map_err(refusal)?;
-    let Document::Known(Entry::Task(mut task)) = Document::read(&raw).map_err(refusal)? else {
+    let Document::Known(Entry::Task(task)) = Document::read(&raw).map_err(refusal)? else {
         return Err(Error::preflight("unsupported Task"));
     };
     if key(task.id) != id {
         return Err(Error::preflight("Task identity mismatch"));
     }
+    Ok(TaskSnapshot {
+        old,
+        tree,
+        state,
+        task,
+    })
+}
+
+fn read<'a>(
+    repo: &'a gix::Repository,
+    id: &str,
+    actor: &str,
+    path: &str,
+    claim: &str,
+) -> Result<Plan<'a>> {
+    let TaskSnapshot {
+        old,
+        tree,
+        state,
+        mut task,
+    } = task_snapshot(repo, id, path)?;
     let claimed = tree.lookup_entry_by_path(claim).map_err(refusal)?.is_some();
     let streams = state.streams.iter().map(|s| (s.id, s)).collect::<Vec<_>>();
     let stream = match domain::start(
@@ -105,20 +127,32 @@ fn read<'a>(
     })
 }
 
+pub(crate) fn valid_task_id(id: &str) -> bool {
+    id.len() == 21
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+}
+
+fn task_path(id: &str) -> Result<String> {
+    if !valid_task_id(id) {
+        return Err(Error::preflight("expected a full Task ID"));
+    }
+    Ok(format!("tasks/{}/{id}.cbor", &id[..2]))
+}
+
+/// Check identity without requiring a claim, a checkout or an open Task.
+pub(crate) fn require_task(repo: &gix::Repository, id: &str) -> Result<()> {
+    task_snapshot(repo, id, &task_path(id)?).map(|_| ())
+}
+
 pub(crate) fn start(id: &str) -> Result<Started> {
     let repo = open()?;
     let actor = crate::change::claim::claim_agent(None)?;
     if actor == "unknown" {
         return Err(Error::preflight("set STW_ACTOR to start a Task"));
     }
-    if id.len() != 21
-        || !id
-            .bytes()
-            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
-    {
-        return Err(Error::preflight("expected a full Task ID"));
-    }
-    let path = format!("tasks/{}/{id}.cbor", &id[..2]);
+    let path = task_path(id)?;
     let claim = format!("claims/{id}.json");
     let initial = read(&repo, id, &actor, &path, &claim)?;
     let generation = key(random_id().map_err(refusal)?);
