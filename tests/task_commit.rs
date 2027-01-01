@@ -43,6 +43,42 @@ impl Repo {
 }
 
 #[test]
+fn standalone_task_worktree_and_main_checkout_share_messages() {
+    let mut repo = Repo::new();
+    let (_, worktree) = repo.start();
+    repo.run(&["message", "send", "--to", "worker", "-m", "check the file"]);
+    let main = std::mem::replace(&mut repo.0, worktree);
+    let unread = |repo: &Repo, agent: &str| {
+        let inbox = repo.run(&["message", "list", "--as", agent, "--json"]);
+        let report: serde_json::Value = serde_json::from_str(&inbox).unwrap();
+        report["data"]["items"].as_array().unwrap().clone()
+    };
+    let messages = unread(&repo, "worker");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["text"], "check the file");
+    let id = messages[0]["id"].as_str().unwrap();
+    repo.run(&["message", "read", id, "--as", "worker"]);
+    repo.run(&[
+        "message",
+        "send",
+        "--as",
+        "worker",
+        "--to",
+        "starter",
+        "--reply-to",
+        id,
+        "-m",
+        "checked",
+    ]);
+    repo.0 = main;
+    assert!(unread(&repo, "worker").is_empty());
+    let replies = unread(&repo, "starter");
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0]["reply_to"], id);
+    assert_eq!(replies[0]["text"], "checked");
+}
+
+#[test]
 fn native_commit_keeps_external_parent_and_message() {
     let mut r = Repo::new();
     let id = r.run(&["task", "create", "planned"]);
