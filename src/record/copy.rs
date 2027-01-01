@@ -113,6 +113,28 @@ pub(super) fn recover(top: &std::path::Path, admin: &std::path::Path) -> Result<
     Ok(())
 }
 
+fn check_destination(top: &std::path::Path, path: &str) -> Result<()> {
+    // ENOTDIR for the leaf can conceal a private file higher up.
+    for parent in std::path::Path::new(&path).ancestors().skip(1) {
+        match top.join(parent).symlink_metadata() {
+            Ok(meta) if !meta.is_dir() => {
+                return Err(Error::preflight(format!(
+                    "cannot replace the parent of {path}"
+                )));
+            }
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+    }
+    match top.join(path).symlink_metadata() {
+        Ok(_) => Err(Error::preflight(format!(
+            "cannot replace existing destination {path}"
+        ))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
 pub(crate) fn apply(
     mut checkout: Checkout,
     source: ObjectId,
@@ -210,26 +232,12 @@ pub(crate) fn apply(
                     "ignored copy destination {path}; inspect git check-ignore"
                 )));
             }
-            // ENOTDIR for the leaf can conceal a private file higher up.
-            for parent in std::path::Path::new(&path).ancestors().skip(1) {
-                match top.join(parent).symlink_metadata() {
-                    Ok(meta) if !meta.is_dir() => {
-                        return Err(Error::preflight(format!(
-                            "cannot replace the parent of {path}"
-                        )));
-                    }
-                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-                    _ => {}
-                }
-            }
+            check_destination(top, &path)?;
             added.push(path);
         }
 
         let path = git::key(name.clone());
-        if *mode == 0o160000
-            || git::linked(top, &path)
-            || (!tracked.contains_key(name) && git::place(top, &path).symlink_metadata().is_ok())
-        {
+        if *mode == 0o160000 || git::linked(top, &path) {
             return Err(Error::preflight(format!(
                 "cannot safely replace {}",
                 git::shown(&path)
@@ -296,6 +304,16 @@ pub(crate) fn apply(
         Some((log, entry))
     };
     crate::journal::pause_point("copy-before-checkout");
+    // A replay, signing or journal preparation can take time. In particular,
+    // read-tree will overwrite a newly arrived ignored path without warning.
+    for path in &added {
+        if let Err(error) = check_destination(top, path) {
+            if op.is_some() {
+                recover(top, repo.git_dir())?;
+            }
+            return Err(error);
+        }
+    }
     let checkout_result = git_runner::shared()
         .run(
             top,
