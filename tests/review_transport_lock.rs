@@ -52,7 +52,11 @@ fn exact_checked_oids_are_sent_without_holding_a_review_lock() {
     let private = git(&repo, &["commit-tree", &tree, "-m", "private"]);
     git(
         &repo,
-        &["update-ref", "refs/stw/v2/private-review", &private],
+        &[
+            "update-ref",
+            "refs/stw/v2/private-review/GGGGGGGGGGGGGGGGGGGGG",
+            &private,
+        ],
     );
     let lock = repo.join(".git/refs/stw/v2/private-review.lock");
     std::fs::write(&lock, "held by fixture\n").unwrap();

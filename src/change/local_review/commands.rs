@@ -114,6 +114,9 @@ pub(crate) enum Command {
         /// Select an open Task review by its saved Revision
         #[arg(long, requires = "finding")]
         revision: Option<String>,
+        /// Select an open Task review by session ID or unique prefix
+        #[arg(long, requires = "finding")]
+        session: Option<String>,
         /// Local Task review finding
         finding: Option<String>,
         /// Mark the finding as a nit
@@ -132,6 +135,9 @@ pub(crate) enum Command {
         /// Record to associate with the finding
         #[arg(long)]
         commit: String,
+        /// Search only this Task or saved Task Revision
+        #[arg(long)]
+        task: Option<String>,
     },
     /// Record a direct vote on a local Task review session
     Finish {
@@ -140,6 +146,9 @@ pub(crate) enum Command {
         /// Select an open Task review by its saved Revision
         #[arg(long)]
         revision: Option<String>,
+        /// Select an open Task review by session ID or unique prefix
+        #[arg(long)]
+        session: Option<String>,
         /// Record +2
         #[arg(long, conflicts_with_all = ["changes", "abstain", "vote"])]
         clear: bool,
@@ -162,6 +171,9 @@ pub(crate) enum Command {
         options: Options,
         /// Vote ID or unique prefix
         vote: String,
+        /// Search only this Task or saved Task Revision
+        #[arg(long)]
+        task: Option<String>,
         /// Reason for withdrawing the vote
         #[arg(short = 'm', long)]
         message: String,
@@ -175,6 +187,9 @@ pub(crate) enum Command {
         /// Patch-set address (ID/2) or full SHA of the head the finding belongs to
         #[arg(long)]
         head: Option<String>,
+        /// Search only this Task or saved Task Revision
+        #[arg(long, conflicts_with = "head")]
+        task: Option<String>,
         /// ID of the finding
         id: String,
         /// Mark the finding resolved; needs --by-head
@@ -291,6 +306,7 @@ impl Command {
             options,
             finding,
             commit,
+            task,
         } = &self
         {
             let result = (|| -> crate::error::Result<_> {
@@ -299,7 +315,12 @@ impl Command {
                 let repo = crate::repo::open_for_commit(&ctx.top)?;
                 let actor = crate::change::claim::claim_agent(options.agent.as_deref())?;
                 crate::task_storage::store::review::address(
-                    &repo, &ctx.top, &actor, finding, commit,
+                    &repo,
+                    &ctx.top,
+                    &actor,
+                    finding,
+                    commit,
+                    task.as_deref(),
                 )
             })();
             return match result {
@@ -372,6 +393,7 @@ impl Command {
         if let Self::Finish {
             options,
             revision,
+            session,
             clear,
             changes,
             abstain,
@@ -399,6 +421,7 @@ impl Command {
                     value,
                     message,
                     revision.as_deref(),
+                    session.as_deref(),
                 )?;
                 // An unknown independence cannot establish a direct CLEAR.
                 let clear = value == 2 && result.independent == Some(true);
@@ -437,6 +460,7 @@ impl Command {
             options,
             vote,
             message,
+            task,
         } = &self
         {
             let result = (|| -> crate::error::Result<_> {
@@ -444,7 +468,13 @@ impl Command {
                     .map_err(|error| crate::error::Error::preflight(error.message))?;
                 let repo = crate::repo::open_for_commit(&ctx.top)?;
                 let actor = crate::change::claim::claim_agent(options.agent.as_deref())?;
-                crate::task_storage::store::review::withdraw_vote(&repo, &actor, vote, message)
+                crate::task_storage::store::review::withdraw_vote(
+                    &repo,
+                    &actor,
+                    vote,
+                    message,
+                    task.as_deref(),
+                )
             })();
             return match result {
                 Ok(withdrawal) => {
@@ -472,6 +502,7 @@ impl Command {
             options,
             head: None,
             id,
+            task,
             withdrawn: true,
             note,
             ..
@@ -482,7 +513,13 @@ impl Command {
                     .map_err(|error| crate::error::Error::preflight(error.message))?;
                 let repo = crate::repo::open_for_commit(&ctx.top)?;
                 let actor = crate::change::claim::claim_agent(options.agent.as_deref())?;
-                crate::task_storage::store::review::withdraw_finding(&repo, &actor, id, note)
+                crate::task_storage::store::review::withdraw_finding(
+                    &repo,
+                    &actor,
+                    id,
+                    note,
+                    task.as_deref(),
+                )
             })();
             return match result {
                 Ok(withdrawal) => {
@@ -508,6 +545,7 @@ impl Command {
             options,
             finding: Some(message),
             revision,
+            session,
             nit,
             blocking,
             file,
@@ -539,13 +577,18 @@ impl Command {
                 let repo = crate::repo::open_for_commit(&ctx.top)?;
                 let actor = crate::change::claim::claim_agent(options.agent.as_deref())?;
                 if let Some(target) = reply_to {
-                    if location.is_some() || revision.is_some() || *nit || *blocking {
+                    if location.is_some() || session.is_some() || *nit || *blocking {
                         return Err(crate::error::Error::usage(
                             "a reply cannot have a location or classification",
                         ));
                     }
-                    let reply =
-                        crate::task_storage::store::review::reply(&repo, &actor, target, message)?;
+                    let reply = crate::task_storage::store::review::reply(
+                        &repo,
+                        &actor,
+                        target,
+                        message,
+                        revision.as_deref(),
+                    )?;
                     return Ok((
                         json!({"kind":"reply", "id":reply.id, "finding":reply.finding, "revision":reply.revision, "actor":actor}),
                         format!("Reply {} recorded on finding {}", reply.id, reply.finding),
@@ -564,6 +607,7 @@ impl Command {
                     },
                     location,
                     revision.as_deref(),
+                    session.as_deref(),
                 )?;
                 let location = finding
                     .file

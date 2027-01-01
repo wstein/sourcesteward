@@ -1441,6 +1441,9 @@ Options:
       --revision <REVISION>
           Select an open Task review by its saved Revision
 
+      --session <SESSION>
+          Select an open Task review by session ID or unique prefix
+
       --nit
           Mark the finding as a nit
 
@@ -1482,6 +1485,9 @@ Options:
       --commit <COMMIT>
           Record to associate with the finding
 
+      --task <TASK>
+          Search only this Task or saved Task Revision
+
   -h, --help
           Print help (see a summary with '-h')
 
@@ -1512,6 +1518,9 @@ Options:
 
       --revision <REVISION>
           Select an open Task review by its saved Revision
+
+      --session <SESSION>
+          Select an open Task review by session ID or unique prefix
 
       --clear
           Record +2
@@ -1560,6 +1569,9 @@ Options:
       --json
           Print JSON (Change post/comment: v2; other Change output: v1)
 
+      --task <TASK>
+          Search only this Task or saved Task Revision
+
   -m, --message <MESSAGE>
           Reason for withdrawing the vote
 
@@ -1599,6 +1611,9 @@ Options:
 
       --head <HEAD>
           Patch-set address (ID/2) or full SHA of the head the finding belongs to
+
+      --task <TASK>
+          Search only this Task or saved Task Revision
 
       --resolved
           Mark the finding resolved; needs --by-head

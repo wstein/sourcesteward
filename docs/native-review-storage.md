@@ -1,16 +1,17 @@
 # Local review events
 
 Native review events use Profile 1 CBOR, global type 20 and schema 1. They are
-stored locally under `refs/stw/v2/private-review`; they are not in the shared
-Task State tree. Event files are numbered in append order beneath `events/`.
+stored locally under `refs/stw/v2/private-review/TASK`; they are not in the
+shared Task State tree. Event files are numbered in append order beneath `events/`.
 Each new tip uses the preceding tip as its first parent and is published only
-if that tip still matches. Readers verify every first-parent tree against the
-corresponding prefix of the current event list. The flat trees make this check
-quadratic in the number of events; verification stops with an error after 1 GiB
-of parent-tree data rather than treating an incomplete history as empty.
+if that tip still matches. Readers validate the current ordered event tree,
+event IDs and saved bindings. They do not compare earlier parent trees against
+the current tree. A 512 MiB event-data bound prevents further appends before
+the existing history becomes unreadable; there is no fixed event-count limit.
+An old single private-review ref is left untouched and requires separate handling.
 
 Outgoing Git object graphs are checked against the objects reachable from this
-private ref before transfer to a public or unclassified destination. This
+private refs before transfer to a public or unclassified destination. This
 identifies exact Git objects, including objects reached through another ref or
 history; it cannot detect review content copied into different object bytes.
 
@@ -52,9 +53,15 @@ against an earlier occurrence of the same Task with `--base TASK/M`. Add
 `--no-worktree` for a review without a checkout. When the same actor has more
 than one open session, `review comment --revision TASK/N` and
 `review finish --revision TASK/N` select the intended occurrence. The actor can
+instead select the session with `--session ID` on either command.
+The actor can
 withdraw a direct vote with `stw review withdraw VOTE -m REASON`; this appends a
 new event and leaves the original unchanged. `stw review status TASK/N --json`
 reads the Task's local private history after validating its saved bindings.
+For an ID lookup, `--task TASK` on `address`, `withdraw`, or a finding
+withdrawal limits the search to that Task; replies use `--revision TASK/N`.
+A full ID can identify an event despite an unreadable unrelated Task, which is
+reported as a warning. A prefix requires every searched history to be readable.
 The independence of a vote remains unknown until its authorship is established.
 A +2 with unknown independence is recorded as informational, not as CLEAR;
 finish explains the missing authorship evidence in text and JSON.
