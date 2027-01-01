@@ -4,8 +4,9 @@ mod isolate;
 use serde_json::Value;
 use std::process::Command;
 
-#[test]
-fn standalone_status_shows_tasks_records_and_files_without_writing() {
+type Run<'a> = dyn Fn(&std::path::Path, &[&str]) -> String + 'a;
+
+fn fixture(check: impl FnOnce(&std::path::Path, &dyn Fn(&[&str]) -> String, &Run<'_>)) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("repo");
     std::fs::create_dir(&root).unwrap();
@@ -34,73 +35,164 @@ fn standalone_status_shows_tasks_records_and_files_without_writing() {
         assert!(out.status.success(), "{out:?}");
         String::from_utf8(out.stdout).unwrap()
     };
-    let plain: Value = serde_json::from_str(&run(&root, &["status", "--files", "--json"])).unwrap();
-    assert_eq!(plain["data"], serde_json::json!({"files":[]}));
-    run(&root, &["init"]);
-    let empty: Value = serde_json::from_str(&run(&root, &["status", "--json"])).unwrap();
-    assert_eq!(empty["data"]["tasks"], serde_json::json!([]));
-    assert!(empty["data"]["task"].is_null());
-    let planned: Value = serde_json::from_str(&run(
-        &root,
-        &["task", "create", "status task", "--start", "--json"],
-    ))
-    .unwrap();
-    let path = std::path::Path::new(planned["worktree"].as_str().unwrap());
-    std::fs::write(path.join("one"), "tracked").unwrap();
-    run(path, &["add", "one"]);
-    let head = run(path, &["commit", "-m", "first Record"]);
-    std::fs::write(path.join("two"), "untracked").unwrap();
-    std::fs::write(root.join("main-file"), "visible").unwrap();
-    let refs = git(&["show-ref"]);
-    let text = run(&root, &["status"]);
-    assert!(text.contains(planned["id"].as_str().unwrap()), "{text}");
-    assert!(text.contains("status task"), "{text}");
-    assert!(text.contains("main-file"), "{text}");
-    let main: Value = serde_json::from_str(&run(&root, &["status", "--json"])).unwrap();
-    assert!(main["data"]["task"].is_null());
-    assert_eq!(main["data"]["tasks"][0]["id"], planned["id"]);
-    let status: Value = serde_json::from_str(&run(path, &["st", "--json"])).unwrap();
-    assert_eq!(status["data"]["task"]["id"], planned["id"]);
-    assert_eq!(status["data"]["task"]["records"][0], head.trim());
-    assert_eq!(status["data"]["files"][0]["path"], "two");
-    assert_eq!(status["data"]["task"]["holder"], "starter");
-    assert_eq!(status["data"]["task"]["base"], planned["base"]);
-    assert_eq!(status["data"]["task"]["stream_tip"], planned["base"]);
-    assert_eq!(status["data"]["task"]["blockers"], serde_json::json!([]));
-    let local = run(path, &["status"]);
-    for part in [head.trim(), "untracked two", "status task"] {
-        assert!(local.contains(part), "{local}");
-    }
-    assert_eq!(status["writes"], serde_json::json!([]));
-    assert_eq!(refs, git(&["show-ref"]));
-    git(&["commit", "--allow-empty", "-m", "advance Stream"]);
-    let tip = git(&["rev-parse", "HEAD"]);
-    let before = git(&["show-ref"]);
-    let stale: Value = serde_json::from_str(&run(path, &["status", "--json"])).unwrap();
-    assert_eq!(stale["data"]["task"]["stream_tip"], tip);
-    assert_eq!(stale["data"]["task"]["base"], planned["base"]);
-    assert_eq!(
-        stale["data"]["task"]["blockers"][0],
-        "Task base differs from Stream tip"
-    );
-    assert_eq!(before, git(&["show-ref"]));
-    assert_eq!(stale["data"]["task"]["rewritten_records"], 0);
+    check(&root, &git, &run);
+}
 
-    git(&[
-        "-C",
-        path.to_str().unwrap(),
-        "commit",
-        "--amend",
-        "-m",
-        "external edit",
-    ]);
-    let changed = git(&["-C", path.to_str().unwrap(), "rev-parse", "HEAD"]);
-    let before = git(&["show-ref"]);
-    let edited: Value = serde_json::from_str(&run(path, &["status", "--json"])).unwrap();
-    let task = &edited["data"]["task"];
-    assert_eq!(task["rewritten_records"], 1, "{task}");
-    assert_eq!(task["records"][0], head.trim());
-    assert_eq!(task["unrecorded"][0], changed);
-    assert_eq!(task["review_impact"], Value::Null);
-    assert_eq!(before, git(&["show-ref"]));
+#[test]
+fn standalone_status_shows_tasks_records_and_files_without_writing() {
+    fixture(|root, git, run| {
+        let plain: Value =
+            serde_json::from_str(&run(root, &["status", "--files", "--json"])).unwrap();
+        assert_eq!(plain["data"], serde_json::json!({"files":[]}));
+        run(root, &["init"]);
+        let empty: Value = serde_json::from_str(&run(root, &["status", "--json"])).unwrap();
+        assert_eq!(empty["data"]["tasks"], serde_json::json!([]));
+        assert!(empty["data"]["task"].is_null());
+        let planned: Value = serde_json::from_str(&run(
+            root,
+            &["task", "create", "status task", "--start", "--json"],
+        ))
+        .unwrap();
+        let path = std::path::Path::new(planned["worktree"].as_str().unwrap());
+        std::fs::write(path.join("one"), "tracked").unwrap();
+        run(path, &["add", "one"]);
+        let head = run(path, &["commit", "-m", "first Record"]);
+        std::fs::write(path.join("two"), "untracked").unwrap();
+        std::fs::write(root.join("main-file"), "visible").unwrap();
+        let refs = git(&["show-ref"]);
+        let text = run(root, &["status"]);
+        assert!(text.contains(planned["id"].as_str().unwrap()), "{text}");
+        assert!(text.contains("status task"), "{text}");
+        assert!(text.contains("main-file"), "{text}");
+        let main: Value = serde_json::from_str(&run(root, &["status", "--json"])).unwrap();
+        assert!(main["data"]["task"].is_null());
+        assert_eq!(main["data"]["tasks"][0]["id"], planned["id"]);
+        let status: Value = serde_json::from_str(&run(path, &["st", "--json"])).unwrap();
+        assert_eq!(status["data"]["task"]["id"], planned["id"]);
+        assert_eq!(status["data"]["task"]["records"][0], head.trim());
+        assert_eq!(status["data"]["files"][0]["path"], "two");
+        assert_eq!(status["data"]["task"]["holder"], "starter");
+        assert_eq!(status["data"]["task"]["base"], planned["base"]);
+        assert_eq!(status["data"]["task"]["stream_tip"], planned["base"]);
+        assert_eq!(status["data"]["task"]["blockers"], serde_json::json!([]));
+        let local = run(path, &["status"]);
+        for part in [head.trim(), "untracked two", "status task"] {
+            assert!(local.contains(part), "{local}");
+        }
+        assert_eq!(status["writes"], serde_json::json!([]));
+        assert_eq!(refs, git(&["show-ref"]));
+        git(&["commit", "--allow-empty", "-m", "advance Stream"]);
+        let tip = git(&["rev-parse", "HEAD"]);
+        let before = git(&["show-ref"]);
+        let stale: Value = serde_json::from_str(&run(path, &["status", "--json"])).unwrap();
+        assert_eq!(stale["data"]["task"]["stream_tip"], tip);
+        assert_eq!(stale["data"]["task"]["base"], planned["base"]);
+        assert_eq!(
+            stale["data"]["task"]["blockers"][0],
+            "Task base differs from Stream tip"
+        );
+        assert_eq!(before, git(&["show-ref"]));
+        assert_eq!(stale["data"]["task"]["rewritten_records"], 0);
+
+        git(&[
+            "-C",
+            path.to_str().unwrap(),
+            "commit",
+            "--amend",
+            "-m",
+            "external edit",
+        ]);
+        let changed = git(&["-C", path.to_str().unwrap(), "rev-parse", "HEAD"]);
+        let before = git(&["show-ref"]);
+        let edited: Value = serde_json::from_str(&run(path, &["status", "--json"])).unwrap();
+        let task = &edited["data"]["task"];
+        assert_eq!(task["rewritten_records"], 1, "{task}");
+        assert_eq!(task["records"][0], head.trim());
+        assert_eq!(task["unrecorded"][0], changed);
+        assert_eq!(task["review_impact"], Value::Null);
+        assert_eq!(before, git(&["show-ref"]));
+    });
+}
+
+fn check_head_change(change: &[&str], warning: &str, action: &str) {
+    fixture(|root, git, run| {
+        run(root, &["init"]);
+        let planned: Value = serde_json::from_str(&run(
+            root,
+            &["task", "create", "history", "--start", "--json"],
+        ))
+        .unwrap();
+        let top = planned["worktree"].as_str().unwrap();
+        let cwd = std::path::Path::new(top);
+        for name in ["one", "two"] {
+            std::fs::write(cwd.join(name), name).unwrap();
+            run(cwd, &["add", name]);
+            run(cwd, &["commit", "-m", name]);
+        }
+        let saved = git(&["-C", top, "rev-parse", "HEAD"]);
+        let mut args = vec!["-C", top];
+        args.extend_from_slice(change);
+        git(&args);
+        let before = git(&["show-ref"]);
+        let head = git(&["-C", top, "rev-parse", "HEAD"]);
+        let status: Value = serde_json::from_str(&run(cwd, &["status", "--json"])).unwrap();
+        let task = &status["data"]["task"];
+        assert!(task["blockers"].to_string().contains(warning), "{status}");
+        assert!(
+            status["next"][0]["command"]
+                .as_str()
+                .unwrap()
+                .contains(action),
+            "{status}"
+        );
+        let text = run(cwd, &["st"]);
+        for fact in [warning, action, saved.as_str()] {
+            assert!(text.contains(fact), "{text}");
+        }
+        assert_eq!(before, git(&["show-ref"]));
+        assert_eq!(head, git(&["-C", top, "rev-parse", "HEAD"]));
+    })
+}
+
+#[test]
+fn shortened_task_history_names_the_saved_tip_and_recovery() {
+    check_head_change(
+        &["checkout", "--detach", "HEAD~1"],
+        "shortened",
+        "git reflog show HEAD",
+    );
+}
+
+#[test]
+fn attached_task_head_names_the_branch_and_detach_action() {
+    check_head_change(&["checkout", "-b", "side"], "side", "git checkout --detach");
+}
+
+#[test]
+fn local_and_workspace_status_follow_the_same_envelope_contract() {
+    let contract = stw_model::schema::status(true);
+    let validator = jsonschema::validator_for(&contract).unwrap();
+    let fixture_json =
+        include_str!("snapshots/snapshots_cli__status_json_of_a_fixture_workspace.snap");
+    let workspace: Value =
+        serde_json::from_str(fixture_json.splitn(3, "---\n").nth(2).unwrap()).unwrap();
+    assert!(validator.is_valid(&workspace));
+    fixture(|root, _, run| {
+        let local = |dir: &std::path::Path, args: &[&str]| {
+            let doc: Value = serde_json::from_str(&run(dir, args)).unwrap();
+            assert!(validator.is_valid(&doc), "{:?}", validator.validate(&doc));
+        };
+        local(root, &["status", "--files", "--json"]);
+        run(root, &["init"]);
+        local(root, &["status", "--json"]);
+        let started: Value = serde_json::from_str(&run(
+            root,
+            &["task", "create", "schema", "--start", "--json"],
+        ))
+        .unwrap();
+        local(root, &["status", "--json"]);
+        let cwd = std::path::Path::new(started["worktree"].as_str().unwrap());
+        std::fs::write(cwd.join("example"), "local").unwrap();
+        local(cwd, &["st", "--json"]);
+    });
 }
