@@ -4779,19 +4779,22 @@ Options:
           Recipient: an agent id, `all`, or a family such as `codex-*`
 
       --change <ID>
-          The Change the message is about (id or prefix; open or closed)
+          Change ID or prefix (open or closed); a full Task ID also works if no Change matches
+
+      --task <ID>
+          The native Task the message is about (full Task ID in this repository)
 
       --reply-to <MESSAGE>
           The message this one answers (id or unique prefix)
+
+      --json
+          Print one JSON object instead of text
 
   -m, --message <TEXT>
           The text [default: standard input]
 
       --as <AGENT>
           The sender [default: STW_ACTOR]
-
-      --json
-          Print one JSON object instead of text
 
   -C <PATH>
           Run as if stw had been started in PATH

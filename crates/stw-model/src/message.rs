@@ -9,6 +9,8 @@ record!(Message {
     at: Time,
     text: String,
     change: Option<ChangeId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    task: Option<String>,
     reply_to: Option<MessageId>,
     read_by: Vec<String>
 });

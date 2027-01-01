@@ -17,6 +17,7 @@ use super::report::{change_document, render_report, Report};
 use super::store::Ctx;
 use super::{data, id, open_place, Refusal, Result};
 use crate::error::exit;
+use crate::task_storage::store::start::{require_task, valid_task_id};
 use crate::watch::event::format_utc;
 use stw_model::{
     message::{MessageWrite, MessageWrites},
@@ -90,9 +91,12 @@ enum MessageCommand {
         /// Recipient: an agent id, `all`, or a family such as `codex-*`
         #[arg(long, value_name = "AGENT|all|PREFIX*")]
         to: String,
-        /// The Change the message is about (id or prefix; open or closed)
+        /// Change ID or prefix (open or closed); a full Task ID also works if no Change matches
         #[arg(long, value_name = "ID")]
         change: Option<String>,
+        /// The native Task the message is about (full Task ID in this repository)
+        #[arg(long, value_name = "ID", conflicts_with = "change")]
+        task: Option<String>,
         /// The message this one answers (id or unique prefix)
         #[arg(long, value_name = "MESSAGE")]
         reply_to: Option<String>,
@@ -179,6 +183,7 @@ struct Message {
     at: i64,
     text: String,
     change: Option<String>,
+    task: Option<String>,
     reply_to: Option<String>,
     readers: BTreeSet<String>,
 }
@@ -215,6 +220,7 @@ impl Message {
                 .map_err(|_| Refusal::failed("invalid message timestamp"))?,
             text: self.text.clone(),
             change: self.change.clone().map(ChangeId),
+            task: self.task.clone(),
             reply_to: self.reply_to.clone().map(MessageId),
             read_by: self.readers.iter().cloned().collect(),
         })
@@ -230,6 +236,9 @@ impl Message {
         );
         if let Some(change) = &self.change {
             out.push_str(&format!(" change {change}"));
+        }
+        if let Some(task) = &self.task {
+            out.push_str(&format!(" task {task}"));
         }
         if let Some(reply_to) = &self.reply_to {
             out.push_str(&format!(" reply to {reply_to}"));
@@ -280,6 +289,11 @@ fn parse_events(id: &str, events: &[Value]) -> Option<Message> {
     let text = |key: &str| first[key].as_str().map(str::to_owned);
     let (from, to, body) = (text("from")?, text("to")?, text("text")?);
     let change = text("change");
+    let task = match first.get("task") {
+        None => None,
+        Some(Value::String(id)) if change.is_none() && valid_task_id(id) => Some(id.clone()),
+        _ => return None,
+    };
     let reply_to = text("reply_to");
     let at = first["at"].as_i64()?;
     // Omit bad records through the usual unreadable-record notice. A missing
@@ -296,6 +310,7 @@ fn parse_events(id: &str, events: &[Value]) -> Option<Message> {
         at,
         text: body,
         change,
+        task,
         reply_to,
         readers: marks
             .iter()
@@ -490,6 +505,7 @@ pub(super) fn notify_review(
         to.to_owned(),
         Some(change),
         None,
+        None,
         Some(text),
     )
     .map(|_| ())
@@ -500,6 +516,7 @@ fn send(
     from: String,
     to: String,
     change: Option<&str>,
+    task: Option<&str>,
     reply_to: Option<&str>,
     message: Option<String>,
 ) -> Result<Report> {
@@ -512,8 +529,18 @@ fn send(
     }
     let text = text_of(message)?;
     let mut event = json!({"from": from, "to": to, "text": text, "at": super::store::now()});
+    let mut task = task;
     if let Some(typed) = change {
-        event["change"] = json!(ctx.resolve(typed)?);
+        match ctx.resolve(typed) {
+            Ok(id) => event["change"] = json!(id),
+            Err(error) if error.code == "not-found" && valid_task_id(typed) => task = Some(typed),
+            Err(error) => return Err(error),
+        }
+    }
+    if let Some(id) = task {
+        require_task(&ctx.repo, id)
+            .map_err(|error| Refusal::usage("bad-task", error.to_string(), "stw task --help"))?;
+        event["task"] = json!(id);
     }
     if let Some(typed) = reply_to {
         event["reply_to"] = json!(find(&load_naming(ctx, &[typed])?.0, typed)?.id);
@@ -715,6 +742,7 @@ fn execute(
         MessageCommand::Send {
             to,
             change,
+            task,
             reply_to,
             message,
             agent,
@@ -724,6 +752,7 @@ fn execute(
             required(agent.as_deref())?,
             to,
             change.as_deref(),
+            task.as_deref(),
             reply_to.as_deref(),
             message,
         ),
@@ -1328,6 +1357,7 @@ mod tests {
             at: 0,
             text: String::new(),
             change: None,
+            task: None,
             reply_to: None,
             readers: BTreeSet::new(),
         }

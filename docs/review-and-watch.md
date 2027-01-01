@@ -319,11 +319,14 @@ printf 'checked, see finding F1\n' | STW_ACTOR=codex-ws-w10 stw message send --t
 STW_ACTOR=claude-1 stw message wait --reply-to MESSAGE --from codex-ws-w10 --timeout 5m
 ```
 
-- `send --to AGENT|all|PREFIX* [--change ID] [--reply-to MESSAGE] [-m TEXT]`; without
+- `send --to AGENT|all|PREFIX* [--task ID|--change ID] [--reply-to MESSAGE] [-m TEXT]`; without
   `-m` the text comes from standard input. It has at most 4096 bytes: enough for
   a question or a report summary, and it keeps the inbox, the events and the
   store small. Longer material belongs in a file or commit that the message names.
   An empty text is refused (`empty-message`, `message-too-long`).
+  Use `--task` with a full Task ID from this repository. The message keeps that ID
+  in `task` in JSON and prints it beside the date in `list` and `read`. `--change`
+  resolves an open or closed Change first and accepts a full Task ID if no Change matches.
 - `list [--unread|--all]` prints the unread messages of the reader, or every message of
   the repository (messages are not private). `read MESSAGE...` or `read --all` prints
   and marks as read, for this agent only. Send and read need `--as` or
@@ -360,7 +363,8 @@ STW_ACTOR=claude-1 stw message wait --reply-to MESSAGE --from codex-ws-w10 --tim
   they are.
 - **JSON.** Schema 5 puts messages in `data.items` for `list` and `wait`.
   Each message has `repo`, `id`, `from`, `to`, `at`, `text`, `change`, `reply_to` and
-  `read_by` (the agents with read marks). For `send` and `read` the repository
+  `read_by` (the agents with read marks). A Task link adds `task` and leaves `change` null.
+  For `send` and `read` the repository
   report in `data.items[0]` contains `messages`. The output for `read` precedes
   the read marks, so its messages show the reader list before marking.
   The trust warning and unreadable record notices appear in `notices`.

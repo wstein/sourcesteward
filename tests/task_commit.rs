@@ -43,6 +43,57 @@ impl Repo {
 }
 
 #[test]
+fn messages_name_a_native_task_in_text_and_json() {
+    let repo = Repo::new();
+    let (task, _) = repo.start();
+    let link = format!("task {task}");
+    for flag in ["--task", "--change"] {
+        let sent = repo.run(&[
+            "message", "send", "--to", "worker", flag, &task, "-m", "ready", "--json",
+        ]);
+        let report: serde_json::Value = serde_json::from_str(&sent).unwrap();
+        let message = &report["data"]["items"][0]["messages"][0];
+        assert_eq!(message["task"], task);
+        assert!(message["change"].is_null());
+        let id = message["id"].as_str().unwrap();
+        assert!(repo
+            .run(&["message", "list", "--as", "worker"])
+            .contains(&link));
+        let listed = repo.run(&["message", "list", "--as", "worker", "--json"]);
+        let list: serde_json::Value = serde_json::from_str(&listed).unwrap();
+        assert_eq!(list["data"]["items"][0]["task"], task);
+        assert!(repo
+            .run(&["message", "read", id, "--as", "worker"])
+            .contains(&link));
+        let read = repo.run(&["message", "read", id, "--as", "worker", "--json"]);
+        let report: serde_json::Value = serde_json::from_str(&read).unwrap();
+        assert_eq!(report["data"]["items"][0]["messages"][0]["task"], task);
+    }
+}
+
+#[test]
+fn messages_refuse_unknown_incomplete_or_conflicting_task_links_before_writing() {
+    let repo = Repo::new();
+    let (task, _) = repo.start();
+    for args in [
+        vec!["--task", &task[..8]],
+        vec!["--task", "Z00000000000000000000"],
+        vec!["--change", "Z00000000000000000000"],
+        vec!["--task", &task, "--change", &task],
+    ] {
+        let out = repo
+            .cmd(&["message", "send", "--to", "worker", "-m", "bad"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+    }
+    let inbox = repo.run(&["message", "list", "--as", "worker", "--json"]);
+    let report: serde_json::Value = serde_json::from_str(&inbox).unwrap();
+    assert_eq!(report["data"]["items"], serde_json::json!([]));
+}
+
+#[test]
 fn standalone_task_worktree_and_main_checkout_share_messages() {
     let mut repo = Repo::new();
     let (_, worktree) = repo.start();

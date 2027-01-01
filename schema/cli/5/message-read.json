@@ -79,6 +79,12 @@
         "repo": {
           "$ref": "#/$defs/Repo"
         },
+        "task": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "text": {
           "type": "string"
         },

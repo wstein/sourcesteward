@@ -13,6 +13,9 @@ fn visit(value: &mut Value, closed: bool) {
                             && matches!(k.as_str(), "depth" | "limit" | "timeout");
                         let optional_stack = fields.contains_key("worktrees")
                             && matches!(k.as_str(), "kind" | "depth" | "stack");
+                        let optional_task = fields.contains_key("reply_to")
+                            && fields.contains_key("read_by")
+                            && k.as_str() == "task";
                         let optional_evidence = fields.contains_key("comment_id")
                             && fields.contains_key("review_id")
                             && matches!(k.as_str(), "comment_id" | "review_id");
@@ -20,6 +23,7 @@ fn visit(value: &mut Value, closed: bool) {
                             && !optional_scan
                             && !optional_stack
                             && !optional_evidence
+                            && !optional_task
                     })
                     .cloned()
                     .collect();
