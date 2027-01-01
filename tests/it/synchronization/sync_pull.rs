@@ -1364,3 +1364,103 @@ fn sync_pin_restore_ignores_an_untracked_path_unchanged_in_both_saved_layers() {
     assert_eq!(head(&d), before);
     assert_eq!(d.w.git(&d.ws, &["rev-parse", pin]), oid);
 }
+
+#[test]
+fn a_sync_pin_never_follows_a_reused_worktree_registration() {
+    let d = diverged();
+    d.w.git(&d.ws, &["checkout", "--detach"]);
+    let old = d.w.p("old/side");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    d.w.git(&d.ws, &["worktree", "add", old.to_str().unwrap(), "main"]);
+    let old_admin = d.w.git(&old, &["rev-parse", "--absolute-git-dir"]);
+    std::fs::write(old.join("base.txt"), b"original edits\n").unwrap();
+    let killed = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .fixture_env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", &d.w.home)
+        .env("STW_TEST_JOURNAL_NO_FSYNC", "1")
+        .env("STW_UNDO_KILL_AT", "autostash-before-publish")
+        .current_dir(&old)
+        .args(["sync", "--rebase", "--autostash", "--json", "--root"])
+        .arg(&old)
+        .output()
+        .unwrap();
+    assert!(killed.status.code().is_none(), "{killed:?}");
+    let pin = d.w.git(
+        &old,
+        &["for-each-ref", "--format=%(refname)", "refs/stw/autostash/"],
+    );
+    assert!(pin.starts_with("refs/stw/autostash/sync-"), "{pin}");
+    let oid = d.w.git(&old, &["rev-parse", &pin]);
+    assert_eq!(d.w.git(&old, &["status", "--porcelain"]), "");
+    d.w.git(&d.ws, &["worktree", "remove", old.to_str().unwrap()]);
+    let fresh = d.w.p("new/side");
+    std::fs::create_dir_all(fresh.parent().unwrap()).unwrap();
+    d.w.git(
+        &d.ws,
+        &[
+            "worktree",
+            "add",
+            "-qb",
+            "fresh",
+            fresh.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    let new_admin = d.w.git(&fresh, &["rev-parse", "--absolute-git-dir"]);
+    assert_eq!(
+        old_admin, new_admin,
+        "Git must actually reuse the registration"
+    );
+    std::fs::write(fresh.join("other"), b"foreign\n").unwrap();
+    d.w.git(&fresh, &["add", "other"]);
+    d.w.git(&fresh, &["commit", "-qm", "foreign branch"]);
+    let before_head = d.w.git(&fresh, &["rev-parse", "HEAD"]);
+    let before_index = std::fs::read(PathBuf::from(&new_admin).join("index")).unwrap();
+    let before_refs = d.w.git(
+        &fresh,
+        &["for-each-ref", "--format=%(refname) %(objectname)"],
+    );
+    let before_file = std::fs::read(fresh.join("base.txt")).unwrap();
+    let invoke = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+            .fixture_env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", &d.w.home)
+            .current_dir(&fresh)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let advice = invoke(&["pull", "--dry-run"]);
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&advice.stdout),
+        String::from_utf8_lossy(&advice.stderr)
+    );
+    assert!(
+        !text.contains(&format!("stw edits restore {pin}")),
+        "{text}"
+    );
+    for args in [
+        vec!["edits", "restore", &pin, "--dry-run", "--json"],
+        vec!["edits", "restore", &pin, "--json"],
+    ] {
+        let output = invoke(&args);
+        assert!(!output.status.success(), "{args:?}: {output:?}");
+        assert_eq!(std::fs::read(fresh.join("base.txt")).unwrap(), before_file);
+        assert_eq!(
+            std::fs::read(PathBuf::from(&new_admin).join("index")).unwrap(),
+            before_index
+        );
+        assert_eq!(d.w.git(&fresh, &["rev-parse", "HEAD"]), before_head);
+        assert_eq!(d.w.git(&fresh, &["rev-parse", &pin]), oid);
+        assert_eq!(
+            d.w.git(
+                &fresh,
+                &["for-each-ref", "--format=%(refname) %(objectname)"]
+            ),
+            before_refs
+        );
+    }
+}
