@@ -5790,3 +5790,52 @@ fn f06e_fix_ref_that_matches_an_object_prefix_is_not_guessed() {
     f.git(&f.root, &["branch", prefix, &f.head]);
     assert_ambiguous_fix_is_refused(&f, &finding, prefix);
 }
+
+#[test]
+#[cfg(unix)]
+fn f06b_unreadable_commit_is_not_used_as_a_fix() {
+    use std::os::unix::fs::PermissionsExt;
+    let (f, finding, _) = f04_active_fix();
+    let tree = f.git(&f.root, &["rev-parse", "HEAD^{tree}"]);
+    let corrupt = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &f.head,
+            "-m",
+            "unreadable fixture",
+        ],
+    );
+    let object = f
+        .root
+        .join(".git/objects")
+        .join(&corrupt[..2])
+        .join(&corrupt[2..]);
+    assert!(object.is_file(), "fixture needs a loose object");
+    std::fs::set_permissions(&object, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::write(&object, b"invalid compressed object").unwrap();
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let review = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let objects = f.git(&f.root, &["count-objects", "-v"]);
+    let output = f.stw(
+        &f.author,
+        "author",
+        &[
+            "review", "address", &finding, "--commit", &corrupt, "--json",
+        ],
+    );
+    assert!(!output.status.success(), "{output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains("readable Record"),
+        "{error}"
+    );
+    assert_eq!(f.git(&f.root, &["count-objects", "-v"]), objects);
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        review
+    );
+}
