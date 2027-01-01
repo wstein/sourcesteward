@@ -262,7 +262,9 @@ impl Report {
             Ok(r) => r,
             Err(e) => return self.line(label, Err(e)),
         };
-        let result = match active(&r) {
+        let active = active(&r);
+        let can_descend = matches!(&active, Ok(false));
+        let result = match active {
             Ok(true) => Err(blocked("active Task checkout is protected")),
             Err(error) => Err(error),
             Ok(false) => update(root, pin, preview),
@@ -276,7 +278,7 @@ impl Report {
             }
             Err(_) => println!("  could not inspect Preserved Edits; run stw edits list"),
         }
-        if !recursive {
+        if !recursive || !can_descend {
             return;
         }
         // Read after the parent step: a fast-forward can change the recorded commits.
