@@ -1,6 +1,6 @@
 // The Task log: which group a Task stands in, which day, and what the filter keeps. No state is derived here.
 import type { Overview, TaskState, WebEnds, WebTask } from "./api.gen.ts";
-import { SHOWN, type Entry } from "./model.ts";
+import { SHOWN, rowKey, type Entry } from "./model.ts";
 
 export const LOG_STATES = [["open", "Open"], ["on-stream", "On Stream"], ["finished", "Finished"], ["landed", "Landed"], ["abandoned", "Abandoned"]] as const;
 export type LogState = (typeof LOG_STATES)[number][0];
@@ -91,6 +91,9 @@ function matches(task: WebTask, filter: Filter): boolean {
         || !!task.record?.startsWith(q);
 }
 
+/** The time whose day heads a row: that of its stack where it stands in one, else its own. */
+export const placedAt = (entry: Entry): number | null => entry.placed === undefined ? dayTime(entry.task) : entry.placed;
+
 export interface Group { key: LogGroup; title: string; entries: Entry[] }
 
 /** The groups that have a row, each newest first; rows without a time last, then by ID. */
@@ -100,8 +103,33 @@ export function log(overview: Overview, filter: Filter): Group[] {
         .filter(entry => matches(entry.task, filter))
         .sort((a, b) => (dayTime(b.task) ?? -1) - (dayTime(a.task) ?? -1) || a.task.id.localeCompare(b.task.id, "en"));
     return (Object.keys(GROUP_TITLES) as LogGroup[])
-        .map(key => ({ key, title: GROUP_TITLES[key], entries: found.filter(e => groupOf(e.task) === key) }))
+        .map(key => {
+            const entries = found.filter(e => groupOf(e.task) === key);
+            return { key, title: GROUP_TITLES[key], entries: key === "open" ? stacked(entries) : entries };
+        })
         .filter(group => group.entries.length);
+}
+
+/** The Tasks of a stack stand together, each above the one it stands on, at the place of the youngest of them.
+ * `entries` are the open ones, the youngest first. */
+function stacked(entries: Entry[]): Entry[] {
+    const listed = new Map(entries.map(entry => [rowKey(entry), entry]));
+    const above = new Map<Entry, Entry[]>();
+    const roots = entries.filter(entry => {
+        const below = entry.task.base?.task;
+        const under = below ? listed.get(entry.repo.key + "/" + below) : undefined;
+        if (under) above.set(under, [...above.get(under) ?? [], entry]);
+        return !under;
+    });
+    const youngest = (entry: Entry): number =>
+        Math.max(dayTime(entry.task) ?? -1, ...(above.get(entry) ?? []).map(youngest));
+    const byAge = (some: Entry[]) => [...some].sort((a, b) => youngest(b) - youngest(a));
+    const order = (entry: Entry): Entry[] => [...byAge(above.get(entry) ?? []).flatMap(order), entry];
+    return byAge(roots).flatMap(root => {
+        const stack = order(root), at = youngest(root);
+        // A stack stands under one day.
+        return stack.length > 1 ? stack.map(entry => ({ ...entry, placed: at < 0 ? null : at })) : stack;
+    });
 }
 
 export const rows = (groups: Group[]) => groups.reduce((sum, group) => sum + group.entries.length, 0);

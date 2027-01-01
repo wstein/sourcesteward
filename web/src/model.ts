@@ -32,7 +32,8 @@ export const SHOWN: Record<TaskState, Shown | null> = {
     abandoned: null,
 };
 
-export interface Entry { repo: WebRepository; task: WebTask }
+/** `placed`: the time a row of a stack stands at, which is not its own. */
+export interface Entry { repo: WebRepository; task: WebTask; placed?: number | null }
 export interface Group { key: string; title: string; entries: Entry[]; repo?: WebRepository }
 
 /** A row is a Task in one served folder: clones of one repository share its ID and its Task IDs. */

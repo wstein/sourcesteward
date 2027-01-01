@@ -6,7 +6,7 @@
     import { focus } from "./focus.svelte.ts";
     import { folds } from "./folds.svelte.ts";
     import { limits } from "./layout.ts";
-    import { clock, day, dayTime, ended, log, LOGGED, onDemand, recordHint, withEnds, type Filter, type Group } from "./log.ts";
+    import { clock, day, dayTime, ended, log, LOGGED, onDemand, placedAt, recordHint, withEnds, type Filter, type Group } from "./log.ts";
     import { counted, countWhenSeen } from "./counts.svelte.ts";
     import { number, numbers, partial, people, series } from "./model.ts";
     import { address, format, formatRecords, records } from "./route.ts";
@@ -56,7 +56,7 @@
             left -= entries.length;
             let last = "";
             const lines = entries.map(entry => {
-                const heading = day(dayTime(entry.task));
+                const heading = day(placedAt(entry));
                 const first = heading !== last;
                 last = heading;
                 return { entry, heading: first ? heading : "" };

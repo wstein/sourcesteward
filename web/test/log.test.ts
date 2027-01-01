@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Overview, WebRepository, WebTask } from "../src/api.gen.ts";
-import { NO_FILTER, date, dayTime, log, onDemand, outcome, recordHint, rows, stateWords, withEnds, type LogTask } from "../src/log.ts";
+import { NO_FILTER, date, dayTime, log, onDemand, placedAt, outcome, recordHint, rows, stateWords, withEnds, type LogTask } from "../src/log.ts";
 import { open } from "../src/model.ts";
 import { formatLog, parseLog } from "../src/route.ts";
 
 const task = (id: string, state: WebTask["state"], more: Partial<LogTask> = {}): LogTask => ({
     id, short: id, title: "Title " + id, state, since: null, holder: null, stream: "main", worktree: null,
-    created_at: null, claimed_at: null, copied: false, records: null, record: null, record_at: null,
+    created_at: null, claimed_at: null, copied: false, records: null, base: null, record: null, record_at: null,
     activity: [], author: null, tool: null, work: null, ...more,
 });
 const repo = (name: string, tasks: WebTask[]): WebRepository => ({
@@ -154,4 +154,45 @@ test("copies are named at the Record of a row and on the page of an ended Task",
     assert.equal(stateWords(task("x", "on-stream", { copied: true })), "On main as copies, not finished");
     assert.equal(stateWords(task("x", "on-stream")), "On main, not finished");
     assert.equal(stateWords(task("x", "landed", { copied: true })), "Landed as copies");
+});
+
+test("a stack stands together at the place of its youngest Record, the upper Task above", () => {
+    const on = (below: string) => ({ commit: "a".repeat(40), on_stream: true, task: below });
+    const some = { ...overview, repositories: [repo("a", [
+        task("low", "in-work", { record_at: 100 }), task("other", "in-work", { record_at: 200 }),
+        task("top", "in-work", { record_at: 50, base: on("low") }), task("young", "in-work", { record_at: 300 }),
+        task("side", "in-work", { record_at: 400, base: on("low") }),
+    ])] };
+    const found = log(some, NO_FILTER)[0].entries;
+    assert.deepEqual(found.map(entry => entry.task.id), ["side", "top", "low", "young", "other"]);
+    assert.deepEqual(found.map(entry => entry.placed), [400, 400, 400, undefined, undefined]);
+});
+
+const onTop = (below: string) => ({ commit: "a".repeat(40), on_stream: true, task: below });
+const listed = (...repositories: WebRepository[]) => log({ ...overview, repositories }, NO_FILTER);
+
+test("a stack is one repository's: the same ID in another is no Task to stand on", () => {
+    const [open] = listed(repo("a", [task("top", "in-work", { record_at: 50, base: onTop("low") }), task("other", "in-work", { record_at: 200 })]),
+        repo("b", [task("low", "in-work", { record_at: 100 })]));
+    assert.deepEqual(open.entries.map(entry => [entry.task.id, entry.placed]), [["other", undefined], ["low", undefined], ["top", undefined]]);
+});
+
+test("only the open Tasks stand together; History and Abandoned keep their order", () => {
+    for (const state of ["landed", "abandoned"] as const) {
+        const [group] = listed(repo("a", [task("low", state, { record_at: 300 }), task("other", state, { record_at: 200 }),
+            task("top", state, { record_at: 100, base: onTop("low") })]));
+        assert.deepEqual(group.entries.map(entry => [entry.task.id, entry.placed]), [["low", undefined], ["other", undefined], ["top", undefined]]);
+    }
+});
+
+test("of two Tasks above one, the one with the youngest work above it comes first", () => {
+    const [open] = listed(repo("a", [task("low", "in-work", { record_at: 10 }), task("side", "in-work", { record_at: 60, base: onTop("low") }),
+        task("top", "in-work", { record_at: 50, base: onTop("low") }), task("up", "in-work", { record_at: 500, base: onTop("top") })]));
+    assert.deepEqual(open.entries.map(entry => entry.task.id), ["up", "top", "side", "low"]);
+});
+
+test("a row of a stack stands under the day of the stack, another under its own", () => {
+    const [open] = listed(repo("a", [task("low", "in-work", { record_at: 100 }), task("top", "in-work", { record_at: 400, base: onTop("low") }),
+        task("alone", "in-work", { record_at: 200 })]));
+    assert.deepEqual(open.entries.map(placedAt), [400, 400, 200]);
 });
