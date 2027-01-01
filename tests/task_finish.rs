@@ -2560,6 +2560,88 @@ impl Repo {
 }
 
 #[test]
+fn task_watch_wait_needs_the_requested_fact_on_the_requested_task() {
+    let repo = Repo::new();
+    let task = repo.run(&["task", "create", "planned"]);
+    let other = repo.run(&["task", "create", "different"]);
+    repo.run(&["task", "start", &other]);
+    repo.watch_tasks(&["--once"]);
+    let out = repo
+        .cmd(&[
+            "watch",
+            "--tasks",
+            "--until-event",
+            &format!("task-started:{task},task-finished:{other},task-holder-changed:{other}"),
+            "--timeout",
+            "1s",
+            "--state-dir",
+        ])
+        .arg(repo.1.path().join("task-cursor"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+}
+
+#[test]
+fn task_watch_wait_for_an_already_finished_task_with_a_new_or_used_cursor() {
+    let mut repo = Repo::new();
+    let main = repo.0.clone();
+    let id = repo.run(&["task", "create", "late waiter"]);
+    let info: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &id, "--json"])).unwrap();
+    repo.0 = info["worktree"].as_str().unwrap().into();
+    repo.git(&["commit", "--allow-empty", "-m", "ready"]);
+    repo.run(&["task", "finish", "--save"]);
+    repo.0 = main;
+    let refs = repo.git(&["show-ref"]);
+    let wait = |kind: &str| {
+        repo.watch_tasks(&["--until-event", &format!("{kind}:{id}"), "--timeout", "1s"])
+    };
+    let initial = wait("task-finished");
+    assert_eq!(initial.len(), 1);
+    assert_eq!(initial[0]["kind"], "task-snapshot");
+    for kind in [
+        "task-created",
+        "task-started",
+        "task-finished",
+        "task-saved",
+    ] {
+        assert!(wait(kind).is_empty(), "{kind}");
+    }
+    assert_eq!(repo.git(&["show-ref"]), refs);
+}
+
+#[test]
+fn task_watch_wait_accepts_an_event_already_printed_by_once() {
+    let repo = Repo::new();
+    repo.watch_tasks(&["--once"]);
+    let id = repo.run(&["task", "create", "seen once"]);
+    repo.run(&["task", "start", &id]);
+    assert_eq!(repo.watch_tasks(&["--once"]).len(), 3);
+    let kind = format!("task-started:{id}");
+    assert!(repo
+        .watch_tasks(&["--until-event", &kind, "--timeout", "1s"])
+        .is_empty());
+}
+
+#[test]
+fn task_watch_wait_counts_a_reprinted_holder_event_without_a_state_predicate() {
+    let repo = Repo::new();
+    let cursor = repo.1.path().join("task-cursor");
+    repo.watch_tasks(&["--once"]);
+    let before = std::fs::read(cursor.join("state.json")).unwrap();
+    let task = repo.run(&["task", "create", "pending stdout"]);
+    repo.run(&["task", "start", &task]);
+    let first = repo.watch_tasks(&["--once"]);
+    assert_eq!(first[2]["kind"], "task-holder-changed");
+    std::fs::write(cursor.join("state.json"), before).unwrap();
+    let replayed = repo.watch_tasks(&["--until-event", "task-holder-changed", "--timeout", "1s"]);
+    assert_eq!(replayed, first);
+    assert!(repo.watch_tasks(&["--once"]).is_empty());
+}
+
+#[test]
 fn task_watch_preserves_intermediate_steps_and_resumes_after_wait() {
     let mut repo = Repo::new();
     let main = repo.0.clone();
@@ -2696,6 +2778,14 @@ fn task_watch_uses_the_stored_lifecycle_and_never_a_commit_subject() {
     assert_eq!(events[0]["kind"], "task-landed");
     assert_eq!(events[0]["details"]["task"], task);
     assert_eq!(events[0]["details"]["state"], tip);
+    assert!(repo
+        .watch_tasks(&[
+            "--until-event",
+            &format!("task-landed:{task}"),
+            "--timeout",
+            "1s"
+        ])
+        .is_empty());
     assert!(repo.watch_tasks(&["--once"]).is_empty());
 }
 
@@ -2744,4 +2834,67 @@ fn task_watch_a_damaged_task_keeps_the_whole_cycle_pending() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0]["details"]["task"], id);
     assert!(repo.watch_tasks(&["--once"]).is_empty());
+}
+
+#[test]
+fn task_watch_proof_filters_other_tasks() {
+    let mut repo = Repo::new();
+    let main = repo.0.clone();
+    let a = repo.run(&["task", "create", "waiting"]);
+    let b = repo.run(&["task", "create", "other"]);
+    repo.watch_tasks(&["--once"]);
+    let info: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &b, "--json"])).unwrap();
+    repo.0 = info["worktree"].as_str().unwrap().into();
+    repo.git(&["commit", "--allow-empty", "-m", "ready"]);
+    repo.run(&["task", "finish", "--save"]);
+    repo.0 = main;
+    let out = repo
+        .cmd(&[
+            "watch",
+            "--tasks",
+            "--until-event",
+            &format!("task-finished:{a}"),
+            "--timeout",
+            "1s",
+            "--state-dir",
+        ])
+        .arg(repo.1.path().join("task-cursor"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4), "{out:?}");
+    let printed = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        printed.contains("task-finished") && printed.contains(&b),
+        "{printed}"
+    );
+}
+
+#[test]
+fn task_watch_proof_requires_the_finished_record() {
+    let mut repo = Repo::new();
+    let main = repo.0.clone();
+    let id = repo.run(&["task", "create", "broken finish"]);
+    repo.watch_tasks(&["--once"]);
+    let info: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &id, "--json"])).unwrap();
+    repo.0 = info["worktree"].as_str().unwrap().into();
+    repo.git(&["commit", "--allow-empty", "-m", "one"]);
+    let missing = repo.git(&["rev-parse", "HEAD"]);
+    repo.git(&["commit", "--allow-empty", "-m", "two"]);
+    repo.run(&["task", "finish"]);
+    repo.0 = main;
+    let path = repo
+        .0
+        .join(".git/objects")
+        .join(&missing[..2])
+        .join(&missing[2..]);
+    std::fs::remove_file(path).unwrap();
+    let out = repo
+        .cmd(&["watch", "--tasks", "--once", "--state-dir"])
+        .arg(repo.1.path().join("task-cursor"))
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success() && error.contains(&missing), "{out:?}");
 }
