@@ -1,4 +1,5 @@
-<!-- The overview on the left, the Task or the Task log the address names on the right. The server says what is true. -->
+<!-- The open work on the left, on the right the page the address names, the Tasks without one. The server says what is
+     true. -->
 <script lang="ts">
     import { prefixed } from "./prefix.ts";
     import { onMount } from "svelte";
@@ -15,7 +16,7 @@
     import Records from "./Records.svelte";
     import RecordsFilter from "./RecordsFilter.svelte";
     import RecordView from "./RecordView.svelte";
-    import { files, formatFiles, formatLog, formatRecords, parse, parseFiles, parseLog, parseRecords, records, switched } from "./route.ts";
+    import { files, filesPage, formatFiles, formatLog, formatRecords, parse, parseChooser, parseFiles, parseLog, parseRecords, records, recordsPage, shownRepo, switched, type Chooser } from "./route.ts";
     import Row from "./Row.svelte";
     import TaskView from "./TaskView.svelte";
     import Waits from "./Waits.svelte";
@@ -43,11 +44,15 @@
     let browsed = $state(parseFiles(location.hash));
     // Where "Go to" leads, told by the list.
     let jumps = $state.raw<{ name: string; record: string }[]>([]);
-    // The repository whose pages the second line leads to. A change of it changes no other page.
-    const REPO_KEY = "stw-overview-repository";
-    // svelte-ignore state_referenced_locally
-    let chosen = $state(graph?.repo ?? browsed?.repo ?? route?.repo ?? (() => { try { return localStorage.getItem(REPO_KEY); } catch { return null; } })() ?? "");
-    const repository = $derived(overview?.repositories.find(repo => repo.key === chosen) ?? overview?.repositories[0]);
+    let choosing = $state(parseChooser(location.hash));
+    // The repository a person chose, empty for all of them. A page that names one does not change the choice.
+    const REPO_KEY = "stw-monitor-repository";
+    let chosen = $state((() => { try { return localStorage.getItem(REPO_KEY) ?? ""; } catch { return ""; } })());
+    const served = $derived(overview?.repositories.map(repo => repo.key) ?? []);
+    const shown = $derived(shownRepo(served, (route ?? graph ?? browsed)?.repo, chosen));
+    const repository = $derived(overview?.repositories.find(repo => repo.key === shown));
+    // The Tasks list those of the chosen repository alone.
+    const listed = $derived(overview && repository ? { ...overview, repositories: [repository] } : overview);
     function select(key: string) {
         chosen = key;
         try { localStorage.setItem(REPO_KEY, key); } catch { /* not remembered */ }
@@ -55,10 +60,15 @@
     function choosePage(key: string) {
         select(key);
         // Only a page of a repository moves with it; its own filter stays as it is.
-        if (graph) location.hash = formatRecords(switched(graph, key));
-        if (browsed) location.hash = formatFiles(files(key));
+        if (graph) location.hash = key ? formatRecords(switched(graph, key)) : "#records";
+        else if (browsed) location.hash = filesPage(key);
+        else if (choosing) location.hash = pageOf(choosing, key);
+        else if (route) location.hash = logAddress;
         drawer = false;
     }
+    const pageOf = (page: Chooser, key: string) => page === "records" ? recordsPage(key) : filesPage(key);
+    // With one repository there is nothing to choose.
+    $effect(() => { if (choosing && served.length === 1) location.replace(pageOf(choosing, served[0])); });
     // The head line leads back to the filter that was last shown.
     let logAddress = $state(formatLog(parseLog(location.hash) ?? NO_FILTER));
     // How often the server told of a change: what is open reads again.
@@ -76,12 +86,13 @@
         filter = parseLog(location.hash);
         graph = parseRecords(location.hash);
         browsed = parseFiles(location.hash);
-        const named = graph ?? browsed ?? route;
-        if (named) select(named.repo);
+        choosing = parseChooser(location.hash);
         if (filter) logAddress = formatLog(filter);
         drawer = false;
     }
 
+    // The Tasks are the start page: every address that names no other page leads to them.
+    const log = $derived(route || graph || browsed || choosing ? null : filter ?? NO_FILTER);
     const work = $derived(overview ? entries(overview) : []);
     const grouped = $derived(groups(work, order, now));
 
@@ -131,31 +142,33 @@
     });
 </script>
 
-<svelte:head><title>{NAME} · {route ? route.task.slice(0, 4) : graph ? "Records" : browsed ? "Files" : filter ? "Tasks" : "Overview"}</title></svelte:head>
+<svelte:head><title>{NAME} · {route ? route.task.slice(0, 4) : graph || choosing === "records" ? "Records" : browsed || choosing ? "Files" : "Tasks"}</title></svelte:head>
 <svelte:window onhashchange={navigate} onkeydown={event => { if (event.key === "Escape") drawer = false; }} />
 
 <div class="toolbar">
-    <div class="bar-row">
+    <div class="bar-row nav-row">
         <span class="app-name">{NAME}{overview?.workspace && overview.repositories.length > 1 ? " · " + overview.workspace : ""}</span>
-        <nav class="pages" aria-label="Workspace">
-            <a href="#overview" aria-current={filter || graph || browsed ? undefined : "page"}>Overview</a>
-            <a href={logAddress} aria-current={filter ? "page" : undefined}>Tasks</a>
-        </nav>
-    </div>
-    {#if repository}
-        <div class="bar-row repo-row">
-            <span class="repo-name" title="Repository">{repository.name}</span>
-            <nav class="repo-pages" aria-label="Repository">
-                <a href={formatRecords(records(repository.key))} aria-current={graph ? "page" : undefined}>Records</a>
-                <a href={formatFiles(files(repository.key))} aria-current={browsed ? "page" : undefined}>Files</a>
+        {#if overview?.repositories.length}
+            <nav class="repo-nav" aria-label="Repository">
+                {#if served.length > 1}
+                    <select class="repo-select" aria-label="Repository" value={shown} onchange={event => choosePage(event.currentTarget.value)}>
+                        <option value="">All repositories</option>
+                        {#each overview.repositories as repo (repo.key)}<option value={repo.key}>{repo.name}</option>{/each}
+                    </select>
+                {:else}
+                    <span class="repo-name" title="Repository">{overview.repositories[0].name}</span>
+                {/if}
+                <a href={logAddress} aria-current={log ? "page" : undefined}>Tasks</a>
+                <a href={recordsPage(shown)} aria-current={graph || choosing === "records" ? "page" : undefined}>Records</a>
+                <a href={filesPage(shown)} aria-current={browsed || choosing === "files" ? "page" : undefined}>Files</a>
             </nav>
-        </div>
-    {/if}
-    {#if filter}<LogFilter {filter} />{/if}
+        {/if}
+    </div>
+    {#if log}<LogFilter filter={log} />{/if}
     {#if graph && !graph.record}<RecordsFilter at={graph} {jumps} />{/if}
 </div>
-<div id="shell" data-task={route || filter || graph || browsed ? "open" : "none"} data-side={folded ? "folded" : "shown"} data-drawer={drawer ? "open" : "closed"}>
-<nav id="side" aria-label="Overview">
+<div id="shell" data-side={folded ? "folded" : "shown"} data-drawer={drawer ? "open" : "closed"}>
+<nav id="side" aria-label="Active work">
 {#if trouble}
     <p class="side-note wait-warning" role="status">stw serve does not answer ({trouble}){overview ? "; this is what it said before" : ""}.</p>
 {/if}
@@ -166,8 +179,8 @@
     <Waits repos={overview.repositories} />
     <Fold id="work" title="Active Work · {work.length}">
         {#snippet end()}
-            <button type="button" class="side-fold" title="Hide the overview" aria-label="Hide the overview" onclick={() => fold(true)}>«</button>
-            <button type="button" class="drawer-close" title="Close the overview" aria-label="Close the overview" onclick={() => { drawer = false; }}>×</button>
+            <button type="button" class="side-fold" title="Hide the active work" aria-label="Hide the active work" onclick={() => fold(true)}>«</button>
+            <button type="button" class="drawer-close" title="Close the active work" aria-label="Close the active work" onclick={() => { drawer = false; }}>×</button>
         {/snippet}
         {#snippet extra()}
             <div class="side-order" role="group" aria-label="Order of the active work">
@@ -200,7 +213,7 @@
         </ul>
     </Fold>
     <Fold id="repos" title="Repositories" count={overview.repositories.length}>
-        <Repos repos={overview.repositories} selected={repository?.key} choose={choosePage} />
+        <Repos repos={overview.repositories} selected={shown} choose={choosePage} />
     </Fold>
     <p class="side-note version">stw {overview.version}. Not shown yet: {unavailable(overview.unavailable)}.</p>
 {/if}
@@ -210,12 +223,12 @@
 </svelte:boundary>
 </nav>
 <div class="side-buttons">
-    <button type="button" class="side-unfold" title="Show the overview" aria-label="Show the overview" onclick={() => fold(false)}>»</button>
-    <button type="button" class="side-open" title="Show the overview" aria-label="Show the overview" aria-expanded={drawer} onclick={() => { drawer = !drawer; }}>☰ Work</button>
+    <button type="button" class="side-unfold" title="Show the active work" aria-label="Show the active work" onclick={() => fold(false)}>»</button>
+    <button type="button" class="side-open" title="Show the active work" aria-label="Show the active work" aria-expanded={drawer} onclick={() => { drawer = !drawer; }}>☰ Work</button>
 </div>
 <main id="task">
     {#if route}
-        <p class="task-close"><a href="#overview">Close</a></p>
+        <p class="task-close"><a href={logAddress}>Close</a></p>
         {#key route.repo + "/" + route.task}
             <svelte:boundary>
                 <TaskView {route} {version} />
@@ -243,10 +256,17 @@
                 <p class="side-note wait-warning" role="alert">This page cannot show the answer of stw serve: {String(error)}</p>
             {/snippet}
         </svelte:boundary>
-    {:else if filter}
-        {#if overview}
+    {:else if choosing}
+        <h1 class="choose-title">{choosing === "records" ? "Records" : "Files"}: choose a repository</h1>
+        <ul class="choose-repo">
+            {#each overview?.repositories ?? [] as repo (repo.key)}
+                <li><a href={pageOf(choosing, repo.key)} onclick={() => select(repo.key)}>{repo.name}</a></li>
+            {/each}
+        </ul>
+    {:else if log}
+        {#if listed}
             <svelte:boundary>
-                <Log {overview} {filter} />
+                <Log overview={listed} filter={log} />
                 {#snippet failed(error)}
                     <p class="side-note wait-warning" role="alert">This page cannot show the answer of stw serve: {String(error)}</p>
                 {/snippet}
@@ -254,10 +274,6 @@
         {:else}
             <p class="side-note" role="status">{trouble ? "stw serve does not answer (" + trouble + ")." : "Reading…"}</p>
         {/if}
-    {:else if overview && repository && !work.length}
-        <p class="side-note">Nothing is open. See the <a href="#tasks">History of Tasks</a> or the <a href={formatRecords(records(repository.key))}>Records</a>.</p>
-    {:else}
-        <p class="side-note">Choose a Task to see its Records and files.</p>
     {/if}
 </main>
 </div>

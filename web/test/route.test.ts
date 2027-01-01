@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { address, format, formatRecords, parse, parseRecords, records, switched } from "../src/route.ts";
+import { address, format, formatRecords, parse, parseRecords, records, switched, filesPage, parseChooser, recordsPage, shownRepo } from "../src/route.ts";
 import { beyond, joined, lanes } from "../src/graph.ts";
 import { ago, clock, dayTitle, figure, mark, note, pairs, portion, unified, usable } from "../src/task.ts";
 import { markdown } from "../src/markdown.ts";
@@ -176,4 +176,24 @@ test("a list says when it does not reach the beginning of the history", () => {
     assert.equal(beyond({ cut: false, shallow: false }), "");
     assert.match(beyond({ cut: false, shallow: true }), /not in this clone/);
     assert.match(beyond({ cut: true, shallow: true }), /longer than is read/);
+});
+
+test("the repository of the head line is that of the page, else the chosen one, else all", () => {
+    const served = ["local-a", "local-b"];
+    assert.equal(shownRepo(served, undefined, ""), "");
+    assert.equal(shownRepo(served, undefined, "local-b"), "local-b");
+    assert.equal(shownRepo(served, "local-a", "local-b"), "local-a");
+    // A chosen repository that is gone stands for all of them.
+    assert.equal(shownRepo(served, undefined, "local-gone"), "");
+    assert.equal(shownRepo(["local-a"], undefined, ""), "local-a");
+});
+
+test("with all repositories the Records and the files lead to the choice, never into one of them", () => {
+    assert.equal(recordsPage(""), "#records");
+    assert.equal(filesPage(""), "#files");
+    assert.equal(parseChooser("#records"), "records");
+    assert.equal(parseChooser("#files"), "files");
+    for (const other of ["", "#tasks", "#records=local-a", "#files=local-a", "#overview"]) assert.equal(parseChooser(other), null, other);
+    assert.equal(parseRecords(recordsPage("local-a"))?.repo, "local-a");
+    assert.equal(parseRecords("#records"), null);
 });

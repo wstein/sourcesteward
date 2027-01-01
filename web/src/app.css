@@ -219,14 +219,21 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 .claim-tool[data-tool="grok"] { --tool: #0a0a0a; --sign: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%22-21.33%20-39.62%201066.67%201066.67%22%20fill=%22%23000%22%3E%3Cpath%20d=%22M395.5%20633.8L735.9%20381.1C752.6%20368.7%20776.5%20373.5%20784.4%20392.8C826.3%20494.3%20807.6%20616.3%20724.3%20700.0C641.0%20783.7%20525.2%20802.1%20419.2%20760.3L303.6%20814.1C469.5%20928.2%20671.0%20900.0%20796.9%20773.3C896.8%20672.8%20927.7%20535.9%20898.8%20412.5L899.0%20412.7C857.1%20231.4%20909.4%20158.9%201016.4%2010.6C1018.9%207.1%201021.5%203.6%201024%200L883.1%20141.7V141.2L395.4%20633.9%22/%3E%3Cpath%20d=%22M325.2%20695.3C206.1%20580.8%20226.7%20403.8%20328.3%20301.7C403.4%20226.1%20526.5%20195.3%20634.0%20240.6L749.5%20187.0C728.7%20171.9%20702.0%20155.6%20671.4%20144.2C533.2%2087.0%20367.7%20115.5%20255.3%20228.4C147.2%20337.1%20113.2%20504.2%20171.6%20646.8C215.2%20753.4%20143.7%20828.8%2071.7%20904.9C46.2%20931.9%2020.6%20958.9%200%20987.4L325.1%20695.3%22/%3E%3C/svg%3E"); }
 .claim-tool[data-tool="agy"] { --tool: #202124; --sign: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%2221.13%2021.46%20137.07%20137.07%22%20fill=%22%23000%22%3E%3Cpath%20d=%22M144.2%20149.1C151.7%20154.7%20163.0%20150.9%20152.7%20140.6C121.7%20110.6%20128.3%2028.1%2089.9%2028.1C51.4%2028.1%2058.0%20110.6%2027.1%20140.6C15.8%20151.9%2028.0%20154.7%2035.5%20149.1C64.6%20129.4%2062.7%2094.7%2089.9%2094.7C117.1%2094.7%20115.2%20129.4%20144.2%20149.1Z%22/%3E%3C/svg%3E"); }
 
-/* The head line over both columns: name, pages in a frame, and under it the filter of the Task log. */
+/* The head line over both columns: one row of navigation, and under it the filter of the page. */
 .toolbar { margin-block-end: .5rem; padding-block-end: .3rem; border-bottom: 1px solid var(--line); }
 .bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; }
 .bar-row + .bar-row { margin-top: .5rem; }
 .app-name { font-weight: 700; font-size: 1rem; }
-.pages { display: inline-flex; flex-wrap: wrap; gap: .15rem; padding: .18rem; border: 1px solid var(--line); border-radius: .65rem; background: var(--card); }
-.pages a { padding: .25rem .52rem; border: 1px solid transparent; border-radius: .45rem; color: var(--muted); font-weight: 600; font-size: .9rem; text-decoration: none; }
-.pages a[aria-current="page"] { background: #e3efe9; color: #193e33; border-color: #9eb8ac; box-shadow: 0 0 0 3px var(--ink); }
+/* The name, then the repository and its pages; where the room is short the line wraps between the two. */
+.nav-row { column-gap: .9rem; }
+.repo-nav { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; min-width: 0; padding-inline-start: .9rem; border-inline-start: 1px solid var(--line); }
+.repo-nav a { color: inherit; text-decoration: none; padding: .1rem 0; border-bottom: 2px solid transparent; }
+.repo-nav a[aria-current="page"] { border-bottom-color: currentColor; font-weight: 600; }
+.repo-nav a:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+/* Forced colours draw a transparent line as well; only the current page is underlined. */
+@media (forced-colors: active) { .repo-nav a:not([aria-current="page"]) { border-bottom-color: Canvas; } }
+.repo-select { font: inherit; font-weight: 600; color: inherit; max-width: 14rem; padding: .15rem .3rem; border: 1px solid var(--line); border-radius: .35rem; background: var(--card); }
+@media (max-width: 34rem) { .repo-nav { flex-basis: 100%; padding-inline-start: 0; border-inline-start: 0; } }
 .log-filter { font-size: .85rem; }
 .log-filter label { display: inline-flex; align-items: center; gap: .25rem; }
 .log-filter :is(input, button) { box-sizing: border-box; height: 1.75rem; padding-block: 0; }
@@ -550,12 +557,11 @@ a.side-change:focus-visible { outline: 2px solid var(--edge-more); outline-offse
 .diff-portion { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .3rem .5rem; }
 @media (max-width: 999px) {
   #shell, #shell[data-side="folded"] { display: block; }
-  #shell[data-task="none"] > #task, #shell[data-task="open"] > #side, .side-fold { display: none; }
+  #shell > #side, .side-fold { display: none; }
   #shell > #side { width: min(350px, 100%); }
-  #shell[data-task="open"][data-drawer="open"] > #side { display: block; position: fixed; z-index: 30; inset: 0 auto 0 0; overflow: auto; box-shadow: 0 0 2rem rgb(0 0 0 / .35); border-radius: 0; }
-  #shell[data-task="open"][data-drawer="open"] .drawer-close { display: block; margin-inline-start: auto; }
-  #shell > .side-buttons, #shell[data-side="folded"] > .side-buttons { display: none; }
-  #shell[data-task="open"] > .side-buttons { display: block; margin-block-end: .3rem; }
+  #shell[data-drawer="open"] > #side { display: block; position: fixed; z-index: 30; inset: 0 auto 0 0; overflow: auto; box-shadow: 0 0 2rem rgb(0 0 0 / .35); border-radius: 0; }
+  #shell[data-drawer="open"] .drawer-close { display: block; margin-inline-start: auto; }
+  #shell > .side-buttons, #shell[data-side="folded"] > .side-buttons { display: block; margin-block-end: .3rem; }
   .side-unfold { display: none; }
   .side-open { display: block; }
   .task-close { display: block; text-align: end; }
@@ -580,12 +586,10 @@ p { margin: 0; line-height: 1.5; }
   .side-meta > .side-age { display: none; }
 }
 
-/* The second line names the repository whose pages it holds; it reads as one level below the first. */
-.repo-row { border-top: 1px solid var(--line); padding-top: .35rem; }
 .repo-name { font-weight: 600; }
-.repo-pages { display: flex; gap: .75rem; }
-.repo-pages a { color: inherit; text-decoration: none; padding: .1rem 0; border-bottom: 2px solid transparent; }
-.repo-pages a[aria-current="page"] { border-bottom-color: currentColor; font-weight: 600; }
+.choose-title { font-size: 1rem; margin: .2rem 0 .5rem; }
+.choose-repo { list-style: none; margin: 0; padding: 0; }
+.choose-repo a { display: inline-block; padding: .35rem 0; color: inherit; font-weight: 600; }
 button.side-repo-name { font: inherit; color: inherit; background: none; border: 0; padding: 0; width: 100%; text-align: left; cursor: pointer; }
 button.side-repo-name[aria-pressed="true"] { box-shadow: none; font-weight: inherit; }
 .side-repo button.side-repo-name { align-items: center; }

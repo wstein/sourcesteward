@@ -78,6 +78,22 @@ export const records = (repo: string): RecordsRoute =>
 /** The same view of another repository: its filter stays, the Record of the first one is left. */
 export const switched = (at: RecordsRoute, repo: string): RecordsRoute => ({ ...at, repo, record: null });
 
+/** The page of the Records or of the files that names no repository: it lists those to choose from. */
+export type Chooser = "records" | "files";
+export const parseChooser = (hash: string): Chooser | null => hash === "#records" ? "records" : hash === "#files" ? "files" : null;
+
+/** The repository the pages of the head line belong to: that of the page where its address names one, else the
+ * chosen one. Empty for all of them, also where the chosen one is not served any more. */
+export function shownRepo(served: string[], named: string | undefined, chosen: string): string {
+    if (served.length === 1) return served[0];
+    const key = named ?? chosen;
+    return served.includes(key) ? key : "";
+}
+
+/** Where a page of a repository is, or where it is chosen when all are shown. */
+export const recordsPage = (repo: string) => repo ? formatRecords(records(repo)) : "#records";
+export const filesPage = (repo: string) => repo ? formatFiles(files(repo)) : "#files";
+
 /** Where the server answers about this Task. */
 export const address = (route: Pick<Route, "repo" | "task">) => "/api/v1/tasks/" + route.repo + "/" + route.task;
 
