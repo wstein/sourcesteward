@@ -9,7 +9,7 @@ export type Block =
     | { t: "hr" }
     | { t: "table"; head: Span[][]; rows: Span[][][] };
 
-const INLINE = /!\[([^\]]*)\]\([^()\s]*(?:\([^()]*\))?[^()]*\)|`([^`]+)`|\*\*([^*]+)\*\*|__([^_]+)__|\*([^*\s][^*]*)\*|\[([^\]]+)\]\(([^()\s]*(?:\([^()]*\))?)\)|(https?:\/\/[^\s<>()]+)/g;
+const INLINE = /\[!\[([^\]]*)\]\([^()\s]*(?:\([^()]*\))?[^()]*\)\]\(([^()\s]*(?:\([^()]*\))?)\)|!\[([^\]]*)\]\([^()\s]*(?:\([^()]*\))?[^()]*\)|`([^`]+)`|\*\*([^*]+)\*\*|__([^_]+)__|\*([^*\s][^*]*)\*|\[([^\]]+)\]\(([^()\s]*(?:\([^()]*\))?)\)|(https?:\/\/[^\s<>()]+)/g;
 
 /** Only web addresses become links. */
 const link = (text: string, href: string): Span =>
@@ -20,9 +20,10 @@ export function inline(text: string): Span[] {
     let at = 0;
     for (const found of text.matchAll(INLINE)) {
         if (found.index > at) out.push({ t: "text", s: text.slice(at, found.index) });
-        const [all, image, code, strong, under, em, label, href, bare] = found;
+        const [all, badge, target, image, code, strong, under, em, label, href, bare] = found;
         // A picture is not loaded: its name stands for it.
-        out.push(image !== undefined ? { t: "text", s: "[image: " + image + "]" } : code !== undefined ? { t: "code", s: code }
+        out.push(badge !== undefined ? link("[image: " + badge + "]", target!)
+            : image !== undefined ? { t: "text", s: "[image: " + image + "]" } : code !== undefined ? { t: "code", s: code }
             : strong ?? under ? { t: "strong", s: (strong ?? under)! }
                 : em !== undefined ? { t: "em", s: em }
                     : label !== undefined ? link(label, href!) : link(bare!, bare!));
