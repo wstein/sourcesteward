@@ -159,11 +159,8 @@ fn commit_refuses_replayed_records_without_the_worktree_reflog() {
     assert_eq!(stored_records(&r, &id), before);
 }
 
-#[test]
-fn finish_refuses_replay_when_saved_patches_do_not_match() {
+fn alter_task(r: &Repo, id: &str, update: impl FnOnce(&mut stw::task_storage::Task)) -> String {
     use stw::task_storage::{Document, Entry};
-    let mut r = Repo::new();
-    let (id, _) = replay_then_stream_catches_up(&mut r);
     let path = format!("tasks/{}/{id}.cbor", &id[..2]);
     let output = Command::new("git")
         .current_dir(&r.0)
@@ -179,7 +176,7 @@ fn finish_refuses_replay_when_saved_patches_do_not_match() {
     else {
         panic!("expected a Task");
     };
-    task.records.as_mut().unwrap().swap(0, 1);
+    update(&mut task);
     let file = r.1.path().join("altered-task");
     std::fs::write(&file, Entry::Task(task).bytes().unwrap()).unwrap();
     let oid = r.git(&["hash-object", "-w", file.to_str().unwrap()]);
@@ -205,6 +202,14 @@ fn finish_refuses_replay_when_saved_patches_do_not_match() {
     let original = r.git(&["rev-parse", "refs/stw/v2/state"]);
     let altered = r.git(&["commit-tree", &tree, "-p", &original, "-m", "test state"]);
     r.git(&["update-ref", "refs/stw/v2/state", &altered, &original]);
+    altered
+}
+
+#[test]
+fn finish_refuses_replay_when_saved_patches_do_not_match() {
+    let mut r = Repo::new();
+    let (id, _) = replay_then_stream_catches_up(&mut r);
+    let altered = alter_task(&r, &id, |task| task.records.as_mut().unwrap().swap(0, 1));
     let head = r.git(&["rev-parse", "HEAD"]);
     let output = r.cmd(&["task", "finish"]).output().unwrap();
     assert!(!output.status.success());
@@ -2531,4 +2536,212 @@ fn commit_takes_own_work_over_or_names_a_way_that_works() {
         s.head()
     };
     assert_eq!(stored_records(&s.repo, &s.task), [a, b]);
+}
+
+impl Repo {
+    fn watch_tasks(&self, args: &[&str]) -> Vec<serde_json::Value> {
+        let out = self
+            .cmd(&["watch", "--tasks", "--json", "--state-dir"])
+            .arg(self.1.path().join("task-cursor"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let report: serde_json::Value = serde_json::from_str(line).unwrap();
+                assert_eq!(report["command"], "watch");
+                report["data"].clone()
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn task_watch_preserves_intermediate_steps_and_resumes_after_wait() {
+    let mut repo = Repo::new();
+    let main = repo.0.clone();
+    let initial = repo.watch_tasks(&["--once"]);
+    assert_eq!(initial.len(), 1);
+    let id = repo.run(&["task", "create", "tiny"]);
+    let started: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &id, "--json"])).unwrap();
+    repo.0 = started["worktree"].as_str().unwrap().into();
+    repo.git(&["commit", "--allow-empty", "-m", "one"]);
+    repo.run(&["task", "finish", "--save"]);
+    repo.0 = main;
+    let refs = repo.git(&["show-ref"]);
+    let until = format!("task-saved:{id}");
+    let events = repo.watch_tasks(&["--until-event", &until, "--timeout", "2s"]);
+    let kinds: Vec<_> = events
+        .iter()
+        .map(|event| event["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "task-created",
+            "task-started",
+            "task-holder-changed",
+            "task-finished",
+            "task-holder-changed",
+            "task-saved"
+        ]
+    );
+    for event in &events {
+        assert_eq!(event["details"]["task"], id);
+        assert!(event["details"]["state"]
+            .as_str()
+            .is_some_and(|s| s.len() == 40));
+    }
+    assert_eq!(events[2]["details"]["holder"], "starter");
+    assert!(events[4]["details"]["holder"].is_null());
+    assert_eq!(events[5]["details"]["revision"], 1);
+    assert!(repo.watch_tasks(&["--once"]).is_empty());
+    assert_eq!(repo.git(&["show-ref"]), refs);
+    repo.run(&["task", "create", "later"]);
+    let next = repo.watch_tasks(&["--once"]);
+    assert_eq!(next.len(), 1);
+    assert_eq!(next[0]["kind"], "task-created");
+    assert_eq!(next[0]["seq"], events[5]["seq"].as_u64().unwrap() + 1);
+}
+
+#[test]
+fn task_watch_replays_a_partial_journal_append_inside_one_state_commit() {
+    let repo = Repo::new();
+    let dir = repo.1.path().join("task-cursor");
+    let id = repo.run(&["task", "create", "to resume"]);
+    repo.watch_tasks(&["--once"]);
+    let state = std::fs::read(dir.join("state.json")).unwrap();
+    repo.run(&["task", "start", &id]);
+    let first = repo.watch_tasks(&["--once"]);
+    assert_eq!(first.len(), 2);
+    let journal = dir.join("journal.jsonl");
+    let original = std::fs::read_to_string(&journal).unwrap();
+    // Simulate a stop after journalling the start, before the claim and state.
+    let partial = original.lines().take(2).collect::<Vec<_>>().join("\n") + "\n";
+    std::fs::write(&journal, partial).unwrap();
+    std::fs::write(dir.join("state.json"), state).unwrap();
+    let resumed = repo.watch_tasks(&["--once"]);
+    assert_eq!(resumed.len(), 2);
+    for (event, expected) in resumed.iter().zip(&first) {
+        assert_eq!(event["id"], expected["id"]);
+        assert_eq!(event["seq"], expected["seq"]);
+    }
+    assert!(repo.watch_tasks(&["--once"]).is_empty());
+    assert_eq!(std::fs::read_to_string(journal).unwrap().lines().count(), 3);
+}
+
+#[test]
+fn task_watch_rejects_a_rewind_and_another_selection_without_advancing() {
+    let repo = Repo::new();
+    let state = "refs/stw/v2/state";
+    let initial = repo.git(&["rev-parse", state]);
+    let task = repo.run(&["task", "create", "selected"]);
+    let baseline = repo.watch_tasks(&["--once", "--task", &task]);
+    assert_eq!(baseline[0]["kind"], "task-snapshot");
+    let cursor = repo.1.path().join("task-cursor");
+    let old = std::fs::read(cursor.join("state.json")).unwrap();
+    repo.run(&["task", "create", "unrelated"]);
+    assert!(!repo
+        .cmd(&["watch", "--tasks", "--once", "--state-dir"])
+        .arg(&cursor)
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert_eq!(std::fs::read(cursor.join("state.json")).unwrap(), old);
+    let tip = repo.git(&["rev-parse", state]);
+    repo.git(&["update-ref", state, &initial]);
+    let out = repo
+        .cmd(&["watch", "--tasks", "--once", "--task", &task, "--state-dir"])
+        .arg(&cursor)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert_eq!(std::fs::read(cursor.join("state.json")).unwrap(), old);
+    repo.git(&["update-ref", state, &tip]);
+    repo.run(&["task", "start", &task]);
+    let steps = repo.watch_tasks(&["--once", "--task", &task]);
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0]["kind"], "task-started");
+    assert_eq!(steps[1]["kind"], "task-holder-changed");
+    assert!(repo.watch_tasks(&["--once", "--task", &task]).is_empty());
+}
+
+#[test]
+fn task_watch_uses_the_stored_lifecycle_and_never_a_commit_subject() {
+    let repo = Repo::new();
+    let task = repo.run(&["task", "create", "delivery"]);
+    repo.watch_tasks(&["--once"]);
+    let state = "refs/stw/v2/state";
+    let head = repo.git(&["rev-parse", state]);
+    let fake = repo.git(&[
+        "commit-tree",
+        &format!("{state}^{{tree}}"),
+        "-p",
+        &head,
+        "-m",
+        &format!("Land Task {task}"),
+    ]);
+    repo.git(&["update-ref", state, &fake]);
+    assert!(repo.watch_tasks(&["--once"]).is_empty());
+    let tip = alter_task(&repo, &task, |task| {
+        task.lifecycle = stw::task_storage::Lifecycle::Landed
+    });
+    let events = repo.watch_tasks(&["--once"]);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["kind"], "task-landed");
+    assert_eq!(events[0]["details"]["task"], task);
+    assert_eq!(events[0]["details"]["state"], tip);
+    assert!(repo.watch_tasks(&["--once"]).is_empty());
+}
+
+#[test]
+fn task_watch_recovers_the_cursor_from_the_journal_if_the_state_file_is_lost() {
+    let repo = Repo::new();
+    repo.watch_tasks(&["--once"]);
+    let first = repo.run(&["task", "create", "seen"]);
+    assert_eq!(repo.watch_tasks(&["--once"])[0]["details"]["task"], first);
+    let next = repo.run(&["task", "create", "new"]);
+    std::fs::remove_file(repo.1.path().join("task-cursor/state.json")).unwrap();
+    let events = repo.watch_tasks(&["--once"]);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["kind"], "task-created");
+    assert_eq!(events[0]["details"]["task"], next);
+    assert!(repo.watch_tasks(&["--once"]).is_empty());
+}
+
+#[test]
+fn task_watch_a_damaged_task_keeps_the_whole_cycle_pending() {
+    let repo = Repo::new();
+    repo.watch_tasks(&["--once"]);
+    let state = "refs/stw/v2/state";
+    let id = repo.run(&["task", "create", "good"]);
+    let tip = repo.git(&["rev-parse", state]);
+    let other = repo.run(&["task", "create", "bad"]);
+    let broken = alter_task(&repo, &other, |task| {
+        task.id = stw::task_storage::Id([0; 13])
+    });
+    let dir = repo.1.path().join("task-cursor");
+    let out = repo
+        .cmd(&["watch", "--tasks", "--once", "--state-dir"])
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("journal.jsonl"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+    repo.git(&["update-ref", state, &tip, &broken]);
+    let events = repo.watch_tasks(&["--once"]);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["details"]["task"], id);
+    assert!(repo.watch_tasks(&["--once"]).is_empty());
 }
