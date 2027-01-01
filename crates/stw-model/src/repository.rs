@@ -338,15 +338,21 @@ record!(TaskSummary {
 pub struct CurrentTask {
     #[serde(flatten)]
     pub summary: TaskSummary,
-    pub head: String,
+    /// Null when this worktree has an unborn HEAD.
+    pub head: Option<String>,
     pub checkout_base: Option<String>,
     pub stream_tip: Option<String>,
     pub unrecorded: Option<Vec<String>>,
     pub rewritten_records: Option<usize>,
+    /// Saved Record IDs absent from the current HEAD history, including undone Records.
     pub missing_records: Vec<String>,
+    /// Missing Records removed by an undo in this Task worktree journal.
     pub undone_records: Vec<String>,
     pub review_impact: Option<String>,
+    /// Facts that impose no restriction on proceeding.
     pub info: Vec<String>,
+    /// Proceeding is possible but carries a relevant risk.
     pub warnings: Vec<String>,
+    /// Each reason names the operation that refuses the current state.
     pub blockers: Vec<String>,
 }

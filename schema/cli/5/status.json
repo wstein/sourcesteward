@@ -772,6 +772,7 @@
           ]
         },
         "blockers": {
+          "description": "Each reason names the operation that refuses the current state.",
           "items": {
             "type": "string"
           },
@@ -784,7 +785,11 @@
           ]
         },
         "head": {
-          "type": "string"
+          "description": "Null when this worktree has an unborn HEAD.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "holder": {
           "type": [
@@ -796,12 +801,14 @@
           "type": "string"
         },
         "info": {
+          "description": "Facts that impose no restriction on proceeding.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "missing_records": {
+          "description": "Saved Record IDs absent from the current HEAD history, including undone Records.",
           "items": {
             "type": "string"
           },
@@ -852,6 +859,7 @@
           ]
         },
         "undone_records": {
+          "description": "Missing Records removed by an undo in this Task worktree journal.",
           "items": {
             "type": "string"
           },
@@ -867,6 +875,7 @@
           ]
         },
         "warnings": {
+          "description": "Proceeding is possible but carries a relevant risk.",
           "items": {
             "type": "string"
           },

@@ -272,6 +272,23 @@ fn journaled_undo_is_visible_to_a_reader_without_write_access() {
 
 #[test]
 fn local_and_workspace_status_follow_the_same_envelope_contract() {
+    let published: Value =
+        serde_json::from_str(include_str!("../schema/cli/5/status.json")).unwrap();
+    let properties = &published["$defs"]["CurrentTask"]["properties"];
+    for field in [
+        "info",
+        "warnings",
+        "blockers",
+        "missing_records",
+        "undone_records",
+    ] {
+        assert!(
+            properties[field]["description"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty()),
+            "{field}"
+        );
+    }
     let contract = stw_model::schema::status(true);
     let validator = jsonschema::validator_for(&contract).unwrap();
     let fixture_json =
@@ -734,6 +751,8 @@ fn parity(situation: Situation, finish: bool) {
         }
         if situation == Unborn {
             assert!(data["data"]["task"]["head"].is_null(), "{data}");
+            let validator = jsonschema::validator_for(&stw_model::schema::status(true)).unwrap();
+            assert!(validator.is_valid(&data), "{:?}", validator.validate(&data));
         }
     });
 }
