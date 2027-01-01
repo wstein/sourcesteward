@@ -28,7 +28,7 @@
     const to = (id: string) => formatRecords({ ...at, record: id });
 </script>
 
-<p class="task-close"><a href={formatRecords({ ...at, record: null })}>← Records</a></p>
+<p class="task-close record-back"><a href={formatRecords({ ...at, record: null })}>← Records</a></p>
 {#if trouble}<p class="side-note wait-warning" role="status">{trouble}</p>{/if}
 {#if !page || page.record.id !== at.record}
     {#if !trouble}<p class="side-note" role="status">Reading Record…</p>{/if}

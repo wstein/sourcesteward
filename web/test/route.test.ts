@@ -149,3 +149,11 @@ test("many rows are laid out at once", () => {
     lanes(rows);
     assert.ok(performance.now() - started < 500);
 });
+
+test("every piece of a line knows the row it comes from, so it keeps that row's colour", () => {
+    const found = chain(["m", "a", "b"], ["b", "base"], ["a", "base"], ["base"]);
+    assert.deepEqual(found[0].lines.map(line => line.of), [0, 0]);
+    // The lane of the side branch is drawn for "b" below it, through the row of "a" and into the base.
+    assert.deepEqual(found[2].lines.filter(line => line.from === 1).map(line => line.of), [1, 1]);
+    assert.deepEqual(found[3].lines.map(line => line.of), [2, 1]);
+});

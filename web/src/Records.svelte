@@ -87,8 +87,12 @@
         const side = Math.sign(x(line.to) - at);
         return "M" + (at + side * 5) + " " + mid + "l" + side * 5 + " -3v6z";
     }
-    /** The lanes that run on above a row: what a line between two rows continues. */
-    const passing = (lane: Lane) => lane.lines.filter(line => line.half === "top").map(line => line.from);
+    /** The colour of a Task, for what belongs to it. */
+    const hue = (task: { id: string } | null | undefined) => {
+        const found = task && chip(task.id);
+        return found ? "--series-hue:" + found.hue + ";--series-lightness:" + found.lightness + "%" : undefined;
+    };
+    const below = (lane: Lane) => lane.lines.filter(line => line.half === "bottom");
     const heading = (rows: WebRecordRow[], index: number) =>
         !index || day(rows[index].time) !== day(rows[index - 1].time) ? dayTitle(day(rows[index].time)) : "";
 
@@ -132,23 +136,29 @@
                     <li class="record-day">
                         <span></span>
                         <svg class="record-graph" {width} height="30" aria-hidden="true">
-                            {#each passing(lane) as col}<path d="M{x(col)} 0V30" />{/each}
+                            {#each lane.lines.filter(line => line.half === "top") as line}
+                                {const task = $derived(found!.records[line.of].task)}
+                                <path d="M{x(line.from)} 0V30" data-series={task ? "" : undefined} style={hue(task)} />
+                            {/each}
                         </svg>
                         <span class="record-date">{head}</span>
                     </li>
                 {/if}
-                <li class="record-row" id="record-{row.id}" data-head={here || undefined} title={row.unassigned ? "Not assigned to this Task yet" : undefined}
+                <li class="record-row" id="record-{row.id}" data-head={here || undefined} data-series={row.task ? "" : undefined} style={hue(row.task)} title={row.unassigned ? "Not assigned to this Task yet" : undefined}
                     {@attach countWhenSeen({ key, source: "/api/v1/records/" + key + "/numbers" })}>
                     <span class="record-time" title={stamp(row.time)}>{clock(row.time)}</span>
                     <svg class="record-graph" {width} height={ROW} aria-hidden="true">
-                        {#each lane.lines as line}<path d={path(line)} />{/each}
-                        {#each lane.lines as line}<path class="record-arrow" d={arrow(lane, line)} />{/each}
+                        {#each lane.lines as line}
+                            {const task = $derived(found!.records[line.of].task)}
+                            <path d={path(line)} data-series={task ? "" : undefined} style={hue(task)} />
+                            <path class="record-arrow" d={arrow(lane, line)} data-series={task ? "" : undefined} style={hue(task)} />
+                        {/each}
                         {#if row.on_stream}
-                            <rect class="record-node" x={x(lane.col) - 4} y={ROW / 2 - 4} width="8" height="8" />
+                            <rect class="record-node" data-series={row.task ? "" : undefined} style={hue(row.task)} x={x(lane.col) - 4} y={ROW / 2 - 4} width="8" height="8" />
                         {:else}
-                            <circle class="record-node" data-unassigned={row.unassigned || undefined} cx={x(lane.col)} cy={ROW / 2} r="4.5" />
+                            <circle class="record-node" data-series={row.task ? "" : undefined} style={hue(row.task)} data-unassigned={row.unassigned || undefined} cx={x(lane.col)} cy={ROW / 2} r="4.5" />
                         {/if}
-                        {#if row.tip || here}<circle class="record-dot" cx={x(lane.col)} cy={ROW / 2} r="1.8" />{/if}
+                        {#if row.tip || here}<circle class="record-dot" data-series={row.task ? "" : undefined} style={hue(row.task)} cx={x(lane.col)} cy={ROW / 2} r="1.8" />{/if}
                     </svg>
                     <span class="record-head">
                         <button type="button" class="chevron" aria-expanded={opened === row.id} aria-label="Preview {row.id.slice(0, 7)}" onclick={() => { opened = opened === row.id ? "" : row.id; }}>{opened === row.id ? "⌄" : "›"}</button>
@@ -167,6 +177,13 @@
                 </li>
                 {#if opened === row.id}
                     <li class="record-preview">
+                        <span></span>
+                        <svg class="record-graph" {width} aria-hidden="true">
+                            {#each below(lane) as line}
+                                {const task = $derived(found!.records[line.of].task)}
+                                <line x1={x(line.to)} y1="0" x2={x(line.to)} y2="100%" data-series={task ? "" : undefined} style={hue(task)} />
+                            {/each}
+                        </svg>
                         <Commit source="/api/v1/records/{at.repo}/{row.id}" {version} split={!!at.split} layout={split} />
                     </li>
                 {/if}
