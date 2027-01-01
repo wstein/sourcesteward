@@ -545,17 +545,27 @@ fn task_message_edits_name_the_git_command() {
     let mut r = Repo::new();
     let (_, dir) = r.start();
     r.0 = dir;
-    for args in [
-        &["amend", "-m", "subject"][..],
-        &["change", "rewrite", "reword", "HEAD", "-m", "subject"][..],
-    ] {
-        let out = r.cmd(args).output().unwrap();
-        assert!(!out.status.success());
-        assert!(
-            String::from_utf8_lossy(&out.stderr).contains("git commit --amend"),
-            "{out:?}"
-        );
-    }
+    let before = r.git(&["rev-parse", "HEAD"]);
+    let amend = r.cmd(&["amend", "-m", "subject"]).output().unwrap();
+    assert!(!amend.status.success(), "{amend:?}");
+    assert!(
+        String::from_utf8_lossy(&amend.stderr).contains("not the last own Record"),
+        "{amend:?}"
+    );
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), before);
+    let old_reword = r
+        .cmd(&["change", "rewrite", "reword", "HEAD", "-m", "subject"])
+        .output()
+        .unwrap();
+    assert!(!old_reword.status.success(), "{old_reword:?}");
+    let said = String::from_utf8_lossy(&old_reword.stderr);
+    assert!(
+        said.contains("use stw reword")
+            && said.contains("stw amend")
+            && !said.contains("git commit"),
+        "{said}"
+    );
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), before);
 }
 
 #[test]
