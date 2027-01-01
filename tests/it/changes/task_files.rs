@@ -685,3 +685,20 @@ fn a_late_head_lock_keeps_the_staged_copy_and_identifies_the_write() {
     assert_eq!(r.git(&["show", "HEAD:own"]), "later edit");
     assert_eq!(r.git(&["show", "HEAD:source"]), "remote");
 }
+
+#[test]
+fn copy_rechecks_ignored_destinations_immediately_before_checkout() {
+    let (r, src, _, main) = copy_source("add");
+    std::fs::write(main.join(".git/info/exclude"), "source\n").unwrap();
+    let before = r.git(&["rev-parse", "HEAD"]);
+    let (child, gate) = pause_copy(&r, &src, "copy-before-checkout");
+    r.file("source", "local only");
+    std::fs::write(gate, "resume").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(std::fs::read(r.0.join("source")).unwrap(), b"local only");
+    assert!(!out.status.success());
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), before);
+    assert!(r.git(&["ls-files", "source"]).is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["writes"], serde_json::json!([]));
+}
