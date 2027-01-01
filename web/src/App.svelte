@@ -14,6 +14,8 @@
     import TaskView from "./TaskView.svelte";
     import Waits from "./Waits.svelte";
 
+    // The name of this page stands in index.html alone.
+    const NAME = document.title;
     const ORDER_KEY = "stw-overview-order";
     const remembered = (): Order => {
         try {
@@ -99,11 +101,12 @@
     });
 </script>
 
+<svelte:head><title>{NAME} · {route ? route.task.slice(0, 4) : filter ? "Tasks" : "Overview"}</title></svelte:head>
 <svelte:window onhashchange={navigate} onkeydown={event => { if (event.key === "Escape") drawer = false; }} />
 
 <div class="toolbar">
     <div class="bar-row">
-        <span class="app-name">stw serve</span>
+        <span class="app-name">{NAME}</span>
         <nav class="pages" aria-label="Pages">
             <a href="#overview" aria-current={filter ? undefined : "page"}>Overview</a>
             <a href={logAddress} aria-current={filter ? "page" : undefined}>Tasks</a>

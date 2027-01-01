@@ -145,7 +145,7 @@ Source Steward coordinates work, not workers.
 
 ## Web Interface
 
-On `main`, [`stw serve`](docs/examples.md#see-the-tasks-in-a-browser) provides a read-only
+On `main`, STW Monitor ([`stw serve`](docs/examples.md#see-the-tasks-in-a-browser)) provides a read-only
 view of work across repositories. Select a Task to see its Records, changed files and diffs.
 Review progress for Tasks is planned.
 

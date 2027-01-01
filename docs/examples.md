@@ -123,7 +123,7 @@ activity.
 
 ## See the Tasks in a browser
 
-The Task viewer is in development on `main`.
+STW Monitor (`stw serve`), the Task viewer, is in development on `main`.
 
 ```sh
 stw serve path/to/repo another/repo

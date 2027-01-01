@@ -114,3 +114,11 @@ test("what only the Records tell says that the rest is unknown", () => {
     assert.equal(partial({ ...work, files: null }), false);
     assert.equal(partial(null), false);
 });
+
+test("the name of the page stands in one place", async () => {
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const src = new URL("../src/", import.meta.url);
+    const files = [new URL("../index.html", import.meta.url), ...readdirSync(src).map(name => new URL(name, src))];
+    const found = files.reduce((all, file) => all + readFileSync(file, "utf8").split("STW Monitor").length - 1, 0);
+    assert.equal(found, 1);
+});
