@@ -816,7 +816,11 @@ fn configured_parent_checks_a_tracked_negation_after_writing_the_rule() {
     assert!(!dir.exists());
 }
 
-fn start_from_bare(r: &Repo, parent: &std::path::Path) -> std::path::PathBuf {
+fn start_from_bare(
+    r: &Repo,
+    parent: &std::path::Path,
+    ceiling: Option<&std::path::Path>,
+) -> std::path::PathBuf {
     r.git(&["clone", "--bare", ".", "bare.git"]);
     r.git(&["-C", "bare.git", "config", "user.name", "Example"]);
     r.git(&[
@@ -833,8 +837,11 @@ fn start_from_bare(r: &Repo, parent: &std::path::Path) -> std::path::PathBuf {
         "origin",
         "refs/stw/v2/state:refs/stw/v2/state",
     ]);
-    let out = r
-        .cmd(&["task", "create", "configured", "--start", "--json"])
+    let mut start = r.cmd(&["task", "create", "configured", "--start", "--json"]);
+    if let Some(path) = ceiling {
+        start.env("GIT_CEILING_DIRECTORIES", path);
+    }
+    let out = start
         .current_dir(r.0.join("bare.git"))
         .env("STW_TASK_WORKTREES", parent)
         .output()
@@ -849,7 +856,7 @@ fn configured_bare_parent_inside_a_checkout_keeps_the_index_clean() {
     let owner = Repo::new();
     let dir = owner.0.canonicalize().unwrap().join("custom");
     let source = Repo::new();
-    let path = start_from_bare(&source, &dir);
+    let path = start_from_bare(&source, &dir, None);
     owner.git(&["add", "-A"]);
     assert_eq!(owner.git(&["diff", "--cached", "--raw"]), "");
     assert_eq!(owner.git(&["status", "--porcelain"]), "");
@@ -861,7 +868,8 @@ fn configured_bare_parent_outside_checkouts_is_used_directly() {
     let external = tempfile::tempdir().unwrap();
     let dir = external.path().canonicalize().unwrap().join("custom");
     let source = Repo::new();
-    let path = start_from_bare(&source, &dir);
+    // TMPDIR may itself be inside a checkout. Keep discovery inside this fixture.
+    let path = start_from_bare(&source, &dir, external.path().parent());
     assert_eq!(path.parent(), Some(dir.as_path()));
     assert!(path.join(".git").is_file());
 }
