@@ -6,9 +6,10 @@
 
 <script lang="ts">
     import { tick, untrack } from "svelte";
-    import type { WebRecords, WebRecordRow } from "./api.gen.ts";
+    import type { Overview, WebRecords, WebRecordRow } from "./api.gen.ts";
     import Chip from "./Chip.svelte";
     import { fit } from "./labels.ts";
+    import { limits } from "./layout.ts";
     import Commit from "./Commit.svelte";
     import Copy from "./Copy.svelte";
     import { counted, countWhenSeen } from "./counts.svelte.ts";
@@ -19,8 +20,8 @@
     import Subject from "./Subject.svelte";
     import { clock, day, dayTitle, stamp } from "./task.ts";
 
-    let { at, version, onjumps }:
-        { at: RecordsRoute; version: number; onjumps: (jumps: { name: string; record: string }[]) => void } = $props();
+    let { at, version, overview, onjumps }: { at: RecordsRoute; version: number; overview: Overview | null;
+        onjumps: (jumps: { name: string; record: string }[]) => void } = $props();
 
     const STEP = 200;
     let found = $state.raw<WebRecords | null>(null);
@@ -100,7 +101,8 @@
     let room = $state(0);
     // The same limits as on the Tasks page, so that the chip stands at one place.
     const two = $derived(room > 0 && room < 600);
-    const tight = $derived(!two && room > 0 && room < 840);
+    const touch = matchMedia("(hover: none)").matches;
+    const tight = $derived(!two && room > 0 && (room < 840 || !!overview && limits(room, overview, touch).tight));
     const ROW = $derived(two ? 46 : 28);
     const width = $derived(Math.min(MOST, Math.max(1, ...graph.map(lane => lane.width))) * COL + 6);
     const { x, path, arrow, shared } = $derived(drawing(ROW, MOST));

@@ -236,7 +236,7 @@
     {:else if graph}
         <svelte:boundary>
             {#key graph.repo}
-                {#if graph.record}<RecordView at={graph} {version} />{:else}<Records at={graph} {version} onjumps={to => { jumps = to; }} />{/if}
+                {#if graph.record}<RecordView at={graph} {version} />{:else}<Records at={graph} {version} {overview} onjumps={to => { jumps = to; }} />{/if}
             {/key}
             {#snippet failed(error)}
                 <p class="side-note wait-warning" role="alert">This page cannot show the answer of stw serve: {String(error)}</p>
