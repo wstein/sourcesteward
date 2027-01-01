@@ -1,4 +1,4 @@
-<!-- One open Task in the three lines of the present viewer, its focus star beside them. -->
+<!-- One open Task in the three lines of the present viewer, its star beside them. -->
 <script lang="ts">
     import Chip from "./Chip.svelte";
     import { focus } from "./focus.svelte.ts";
@@ -27,7 +27,7 @@
         shown ? "in this state for " + shown : "time in state unknown",
     ].join("\n"));
     const marked = $derived(focus.has(task.id));
-    const mark = $derived((marked ? "Remove from focus" : "Add to focus") + ": " + task.short);
+    const mark = $derived((marked ? "Remove star" : "Star") + ": " + task.short);
     const records = $derived(task.records ?? (task.state === "planned" ? 0 : null));
     // Lines of a known zero read as one; unknown and unread ones keep their two places.
     const none = $derived(work?.added === 0 && work?.removed === 0);

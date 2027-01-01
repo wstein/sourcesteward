@@ -1,4 +1,4 @@
-// The focus marks of this browser, kept as the present viewer keeps them: per browser and address.
+// The starred Tasks of this browser, kept as the present viewer keeps them: per browser and address.
 import { toggled } from "./model.ts";
 
 const KEY = "stw-overview-focus";

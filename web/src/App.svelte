@@ -11,6 +11,7 @@
     import Log from "./Log.svelte";
     import LogFilter from "./LogFilter.svelte";
     import { NO_FILTER } from "./log.ts";
+    import { focus } from "./focus.svelte.ts";
     import { entries, groups, ORDERS, rowKey, unavailable, type Order } from "./model.ts";
     import Repos from "./Repos.svelte";
     import Records from "./Records.svelte";
@@ -94,7 +95,7 @@
     // The Tasks are the start page: every address that names no other page leads to them.
     const log = $derived(route || graph || browsed || choosing ? null : filter ?? NO_FILTER);
     const work = $derived(overview ? entries(overview) : []);
-    const grouped = $derived(groups(work, order, now));
+    const grouped = $derived(groups(work, order, now, focus.has));
 
     function choose(next: Order) {
         order = next;

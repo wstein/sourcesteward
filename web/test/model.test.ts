@@ -132,3 +132,14 @@ test("the name of the page stands in one place", async () => {
 test("a Task on the Stream that is not finished says what to do", () => {
     assert.equal(SHOWN["on-stream"]!.hint, "The Records are on main, but the Task is not finished: run stw task finish or go on working.");
 });
+
+test("a starred Task comes first inside its group, and the groups keep their order", () => {
+    const list = entries({ ...overview, repositories: [{ ...overview.repositories[0], tasks: [
+        task("1", "in-work", null), task("2", "in-work", null), task("3", "planned", null), task("4", "planned", null),
+    ] }] });
+    const ids = (starred: string[]) => groups(list, "state", 0, id => starred.includes(id)).map(group => group.entries.map(entry => entry.task.id).join(""));
+    assert.deepEqual(ids([]), ["12", "34"]);
+    assert.deepEqual(ids(["2", "4"]), ["21", "43"]);
+    for (const order of ["age", "repo", "agent"] as const)
+        assert.equal(groups(list, order, 0, id => id === "2")[0].entries[0].task.id, "2", order);
+});

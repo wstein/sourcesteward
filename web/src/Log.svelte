@@ -140,7 +140,7 @@
                             {#snippet changed()}<span class="log-lines" title={said[2]} aria-label={said[2]}>{#if none && !rest}+0/−0{:else}<span class={work?.added == null ? "" : "add"}>+{number(work === null ? undefined : work.added)}</span>/<span class={work?.removed == null ? "" : "del"}>−{number(work === null ? undefined : work.removed)}</span>{rest}{/if}</span>{/snippet}
                             {#snippet who()}<!-- svelte-ignore a11y_no_noninteractive_tabindex (the name has to be reachable by keyboard where it is hidden or cut) --><span class="log-person" title={people(task)} tabindex={two || tight ? 0 : undefined}><Signs {task} words={people(task)} /><span>{task.holder ?? task.finished_by ?? ""}</span></span>{/snippet}
                             {#snippet star()}
-                                <button type="button" class="focus-star" aria-pressed={marked} aria-label={(marked ? "Remove from focus: " : "Add to focus: ") + task.short} title={marked ? "Remove from focus" : "Add to focus"} onclick={() => focus.toggle(task.id)}>
+                                <button type="button" class="focus-star" aria-pressed={marked} aria-label={(marked ? "Remove star: " : "Star: ") + task.short} title={marked ? "Remove star" : "Star"} onclick={() => focus.toggle(task.id)}>
                                     <svg class="focus-star-icon" viewBox="0 0 16 16" aria-hidden="true"><path class="focus-star-shape" d="M8 1.2 L10.1 5.7 L15 6.3 L11.4 9.7 L12.3 14.6 L8 12.2 L3.7 14.6 L4.6 9.7 L1 6.3 L5.9 5.7 Z" /></svg>
                                 </button>
                             {/snippet}

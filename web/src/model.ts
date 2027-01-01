@@ -116,7 +116,12 @@ export function sorted(list: Entry[], order: Order, now: number): Entry[] {
         used.reduce((found, key) => found || key(a, b), 0) || a.task.id.localeCompare(b.task.id, "en"));
 }
 
-export function groups(list: Entry[], order: Order, now: number): Group[] {
+/** The groups of the active work; a starred Task comes first inside its group, which changes no group and no order
+ *  of the groups. */
+export function groups(list: Entry[], order: Order, now: number, starred: (task: string) => boolean = () => false): Group[] {
+    const first = (found: Group[]) => found.map(group => ({
+        ...group, entries: [...group.entries].sort((a, b) => Number(starred(b.task.id)) - Number(starred(a.task.id))),
+    }));
     const all = sorted(list, order, now);
     const by = (key: (entry: Entry) => string, title: (entry: Entry) => string) => {
         const found = new Map<string, Group>();
@@ -127,10 +132,10 @@ export function groups(list: Entry[], order: Order, now: number): Group[] {
         }
         return [...found.values()];
     };
-    if (order === "age") return by(() => "age", () => "Time in state");
-    if (order === "agent") return by(e => holderKind(e.task), e => holderKind(e.task));
-    if (order === "repo") return by(e => e.repo.key, e => e.repo.name).map(group => ({ ...group, repo: group.entries[0].repo }));
-    return by(e => SHOWN[e.task.state]!.group, e => GROUPS[rank(e.task.state)][1]);
+    if (order === "age") return first(by(() => "age", () => "Time in state"));
+    if (order === "agent") return first(by(e => holderKind(e.task), e => holderKind(e.task)));
+    if (order === "repo") return first(by(e => e.repo.key, e => e.repo.name).map(group => ({ ...group, repo: group.entries[0].repo })));
+    return first(by(e => SHOWN[e.task.state]!.group, e => GROUPS[rank(e.task.state)][1]));
 }
 
 const HUES = [0, 24, 42, 68, 110, 150, 178, 200, 222, 258, 290, 325];
@@ -184,7 +189,7 @@ export const TOOLS: Record<AgentTool, string> = {
     claude: "Claude Code", codex: "Codex", grok: "Grok", agy: "AGY (Antigravity)",
 };
 
-/** Marked Tasks, at most as many as in the present viewer. */
+/** Starred Tasks, at most as many as in the present viewer. */
 export const FOCUS_LIMIT = 20;
 export function toggled(marked: string[], id: string): string[] {
     if (marked.includes(id)) return marked.filter(other => other !== id);
