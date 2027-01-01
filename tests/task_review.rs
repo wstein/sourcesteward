@@ -5560,6 +5560,7 @@ fn set_fixture_predecessor(
     successor: &str,
     predecessor: stw::task_storage::Id,
     repository: stw::task_storage::Id,
+    abandoned: bool,
 ) -> String {
     let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
     let path = format!("tasks/{}/{successor}.cbor", &successor[..2]);
@@ -5578,6 +5579,9 @@ fn set_fixture_predecessor(
         repository,
         task: predecessor,
     });
+    if abandoned {
+        task.lifecycle = stw::task_storage::Lifecycle::Abandoned;
+    }
     let task_path = f._dir.path().join("f05a-task.cbor");
     std::fs::write(
         &task_path,
@@ -5651,7 +5655,7 @@ fn follow_up_fixture() -> (
 #[test]
 fn f05a_fix_from_an_explicit_follow_up_task_is_preserved() {
     let (f, finding, original, task, worktree, fix) = follow_up_fixture();
-    let state = set_fixture_predecessor(&f, &task, original.task, original.repository);
+    let state = set_fixture_predecessor(&f, &task, original.task, original.repository, false);
     f.run(
         &worktree,
         "successor",
@@ -5703,6 +5707,31 @@ fn f06c_follow_up_of_another_repository_cannot_address_the_finding() {
     let (f, finding, original, task, worktree, _) = follow_up_fixture();
     let mut other_repository = original.repository;
     other_repository.0[0] ^= 1;
-    set_fixture_predecessor(&f, &task, original.task, other_repository);
+    set_fixture_predecessor(&f, &task, original.task, other_repository, false);
     assert_unrelated_follow_up_is_refused(&f, &finding, &worktree);
+}
+
+#[test]
+fn f06d_abandoned_follow_up_cannot_address_the_finding() {
+    let (f, finding, original, task, worktree, _) = follow_up_fixture();
+    let state = set_fixture_predecessor(&f, &task, original.task, original.repository, true);
+    let review = f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]);
+    let objects = f.git(&f.root, &["count-objects", "-v"]);
+    let output = f.stw(
+        &worktree,
+        "successor",
+        &["review", "address", &finding, "--commit", "HEAD", "--json"],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains("active Task"),
+        "{error}"
+    );
+    assert_eq!(f.git(&f.root, &["count-objects", "-v"]), objects);
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+    assert_eq!(
+        f.git(&f.root, &["rev-parse", "refs/stw/v2/private-review"]),
+        review
+    );
 }
