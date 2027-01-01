@@ -84,6 +84,31 @@ pub(crate) fn own(
     }
 }
 
+/// Name, email and author date: a copy keeps them, as cherry-pick, rebase and `stw record copy` do.
+pub(crate) type Author = (Vec<u8>, Vec<u8>, i64);
+
+pub(crate) fn written(repo: &gix::Repository, id: ObjectId) -> Option<Author> {
+    let commit = repo.find_commit(id).ok()?;
+    let author = commit.author().ok()?;
+    let (name, email) = (author.name.to_vec(), author.email.to_vec());
+    Some((name, email, author.seconds()))
+}
+
+/// The patch ID of a commit, which never changes and is kept: the page asks again and again. A merge has none.
+pub(crate) fn patch(repo: &gix::Repository, id: ObjectId) -> Option<ObjectId> {
+    static KNOWN: Mutex<BTreeMap<ObjectId, Option<ObjectId>>> = Mutex::new(BTreeMap::new());
+    if let Some(found) = KNOWN.lock().ok()?.get(&id) {
+        return *found;
+    }
+    let found = patch_id::commit_patch_id(repo, id).ok()?;
+    let mut known = KNOWN.lock().ok()?;
+    if known.len() >= 20_000 {
+        known.clear();
+    }
+    known.insert(id, found);
+    found
+}
+
 /// Whether the Stream holds, above the base of the Task, a commit with the patch ID of each Record. A copy keeps
 /// the author and the author date, as cherry-pick, rebase and `stw record copy` do: only such a commit is compared,
 /// so the whole way to the base is read at little cost. A merge has no patch ID, and what cannot be read counts as
@@ -93,29 +118,8 @@ fn copies(repo: &gix::Repository, task: &Task, base: ObjectId, deadline: Instant
     else {
         return false;
     };
-    // The patch ID of a commit never changes, and the page asks again and again.
-    static KNOWN: Mutex<BTreeMap<ObjectId, Option<ObjectId>>> = Mutex::new(BTreeMap::new());
-    let patch = |id: ObjectId| {
-        if let Some(found) = KNOWN.lock().ok()?.get(&id) {
-            return *found;
-        }
-        let found = patch_id::commit_patch_id(repo, id).ok()?;
-        let mut known = KNOWN.lock().ok()?;
-        if known.len() >= 20_000 {
-            known.clear();
-        }
-        known.insert(id, found);
-        found
-    };
-    let written = |id: ObjectId| {
-        let commit = repo.find_commit(id).ok()?;
-        let author = commit.author().ok()?;
-        Some((
-            author.name.to_vec(),
-            author.email.to_vec(),
-            author.seconds(),
-        ))
-    };
+    let patch = |id: ObjectId| patch(repo, id);
+    let written = |id: ObjectId| written(repo, id);
     let mut authors = HashSet::new();
     let mut wanted = HashSet::new();
     for record in &task.history {

@@ -85,8 +85,8 @@ record!(WebBase {
     commit:String,
     /// Whether that commit is on the Stream; absent when the history cannot be read to its end.
     on_stream:Option<bool>,
-    /// The Task it stands on: the one whose Record that commit is, or for a commit on the Stream the nearest one
-    /// below it. Absent when none is found.
+    /// The Task it stands on: the one whose Record that commit is, or for a commit on the Stream the one of the
+    /// nearest Record or copy of one below it. Absent when none is found or it is not certain.
     task:Option<String>
 });
 

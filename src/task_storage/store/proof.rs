@@ -85,8 +85,10 @@ pub(super) struct Proofs {
     pub finished: HashMap<String, (Inputs, String, i64)>,
     /// What the Records of a Task file say: the time of the youngest and the tool.
     pub records: HashMap<gix::ObjectId, (Option<i64>, Option<Tool>)>,
-    /// A commit and its first parents, the youngest first: read once for each base of an open Task.
-    pub below: HashMap<gix::ObjectId, Vec<gix::ObjectId>>,
+    /// The time and the parents of the commits walked below the bases of open Tasks.
+    pub below: HashMap<gix::ObjectId, (i64, Vec<gix::ObjectId>)>,
+    /// Who wrote those commits and the Records that are looked for there.
+    pub authors: HashMap<gix::ObjectId, Option<crate::task::work::Author>>,
 }
 
 /// Per repository, keyed by its Git directory.

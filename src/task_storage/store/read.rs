@@ -5,8 +5,9 @@ use super::walk::walk;
 use super::*;
 use crate::task::checkout;
 use crate::task::domain::{self, Life};
+use crate::task::work;
 use crate::task_storage::{Lifecycle, Task as Stored};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BinaryHeap, HashMap};
 use std::path::{Path, PathBuf};
 
 pub use crate::task::domain::State;
@@ -140,7 +141,7 @@ pub fn tasks(dir: &Path) -> Result<Option<Overview>> {
             let row = look.read(known, &mut counted, &id, inputs, claim);
             tasks.insert(id, row);
         }
-        stand(&repo, known, &mut tasks);
+        stand(&repo, known, &state, &mut tasks);
         tasks
     });
     let mut tasks: BTreeMap<String, Task> = tasks;
@@ -190,40 +191,202 @@ pub fn tasks(dir: &Path) -> Result<Option<Overview>> {
     }))
 }
 
-/// How far below its base the Task that a Task stands on is looked for.
+/// How many commits below its base are looked at for the Task that a Task stands on.
 const BELOW: usize = 200;
 
-/// Says of each open Task which one it stands on.
-fn stand(repo: &gix::Repository, known: &mut Proofs, tasks: &mut BTreeMap<String, Task>) {
-    let mut owners = HashMap::new();
+/// Says of each open Task which one it stands on, where that is certain.
+fn stand(
+    repo: &gix::Repository,
+    known: &mut Proofs,
+    registration: &Registration,
+    tasks: &mut BTreeMap<String, Task>,
+) {
+    let mut records = Records {
+        owners: HashMap::new(),
+        away: Vec::new(),
+        written: None,
+    };
     for task in tasks.values() {
-        owners.extend(task.history.iter().map(|record| (*record, task.id.clone())));
+        let branch = (task.branch.as_deref())
+            .or_else(|| registration.streams.first().map(|s| s.branch.as_str()));
+        let reach = branch.and_then(|branch| known.streams.get(branch));
+        for record in &task.history {
+            records.owners.insert(*record, task.id.clone());
+            // A commit of the Stream may be a copy of a Record that is not on it.
+            if !reach.is_some_and(|reach| reach.commits.contains(record)) {
+                records.away.push((*record, task.id.clone()));
+            }
+        }
     }
     for task in tasks.values_mut() {
         let open = !matches!(task.state, State::Landed | State::Abandoned);
         let Some(base) = task.base.filter(|_| open) else {
             continue;
         };
-        task.stands_on = owners.get(&base).cloned();
-        if task.stands_on.is_some() || task.base_on_stream != Some(true) {
-            continue;
+        task.stands_on = if task.base_on_stream == Some(true) {
+            records.nearest(repo, known, base, &task.id)
+        } else {
+            // Off the Stream only a Record itself says whose it is.
+            (records.owners.get(&base))
+                .filter(|owner| **owner != task.id)
+                .cloned()
+        };
+    }
+}
+
+/// Whose a commit is.
+enum Owner {
+    Nobody,
+    Task(String),
+    /// It may belong to a Task, and to which is not certain.
+    Unclear,
+}
+
+struct Records {
+    owners: HashMap<gix::ObjectId, String>,
+    away: Vec<(gix::ObjectId, String)>,
+    /// The Records of `away` by who wrote them, read when a commit of nobody is met.
+    written: Option<HashMap<work::Author, Vec<(gix::ObjectId, String)>>>,
+}
+
+impl Records {
+    /// A Record is its Task's. Else a commit with the author, author date and patch ID of a Record is a copy of it;
+    /// one with the author and date but another patch may be a changed copy, or several squashed into one.
+    fn owner(
+        &mut self,
+        repo: &gix::Repository,
+        authors: &mut HashMap<gix::ObjectId, Option<work::Author>>,
+        commit: gix::ObjectId,
+        own: &str,
+    ) -> Owner {
+        if let Some(owner) = self.owners.get(&commit) {
+            return match owner == own {
+                true => Owner::Nobody,
+                false => Owner::Task(owner.clone()),
+            };
         }
-        let chain = known.below.entry(base).or_insert_with(|| {
-            let mut chain = vec![base];
-            while chain.len() < BELOW {
-                let last = chain[chain.len() - 1];
-                let parent = (repo.find_commit(last).ok())
-                    .filter(|_| !known.shallow.contains(&last))
-                    .and_then(|commit| commit.parent_ids().next().map(|id| id.detach()));
-                let Some(parent) = parent else { break };
-                chain.push(parent);
+        if self.away.is_empty() {
+            return Owner::Nobody;
+        }
+        let mut author = |id| {
+            let read = || work::written(repo, id);
+            authors.entry(id).or_insert_with(read).clone()
+        };
+        let away = &self.away;
+        let written = self.written.get_or_insert_with(|| {
+            let mut written: HashMap<_, Vec<_>> = HashMap::new();
+            for (record, task) in away {
+                if let Some(author) = author(*record) {
+                    let same = written.entry(author).or_default();
+                    same.push((*record, task.clone()));
+                }
             }
-            chain
+            written
         });
-        task.stands_on = (chain.iter())
-            .filter_map(|commit| owners.get(commit))
-            .find(|owner| **owner != task.id)
-            .cloned();
+        let Some(same) = author(commit).and_then(|author| written.get(&author)) else {
+            return Owner::Nobody;
+        };
+        let same: Vec<_> = same.iter().filter(|(_, task)| task != own).collect();
+        // A merge or an empty commit has no patch ID and is no copy of anything.
+        let Some(patch) = work::patch(repo, commit) else {
+            return Owner::Nobody;
+        };
+        let mut copies: Vec<&String> = (same.iter())
+            .filter(|(record, _)| work::patch(repo, *record) == Some(patch))
+            .map(|(_, task)| task)
+            .collect();
+        copies.dedup();
+        match copies[..] {
+            [task] => Owner::Task(task.clone()),
+            [] if same.is_empty() => Owner::Nobody,
+            _ => Owner::Unclear,
+        }
+    }
+
+    /// The Task of the youngest commit at or below `base` that has one, along all parents. `None` when no Task or
+    /// more than one could be it, or the way is longer than is looked.
+    fn nearest(
+        &mut self,
+        repo: &gix::Repository,
+        known: &mut Proofs,
+        base: gix::ObjectId,
+        own: &str,
+    ) -> Option<String> {
+        let read = |known: &mut Proofs, id: gix::ObjectId| {
+            if let Some(found) = known.below.get(&id) {
+                return Some(found.clone());
+            }
+            let commit = repo.find_commit(id).ok()?;
+            let parents = commit.parent_ids().map(|id| id.detach()).collect();
+            let found = (commit.time().ok()?.seconds, parents);
+            known.below.insert(id, found.clone());
+            Some(found)
+        };
+        // Whether a commit lies below one that has a Task: nothing down there can be the nearest.
+        let mut under = HashMap::from([(base, false)]);
+        let mut next = BinaryHeap::from([(read(known, base)?.0, base)]);
+        let mut found = Vec::new();
+        let mut looked = 0;
+        // On until no commit of its own is left to look at; with several found, also until it is known which of them
+        // lies below another.
+        let open = |found: &[(gix::ObjectId, Option<String>)],
+                    under: &HashMap<gix::ObjectId, bool>| {
+            found.iter().filter(|(id, _)| !under[id]).count() > 1
+        };
+        while next.iter().any(|(_, id)| !under[id]) || open(&found, &under) {
+            let Some((_, id)) = next.pop() else { break };
+            looked += 1;
+            if looked > BELOW {
+                return None;
+            }
+            let mut covered = under[&id];
+            if !covered {
+                match self.owner(repo, &mut known.authors, id, own) {
+                    Owner::Nobody => {
+                        // What a shallow clone left out could have a Task.
+                        if known.shallow.contains(&id) {
+                            return None;
+                        }
+                    }
+                    Owner::Task(task) => {
+                        found.push((id, Some(task)));
+                        covered = true;
+                    }
+                    Owner::Unclear => {
+                        found.push((id, None));
+                        covered = true;
+                    }
+                }
+            }
+            for parent in read(known, id)?.1 {
+                if known.shallow.contains(&id) {
+                    break;
+                }
+                match under.get_mut(&parent) {
+                    // Looked at before it was known to lie below: once more, for what is below it.
+                    Some(seen) if covered && !*seen => {
+                        *seen = true;
+                        next.push((read(known, parent)?.0, parent));
+                    }
+                    Some(_) => {}
+                    None => {
+                        next.push((read(known, parent)?.0, parent));
+                        under.insert(parent, covered);
+                    }
+                }
+            }
+        }
+        let mut tasks: Vec<Option<String>> = (found.into_iter())
+            // One that turned out to lie below another is not the nearest.
+            .filter(|(id, _)| !under.get(id).copied().unwrap_or(false))
+            .map(|(_, task)| task)
+            .collect();
+        tasks.sort();
+        tasks.dedup();
+        match &mut tasks[..] {
+            [task] => task.take(),
+            _ => None,
+        }
     }
 }
 

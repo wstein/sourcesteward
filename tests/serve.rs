@@ -2366,3 +2366,84 @@ fn an_open_task_says_what_it_stands_on() {
     std::fs::write(one.join(".git/shallow"), format!("{plain}\n")).unwrap();
     assert_eq!(base(&early), stands(&first, None, None));
 }
+
+#[test]
+fn a_task_stands_on_a_copy_and_through_a_merge_only_where_one_is_certain() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    stw(&one, &["init"]);
+    let head = || git(&one, &["rev-parse", "HEAD"]);
+    let (_, low_tree) = started(&one, "low", "starter");
+    let (copied, copied_tree) = started(&one, "copied", "starter");
+    let (merged, merged_tree) = started(&one, "merged", "starter");
+    write_record(&low_tree, "starter", "d");
+    git(
+        &one,
+        &[
+            "merge",
+            "-q",
+            "--ff-only",
+            &git(&low_tree, &["rev-parse", "HEAD"]),
+        ],
+    );
+    write_record(&copied_tree, "starter", "a");
+    git(
+        &one,
+        &["cherry-pick", &git(&copied_tree, &["rev-parse", "HEAD"])],
+    );
+    let copy = head();
+    let (on_copy, _) = started(&one, "on the copy", "starter");
+    git(&one, &["commit", "-q", "--allow-empty", "-m", "no Task"]);
+    let plain = head();
+    let (above_copy, _) = started(&one, "above the copy", "starter");
+    // Merged beside the others: the merged Task and the copy are both as near.
+    write_record(&merged_tree, "starter", "m");
+    let record = git(&merged_tree, &["rev-parse", "HEAD"]);
+    git(&one, &["merge", "-q", "--no-ff", "-m", "merge", &record]);
+    let merge = head();
+    let (on_both, _) = started(&one, "on both", "starter");
+    // Merged from above the others: nothing else is as near.
+    let (side, side_tree) = started(&one, "side", "starter");
+    write_record(&side_tree, "starter", "s");
+    git(&one, &["commit", "-q", "--allow-empty", "-m", "moved"]);
+    git(
+        &one,
+        &[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "merge side",
+            &git(&side_tree, &["rev-parse", "HEAD"]),
+        ],
+    );
+    let through = head();
+    let (on_side, _) = started(&one, "on the side", "starter");
+    // The author and the date of a Record with other changes may be a changed copy of it: no guess.
+    let (changed, changed_tree) = started(&one, "changed", "starter");
+    write_record(&changed_tree, "starter", "c");
+    let record = git(&changed_tree, &["rev-parse", "HEAD"]);
+    git(&one, &["cherry-pick", "-n", &record]);
+    std::fs::write(one.join("c"), "other\n").unwrap();
+    git(&one, &["add", "c"]);
+    git(&one, &["commit", "-q", "-C", &record]);
+    let altered = head();
+    let (on_altered, _) = started(&one, "on a changed copy", "starter");
+
+    let server = Server::start(&[&one]);
+    let found = server.overview();
+    let tasks = found["repositories"][0]["tasks"].as_array().unwrap();
+    let stands = |id: &str| {
+        let task = tasks.iter().find(|task| task["id"] == id).unwrap();
+        (task["base"]["commit"].clone(), task["base"]["task"].clone())
+    };
+    assert_eq!(stands(&on_copy), (copy.into(), copied.clone().into()));
+    assert_eq!(stands(&above_copy), (plain.into(), copied.into()));
+    assert_eq!(stands(&on_both), (merge.into(), serde_json::Value::Null));
+    assert_eq!(stands(&on_side), (through.into(), side.into()));
+    assert_eq!(
+        stands(&on_altered),
+        (altered.into(), serde_json::Value::Null)
+    );
+    let _ = (merged, changed);
+}

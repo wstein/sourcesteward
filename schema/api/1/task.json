@@ -118,7 +118,7 @@
           ]
         },
         "task": {
-          "description": "The Task it stands on: the one whose Record that commit is, or for a commit on the Stream the nearest one\nbelow it. Absent when none is found.",
+          "description": "The Task it stands on: the one whose Record that commit is, or for a commit on the Stream the one of the\nnearest Record or copy of one below it. Absent when none is found or it is not certain.",
           "type": [
             "string",
             "null"
