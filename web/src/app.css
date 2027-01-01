@@ -487,3 +487,4 @@ button.side-repo-name[aria-pressed="true"] > span:first-child { font-weight: 700
     .record-preview > span:first-child { display: none; }
     .record-preview > :not(span, svg) { grid-column: 2 / -1; }
 }
+.log-copies { margin-inline-start: .25rem; font-size: .75rem; color: var(--muted); }

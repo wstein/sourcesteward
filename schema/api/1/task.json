@@ -347,6 +347,10 @@
             "null"
           ]
         },
+        "copied": {
+          "description": "Finished, and on the Stream only as copies of the Records, with other IDs.",
+          "type": "boolean"
+        },
         "created_at": {
           "format": "int64",
           "type": [
@@ -452,6 +456,7 @@
         "activity",
         "author",
         "claimed_at",
+        "copied",
         "created_at",
         "finished_by",
         "holder",

@@ -90,6 +90,8 @@ record!(WebTask {
     /// Since when the Task is in its state.
     since:Option<i64>,
     records:Option<u64>,
+    /// Finished, and on the Stream only as copies of the Records, with other IDs.
+    copied:bool,
     /// The youngest Record.
     record:Option<String>, record_at:Option<i64>,
     /// The tool that the youngest Record with a known co-author names.

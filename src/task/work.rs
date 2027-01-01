@@ -1,13 +1,16 @@
 //! What a Task changed, from its base to its checkout: files and lines, saved, unsaved and untracked. Reads only,
 //! starts no program, and stops at its limits with "unknown" rather than a part of the answer.
 use crate::error::{Error, Result};
+use crate::patch_id;
 use crate::task::changes::{self, Disk, Sides};
+use crate::task::domain::State;
 use crate::task_storage::store::commit;
 pub(crate) use crate::task_storage::store::commit::Own;
 use crate::task_storage::store::read::Task;
 use gix::ObjectId;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::Instant;
 
 /// `None` is unknown. `files` are those the commits change, `unsaved` those in which the checkout differs from its
@@ -25,6 +28,8 @@ pub struct Work {
     pub dirty: bool,
     /// The work of the Records is on the Stream under commits that are not recorded.
     pub on_stream: bool,
+    /// Of a finished Task: every Record is on the Stream only as a copy with the same patch ID.
+    pub copied: bool,
 }
 
 /// `dir` is the checkout, or without one the served repository. A planned Task has no base and has changed nothing.
@@ -70,6 +75,55 @@ pub(crate) fn own(
     }
 }
 
+/// The most commits of a Stream in which copies are looked for.
+const ABOVE: usize = 1000;
+
+/// Whether the Stream holds, above the base of the Task, a commit with the patch ID of each Record. A merge has
+/// none, and what cannot be read or lies too far back counts as not there.
+fn copies(repo: &gix::Repository, task: &Task, base: ObjectId, deadline: Instant) -> bool {
+    let Some(tip) = (task.branch.as_deref()).and_then(|branch| crate::repo::resolve(repo, branch))
+    else {
+        return false;
+    };
+    // The patch ID of a commit never changes, and the page asks again and again.
+    static KNOWN: Mutex<BTreeMap<ObjectId, Option<ObjectId>>> = Mutex::new(BTreeMap::new());
+    let patch = |id: ObjectId| {
+        if let Some(found) = KNOWN.lock().ok()?.get(&id) {
+            return *found;
+        }
+        let found = patch_id::commit_patch_id(repo, id).ok()?;
+        let mut known = KNOWN.lock().ok()?;
+        if known.len() >= 20_000 {
+            known.clear();
+        }
+        known.insert(id, found);
+        found
+    };
+    let Some(mut wanted) = (task.history.iter())
+        .map(|record| patch(*record))
+        .collect::<Option<HashSet<_>>>()
+        .filter(|wanted| !wanted.is_empty())
+    else {
+        return false;
+    };
+    let Ok(walk) = repo.rev_walk([tip]).with_hidden([base]).all() else {
+        return false;
+    };
+    for info in walk.take(ABOVE) {
+        let Ok(info) = info else { return false };
+        if Instant::now() >= deadline {
+            return false;
+        }
+        if let Some(found) = patch(info.id) {
+            wanted.remove(&found);
+            if wanted.is_empty() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn read(
     dir: &Path,
     checkout: bool,
@@ -86,6 +140,10 @@ fn read(
         recorded
     };
     let mut found = Work::default();
+    if !checkout && task.state == State::Finished && !task.on_stream {
+        found.copied = copies(&repo, task, base, deadline);
+        found.on_stream = found.copied;
+    }
     let mut from = Some(base);
     if checkout {
         let own = own(&repo, task, head, base, others);

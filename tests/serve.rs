@@ -1928,3 +1928,55 @@ fn a_finished_task_is_done_once_all_its_records_are_on_the_stream() {
         .iter()
         .any(|end| end["task"] == done));
 }
+
+#[test]
+fn a_finished_task_whose_records_are_copied_or_none_is_done() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    stw(&one, &["init"]);
+    let finish = |tree: &PathBuf, how: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(tree)
+            .env("STW_ACTOR", "starter")
+            .args(["task", "finish", how])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    let (copied, copied_tree) = started(&one, "copied", "starter");
+    for file in ["a", "b"] {
+        write_record(&copied_tree, "starter", file);
+    }
+    finish(&copied_tree, "--save");
+    let (half, half_tree) = started(&one, "half", "starter");
+    for file in ["c", "d"] {
+        write_record(&half_tree, "starter", file);
+    }
+    finish(&half_tree, "--save");
+    let (none, none_tree) = started(&one, "none", "starter");
+    finish(&none_tree, "--no-change");
+    // The Stream has moved, so the copies have other IDs.
+    std::fs::write(one.join("z"), "z\n").unwrap();
+    git(&one, &["add", "z"]);
+    git(&one, &["commit", "-q", "-m", "moved"]);
+    let records = |tree: &PathBuf| {
+        [
+            git(tree, &["rev-parse", "HEAD~1"]),
+            git(tree, &["rev-parse", "HEAD"]),
+        ]
+    };
+    let [a, b] = records(&copied_tree);
+    git(&one, &["cherry-pick", &a, &b]);
+    let [c, _] = records(&half_tree);
+    git(&one, &["cherry-pick", &c]);
+
+    let server = Server::start(&[&one]);
+    let found = counted(&server);
+    let task = |id: &str| task_of(&found, id).clone();
+    assert_eq!(task(&copied)["state"], "finished-on-stream", "{found}");
+    assert_eq!(task(&copied)["copied"], true, "{found}");
+    assert_eq!(task(&half)["state"], "finished", "{found}");
+    assert_eq!(task(&half)["copied"], false, "{found}");
+    assert_eq!(task(&none)["state"], "finished", "{found}");
+    assert_eq!(task(&none)["records"], 0, "{found}");
+}

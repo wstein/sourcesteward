@@ -7,7 +7,7 @@ import { formatLog, parseLog } from "../src/route.ts";
 
 const task = (id: string, state: WebTask["state"], more: Partial<LogTask> = {}): LogTask => ({
     id, short: id, title: "Title " + id, state, since: null, holder: null, stream: "main", worktree: null,
-    created_at: null, claimed_at: null, records: null, record: null, record_at: null,
+    created_at: null, claimed_at: null, copied: false, records: null, record: null, record_at: null,
     activity: [], author: null, tool: null, work: null, ...more,
 });
 const repo = (name: string, tasks: WebTask[]): WebRepository => ({

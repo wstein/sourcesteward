@@ -113,6 +113,7 @@ export interface WebTask {
   activity: number[];
   author: AgentTool | null;
   claimed_at: number | null;
+  copied: boolean;
   created_at: number | null;
   finished_by: string | null;
   holder: string | null;

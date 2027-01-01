@@ -148,7 +148,10 @@ page names what it does not have yet.
 
 A Task that is finished and has all its Records on its Stream is done: it leaves
 the list and stands under History on the Tasks page. That says nothing about a
-landing. With Records on the Stream but not finished, a Task stays in the list as
+landing. The same holds when the Stream has the Records only as copies with the
+same patch ID, as after a cherry-pick; the page then says "copies". A Task that
+was finished with `--no-change` has nothing to land and stands in History as
+"Finished". With Records on the Stream but not finished, a Task stays in the list as
 "On main, not finished".
 
 The second line of the page names one repository, chosen in the list on the left,

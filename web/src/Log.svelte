@@ -87,7 +87,7 @@
                                     <Copy value={task.id} label="Copy the Task ID" />
                                 </span>
                                 {#if several}<span class="log-repo" title={entry.repo.name}>{entry.repo.name}</span>{/if}
-                                <span class="log-state"><span class="change-review-badge" data-status-tone={state.tone} title={state.hint ?? state.label}>{state.badge}</span></span>
+                                <span class="log-state"><span class="change-review-badge" data-status-tone={state.tone} title={state.hint ?? state.label}>{state.badge}</span>{#if task.copied}<span class="log-copies" title="Its Records are on the Stream as copies with other IDs.">copies</span>{/if}</span>
                                 <span class="log-record">
                                     {#if task.record}<code title="Youngest Record {task.record}">{task.record.slice(0, 8)}</code><Copy value={task.record} label="Copy the Record ID" />{:else}–{/if}
                                 </span>

@@ -39,7 +39,9 @@ export interface Group { key: string; title: string; entries: Entry[]; repo?: We
 export const rowKey = (entry: Entry) => entry.repo.key + "/" + entry.task.id;
 
 /** Ended Tasks are not active work. */
-export const open = (repo: WebRepository) => repo.tasks.filter(task => SHOWN[task.state] !== null);
+export const open = (repo: WebRepository) => repo.tasks.filter(task => SHOWN[task.state] !== null
+    // A Task finished without a Record has nothing that could still land.
+    && !(task.state === "finished" && task.records === 0));
 export const entries = (overview: Overview): Entry[] =>
     overview.repositories.flatMap(repo => open(repo).map(task => ({ repo, task })));
 

@@ -42,7 +42,7 @@
     const task = $derived(page?.task);
     const badge = $derived(task ? SHOWN[task.state] : null);
     const word = $derived(badge?.label ?? (task?.state === "landed" ? "Landed"
-        : task?.state === "finished-on-stream" ? "Finished, on Stream " + task.stream : "Abandoned"));
+        : task?.state === "finished-on-stream" ? "Finished, on Stream " + task.stream + (task.copied ? " as copies" : "") : "Abandoned"));
     const colour = $derived(series(route.task));
     const unsaved = $derived(page?.files?.files.filter(file => file.unsaved) ?? []);
     const TABS: Tab[] = ["records", "files"];
