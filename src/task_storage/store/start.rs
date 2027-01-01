@@ -127,15 +127,12 @@ fn read<'a>(
     })
 }
 
-pub(crate) fn valid_task_id(id: &str) -> bool {
-    id.len() == 21
-        && id
+fn task_path(id: &str) -> Result<String> {
+    if id.len() != 21
+        || !id
             .bytes()
             .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
-}
-
-fn task_path(id: &str) -> Result<String> {
-    if !valid_task_id(id) {
+    {
         return Err(Error::preflight("expected a full Task ID"));
     }
     Ok(format!("tasks/{}/{id}.cbor", &id[..2]))

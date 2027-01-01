@@ -89,11 +89,15 @@ fn piped(dir: &Path, args: &[&str], input: &[u8]) -> Output {
 
 /// Insert an older agent's record directly. The generic data writer refuses messages.
 fn seed_message(root: &Path, id: &str, timestamp: Option<Value>) {
-    let repo = gix::open(root).unwrap();
     let mut event = serde_json::json!({"from": "author", "to": "reader", "text": "record"});
     if let Some(at) = timestamp {
         event["at"] = at;
     }
+    seed_event(root, id, event);
+}
+
+fn seed_event(root: &Path, id: &str, event: Value) {
+    let repo = gix::open(root).unwrap();
     let bytes = serde_json::to_vec(&event).unwrap();
     let event = repo.write_blob(&bytes).unwrap();
     let tree = repo
@@ -125,6 +129,34 @@ fn seed_message(root: &Path, id: &str, timestamp: Option<Value>) {
             &record.to_string(),
         ],
     );
+}
+
+#[test]
+fn malformed_task_links_are_reported_as_unreadable_messages() {
+    let fx = fixture();
+    let invalid = [
+        ("K7M39QW2X4TB0", "IIIIIIIIIIIIIIIIIIIII"),
+        ("K7M39QW2X4TB1", "A00000000000000000000"),
+        ("K7M39QW2X4TB2", "Z0000000000000000000U"),
+    ];
+    for (id, task) in invalid {
+        let event = serde_json::json!({
+            "from": "author", "to": "reader", "text": "record", "at": 1, "task": task
+        });
+        seed_event(&fx.path, id, event);
+    }
+    let doc = message(&fx.path, &["list", "--all"], 0);
+    assert_eq!(doc["data"]["items"], serde_json::json!([]), "{doc}");
+    for (id, _) in invalid {
+        assert!(
+            doc["notices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["message"].as_str().unwrap().contains(id)),
+            "{doc}"
+        );
+    }
 }
 
 #[test]

@@ -17,7 +17,7 @@ use super::report::{change_document, render_report, Report};
 use super::store::Ctx;
 use super::{data, id, open_place, Refusal, Result};
 use crate::error::exit;
-use crate::task_storage::store::start::{require_task, valid_task_id};
+use crate::task_storage::store::start::require_task;
 use crate::watch::event::format_utc;
 use stw_model::{
     message::{MessageWrite, MessageWrites},
@@ -282,6 +282,12 @@ fn parse(ctx: &Ctx, id: &str, tip: ObjectId) -> Option<Message> {
 
 pub(super) fn check_events(id: &str, events: &[Value]) -> bool {
     super::id::is_canonical(id) && parse_events(id, events).is_some()
+}
+
+// A native Task key uses the same leading bit and Crockford alphabet as
+// a Change ID, with exactly 104 payload bits. Reading a link needs no live Task.
+fn valid_task_id(text: &str) -> bool {
+    text.len() == 21 && id::is_canonical(text)
 }
 
 fn parse_events(id: &str, events: &[Value]) -> Option<Message> {
