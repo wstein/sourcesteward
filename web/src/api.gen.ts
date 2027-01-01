@@ -130,6 +130,7 @@ export interface WebUncommitted {
   files: number;
   head: string | null;
   task: WebRecordTask;
+  unassigned: number;
 }
 export interface WebWork {
   added: number | null;

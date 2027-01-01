@@ -412,6 +412,7 @@ p { margin: 0; line-height: 1.5; }
 .repo-pages a { color: inherit; text-decoration: none; padding: .1rem 0; border-bottom: 2px solid transparent; }
 .repo-pages a[aria-current="page"] { border-bottom-color: currentColor; font-weight: 600; }
 button.side-repo-name { font: inherit; color: inherit; background: none; border: 0; padding: 0; width: 100%; text-align: left; cursor: pointer; }
+button.side-repo-name[aria-pressed="true"] { box-shadow: none; font-weight: inherit; }
 button.side-repo-name[aria-pressed="true"] > span:first-child { font-weight: 700; text-decoration: underline; }
 
 .records-go { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: 0 0 .5rem; }
@@ -426,7 +427,9 @@ button.side-repo-name[aria-pressed="true"] > span:first-child { font-weight: 700
 .record-row[data-unassigned] .record-graph circle { fill: #fff; stroke: #3f5a4a; }
 .record-head { display: flex; align-items: center; gap: .4rem; min-width: 0; white-space: nowrap; border-top: 1px solid var(--line); height: 100%; }
 .record-subject { overflow: hidden; text-overflow: ellipsis; color: inherit; }
-.record-row .chevron { background: none; border: 0; cursor: pointer; padding: 0 .15rem; font: inherit; }
+#task .record-row .chevron { background: none; border: 0; cursor: pointer; padding: 0 .15rem; font: inherit; }
+#task .record-row button.copy-icon { padding: 0 .1rem; opacity: 0; }
+#task .record-row:is(:hover, :focus-within) button.copy-icon { opacity: 1; }
 .record-label { font-size: .75em; border: 1px solid var(--line); border-radius: .6rem; padding: 0 .4rem; white-space: nowrap; }
 .record-label[data-kind="head"] { background: #17302a; color: #fff; border-color: #17302a; }
 .record-label[data-kind="stream"] { background: #dcebe0; }

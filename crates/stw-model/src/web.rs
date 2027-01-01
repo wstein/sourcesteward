@@ -323,12 +323,13 @@ record!(WebRecordRow {
     unassigned:bool
 });
 
-/// Files of a Task's checkout that are not committed.
+/// What a Task's checkout holds beyond its Records: files not committed and commits not assigned yet.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct WebUncommitted {
     pub task: WebRecordTask,
     pub head: Option<String>,
     pub files: u64,
+    pub unassigned: u64,
 }
 
 record!(WebRecords {

@@ -413,15 +413,18 @@ fn look(
         if shown {
             tips.push(head);
         }
+        let waiting = unassigned.len() as u64;
         for id in unassigned {
             of.entry(id).or_insert((name.clone(), true));
         }
         let files = numbers.get(&root, &task.id).and_then(|work| work.unsaved);
-        if let Some(files) = files.filter(|files| *files > 0) {
+        let files = files.unwrap_or(0);
+        if shown && (files > 0 || waiting > 0) {
             uncommitted.push(WebUncommitted {
                 task: name.web(),
                 head: Some(head.to_string()),
                 files,
+                unassigned: waiting,
             });
         }
     }

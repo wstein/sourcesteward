@@ -96,18 +96,20 @@
         {/if}
         <ul class="record-rows">
             {#each found.uncommitted as work (work.task.id)}
-                <li class="record-row record-open">
-                    <span class="record-time"></span><span class="record-graph"></span>
-                    <span class="record-head"><span class="record-subject">Uncommitted · {work.files} file{work.files === 1 ? "" : "s"}</span></span>
-                    <a class="change-id" data-series style:--series-hue={series(work.task.id).hue} style:--series-lightness="{series(work.task.id).lightness}%" title={work.task.title ?? "Not readable"} href="#task={at.repo}/{work.task.id}">{work.task.short}</a>
-                </li>
+                {#each [work.files ? "Uncommitted · " + work.files + " file" + (work.files === 1 ? "" : "s") : "", work.unassigned ? "Not assigned to this Task yet (" + work.unassigned + ")" : ""].filter(Boolean) as words (words)}
+                    <li class="record-row record-open">
+                        <span class="record-time"></span><span class="record-graph"></span>
+                        <span class="record-head"><span class="record-subject">{words}</span></span>
+                        <span class="record-task"><a class="change-id" data-series style:--series-hue={series(work.task.id).hue} style:--series-lightness="{series(work.task.id).lightness}%" title={work.task.title ?? "Not readable"} href="#task={at.repo}/{work.task.id}">{work.task.short}</a></span>
+                    </li>
+                {/each}
             {/each}
             {#each found.records as row, index (row.id)}
                 {const lane = $derived(graph[index])}
                 {const head = $derived(heading(found!.records, index))}
                 {const here = $derived(row.labels.some(label => label.kind === "head"))}
                 {#if head}<li class="record-day">{head}</li>{/if}
-                <li class="record-row" data-head={here || undefined} data-unassigned={row.unassigned || undefined}>
+                <li class="record-row" data-head={here || undefined} data-unassigned={row.unassigned || undefined} title={row.unassigned ? "Not assigned to this Task yet" : undefined}>
                     <span class="record-time" title={when(row.time)}>{clock(row.time)}</span>
                     <svg class="record-graph" width={width} height={ROW} aria-hidden="true">
                         {#each lane.lines as line}<path d={path(line)} />{/each}
@@ -121,7 +123,7 @@
                         <Copy value={row.id} label="Copy the Record ID" />
                     </span>
                     <span class="record-task">
-                        {#if row.unassigned}<span class="change-unsaved">Not assigned to this Task yet</span>{/if}
+                        {#if row.unassigned}<span class="sr-only">Not assigned to this Task yet</span>{/if}
                         {#if row.task}<a class="change-id" data-series style:--series-hue={series(row.task.id).hue} style:--series-lightness="{series(row.task.id).lightness}%" title={row.task.title ?? "Not readable"} href="#task={at.repo}/{row.task.id}">{row.task.short}</a>{/if}
                     </span>
                     <span class="record-author">{#if row.tool}<span class="side-author claim-tool" data-tool={row.tool} title={TOOLS[row.tool]}></span>{/if}{row.author}</span>

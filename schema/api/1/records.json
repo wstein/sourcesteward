@@ -139,7 +139,7 @@
       "type": "object"
     },
     "WebUncommitted": {
-      "description": "Files of a Task's checkout that are not committed.",
+      "description": "What a Task's checkout holds beyond its Records: files not committed and commits not assigned yet.",
       "properties": {
         "files": {
           "format": "uint64",
@@ -154,12 +154,18 @@
         },
         "task": {
           "$ref": "#/$defs/WebRecordTask"
+        },
+        "unassigned": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
         "files",
         "head",
-        "task"
+        "task",
+        "unassigned"
       ],
       "type": "object"
     }
