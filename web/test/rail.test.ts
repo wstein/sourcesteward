@@ -21,6 +21,22 @@ test("a stack shares a lane; a row that stands on nothing has no line", () => {
     assert.deepEqual([plan.col, plan.under.slice(0, 2), plan.count], [[1, 1, 1, 0], [1, 3], 2]);
 });
 
+test("planned Tasks share a column of their own, right of every line and clear of it", () => {
+    const planned = (key: string): RailRow => ({ key, repo: 0, node: "planned", tip: false });
+    for (const narrow of [true, false]) for (const count of [1, 7, 15, 30]) {
+        const rows = [planned("p"), ...Array.from({ length: count }, (_, i) => open("o" + i, "x")), planned("q"), stream("x")];
+        const plan = rail(rows, 1), size = railSize(plan.count, narrow, plan.apart), drawn = tracks(rows, plan, places(rows), size);
+        assert.deepEqual([plan.col[0], plan.col[count + 1]], [plan.count - 1, plan.count - 1]);
+        assert.ok(plan.col.slice(1, count + 1).every(col => col < plan.count - 1));
+        // No line of its own, and the nearest other one is clear of the sign and its rim.
+        assert.deepEqual(drawn.found.filter(track => track.of === 0 || track.of === count + 1), []);
+        const own = drawn.x(plan.count - 1);
+        assert.ok(own - drawn.x(plan.count - 2) >= 9 - .01, count + " " + narrow);
+        assert.ok(own <= size.width - size.edge + .5);
+    }
+    assert.equal(rail([open("a", "x"), stream("x")], 1).apart, undefined);
+});
+
 test("a line ends open where what it stands on is not further down the list, and the next row keeps clear", () => {
     const rows = [open("a", "gone"), open("b", null), open("c", "a"), stream("x"), open("d", "z"),
         { key: "z", repo: 0, node: "abandoned", tip: false } as RailRow];
@@ -105,7 +121,7 @@ test("what a row is in the railroad", () => {
     assert.deepEqual(of(task("x", "in-work", 1, on("y"))), ["task", true, "a/y"]);
     assert.deepEqual(of({ ...task("x", "not-started", 1, on(null)), records: 0 }), ["task", false, null]);
     assert.deepEqual(of(task("x", "in-work", 1, on(null, null))), ["unknown", true, null]);
-    assert.deepEqual(of(task("x", "planned", 1)), ["none", false, undefined]);
+    assert.deepEqual(of(task("x", "planned", 1)), ["planned", false, undefined]);
     for (const state of ["landed", "finished-on-stream", "on-stream"] as const)
         assert.equal(row(task("x", state, 1, on("y"))).node, "stream", state);
     assert.equal(row(task("x", "abandoned", 1)).node, "abandoned");

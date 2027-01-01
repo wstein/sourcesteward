@@ -1,11 +1,12 @@
 // The signs of the graphs: one shape and one name each, for the drawing and for its legend. The shape says the level
 // and the state of integration, the colour says which Task.
 
-export type SignKind = "stream" | "task" | "tip" | "unknown" | "abandoned" | "open";
+export type SignKind = "stream" | "task" | "planned" | "tip" | "unknown" | "abandoned" | "open";
 
 export const SIGN_NAMES: Record<SignKind, string> = {
     stream: "On a Stream",
     task: "Open Task",
+    planned: "Planned Task, not started",
     tip: "Tip",
     unknown: "Not known whether on a Stream",
     abandoned: "Abandoned Task",
@@ -16,6 +17,8 @@ export const SIGN_NAMES: Record<SignKind, string> = {
 export const SIGN_PATHS: Record<SignKind, readonly (readonly [string, string])[]> = {
     stream: [["record-node", "M-4-4h8v8h-8z"]],
     task: [["record-node", "M0-5l5 5-5 5-5-5z"]],
+    // The same diamond, never with a line: nothing is claimed that it could stand on.
+    planned: [["record-node", "M0-5l5 5-5 5-5-5z"]],
     // The dot that marks a tip, drawn into the node of the Task or Record that has it.
     tip: [["record-dot", "M0-1.8a1.8 1.8 0 1 0 0 3.6a1.8 1.8 0 1 0 0-3.6z"]],
     unknown: [["record-node", "M-5.25-5.25h10.5v10.5h-10.5z"],

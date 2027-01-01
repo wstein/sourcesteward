@@ -43,7 +43,8 @@
     // The railroad is as wide as all Tasks need, so that a filter or a fold does not move the list.
     const railed = (entry: Entry) => railRow(entry, overview.repositories.findIndex(repo => repo.key === entry.repo.key));
     const all = $derived(log(withEnds(overview, ends), NO_FILTER).flatMap(group => group.entries.map(railed)));
-    const size = $derived(railSize(rail(all, overview.repositories.length).count, room > 0 && room < 600));
+    const widest = $derived(rail(all, overview.repositories.length));
+    const size = $derived(railSize(widest.count, room > 0 && room < 600, widest.apart));
     const beside = $derived(groups.length ? size.width + 4 : 0);
     const layout = $derived(limits(room, overview, touch, beside));
     const two = $derived(layout.two);
@@ -89,7 +90,7 @@
         }));
     });
     // The legend names the signs that are drawn.
-    const legend = $derived((["stream", "task", "tip", "unknown", "abandoned", "open"] as const).filter((kind: SignKind) =>
+    const legend = $derived((["stream", "task", "planned", "tip", "unknown", "abandoned", "open"] as const).filter((kind: SignKind) =>
         kind === "open" ? plan.under.includes(null) : drawn.some(row => kind === "tip" ? row.node === "task" && row.tip : row.node === kind)));
     // The line that is stressed.
     let focused = $state<string | null>(null), hovered = $state<string | null>(null), picked = $state<string | null>(null);
@@ -174,7 +175,9 @@
     {#if legend.length}
         <ul class="record-legend" aria-label="Legend">
             {#each legend as kind (kind)}
-                <li><svg class="record-graph" width="12" height="12" aria-hidden="true">{#if kind === "tip"}<Sign kind="task" x={6} y={6} />{/if}<Sign {kind} x={6} y={6} /></svg>{SIGN_NAMES[kind]}</li>
+                <!-- Beside the planned Task, the open one shows the line that tells them apart. -->
+                {const lined = $derived(kind === "task" && legend.includes("planned"))}
+                <li><svg class="record-graph" width="12" height={lined ? 18 : 12} aria-hidden="true">{#if lined}<path d="M6 11v7" />{/if}{#if kind === "tip"}<Sign kind="task" x={6} y={6} />{/if}<Sign {kind} x={6} y={6} /></svg>{SIGN_NAMES[kind]}</li>
             {/each}
         </ul>
     {/if}

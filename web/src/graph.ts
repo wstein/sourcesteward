@@ -149,9 +149,10 @@ export function beyond(found: { cut: boolean; shallow: boolean }): string {
 
 /** What a row of the list is in the railroad. `on` is the row its line comes from: `null` where that is not in the
  * list, absent where the row has no line. `repo` is the place of its repository among those served. */
-export interface RailRow { key: string; repo: number; node: "stream" | "task" | "unknown" | "abandoned" | "none"; tip: boolean; on?: string | null }
-/** `col` of each row, the row its line starts at (`null`: the line ends open), and the number of columns. */
-export interface Rail { col: number[]; under: (number | null | undefined)[]; count: number }
+export interface RailRow { key: string; repo: number; node: "stream" | "task" | "planned" | "unknown" | "abandoned" | "none"; tip: boolean; on?: string | null }
+/** `col` of each row, the row its line starts at (`null`: the line ends open), and the number of columns. `apart`:
+ * the last of them holds the planned Tasks and no line. */
+export interface Rail { col: number[]; under: (number | null | undefined)[]; count: number; apart?: boolean }
 
 /** `repos` is how many Streams there are: they keep the left columns. */
 export function rail(rows: readonly RailRow[], repos: number): Rail {
@@ -165,8 +166,8 @@ export function rail(rows: readonly RailRow[], repos: number): Rail {
         // A line starts at a sign further down; one to anything else ends open.
         const below = row.on === undefined ? undefined : at.get(row.on ?? "") ?? -1;
         under[index] = below === undefined ? undefined
-            : below > index && rows[below].node !== "abandoned" && rows[below].node !== "none" ? below : null;
-        if (row.node === "none") return repos;
+            : below > index && rows[below].node !== "abandoned" && rows[below].node !== "none" && rows[below].node !== "planned" ? below : null;
+        if (row.node === "none" || row.node === "planned") return repos;
         let lane = repos;
         while (busy[lane] >= index) lane++;
         // An open end reaches into the next row, which keeps clear of it.
@@ -175,19 +176,28 @@ export function rail(rows: readonly RailRow[], repos: number): Rail {
         count = Math.max(count, lane + 1);
         return lane;
     });
-    return { col, under, count };
+    // A planned Task stands on nothing, so its sign is in a column no line runs through.
+    if (!rows.some(row => row.node === "planned")) return { col, under, count };
+    const last = col.reduce((most, own, index) => rows[index].node === "planned" ? most : Math.max(most, own + 1), Math.max(1, repos));
+    return { col: col.map((own, index) => rows[index].node === "planned" ? last : own), under, count: last + 1, apart: true };
 }
 
 /** The widest the column of the railroad is, on a phone from and to. */
 const WIDE = 174, NARROW = [62, 76] as const;
-export interface RailSize { width: number; step: number; edge: number }
+/** How far the planned Tasks stand from the last line, at least. */
+const APART = 9;
+export interface RailSize { width: number; step: number; edge: number; gap?: number }
 
 /** The lanes stand closer the more there are: the column never grows beyond its widest. */
-export function railSize(count: number, narrow: boolean): RailSize {
+export function railSize(count: number, narrow: boolean, apart = false): RailSize {
     const edge = narrow ? 7 : 10;
     const cap = narrow ? Math.max(NARROW[0], Math.min(NARROW[1], 2 * edge + (count - 1) * 6)) : WIDE;
     const step = count > 1 ? Math.min(COL, (cap - 2 * edge) / (count - 1)) : COL;
-    return { width: narrow ? cap : Math.round(2 * edge + (count - 1) * step), step, edge };
+    const width = narrow ? cap : Math.round(2 * edge + (count - 1) * step);
+    if (!apart || count < 2 || step >= APART) return { width, step, edge };
+    // The lines move together a little to leave that room.
+    const closer = count > 2 ? Math.min(step, (cap - 2 * edge - APART) / (count - 2)) : step;
+    return { width: narrow ? cap : Math.round(2 * edge + (count - 2) * closer + APART), step: closer, edge, gap: APART };
 }
 
 /** A path of the railroad. `of` is the row whose line it is; the lines of the Streams have none. */
@@ -211,7 +221,10 @@ function corner(from: number, top: number, to: number, foot: number) {
 
 /** `places` are the middle and the height of each row. */
 export function tracks(rows: readonly RailRow[], plan: Rail, places: readonly { y: number; height: number }[], size: RailSize) {
-    const x = (col: number) => +(size.edge + Math.min(col, plan.count - 1) * size.step).toFixed(2);
+    const x = (col: number) => {
+        const lane = Math.min(col, plan.count - 1), away = plan.apart && size.gap && lane === plan.count - 1;
+        return +(size.edge + (away ? (lane - 1) * size.step + size.gap! : lane * size.step)).toFixed(2);
+    };
     const head = Math.max(1.2, Math.min(3, size.step / 2));
     const found: Track[] = [];
     // Each Stream from one of its Tasks down to the next, and a little beyond the last.

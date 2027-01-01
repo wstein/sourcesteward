@@ -148,8 +148,8 @@ export function railRow(entry: Entry, repo: number): RailRow {
     // The sign tells where the work is: on the Stream also while the Task is open.
     if (task.state === "landed" || task.state === "finished-on-stream" || task.state === "on-stream")
         return { ...row, node: "stream" };
-    // Without a base there is nothing to tell yet.
-    if (group !== "open" || !task.base) return row;
+    // Without a base there is no line to draw; a planned Task is still a sign of its own.
+    if (group !== "open" || !task.base) return task.state === "planned" ? { ...row, node: "planned" } : row;
     const under = task.base.task;
     return {
         ...row,

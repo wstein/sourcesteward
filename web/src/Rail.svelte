@@ -66,9 +66,9 @@
                 {const y = $derived(places[index].y)}
                 {const own = $derived(row.node === "task" || row.node === "unknown")}
                 <g data-row={row.key} data-series={row.node === "task" ? "" : undefined} style={row.node === "task" ? hue(index) : undefined}
-                    data-dim={picked >= 0 && own && index !== picked ? "" : undefined}>
+                    data-dim={picked >= 0 && (own || row.node === "planned") && index !== picked ? "" : undefined}>
                     {#if row.node === "stream"}<rect class="rail-rim" x={x - 4} y={y - 4} width="8" height="8" />
-                    {:else if own}<path class="rail-rim" d="M{x} {y - 5}l5 5-5 5-5-5z" />{/if}
+                    {:else if own || row.node === "planned"}<path class="rail-rim" d="M{x} {y - 5}l5 5-5 5-5-5z" />{/if}
                     <Sign kind={row.node} {x} {y} />
                     {#if row.node === "task" && row.tip}<Sign kind="tip" {x} {y} />{/if}
                 </g>
