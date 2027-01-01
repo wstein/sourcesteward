@@ -146,6 +146,16 @@ A star marks a Task in this browser. Records of a local default Stream that its
 upstream lacks are your turn at the top, with the command to push them. The foot of the
 page names what it does not have yet.
 
+A Task that is finished and has all its Records on its Stream is done: it leaves
+the list and stands under History on the Tasks page. That says nothing about a
+landing. With Records on the Stream but not finished, a Task stays in the list as
+"On main, not finished".
+
+The second line of the page names one repository, chosen in the list on the left,
+and leads to its pages. "Records" draws its Streams and open Tasks, or everything,
+as a graph with branches and tags on their Records. A Record opens with its
+message, parents, children and diffs.
+
 The read-only page accepts only GET requests on this machine, under the names
 `127.0.0.1` and `localhost`. The data is at `/api/v1/overview`, and
 `/api/v1/events` says when to read it again. Only the push command names a
