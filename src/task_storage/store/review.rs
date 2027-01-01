@@ -718,12 +718,86 @@ fn verify_history_parents(
     Ok(())
 }
 
+fn prepare_review_refs(
+    repo: &gix::Repository,
+    expected_state: gix::ObjectId,
+    old_review: Option<gix::ObjectId>,
+    next_review: gix::ObjectId,
+) -> Result<impl FnOnce() -> Result<()> + '_> {
+    use gix::refs::transaction::{Change, LogChange, RefEdit, RefLog};
+    use gix::refs::Target;
+
+    let common = repo.refs.common_dir_resolved();
+    let mut state_path = common.to_owned();
+    if let Some(namespace) = &repo.refs.namespace {
+        state_path.push(namespace.to_path().map_err(failure)?);
+    }
+    state_path.push(STATE);
+    let lock =
+        gix::lock::acquire::Fail::AfterDurationWithBackoff(std::time::Duration::from_millis(500));
+    // gix releases a no-op ref update's lock during prepare; hold the normal
+    // State lock until the Review ref has been published instead.
+    let state_lock = gix::lock::Marker::acquire_to_hold_resource(
+        state_path,
+        lock,
+        Some(common.join("refs")),
+        repo.refs.shared_repository_permissions,
+    )
+    .map_err(failure)?;
+    if repo.refs.packed_refs_path().try_exists().map_err(failure)? {
+        repo.refs.force_refresh_packed_buffer().map_err(failure)?;
+    }
+    if snapshot(repo).map_err(failure)? != Some(expected_state) {
+        return Err(Error::repository(
+            "Task state moved before the review event",
+        ));
+    }
+    let expected = old_review.map_or(PreviousValue::MustNotExist, |id| {
+        PreviousValue::MustExistAndMatch(Target::Object(id))
+    });
+    let update_review = RefEdit {
+        name: PRIVATE_REVIEW.try_into().map_err(failure)?,
+        deref: false,
+        change: Change::Update {
+            log: LogChange {
+                mode: RefLog::AndReference,
+                force_create_reflog: false,
+                message: "Record private review event".into(),
+            },
+            expected,
+            new: Target::Object(next_review),
+        },
+    };
+    let committer = repo.committer().transpose().map_err(failure)?;
+    let transaction = repo
+        .refs
+        .transaction()
+        .prepare(vec![update_review], lock, lock)
+        .map_err(failure)?;
+    Ok(move || {
+        let result = transaction.commit(committer).map(|_| ()).map_err(failure);
+        drop(state_lock);
+        result
+    })
+}
+
 fn publish(
     repo: &gix::Repository,
     old: Option<gix::ObjectId>,
     sequence: usize,
     event: &crate::task_storage::ReviewEvent,
 ) -> Result<bool> {
+    let state =
+        if matches!(
+            event.payload,
+            crate::task_storage::ReviewPayload::Address { .. }
+        ) {
+            Some(snapshot(repo).map_err(failure)?.ok_or_else(|| {
+                Error::repository("private review history has no repository state")
+            })?)
+        } else {
+            None
+        };
     let data = Entry::ReviewEvent(event.clone()).bytes().map_err(failure)?;
     if data.len() as u64 > MAX_EVENT_BYTES || sequence > MAX_EVENTS {
         return Err(Error::repository(
@@ -771,18 +845,33 @@ fn publish(
             old,
         )
         .map_err(failure)?;
-    let expected = old.map_or(PreviousValue::MustNotExist, |id| {
-        PreviousValue::MustExistAndMatch(id.into())
-    });
-    match repo.reference(
-        PRIVATE_REVIEW,
-        commit.id,
-        expected,
-        "Record private review event",
-    ) {
-        Ok(_) => Ok(true),
-        Err(_) if private_tip(repo)? != old => Ok(false),
-        Err(error) => Err(failure(error)),
+    if let Some(state) = state {
+        match prepare_review_refs(repo, state, old, commit.id) {
+            Ok(commit) => {
+                commit()?;
+                Ok(true)
+            }
+            Err(_)
+                if private_tip(repo)? != old || snapshot(repo).map_err(failure)? != Some(state) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
+    } else {
+        let expected = old.map_or(PreviousValue::MustNotExist, |id| {
+            PreviousValue::MustExistAndMatch(id.into())
+        });
+        match repo.reference(
+            PRIVATE_REVIEW,
+            commit.id,
+            expected,
+            "Record private review event",
+        ) {
+            Ok(_) => Ok(true),
+            Err(_) if private_tip(repo)? != old => Ok(false),
+            Err(error) => Err(failure(error)),
+        }
     }
 }
 
@@ -1796,5 +1885,196 @@ mod clear_limit_tests {
     fn absent_limit_does_not_remove_blocking_finding() {
         assert!(!blocks_clear([2, 2, 2], None));
         assert!(blocks_clear([3], None));
+    }
+}
+#[cfg(test)]
+mod state_verify_tests {
+    use super::*;
+
+    fn repo() -> (
+        tempfile::TempDir,
+        gix::Repository,
+        gix::ObjectId,
+        gix::ObjectId,
+        gix::ObjectId,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = gix::init(dir.path()).unwrap();
+        let config = repo.path().join("config");
+        let mut contents = std::fs::read_to_string(&config).unwrap();
+        contents.push_str("\n[user]\n\tname = Test\n\temail = test@example.invalid\n");
+        std::fs::write(&config, contents).unwrap();
+        drop(repo);
+        let repo = gix::open(dir.path()).unwrap();
+        let old = gix::ObjectId::from_hex(b"1111111111111111111111111111111111111111").unwrap();
+        let moved = gix::ObjectId::from_hex(b"2222222222222222222222222222222222222222").unwrap();
+        let review = gix::ObjectId::from_hex(b"3333333333333333333333333333333333333333").unwrap();
+        repo.reference(STATE, old, PreviousValue::MustNotExist, "fixture")
+            .unwrap();
+        (dir, repo, old, moved, review)
+    }
+
+    #[test]
+    fn guarded_review_ref_locks_state_until_publish_without_changing_it() {
+        let (_dir, repo, old, moved, next) = repo();
+        let log = repo.common_dir().join("logs/refs/stw/v2/state");
+        let before = std::fs::read(&log).ok();
+        let publish = prepare_review_refs(&repo, old, None, next).unwrap();
+        let competing = repo.reference(
+            STATE,
+            moved,
+            PreviousValue::MustExistAndMatch(old.into()),
+            "competing change",
+        );
+        assert!(
+            competing.is_err(),
+            "State writer unexpectedly passed the held lock"
+        );
+        publish().unwrap();
+        assert_eq!(snapshot(&repo).unwrap(), Some(old));
+        assert_eq!(private_tip(&repo).unwrap(), Some(next));
+        assert_eq!(std::fs::read(&log).ok(), before);
+        repo.reference(
+            STATE,
+            moved,
+            PreviousValue::MustExistAndMatch(old.into()),
+            "after publish",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn guarded_review_ref_refuses_an_already_moved_state_without_writes() {
+        let (_dir, repo, old, moved, next) = repo();
+        repo.reference(
+            STATE,
+            moved,
+            PreviousValue::MustExistAndMatch(old.into()),
+            "competing change",
+        )
+        .unwrap();
+        assert!(prepare_review_refs(&repo, old, None, next).is_err());
+        assert_eq!(snapshot(&repo).unwrap(), Some(moved));
+        assert_eq!(private_tip(&repo).unwrap(), None);
+    }
+    #[cfg(unix)]
+    #[test]
+    fn guarded_review_keeps_state_locked_until_review_ref_is_visible() {
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+        let (dir, repo, old, moved, next) = repo();
+        let log = repo.common_dir().join("logs/refs/stw/v2/private-review");
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        rustix::fs::mkfifoat(
+            rustix::fs::CWD,
+            &log,
+            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+        )
+        .unwrap();
+        let path = dir.path().to_owned();
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (go_tx, go_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let mut repo = gix::open(path).unwrap();
+            repo.refs.write_reflog = gix::refs::store::WriteReflog::Always;
+            let publish = prepare_review_refs(&repo, old, None, next).unwrap();
+            ready_tx.send(()).unwrap();
+            go_rx.recv().unwrap();
+            let result = publish();
+            let _ = done_tx.send(result.map_err(|error| error.to_string()));
+        });
+        ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let state_lock = repo.common_dir().join("refs/stw/v2/state.lock");
+        assert!(state_lock.exists());
+        go_tx.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut released_early = false;
+        while Instant::now() < deadline {
+            if !state_lock.exists() && private_tip(&repo).unwrap().is_none() {
+                released_early = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Always open a nonblocking reader before asserting, so a failed assertion cannot strand the writer.
+        let reader = rustix::fs::openat(
+            rustix::fs::CWD,
+            &log,
+            rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NONBLOCK,
+            rustix::fs::Mode::empty(),
+        )
+        .unwrap();
+        let done = done_rx.recv_timeout(Duration::from_secs(5));
+        drop(reader);
+        assert!(
+            !released_early,
+            "State unlocked before the private Review ref was published"
+        );
+        done.unwrap().unwrap();
+        worker.join().unwrap();
+        assert_eq!(snapshot(&repo).unwrap(), Some(old));
+        assert_eq!(private_tip(&repo).unwrap(), Some(next));
+        repo.reference(
+            STATE,
+            moved,
+            PreviousValue::MustExistAndMatch(old.into()),
+            "after publish",
+        )
+        .unwrap();
+    }
+    #[test]
+    fn guarded_review_ref_refreshes_an_atomically_replaced_packed_state() {
+        let (_dir, repo, old, moved, next) = repo();
+        let packed = repo.refs.packed_refs_path();
+        let state_path = repo.refs.common_dir_resolved().join(STATE);
+        std::fs::write(
+            &packed,
+            format!("# pack-refs with: sorted\n{old} {STATE}\n"),
+        )
+        .unwrap();
+        std::fs::remove_file(state_path).unwrap();
+        assert_eq!(snapshot(&repo).unwrap(), Some(old));
+        let modified = std::fs::metadata(&packed).unwrap().modified().unwrap();
+        let replacement = packed.with_extension("replacement");
+        std::fs::write(
+            &replacement,
+            format!("# pack-refs with: sorted\n{moved} {STATE}\n"),
+        )
+        .unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&replacement)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+        std::fs::rename(&replacement, &packed).unwrap();
+        assert!(prepare_review_refs(&repo, old, None, next).is_err());
+        assert_eq!(snapshot(&repo).unwrap(), Some(moved));
+        assert_eq!(private_tip(&repo).unwrap(), None);
+    }
+
+    #[test]
+    fn guarded_review_ref_locks_the_namespaced_state_without_touching_other_refs() {
+        let (_dir, mut repo, old, moved, next) = repo();
+        let namespace = gix::refs::namespace::expand("isolated").unwrap();
+        repo.refs.namespace = Some(namespace.clone());
+        repo.reference(STATE, old, PreviousValue::MustNotExist, "fixture")
+            .unwrap();
+        let publish = prepare_review_refs(&repo, old, None, next).unwrap();
+        assert!(repo
+            .reference(
+                STATE,
+                moved,
+                PreviousValue::MustExistAndMatch(old.into()),
+                "competing change"
+            )
+            .is_err());
+        publish().unwrap();
+        assert_eq!(snapshot(&repo).unwrap(), Some(old));
+        assert_eq!(private_tip(&repo).unwrap(), Some(next));
+        repo.refs.namespace = None;
+        assert_eq!(snapshot(&repo).unwrap(), Some(old));
+        assert_eq!(private_tip(&repo).unwrap(), None);
     }
 }
