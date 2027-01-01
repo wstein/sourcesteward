@@ -2447,3 +2447,47 @@ fn a_task_stands_on_a_copy_and_through_a_merge_only_where_one_is_certain() {
     );
     let _ = (merged, changed);
 }
+
+#[test]
+fn a_task_is_not_what_it_stands_on() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    stw(&one, &["init"]);
+    // The change that the Task will record is already below its base, by the same author at the same time: a Record
+    // takes the time of the clock, so the commit below is dated a little ahead and the Record waits for it.
+    let clock = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+    };
+    let at = clock().as_secs() + 4;
+    std::fs::write(one.join("x"), "x\n").unwrap();
+    git(&one, &["add", "x"]);
+    git(
+        &one,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            "feat: x",
+            &format!("--date={at} +0000"),
+        ],
+    );
+    git(&one, &["rm", "-q", "x"]);
+    git(&one, &["commit", "-q", "-m", "without x"]);
+    let (own, tree) = started(&one, "own", "starter");
+    std::fs::write(tree.join("x"), "x\n").unwrap();
+    std::thread::sleep(Duration::from_secs(at).saturating_sub(clock()));
+    record(&tree, "starter", "x", "feat: x");
+    assert_eq!(
+        git(&tree, &["log", "-1", "--format=%at"]),
+        at.to_string(),
+        "the Record is dated like the commit below"
+    );
+
+    let server = Server::start(&[&one]);
+    let found = server.overview();
+    let tasks = found["repositories"][0]["tasks"].as_array().unwrap();
+    let task = tasks.iter().find(|task| task["id"] == own).unwrap();
+    assert_eq!(task["base"]["task"], serde_json::Value::Null, "{task}");
+}
