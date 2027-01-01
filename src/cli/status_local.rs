@@ -146,7 +146,7 @@ pub(in crate::cli) fn describe(
     let mut next = None;
     if let Some(saved) = records.shortened {
         blockers.push(format!(
-            "stw task finish: Task history shortened before saved tip {saved}"
+            "Cannot run stw task finish: Task history shortened before saved tip {saved}"
         ));
         next = Some(stw_model::Next {
             command: "git reflog show HEAD".into(),
@@ -158,7 +158,7 @@ pub(in crate::cli) fn describe(
         let branch =
             repo::branch_short(name.as_ref()).unwrap_or_else(|| name.as_bstr().to_string());
         blockers.push(format!(
-            "stw task finish: HEAD is attached to {branch}; detach HEAD to finish"
+            "Cannot run stw task finish: HEAD is attached to {branch}; detach HEAD to finish"
         ));
         next.get_or_insert_with(|| stw_model::Next {
             command: "git checkout --detach".into(),
@@ -166,7 +166,7 @@ pub(in crate::cli) fn describe(
         });
     }
     if tip.is_none() {
-        blockers.push("stw task finish: Stream tip unavailable".into());
+        blockers.push("Cannot run stw task finish: Stream tip unavailable".into());
     }
     let on_stream = work.as_ref().is_some_and(|own| own.on_stream) || task.on_stream;
     let mut warnings = Vec::new();

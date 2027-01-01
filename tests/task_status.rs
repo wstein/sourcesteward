@@ -185,10 +185,13 @@ fn check_head_change(change: HistoryChange<'_>) {
                     task["blockers"][0]
                         .as_str()
                         .unwrap()
-                        .starts_with("stw task finish:"),
+                        .starts_with("Cannot run stw task finish:"),
                     "{status}"
                 );
-                assert!(text.contains("Blocked: stw task finish:"), "{text}");
+                assert!(
+                    text.contains("Blocked: Cannot run stw task finish:"),
+                    "{text}"
+                );
                 let refused = invoke("starter", &["task", "finish"]);
                 assert!(!refused.status.success(), "{refused:?}");
                 let why = String::from_utf8_lossy(&refused.stderr);
