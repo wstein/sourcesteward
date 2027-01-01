@@ -149,8 +149,12 @@ page names what it does not have yet.
 A Task that is finished and has all its Records on its Stream is done: it leaves
 the list and stands under History on the Tasks page. That says nothing about a
 landing. The same holds when the Stream has the Records only as copies with the
-same patch ID, as after a cherry-pick; the page then says "copies". A Task that
-was finished with `--no-change` has nothing to land and stands in History as
+same patch ID, as after a cherry-pick. History holds only such Tasks and does not
+repeat it in each row: the tooltip of a title and the page of the Task say
+whether it is landed or on the Stream; where the Stream has copies, the tooltip of
+the Record ID says so too. A finished Task whose
+Records are not on the Stream yet stays under Open as "Finished". A Task that was
+finished with `--no-change` has nothing to land and stands in History as
 "Finished". With Records on the Stream but not finished, a Task stays in the list as
 "On main, not finished".
 

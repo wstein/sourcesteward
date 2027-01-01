@@ -18,7 +18,7 @@
     <label>to <input type="date" value={filter.until} aria-label="Up to this day" onchange={event => choose({ ...filter, until: event.currentTarget.value })} /></label>
     <div class="log-states" role="group" aria-label="State">
         {#each LOG_STATES as [key, label]}
-            <button type="button" aria-pressed={filter.state === key} onclick={() => choose({ ...filter, state: filter.state === key ? "" : key })}>{label}</button>
+            <button type="button" aria-pressed={filter.state === key} title={key === "on-stream" ? "Also Tasks whose Records are on the Stream as copies with other IDs" : undefined} onclick={() => choose({ ...filter, state: filter.state === key ? "" : key })}>{label}</button>
         {/each}
     </div>
     <button type="button" onclick={() => choose(NO_FILTER)}>Clear</button>

@@ -6,7 +6,7 @@
     import { focus } from "./focus.svelte.ts";
     import { folds } from "./folds.svelte.ts";
     import { limits } from "./layout.ts";
-    import { clock, day, dayTime, ended, log, LOGGED, onDemand, withEnds, type Filter, type Group } from "./log.ts";
+    import { clock, day, dayTime, ended, log, LOGGED, onDemand, recordHint, withEnds, type Filter, type Group } from "./log.ts";
     import { counted, countWhenSeen } from "./counts.svelte.ts";
     import { number, numbers, partial, people, series } from "./model.ts";
     import { address, format, formatRecords, records } from "./route.ts";
@@ -16,7 +16,6 @@
 
     let { overview, filter }: { overview: Overview; filter: Filter } = $props();
 
-    const COPIED = "Its Records are on the Stream as copies with other IDs.";
     const PAGE = 200;
     let limit = $state(PAGE);
     // Another filter starts with the first page again.
@@ -90,16 +89,17 @@
                         {const colour = $derived(series(task.id))}
                         {const at = $derived(dayTime(task))}
                         {const title = $derived(task.title ?? "Not readable")}
+                        {const proof = $derived(state.label + (task.copied ? ", as copies with other IDs" : ""))}
                         {const marked = $derived(focus.has(task.id))}
                         {#if heading}<li class="log-day">{heading}</li>{/if}
                         <li class="log-row" data-series style:--series-hue={colour.hue} style:--series-lightness="{colour.lightness}%" {@attach countWhenSeen(over && !work ? { key, source: address({ repo: entry.repo.key, task: task.id }) + "/numbers" } : null)}>
                             {#snippet ident()}
                                 <span class="log-record">
-                                    {#if task.record}<Copy value={task.record} label="Copy the Record ID"><a class="record-id" title="Youngest Record {task.record}" href={formatRecords({ ...records(entry.repo.key), record: task.record })}><code>{task.record.slice(0, 7)}</code></a></Copy>{:else}–{/if}
+                                    {#if task.record}<Copy value={task.record} label="Copy the Record ID"><a class="record-id" title={recordHint(task)} href={formatRecords({ ...records(entry.repo.key), record: task.record })}><code>{task.record.slice(0, 7)}</code></a></Copy>{:else}–{/if}
                                 </span>
                             {/snippet}
-                            {#snippet name()}<a class="log-title" href={format({ repo: entry.repo.key, task: task.id, tab: "records", commit: null })} title={title + "\nStream " + (task.stream ?? "unknown")}><Subject {title} /></a>{/snippet}
-                            {#snippet stated()}<span class="log-state"><span class="change-review-badge" data-status-tone={state.tone} title={[state.hint ?? state.label, task.copied ? COPIED : ""].filter(Boolean).join(". ")}>{state.badge}</span>{#if task.copied}<span class="log-copies" title={COPIED}>copies</span>{/if}</span>{/snippet}
+                            {#snippet name()}<a class="log-title" href={format({ repo: entry.repo.key, task: task.id, tab: "records", commit: null })} title={[title, state.silent ? proof : "", "Stream " + (task.stream ?? "unknown")].filter(Boolean).join("\n")}><Subject {title} /></a>{/snippet}
+                            {#snippet stated()}<span class="log-state">{#if state.silent}<span class="sr-only">{proof}</span>{:else}<span class="change-review-badge" data-status-tone={state.tone} title={state.hint ?? state.label}>{state.badge}</span>{/if}</span>{/snippet}
                             {#snippet chip()}<span class="log-task"><Chip id={task.id} short={task.short} abandoned={task.state === "abandoned"} /></span>{/snippet}
                             {#snippet count()}<span class="log-count" title={said[0]} aria-label={said[0]}><svg viewBox="0 0 14 12" width="12" height="11" aria-hidden="true"><path d="M0 6h4m6 0h4M10 6a3 3 0 1 0-6 0a3 3 0 1 0 6 0" fill="none" stroke="currentColor" stroke-width="1.3" /></svg>{task.records ?? (task.state === "planned" ? 0 : "?")}{rest}{#if work?.unassigned}<span class="change-unsaved">+{work.unassigned}</span>{/if}</span>{/snippet}
                             {#snippet sheets()}<span class="log-files" title={said[1]} aria-label={said[1]}><svg viewBox="0 0 12 14" width="9" height="11" aria-hidden="true"><path d="M1 1h6l4 4v8H1z M7 1v4h4" fill="none" stroke="currentColor" stroke-width="1.3" /></svg>{number(work === null ? undefined : files)}{rest}{#if work?.unsaved}<span class="change-unsaved">+{work.unsaved}</span>{/if}</span>{/snippet}

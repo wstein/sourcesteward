@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Overview, WebRepository, WebTask } from "../src/api.gen.ts";
-import { NO_FILTER, date, dayTime, log, onDemand, rows, withEnds, type LogTask } from "../src/log.ts";
+import { NO_FILTER, date, dayTime, log, onDemand, outcome, recordHint, rows, withEnds, type LogTask } from "../src/log.ts";
 import { open } from "../src/model.ts";
 import { formatLog, parseLog } from "../src/route.ts";
 
@@ -89,7 +89,7 @@ test("the address holds the filter; a foreign state is none", () => {
 });
 
 test("a finished Task stands in History under the day it was finished; on the Stream it stays open", () => {
-    const done: Overview = { ...overview, repositories: [repo("a", [task("F1", "finished", { record_at: 2, ended_at: 9 }), task("F2", "on-stream", { record_at: 3 })])] };
+    const done: Overview = { ...overview, repositories: [repo("a", [task("F1", "finished", { records: 0, record_at: 2, ended_at: 9 }), task("F2", "on-stream", { record_at: 3 })])] };
     assert.deepEqual(log(done, NO_FILTER).map(g => [g.key, g.entries.map(e => e.task.id).join(" ")]), [["open", "F2"], ["history", "F1"]]);
     assert.equal(dayTime(done.repositories[0]!.tasks[0]!), 9);
     assert.equal(rows(log(done, { ...NO_FILTER, state: "finished" })), 1);
@@ -113,10 +113,30 @@ test("only a day that exists filters", () => {
 });
 
 test("a finished Task whose Records are on the Stream is History and no active work", () => {
-    const done: Overview = { ...overview, repositories: [repo("a", [task("F2", "finished-on-stream"), task("O1", "on-stream"), task("F1", "finished")])] };
+    const done: Overview = { ...overview, repositories: [repo("a", [task("F2", "finished-on-stream"), task("O1", "on-stream"), task("F1", "finished", { records: 2 })])] };
     assert.deepEqual(open(done.repositories[0]).map(t => t.id), ["O1", "F1"]);
     const found = log(done, NO_FILTER);
-    assert.deepEqual(found.map(group => [group.key, group.entries.map(e => e.task.id)]), [["open", ["O1"]], ["history", ["F1", "F2"]]]);
+    assert.deepEqual(found.map(group => [group.key, group.entries.map(e => e.task.id)]), [["open", ["F1", "O1"]], ["history", ["F2"]]]);
     const ids = (state: "on-stream" | "finished" | "open") => log(done, { ...NO_FILTER, state }).flatMap(g => g.entries.map(e => e.task.id)).sort();
     assert.deepEqual([ids("on-stream"), ids("finished"), ids("open")], [["F2", "O1"], ["F1", "F2"], []]);
+});
+
+test("a finished Task stands under History only once no work of it is off the Stream", () => {
+    const found = log({ ...overview, repositories: [repo("a", [
+        task("F1", "finished", { records: 2 }), task("F2", "finished", { records: null }),
+        task("F3", "finished", { records: 0 }), task("F4", "finished-on-stream", { records: 2 }),
+    ])] }, NO_FILTER);
+    assert.deepEqual(found.map(group => [group.key, group.entries.map(e => e.task.id).join(" ")]),
+        [["open", "F1 F2"], ["history", "F3 F4"]]);
+});
+
+test("copies are named at the Record of a row and on the page of an ended Task", () => {
+    const record = "ab".repeat(20);
+    assert.equal(recordHint(task("x", "finished-on-stream", { record })), "Youngest Record " + record);
+    assert.equal(recordHint(task("x", "finished-on-stream", { record, copied: true })),
+        "Youngest Record " + record + "\nIts Records are on the Stream as copies with other IDs.");
+    assert.equal(outcome(task("x", "finished-on-stream", { copied: true })), "Finished, on Stream main as copies");
+    assert.equal(outcome(task("x", "finished-on-stream")), "Finished, on Stream main");
+    assert.equal(outcome(task("x", "landed", { copied: true })), "Landed as copies");
+    assert.equal(outcome(task("x", "abandoned")), "Abandoned");
 });

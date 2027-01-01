@@ -11,7 +11,8 @@ export const NO_FILTER: Filter = { q: "", state: "", since: "", until: "" };
 export type LogGroup = "open" | "history" | "abandoned";
 const GROUP_TITLES: Record<LogGroup, string> = { open: "Open", history: "History", abandoned: "Abandoned" };
 
-interface Logged { group: LogGroup; state: LogState; also?: LogState; badge: string; label: string; tone: string; hint?: string }
+/** `silent`: History holds only work on the Stream, so its row does not say so; the tooltip of the title does. */
+interface Logged { group: LogGroup; state: LogState; also?: LogState; badge: string; label: string; tone: string; hint?: string; silent?: true }
 const active = (state: TaskState, filter: LogState = "open"): Logged => {
     const { badge, label, tone, hint } = SHOWN[state]!;
     return { group: "open", state: filter, badge, label, tone, hint };
@@ -28,12 +29,25 @@ export const LOGGED: Record<TaskState, Logged> = {
     elsewhere: active("elsewhere"),
     unreadable: active("unreadable"),
     finished: { group: "history", state: "finished", badge: "Finished", label: "Finished", tone: "neutral" },
-    "finished-on-stream": { group: "history", state: "on-stream", also: "finished", badge: "On Stream", label: "Finished, on Stream", tone: "neutral" },
-    landed: { group: "history", state: "landed", badge: "Landed", label: "Landed", tone: "ready" },
+    "finished-on-stream": { group: "history", state: "on-stream", also: "finished", badge: "On Stream", label: "Finished, on Stream", tone: "neutral", silent: true },
+    landed: { group: "history", state: "landed", badge: "Landed", label: "Landed", tone: "ready", silent: true },
     abandoned: { group: "abandoned", state: "abandoned", badge: "Abandoned", label: "Abandoned", tone: "neutral" },
 };
 
-export const ended = (task: WebTask) => LOGGED[task.state].group !== "open";
+/** A finished Task with work that is not on the Stream yet is still open. One without a Record has nothing that
+ *  could land and stands in History. */
+export const groupOf = (task: WebTask): LogGroup =>
+    task.state === "finished" && task.records !== 0 ? "open" : LOGGED[task.state].group;
+const COPIED = "Its Records are on the Stream as copies with other IDs.";
+/** The tooltip of the youngest Record of a row: a row of History says nowhere else to the eye that it is a copy. */
+export const recordHint = (task: WebTask) => "Youngest Record " + task.record + (task.copied ? "\n" + COPIED : "");
+
+/** What the page of a Task says of one that has ended, and no active state names. */
+export const outcome = (task: WebTask) => (task.state === "landed" ? "Landed"
+    : task.state === "finished-on-stream" ? "Finished, on Stream " + task.stream : LOGGED[task.state].label)
+    + (task.copied ? " as copies" : "");
+
+export const ended = (task: WebTask) => groupOf(task) !== "open";
 /** The overview does not count these: the page asks for each when its row comes into view. */
 export const onDemand = (task: WebTask) => task.state === "landed" || task.state === "abandoned";
 
@@ -77,7 +91,7 @@ export function log(overview: Overview, filter: Filter): Group[] {
         .filter(entry => matches(entry.task, filter))
         .sort((a, b) => (dayTime(b.task) ?? -1) - (dayTime(a.task) ?? -1) || a.task.id.localeCompare(b.task.id, "en"));
     return (Object.keys(GROUP_TITLES) as LogGroup[])
-        .map(key => ({ key, title: GROUP_TITLES[key], entries: found.filter(e => LOGGED[e.task.state].group === key) }))
+        .map(key => ({ key, title: GROUP_TITLES[key], entries: found.filter(e => groupOf(e.task) === key) }))
         .filter(group => group.entries.length);
 }
 

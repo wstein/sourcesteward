@@ -28,9 +28,10 @@ test("two lines as soon as the title has less than about 45 characters", () => {
     assert.equal(limits(878, one, true).two, true);
 });
 
-test("the word copies leaves before a Task takes two lines", () => {
-    const copied = { repositories: [{ name: "mdcheck", tasks: [{ state: "not-started", copied: true }] }] } as unknown as Overview;
-    assert.deepEqual(limits(878, copied, false), { two: false, tight: true });
+test("a row that does not name its state leaves that room to the title", () => {
+    const done = { repositories: [{ name: "mdcheck", tasks: [{ state: "finished-on-stream", copied: true }] }] } as unknown as Overview;
+    assert.equal(limits(840, one, false).two, true);
+    assert.equal(limits(840, done, false).two, false);
 });
 
 test("before the list is measured it is one line", () => {
