@@ -89,6 +89,8 @@ pub(super) struct Proofs {
     pub below: HashMap<gix::ObjectId, (i64, Vec<gix::ObjectId>)>,
     /// Who wrote those commits and the Records that are looked for there.
     pub authors: HashMap<gix::ObjectId, Option<crate::task::work::Author>>,
+    /// The Task found below a base for a Task, for the Records with this fingerprint: the page asks again and again.
+    pub nearest: (u64, HashMap<(gix::ObjectId, String), Option<String>>),
 }
 
 /// Per repository, keyed by its Git directory.

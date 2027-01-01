@@ -8,6 +8,7 @@ use crate::task::domain::{self, Life};
 use crate::task::work;
 use crate::task_storage::{Lifecycle, Task as Stored};
 use std::collections::{BTreeMap, BinaryHeap, HashMap};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 pub use crate::task::domain::State;
@@ -206,6 +207,9 @@ fn stand(
         away: Vec::new(),
         written: None,
     };
+    // What lies below a commit never changes: what is found there changes only with the Records.
+    let mut fingerprint = DefaultHasher::new();
+    known.shallow.len().hash(&mut fingerprint);
     for task in tasks.values() {
         let branch = (task.branch.as_deref())
             .or_else(|| registration.streams.first().map(|s| s.branch.as_str()));
@@ -213,10 +217,16 @@ fn stand(
         for record in &task.history {
             records.owners.insert(*record, task.id.clone());
             // A commit of the Stream may be a copy of a Record that is not on it.
-            if !reach.is_some_and(|reach| reach.commits.contains(record)) {
+            let away = !reach.is_some_and(|reach| reach.commits.contains(record));
+            (record, &task.id, away).hash(&mut fingerprint);
+            if away {
                 records.away.push((*record, task.id.clone()));
             }
         }
+    }
+    let fingerprint = fingerprint.finish();
+    if known.nearest.0 != fingerprint {
+        known.nearest = (fingerprint, HashMap::new());
     }
     for task in tasks.values_mut() {
         let open = !matches!(task.state, State::Landed | State::Abandoned);
@@ -224,7 +234,15 @@ fn stand(
             continue;
         };
         task.stands_on = if task.base_on_stream == Some(true) {
-            records.nearest(repo, known, base, &task.id)
+            let key = (base, task.id.clone());
+            match known.nearest.1.get(&key) {
+                Some(found) => found.clone(),
+                None => {
+                    let found = records.nearest(repo, known, base, &task.id);
+                    known.nearest.1.insert(key, found.clone());
+                    found
+                }
+            }
         } else {
             // Off the Stream only a Record itself says whose it is.
             (records.owners.get(&base))
