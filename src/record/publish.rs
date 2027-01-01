@@ -576,7 +576,7 @@ pub(super) fn take_back(top: &Path, from: ObjectId, to: ObjectId) -> Result<()> 
     })
 }
 
-fn tree_of(top: &Path, commit: ObjectId) -> Result<ObjectId> {
+pub(super) fn tree_of(top: &Path, commit: ObjectId) -> Result<ObjectId> {
     let repo = crate::repo::open(top).map_err(failed)?;
     let commit = repo.find_commit(commit).map_err(failed)?;
     Ok(commit.tree_id().map_err(failed)?.detach())

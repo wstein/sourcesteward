@@ -1559,10 +1559,22 @@ fn reword_does_not_take_back_a_commit_that_a_hook_puts_on_top() {
             done.display()
         ),
     );
-    s.cmd(&["reword", "-m", "new"]).output().unwrap();
+    let records = s.records();
+    let out = s.cmd(&["reword", "-m", "new"]).output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
     assert_eq!(s.git(&["log", "-1", "--format=%s"]), "top");
     assert_eq!(s.git(&["log", "-1", "--format=%s", "HEAD^"]), "new");
     assert_ne!(s.git(&["rev-parse", "HEAD^"]), before);
+    assert_eq!(s.records(), records);
+    let said = String::from_utf8_lossy(&out.stderr);
+    let way_back = format!("git reset --soft {before}");
+    assert!(said.contains(&way_back), "{said}");
+    let changed = format!("changed the content: see git diff {before} ");
+    assert!(said.contains(&changed), "{said}");
+    // The named way leads back to the Record as it was.
+    s.git(&["reset", "--soft", &before]);
+    s.stw(&["reword", "-m", "next"]);
+    assert_eq!(s.records(), [s.git(&["rev-parse", "HEAD"])]);
 }
 
 #[test]
@@ -1591,4 +1603,88 @@ fn reword_copies_notes_between_post_commit_and_post_rewrite() {
         std::fs::read_to_string(&log).unwrap(),
         "post-commit-no-note\npost-rewrite-has-note\n"
     );
+}
+
+#[test]
+fn next_write_takes_over_a_record_written_while_the_state_was_locked() {
+    let s = Scene::new();
+    s.first();
+    let lock = s.main.join(".git/refs/stw/v2/state.lock");
+    std::fs::write(&lock, "held").unwrap();
+    s.file("file", "two\n");
+    let out = s.cmd(&["amend", "--tracked"]).output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        said.contains("the next stw command that writes the Task takes this Record over"),
+        "{said}"
+    );
+    std::fs::remove_file(lock).unwrap();
+    s.stw(&["reword", "-m", "new"]);
+    assert_eq!(s.records(), [s.git(&["rev-parse", "HEAD"])]);
+    assert_eq!(s.git(&["show", "HEAD:file"]), "two");
+}
+
+#[test]
+fn next_write_takes_over_a_commit_that_post_commit_put_on_a_reword() {
+    let s = Scene::new();
+    s.first();
+    hook(
+        &s,
+        "post-commit",
+        "[ -e top ] && exit 0\necho top > top\ngit add top\ngit commit -q --no-verify -m top\n",
+    );
+    let out = s.cmd(&["reword", "-m", "new"]).output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let top = s.git(&["rev-parse", "HEAD"]);
+    let reworded = s.git(&["rev-parse", "HEAD^"]);
+    s.stw(&["reword", "-m", "next"]);
+    assert_ne!(s.git(&["rev-parse", "HEAD"]), top);
+    assert_eq!(s.records(), [reworded, s.git(&["rev-parse", "HEAD"])]);
+}
+
+#[test]
+fn an_undone_step_does_not_replace_a_record_that_sits_on_another_one() {
+    let s = Scene::new();
+    s.first();
+    hook(
+        &s,
+        "post-commit",
+        "[ -e top ] && exit 0\necho top > top\ngit add top\ngit commit -q --no-verify -m top\n",
+    );
+    let out = s.cmd(&["reword", "-m", "new"]).output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let top = s.git(&["rev-parse", "HEAD"]);
+    let reworded = s.git(&["rev-parse", "HEAD^"]);
+    s.file("more", "more\n");
+    s.git(&["add", "more"]);
+    s.stw(&["commit", "-m", "more"]);
+    // Back over the commit, then over the reword that left `top` on another commit.
+    s.stw(&["undo"]);
+    s.stw(&["undo"]);
+    s.git(&["reset", "--soft", &top]);
+    s.git(&["commit", "--allow-empty", "-m", "by git"]);
+    let by_git = s.git(&["rev-parse", "HEAD"]);
+    s.file("more", "again\n");
+    s.stw(&["commit", "--tracked", "-m", "by stw"]);
+    assert_eq!(
+        s.records(),
+        [reworded, top, by_git, s.git(&["rev-parse", "HEAD"])]
+    );
+}
+
+#[test]
+fn a_failed_reword_with_the_same_content_does_not_report_a_change() {
+    let s = Scene::new();
+    s.first();
+    hook(
+        &s,
+        "post-commit",
+        "[ -e \"$GIT_DIR/done\" ] && exit 0\ntouch \"$GIT_DIR/done\"\ngit commit -q --no-verify --allow-empty -m top\n",
+    );
+    let out = s.cmd(&["reword", "-m", "new"]).output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert_eq!(s.git(&["log", "-1", "--format=%s"]), "top");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!said.contains("changed the content"), "{said}");
 }

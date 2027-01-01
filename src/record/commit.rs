@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use super::domain::{File, FileStore, Mode, RecordStore, Step};
 use super::git::GitFiles;
-use super::publish::{path_failed, take_back, CommitIndex, Content, Refusal, Result};
+use super::publish::{path_failed, take_back, tree_of, CommitIndex, Content, Refusal, Result};
 use crate::commit_write::Signer;
 use crate::git_runner::{self, Op, WorktreeOp};
 
@@ -348,7 +348,21 @@ impl<L: Ledger> RecordStore for GitRecord<L> {
             failure.writes = writes;
             failure
         })?;
-        self.ledger.receipt(head)
+        let receipt = self.ledger.receipt(head);
+        if self.mode != Mode::Reword {
+            return receipt;
+        }
+        receipt.map_err(|mut failure| {
+            let tree = |id| tree_of(&self.top, id).ok();
+            // a hook put a commit on top: say that the content is no longer that of the Record
+            if tree(head) != tree(before) {
+                failure.message = format!(
+                    "{}. A hook changed the content: see git diff {before} {head}",
+                    failure.message
+                );
+            }
+            failure
+        })
     }
 }
 

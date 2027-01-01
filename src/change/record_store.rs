@@ -408,9 +408,10 @@ impl Ledger for RecordLedger<'_> {
             failure.message = format!("git commit wrote {head}: {}", failure.message);
             if native {
                 failure = Refusal::failed(failure.message);
-                failure.next =
-                    "Keep the commit. Inspect git status and the reported cause before continuing."
-                        .into();
+                failure.next = format!(
+                    "Keep the commit. Inspect git status and the reported cause. HEAD is {head}, and the Task still lists what it listed before. Once the cause is gone, the next stw command that writes the Task takes this Record over. To go back instead, run git branch backup-task HEAD, then git reset --soft {}.",
+                    self.before
+                );
             }
             failure.writes = writes;
             return Err(failure);
