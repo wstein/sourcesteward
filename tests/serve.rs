@@ -2228,3 +2228,99 @@ fn a_file_is_annotated_and_its_history_follows_a_rename() {
     assert_eq!(secret["entries"].as_array().unwrap().len(), 1, "{secret}");
     assert!(!secret.to_string().contains("hidden"), "{secret}");
 }
+
+#[test]
+fn a_history_tells_copies_deletions_merged_renames_tasks_and_missing_records() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    let commit = |message: &str| {
+        git(&one, &["add", "-A"]);
+        git(&one, &["commit", "-q", "-m", message]);
+    };
+    let lines = |last: &str| format!("1\n2\n3\n4\n5\n6\n7\n8\n{last}\n");
+    std::fs::write(one.join("merged.txt"), lines("born")).unwrap();
+    std::fs::write(one.join("gone.txt"), "going\n").unwrap();
+    std::fs::write(one.join("source.txt"), "s\nt\nu\nv\n").unwrap();
+    commit("born");
+    git(&one, &["switch", "-q", "-c", "side"]);
+    std::fs::write(one.join("merged.txt"), lines("side")).unwrap();
+    commit("side change");
+    git(&one, &["switch", "-q", "main"]);
+    git(&one, &["mv", "merged.txt", "renamed.txt"]);
+    commit("renamed on main");
+    git(
+        &one,
+        &["merge", "-q", "--no-ff", "-m", "merge side", "side"],
+    );
+    std::fs::remove_file(one.join("gone.txt")).unwrap();
+    commit("deleted");
+    std::fs::copy(one.join("source.txt"), one.join("copy.txt")).unwrap();
+    commit("copied");
+    stw(&one, &["init"]);
+    let (task, worktree) = started(&one, "name the Task of an entry", "author");
+    std::fs::write(worktree.join("source.txt"), "s\nt\nu\nw\n").unwrap();
+    record(&worktree, "author", "source.txt", "in a Task");
+    let head = git(&worktree, &["rev-parse", "HEAD"]);
+
+    let history = |server: &Server, path: &str| {
+        let key = server.overview()["repositories"][0]["key"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let found = server.get(&format!(
+            "/api/v1/files/{key}/history?at={head}&path={path}"
+        ));
+        assert_eq!(found.0, 200, "{found:?}");
+        found.1
+    };
+    let told = |found: &serde_json::Value| -> Vec<String> {
+        let entries = found["entries"].as_array().unwrap();
+        let word = |e: &serde_json::Value, key: &str| e[key].as_str().unwrap_or("-").to_owned();
+        entries
+            .iter()
+            .map(|e| ["subject", "change", "path", "from"].map(|key| word(e, key)))
+            .map(|words| words.join(", "))
+            .collect()
+    };
+    let server = Server::start(&[&one]);
+    let copy = history(&server, "copy.txt");
+    assert_eq!(told(&copy)[0], "copied, copied, copy.txt, source.txt");
+    assert_eq!(
+        told(&history(&server, "gone.txt")),
+        ["deleted, deleted, gone.txt, -", "born, added, gone.txt, -"]
+    );
+    // The side still has the old name; what it did is found under it.
+    let mut merged = told(&history(&server, "renamed.txt"));
+    merged.sort();
+    assert_eq!(
+        merged,
+        [
+            "born, added, merged.txt, -",
+            "renamed on main, renamed, renamed.txt, merged.txt",
+            "side change, modified, merged.txt, -",
+        ]
+    );
+    let in_task = history(&server, "source.txt");
+    assert_eq!(in_task["entries"][0]["task"]["id"], task, "{in_task}");
+    assert!(in_task["entries"][1]["task"].is_null(), "{in_task}");
+    assert_eq!(in_task["unread"], false);
+
+    // A shallow copy lacks the older Records, and the history says that it may end early.
+    let origin = format!("file://{}", one.display());
+    let temp_path = temp.path().to_path_buf();
+    git(
+        &temp_path,
+        &["clone", "-q", "--depth", "1", &origin, "shallow"],
+    );
+    let shallow = temp.path().join("shallow");
+    let server = Server::start(&[&shallow]);
+    let key = server.overview()["repositories"][0]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let found = server
+        .get(&format!("/api/v1/files/{key}/history?path=source.txt"))
+        .1;
+    assert_eq!(found["unread"], true, "{found}");
+    assert!(found["entries"].as_array().unwrap().is_empty(), "{found}");
+}
