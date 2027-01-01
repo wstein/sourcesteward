@@ -863,3 +863,45 @@ fn copy_recovery_allows_git_commit_after_a_failed_checkout() {
     assert!(!marker.exists());
     assert_eq!(r.git(&["show", "HEAD:own"]), "new record");
 }
+
+#[test]
+fn file_status_needs_no_task_lock_binding_or_actor() {
+    let (mut r, src, _, main) = copy_source("add");
+    r.file("local", "visible");
+    let files = |repo: &Repo, explicit: bool| {
+        let mut cmd = repo.cmd(&["status", "--json"]);
+        if explicit {
+            cmd.arg("--files");
+        }
+        let out = cmd.env("STW_ACTOR", "reviewer").output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["writes"], serde_json::json!([]));
+        assert!(
+            report["data"]["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["path"] == "local"),
+            "{report}"
+        );
+    };
+    files(&r, false);
+    let admin = std::path::PathBuf::from(r.git(&["rev-parse", "--absolute-git-dir"]));
+    std::fs::create_dir(admin.join("rebase-merge")).unwrap();
+    files(&r, true);
+    files(&r, false);
+    std::fs::remove_dir(admin.join("rebase-merge")).unwrap();
+    std::fs::remove_file(r.0.join("local")).unwrap();
+    let (mut child, _) = pause_copy(&r, &src, "copy-after-head");
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let state = r.git(&["rev-parse", "refs/stw/v2/state"]);
+    r.file("local", "visible");
+    files(&r, false);
+    assert!(admin.join("stw-copy-pending").exists());
+    assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), state);
+    r.0 = main;
+    r.file("local", "visible");
+    files(&r, true);
+}

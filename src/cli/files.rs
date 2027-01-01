@@ -316,8 +316,12 @@ fn transfer(args: Pair, moving: bool, command: &str) -> crate::error::Result<u8>
 
 pub(super) fn status(json: bool) -> crate::error::Result<u8> {
     use crate::record::domain::FileStore;
-    let checkout = git::Checkout::open(&std::env::current_dir()?, false, None)?;
-    let files = GitFiles::new(checkout.top).changes(&[])?;
+    // Reading file changes needs neither a Task lease nor journal recovery.
+    let top = crate::repo::discover::discover(&std::env::current_dir()?)
+        .and_then(|repo| repo.workdir().map(std::path::Path::to_owned))
+        .ok_or_else(|| crate::error::Error::usage("expected a Git worktree"))?
+        .canonicalize()?;
+    let files = GitFiles::new(top).changes(&[])?;
     let mut items = Vec::new();
     for file in files {
         let kind = domain::status(&file);
