@@ -6,6 +6,7 @@ title = "Guides"
 
 - [See what your coding agents are doing](why-sourcesteward/) for the evidence behind a Task.
 - [The stw working model](working-model/) for Tasks on `main` and the earlier Change workflow.
+- [Conventional Task Titles](conventional-task-titles/) for choosing a title that describes the goal.
 - [Glossary](glossary/) for the terms of `stw`.
 - [Status and sync](status-and-sync/) for workspace inspection, GitHub issues, and upstream updates.
 - [Worktrees and handoff](worktrees-and-handoff/) for Absorb, Restack, and saving or resuming work.

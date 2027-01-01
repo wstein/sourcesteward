@@ -7,6 +7,8 @@ in disposable repositories only. See the [glossary](glossary.md) for the terms u
 
 ## Tasks on main
 
+For help naming a Task, see [Conventional Task Titles](conventional-task-titles.md).
+
 A Task groups the Records of one unit of work. Its target Stream names the history where
 the work belongs. Use a disposable Git repository with an upstream.
 In its first clone, run `stw init` on `main` to register the default Stream.
