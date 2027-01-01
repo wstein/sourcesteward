@@ -376,6 +376,15 @@ pub(super) fn verified_finished(
         .map(|value| value.finish)
 }
 
+/// Finish drops the claim and binding, but Git retains the linked worktree ID
+/// assigned at start. Match both parts against verified evidence for display.
+pub(crate) fn finished_checkout(repo: &gix::Repository) -> Option<String> {
+    let name = repo.worktree()?.id().ok()??.to_string();
+    let (id, generation) = name.split_once('-')?;
+    verified_checkout(repo, id, generation, None).ok()??;
+    Some(id.to_owned())
+}
+
 pub(crate) fn finished_for(
     repo: &gix::Repository,
     id: &str,
@@ -386,6 +395,16 @@ pub(crate) fn finished_for(
     if actor == "unknown" {
         return Ok(None);
     }
+    verified_checkout(repo, id, generation, Some(&actor))
+}
+
+fn verified_checkout(
+    repo: &gix::Repository,
+    id: &str,
+    generation: &str,
+    actor: Option<&str>,
+) -> Result<Option<Finish>> {
+    path_id(id)?;
     let Some(state) = snapshot(repo).map_err(refusal)? else {
         return Ok(None);
     };
@@ -394,7 +413,7 @@ pub(crate) fn finished_for(
         .map_err(refusal)?
         .tree()
         .map_err(refusal)?;
-    Ok(read_finished(repo, &tree, state, id, Some(&actor))
+    Ok(read_finished(repo, &tree, state, id, actor)
         .ok()
         .filter(|evidence| evidence.finish.generation == generation)
         .map(|evidence| evidence.finish))

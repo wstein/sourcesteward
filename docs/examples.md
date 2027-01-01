@@ -35,6 +35,10 @@ Run `stw status` or `stw st` in a Task worktree or a standalone repository regis
 `stw init`. The command reads the checkout and saved Records locally. An attached branch or
 a checkout behind the saved tip comes with a recovery hint. Inspect the worktree before following it.
 
+Repository status lists open Tasks and counts finished, landed and abandoned Tasks in one line.
+Run `stw status --files --long` to see each Task. A finished Task stays visible in its own worktree.
+The JSON list always includes all Tasks.
+
 Schema 5 `status --json` returns local `data` with `repository`, `tasks`, `task` and `files` in those checkouts.
 `task` is null outside a current Task. In a plain Git checkout, `status --files --json` returns
 only `files` in `data`. A workspace scan with `status --root PATH --json` or `status PATH --json`

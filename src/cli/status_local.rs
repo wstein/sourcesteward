@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 pub(super) fn applies() -> bool {
-    if crate::record::git::in_task() {
+    if crate::record::git::in_task() || finished_here().is_some() {
         return true;
     }
     let Ok(cwd) = std::env::current_dir() else {
@@ -17,6 +17,11 @@ pub(super) fn applies() -> bool {
         && repo::discover::discover(&cwd).is_some_and(|r| {
             r.workdir().is_some() && r.try_find_reference(store::STATE).ok().flatten().is_some()
         })
+}
+
+fn finished_here() -> Option<String> {
+    let repo = repo::discover::discover(&std::env::current_dir().ok()?)?;
+    store::save::finished_checkout(&repo)
 }
 
 fn state(task: &read::Task) -> &'static str {
@@ -99,6 +104,7 @@ pub(in crate::cli) fn describe(
     top: &Path,
     files: &[crate::record::domain::File],
     json: bool,
+    long: bool,
     data: &mut Value,
 ) -> Result<Option<stw_model::Next>> {
     let Some(view) = read::tasks(top)? else {
@@ -114,7 +120,19 @@ pub(in crate::cli) fn describe(
         data["task"] = json!(null);
     } else if current.is_none() {
         println!("Repository {}", view.repository);
+        let own = finished_here();
+        let mut finished = 0;
         for t in &view.tasks {
+            if !long
+                && matches!(
+                    t.state,
+                    read::State::Finished | read::State::Landed | read::State::Abandoned
+                )
+                && own.as_ref() != Some(&t.id)
+            {
+                finished += 1;
+                continue;
+            }
             println!(
                 "Task {}  {}  {}  Records: {}",
                 t.id,
@@ -122,6 +140,9 @@ pub(in crate::cli) fn describe(
                 escape_for_text(t.title.as_deref().unwrap_or("?")),
                 record_count(t).map_or_else(|| "?".into(), |n| n.to_string())
             );
+        }
+        if finished > 0 {
+            println!("{finished} finished");
         }
     }
     let Some(task) = current else { return Ok(None) };

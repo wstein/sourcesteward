@@ -192,7 +192,7 @@ Options:
           agent-rules checkout [default: <workspace>/.agents]
 
   -l, --long
-          Detailed text: a card of facts per repository and the full explanation of every reason it needs action (the JSON is the same)
+          Detailed text: a card of facts per repository and the full explanation of every reason it needs action (the JSON is the same). With --files, list finished Tasks individually
 
       --timeout <DURATION>
           Overall deadline of the run, 1s to 10m, like 90s or 2m (not with --offline)

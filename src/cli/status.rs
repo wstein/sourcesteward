@@ -8,13 +8,13 @@ pub(super) struct StatusArgs {
     #[command(flatten)]
     pub(super) common: Common,
     /// Show changed files and Tasks locally (the default in a Task worktree or a standalone registered repository)
-    #[arg(long, conflicts_with_all = ["paths","fetch","worktrees","long","review","stats","verbose","rules_path","icons","root","repos","depth","limit"])]
+    #[arg(long, conflicts_with_all = ["paths","fetch","worktrees","review","stats","verbose","rules_path","icons","root","repos","depth","limit"])]
     files: bool,
     /// agent-rules checkout [default: <workspace>/.agents]
     #[arg(long, value_name = "PATH")]
     pub(super) rules_path: Option<PathBuf>,
     /// Detailed text: a card of facts per repository and the full explanation of every reason it needs action (the JSON
-    /// is the same)
+    /// is the same). With --files, list finished Tasks individually
     #[arg(short = 'l', long)]
     pub(super) long: bool,
     /// Overall deadline of the run, 1s to 10m, like 90s or 2m (not with --offline)
@@ -194,7 +194,7 @@ pub(super) fn run_status(a: StatusArgs) -> Result<u8> {
         return files_cmd::report_failure(
             "status",
             a.common.json,
-            files_cmd::status(a.common.json),
+            files_cmd::status(a.common.json, a.long),
             Default::default(),
         );
     }

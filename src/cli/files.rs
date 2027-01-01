@@ -314,7 +314,7 @@ fn transfer(args: Pair, moving: bool, command: &str) -> crate::error::Result<u8>
     Ok(exit::OK)
 }
 
-pub(super) fn status(json: bool) -> crate::error::Result<u8> {
+pub(super) fn status(json: bool, long: bool) -> crate::error::Result<u8> {
     use crate::record::domain::FileStore;
     // Reading file changes needs neither a Task lease nor journal recovery.
     let top = crate::repo::discover::discover(&std::env::current_dir()?)
@@ -323,7 +323,7 @@ pub(super) fn status(json: bool) -> crate::error::Result<u8> {
         .canonicalize()?;
     let files = GitFiles::new(top.clone()).changes(&[])?;
     let mut data = serde_json::json!({});
-    let next = super::status_cmd::local::describe(&top, &files, json, &mut data)?;
+    let next = super::status_cmd::local::describe(&top, &files, json, long, &mut data)?;
     let mut items = Vec::new();
     for file in files {
         let kind = domain::status(&file);

@@ -381,6 +381,52 @@ fn stream_movement_integration_and_plain_git_commits_are_facts() {
 }
 
 #[test]
+fn repository_status_counts_finished_tasks_and_keeps_the_current_one() {
+    fixture(|root, _, run| {
+        run(root, &["init"]);
+        run(root, &["task", "create", "still planned"]);
+        assert!(!run(root, &["status"]).contains("0 finished"));
+        let mut ids: Vec<String> = Vec::new();
+        for title in ["first done", "second done"] {
+            let item: Value =
+                serde_json::from_str(&run(root, &["task", "create", title, "--start", "--json"]))
+                    .unwrap();
+            let cwd = std::path::Path::new(item["worktree"].as_str().unwrap());
+            run(cwd, &["task", "finish", "--no-change"]);
+            let id = item["id"].as_str().unwrap();
+            let current = run(cwd, &["status"]);
+            assert!(current.contains(id) && current.contains(title), "{current}");
+            for other in &ids {
+                assert!(!current.contains(other), "{current}");
+                assert!(current.contains("1 finished"), "{current}");
+            }
+            ids.push(id.to_owned());
+        }
+        let text = run(root, &["st"]);
+        assert!(text.contains("still planned"), "{text}");
+        assert_eq!(
+            text.lines().filter(|l| *l == "2 finished").count(),
+            1,
+            "{text}"
+        );
+        let all = run(root, &["status", "--files", "--long"]);
+        let json: Value = serde_json::from_str(&run(root, &["status", "--json"])).unwrap();
+        let expanded: Value =
+            serde_json::from_str(&run(root, &["status", "--files", "--long", "--json"])).unwrap();
+        assert_eq!(expanded["data"], json["data"]);
+        let tasks = json["data"]["tasks"].as_array().unwrap();
+        assert_eq!(tasks.len(), 3);
+        for id in ids {
+            assert!(!text.contains(&id), "{text}");
+            assert!(all.contains(&id), "{all}");
+            assert!(tasks
+                .iter()
+                .any(|t| t["id"] == id && t["state"] == "finished"));
+        }
+    });
+}
+
+#[test]
 fn planned_task_has_zero_records() {
     fixture(|root, _, run| {
         run(root, &["init"]);
