@@ -6,6 +6,7 @@
     import Copy from "./Copy.svelte";
     import History from "./History.svelte";
     import Markdown from "./Markdown.svelte";
+    import { centred } from "./scroll.ts";
     import { formatFiles, formatRecords, records, type FilesRoute, type View } from "./route.ts";
     import { lines, markdownName } from "./tree.ts";
 
@@ -61,7 +62,6 @@
     const long = $derived(found.length > PREVIEW);
     const to = (next: Partial<FilesRoute>) => formatFiles({ ...at, ...next });
     // A page of one file begins at its top, or at the line its address names.
-    const wanted = (node: HTMLElement) => { node.scrollIntoView({ block: "center" }); };
     $effect(() => { if (at.single && !at.line) scrollTo(0, 0); });
 </script>
 
@@ -96,7 +96,7 @@
         <div class="source" style:--digits="{String(found.length).length}ch">
             {#each found as line, index}
                 {#if at.line === index + 1}
-                    <div class="source-line" data-wanted="true" {@attach wanted}><a class="source-number" href={to({ view: at.view, line: index + 1 })}>{index + 1}</a><span class="source-code">{line}</span></div>
+                    <div class="source-line" data-wanted="true" {@attach centred}><a class="source-number" href={to({ view: at.view, line: index + 1 })}>{index + 1}</a><span class="source-code">{line}</span></div>
                 {:else}
                     <div class="source-line"><a class="source-number" href={to({ view: markdown ? "file" : null, line: index + 1 })}>{index + 1}</a><span class="source-code">{line}</span></div>
                 {/if}
