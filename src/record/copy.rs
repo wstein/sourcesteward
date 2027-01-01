@@ -133,7 +133,10 @@ fn check_destination(top: &std::path::Path, path: &str, tracked: &git::Files) ->
         ))
     };
     let path = std::path::Path::new(path);
-    for parent in path.ancestors().skip(1) {
+    // A clean tracked file can become an entire subtree. Inspect it
+    // before probing a deeper component that would fail with ENOTDIR.
+    let parents: Vec<_> = path.ancestors().skip(1).collect();
+    for parent in parents.into_iter().rev() {
         match top.join(parent).symlink_metadata() {
             Ok(meta) if !meta.is_dir() => {
                 if meta.is_file() && tracked.contains_key(parent.as_os_str().as_encoded_bytes()) {

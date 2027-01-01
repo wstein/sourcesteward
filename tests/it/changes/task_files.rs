@@ -909,8 +909,8 @@ fn file_status_needs_no_task_lock_binding_or_actor() {
 fn shape_change(folder: bool) -> (Repo, String) {
     let mut r = Repo::new();
     if folder {
-        std::fs::create_dir(r.0.join("shape")).unwrap();
-        r.file("shape/child", "base");
+        std::fs::create_dir_all(r.0.join("shape/sub")).unwrap();
+        r.file("shape/sub/child", "base");
     } else {
         r.file("shape", "base");
     }
@@ -923,8 +923,8 @@ fn shape_change(folder: bool) -> (Repo, String) {
     if folder {
         r.file("shape", "replacement");
     } else {
-        std::fs::create_dir(r.0.join("shape")).unwrap();
-        r.file("shape/child", "replacement");
+        std::fs::create_dir_all(r.0.join("shape/sub")).unwrap();
+        r.file("shape/sub/child", "replacement");
     }
     r.git(&["add", "shape"]);
     r.git(&["commit", "-m", "change shape"]);
@@ -943,7 +943,7 @@ fn copy_replaces_clean_tracked_files_and_directories_in_both_directions() {
                 args.push("--no-commit");
             }
             r.run(&args);
-            let path = if folder { "shape" } else { "shape/child" };
+            let path = if folder { "shape" } else { "shape/sub/child" };
             assert_eq!(std::fs::read(r.0.join(path)).unwrap(), b"replacement");
             if editable {
                 r.file(path, "later");
