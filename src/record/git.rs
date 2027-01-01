@@ -122,7 +122,7 @@ impl GitFiles {
     }
 }
 
-type Files = std::collections::BTreeMap<Vec<u8>, (u32, gix::ObjectId)>;
+pub(super) type Files = std::collections::BTreeMap<Vec<u8>, (u32, gix::ObjectId)>;
 
 /// Every file of `tree`, its path after `prefix`.
 fn tree_files(tree: &gix::Tree<'_>, prefix: &[u8], found: &mut Files) -> Result<()> {

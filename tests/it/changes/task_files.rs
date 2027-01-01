@@ -905,3 +905,64 @@ fn file_status_needs_no_task_lock_binding_or_actor() {
     r.file("local", "visible");
     files(&r, true);
 }
+
+fn shape_change(folder: bool) -> (Repo, String) {
+    let mut r = Repo::new();
+    if folder {
+        std::fs::create_dir(r.0.join("shape")).unwrap();
+        r.file("shape/child", "base");
+    } else {
+        r.file("shape", "base");
+    }
+    r.git(&["add", "shape"]);
+    r.git(&["commit", "-m", "before"]);
+    let task = r.run(&["task", "create", "shape"]);
+    let doc: serde_json::Value =
+        serde_json::from_str(&r.run(&["task", "start", &task, "--json"])).unwrap();
+    r.git(&["rm", "-r", "shape"]);
+    if folder {
+        r.file("shape", "replacement");
+    } else {
+        std::fs::create_dir(r.0.join("shape")).unwrap();
+        r.file("shape/child", "replacement");
+    }
+    r.git(&["add", "shape"]);
+    r.git(&["commit", "-m", "change shape"]);
+    let source = r.git(&["rev-parse", "HEAD"]);
+    r.0 = doc["worktree"].as_str().unwrap().into();
+    (r, source)
+}
+
+#[test]
+fn copy_replaces_clean_tracked_files_and_directories_in_both_directions() {
+    for folder in [true, false] {
+        for editable in [false, true] {
+            let (r, source) = shape_change(folder);
+            let mut args = vec!["record", "copy", &source];
+            if editable {
+                args.push("--no-commit");
+            }
+            r.run(&args);
+            let path = if folder { "shape" } else { "shape/child" };
+            assert_eq!(std::fs::read(r.0.join(path)).unwrap(), b"replacement");
+            if editable {
+                r.file(path, "later");
+                r.run(&["commit", "-m", "new contents"]);
+                assert_eq!(r.git(&["show", &format!("HEAD:{path}")]), "later");
+            }
+        }
+    }
+}
+
+#[test]
+fn copy_keeps_private_children_and_edited_parent_files() {
+    for folder in [true, false] {
+        let (r, source) = shape_change(folder);
+        let path = if folder { "shape/private" } else { "shape" };
+        let admin = std::path::PathBuf::from(r.git(&["rev-parse", "--git-common-dir"]));
+        std::fs::write(admin.join("info/exclude"), "shape/private\n").unwrap();
+        r.file(path, "local only");
+        r.reject(&["record", "copy", &source]);
+        assert_eq!(std::fs::read(r.0.join(path)).unwrap(), b"local only");
+    }
+}

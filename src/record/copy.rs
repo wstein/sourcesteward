@@ -123,26 +123,57 @@ pub(super) fn recover(
     Ok(())
 }
 
-fn check_destination(top: &std::path::Path, path: &str) -> Result<()> {
-    // ENOTDIR for the leaf can conceal a private file higher up.
-    for parent in std::path::Path::new(&path).ancestors().skip(1) {
+/// read-tree may remove a clean tracked file for a directory or vice versa.
+/// Inspect every child of a directory it would replace, including ignored ones.
+fn check_destination(top: &std::path::Path, path: &str, tracked: &git::Files) -> Result<()> {
+    let blocked = |entry: &std::path::Path| {
+        Error::preflight(format!(
+            "cannot replace private path {}; preserve it before copying",
+            entry.display()
+        ))
+    };
+    let path = std::path::Path::new(path);
+    for parent in path.ancestors().skip(1) {
         match top.join(parent).symlink_metadata() {
             Ok(meta) if !meta.is_dir() => {
-                return Err(Error::preflight(format!(
-                    "cannot replace the parent of {path}"
-                )));
+                if meta.is_file() && tracked.contains_key(parent.as_os_str().as_encoded_bytes()) {
+                    // The leaf cannot exist below this file. Git verifies its
+                    // contents against the index before replacing it.
+                    return Ok(());
+                }
+                return Err(blocked(parent));
             }
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
             _ => {}
         }
     }
-    match top.join(path).symlink_metadata() {
-        Ok(_) => Err(Error::preflight(format!(
-            "cannot replace existing destination {path}"
-        ))),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e.into()),
+    let mut pending = vec![path.to_owned()];
+    while let Some(entry) = pending.pop() {
+        let disk = top.join(&entry);
+        let meta = match disk.symlink_metadata() {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
+        };
+        let name = entry.as_os_str().as_encoded_bytes();
+        if meta.is_dir() {
+            let mut prefix = name.to_vec();
+            prefix.push(b'/');
+            if !tracked
+                .range(prefix.clone()..)
+                .next()
+                .is_some_and(|(key, _)| key.starts_with(&prefix))
+            {
+                return Err(blocked(&entry));
+            }
+            for child in std::fs::read_dir(disk)? {
+                pending.push(entry.join(child?.file_name()));
+            }
+        } else if !tracked.contains_key(name) {
+            return Err(blocked(&entry));
+        }
     }
+    Ok(())
 }
 
 pub(crate) fn apply(
@@ -242,7 +273,7 @@ pub(crate) fn apply(
                     "ignored copy destination {path}; inspect git check-ignore"
                 )));
             }
-            check_destination(top, &path)?;
+            check_destination(top, &path, &tracked)?;
             added.push(path);
         }
 
@@ -317,7 +348,7 @@ pub(crate) fn apply(
     // A replay, signing or journal preparation can take time. In particular,
     // read-tree will overwrite a newly arrived ignored path without warning.
     for path in &added {
-        if let Err(error) = check_destination(top, path) {
+        if let Err(error) = check_destination(top, path, &tracked) {
             if op.is_some() {
                 recover(top, repo.git_dir(), progress)?;
             }
