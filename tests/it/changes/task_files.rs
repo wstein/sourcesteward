@@ -734,3 +734,35 @@ fn editable_copy_keeps_intent_for_files_ignored_by_the_incoming_rules() {
     r.run(&["commit", "-m", "editable"]);
     assert_eq!(r.git(&["show", "HEAD:extra"]), "later edit");
 }
+
+#[test]
+fn second_copy_uses_the_recovered_task_and_reports_a_repaired_refusal() {
+    for retry_same in [false, true] {
+        let (r, src, task, main) = copy_source("add");
+        std::fs::write(main.join("next"), "another").unwrap();
+        commit_on_main(&main, &["next"]);
+        let next = r.git(&["rev-parse", "main"]);
+        let (mut child, _) = pause_copy(&r, &src, "copy-after-head");
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let copied = r.git(&["rev-parse", "HEAD"]);
+        let oid = if retry_same { &src } else { &next };
+        let out = r.cmd(&["record", "copy", oid, "--json"]).output().unwrap();
+        let path = format!("refs/stw/v2/state:origins/{task}/{copied}.json");
+        assert!(r.git(&["show", &path]).contains(&src));
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        if retry_same {
+            assert!(!out.status.success(), "{out:?}");
+            assert_eq!(doc["writes"], serde_json::json!(["Task"]));
+            assert_eq!(r.git(&["rev-parse", "HEAD"]), copied);
+        } else {
+            assert!(out.status.success(), "{out:?}");
+            assert_eq!(r.git(&["rev-parse", "HEAD^"]), copied);
+            let edge = format!(
+                "refs/stw/v2/state:origins/{task}/{}.json",
+                r.git(&["rev-parse", "HEAD"])
+            );
+            assert!(r.git(&["show", &edge]).contains(&next));
+        }
+    }
+}
