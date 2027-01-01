@@ -717,8 +717,10 @@ a.layout-button { color: inherit; text-decoration: none; }
 .work-list .kind-column::before { content: var(--types) / ""; }
 .work-list .kind-column::after { content: var(--types-bold) / ""; }
 .work-list .kind-scope { display: none; }
-/* Labels give way before the title does. */
-.record-head .record-subject { min-width: min(9rem, max-content); }
+/* Labels give way before the title does: it keeps 9rem, or all of itself where it is shorter. */
+.record-head .record-subject { flex: 1 1 9rem; max-width: max-content; }
+.record-head .record-label, .record-head .copyable:has(.record-label) { flex: 0 1000 auto; min-width: 1.5rem; }
+@media (hover: none) { .record-head .copyable:has(.record-label) { min-width: 3rem; } }
 /* On the smallest phones the number of files leaves too, or the first line of a Task would scroll. */
 @container log (max-width: 22rem) {
   .log[data-two] .log-grid { --files: 0px; }
