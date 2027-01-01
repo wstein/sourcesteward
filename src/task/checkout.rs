@@ -110,6 +110,71 @@ fn directory_error(path: &Path) -> impl FnOnce(std::io::Error) -> Error + '_ {
     move |e| Error::repository(format!("worktree directory {}: {e}", path.display()))
 }
 
+fn reject_link(path: &Path) -> Result<()> {
+    if path.is_symlink() {
+        return Err(Error::preflight(format!(
+            "refusing a symlink at {}",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Keep the ordinary repository name. Two submodules can have the same
+/// leaf name, even when both were cloned from the same origin.
+fn default_parent(root: &Path, outer: &Path) -> Result<PathBuf> {
+    let name = root
+        .file_name()
+        .ok_or_else(|| Error::preflight("cannot name the repository; set STW_TASK_WORKTREES"))?;
+    let mut folder = name.to_owned();
+    if root != outer && (root.parent() != Some(outer) || Some(name) == outer.file_name()) {
+        let relative = root
+            .strip_prefix(outer)
+            .map_err(|_| Error::preflight("expected a repository below the workspace"))?;
+        let hash = gix::objs::compute_hash(
+            gix::hash::Kind::Sha1,
+            gix::object::Kind::Blob,
+            relative.as_os_str().as_encoded_bytes(),
+        )
+        .map_err(|e| Error::repository(e.to_string()))?;
+        folder.push(format!("-{:.12}", hash.to_string()));
+    }
+    Ok(outer.join(crate::tidy_apply::WORKTREES_DIR).join(folder))
+}
+
+fn exclude_local(outer: &Path) -> Result<()> {
+    let owner = crate::repo::open_isolated(outer)?;
+    let info = owner.common_dir().join("info");
+    reject_link(&info)?;
+    reject_link(&info.join("exclude"))?;
+    if let Some(item) = crate::tidy_apply::ensure_worktrees_excluded(&owner) {
+        if item.action == "failed" {
+            return Err(Error::repository(format!("{}: {}", item.path, item.reason)));
+        }
+    }
+    // A tracked negation in .gitignore outranks info/exclude. Never
+    // create a checkout that a plain git add -A could pick up.
+    let index = owner.index_or_empty()?;
+    let mut excludes = owner.excludes(
+        &index,
+        None,
+        gix::worktree::stack::state::ignore::Source::WorktreeThenIdMappingIfNotSkipped,
+    )?;
+    if !excludes
+        .at_path(
+            crate::tidy_apply::WORKTREES_DIR,
+            Some(gix::index::entry::Mode::DIR),
+        )?
+        .is_excluded()
+    {
+        return Err(Error::preflight(format!(
+            "Git does not ignore {}. Inspect git check-ignore -v .worktrees/ or set STW_TASK_WORKTREES outside the repository",
+            outer.join(crate::tidy_apply::WORKTREES_DIR).display()
+        )));
+    }
+    Ok(())
+}
+
 impl Checkout {
     pub fn add(repo: &gix::Repository, id: &str, generation: &str, base: &str) -> Result<Self> {
         let git_dir = repo
@@ -121,16 +186,31 @@ impl Checkout {
             None if repo.is_bare() => git_dir.clone(),
             None => return Err(Error::preflight("cannot locate the main checkout")),
         };
-        let dir = std::env::var_os("STW_TASK_WORKTREES")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| root.parent().unwrap_or(&root).to_owned());
+        let outer = if repo.is_bare() {
+            root.clone()
+        } else {
+            crate::repo::topmost_superproject(&root)
+        };
+        let dir = match std::env::var_os("STW_TASK_WORKTREES") {
+            Some(path) => PathBuf::from(path),
+            None if repo.is_bare() => root.parent().unwrap_or(&root).to_owned(),
+            None => default_parent(&root, &outer)?,
+        };
         if !dir.is_absolute() {
             return Err(Error::preflight(
                 "STW_TASK_WORKTREES needs an absolute directory",
             ));
         }
-        if dir.is_symlink() {
-            return Err(Error::preflight("refusing a symlinked worktree directory"));
+        let shared = outer.join(crate::tidy_apply::WORKTREES_DIR);
+        if !repo.is_bare() && dir.starts_with(&shared) {
+            reject_link(&shared)?;
+            reject_link(&dir)?;
+            exclude_local(&outer)?;
+        } else {
+            reject_link(&dir)?;
+            if !repo.is_bare() && dir == root.join(crate::tidy_apply::WORKTREES_DIR) {
+                exclude_local(&root)?;
+            }
         }
         if dir.starts_with(&git_dir) {
             return Err(Error::preflight(
@@ -143,13 +223,6 @@ impl Checkout {
             return Err(Error::preflight(
                 "keep Task checkouts outside the Git directory",
             ));
-        }
-        if dir == root.join(".worktrees") {
-            if let Some(item) = crate::tidy_apply::ensure_worktrees_excluded(repo) {
-                if item.action == "failed" {
-                    return Err(Error::repository(item.reason));
-                }
-            }
         }
         let target = dir.join(format!("{id}-{generation}"));
         let path = target

@@ -31,8 +31,8 @@ pub(crate) enum Action {
     },
     /// Claim a planned Task and check out its current Stream tip in a new detached worktree.
     ///
-    /// The checkout is a sibling of the repository. Set STW_TASK_WORKTREES to an
-    /// absolute directory to put new checkouts there.
+    /// New worktrees go under .worktrees/REPOSITORY/ in the outermost checkout.
+    /// Set STW_TASK_WORKTREES to an absolute directory to use it as the parent instead.
     Start {
         id: String,
         #[arg(long)]

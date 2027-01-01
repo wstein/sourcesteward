@@ -10,6 +10,17 @@ Each section shows a separate operation. Use the path to your development build 
 The Change and Git examples use different workflows from the Task examples.
 Preview a plan before applying it.
 
+## Start a Task
+
+Run `stw task start ID` in the repository that owns the Task. The command prints the path of a detached
+worktree under `.worktrees/REPOSITORY/` in the outermost checkout. A Task in a submodule uses the
+superproject’s directory. A short suffix distinguishes nested repositories with the same name.
+Only the outer repository’s local Git exclude file lists `.worktrees/`.
+
+Set `STW_TASK_WORKTREES` to an absolute directory to put new Task worktrees directly there.
+Bare repositories keep their default beside the repository. Existing worktrees stay where they are.
+Use `git worktree list` in the Task’s repository to find them.
+
 ## Put staged fixes into the Records they belong to
 
 ```sh

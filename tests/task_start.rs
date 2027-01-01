@@ -336,17 +336,13 @@ fn absent_task_and_unborn_stream_explain_the_blocker() {
 }
 
 #[test]
-fn sibling_by_default_and_a_configurable_directory() {
+fn local_worktree_root_by_default_and_an_explicit_parent() {
     let r = Repo::new();
-    let out = r.run(&["task", "create", "one", "--start", "--json"]);
-    let doc: serde_json::Value = serde_json::from_str(&out).unwrap();
-    let path = std::path::Path::new(doc["worktree"].as_str().unwrap());
-    assert_eq!(
-        path.parent(),
-        r.0.as_path().canonicalize().unwrap().parent()
-    );
+    let path = checkout_in(&r, ".");
+    let group = r.0.canonicalize().unwrap().join(".worktrees/repo");
+    assert_eq!(path.parent(), Some(group.as_path()));
     assert_eq!(r.git(&["status", "--porcelain"]), "");
-    let custom = r.0.as_path().join(".worktrees");
+    let custom = r.0.parent().unwrap().join("custom worktrees");
     let out = r
         .cmd(&["task", "create", "two", "--start", "--json"])
         .env("STW_TASK_WORKTREES", &custom)
@@ -481,6 +477,168 @@ fn parent_creation_errors_name_the_requested_directory_and_leave_the_task_open()
         .output()
         .unwrap();
     check(out, &r, &task);
+}
+
+fn checkout_in(r: &Repo, relative: &str) -> std::path::PathBuf {
+    let out = r
+        .cmd(&["task", "create", "local", "--start", "--json"])
+        .current_dir(r.0.join(relative))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    doc["worktree"].as_str().unwrap().into()
+}
+
+fn add_module(r: &Repo, name: &str) {
+    r.git(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "./",
+        name,
+    ]);
+    r.git(&["-C", name, "config", "user.name", "Example"]);
+    r.git(&["-C", name, "config", "user.email", "example@example.test"]);
+    r.git(&[
+        "-C",
+        name,
+        "fetch",
+        "origin",
+        "refs/stw/v2/state:refs/stw/v2/state",
+    ]);
+}
+
+#[test]
+fn same_named_modules_share_one_excluded_root_without_sharing_a_folder() {
+    let r = Repo::new();
+    for path in ["one/lib", "two/lib"] {
+        add_module(&r, path);
+    }
+    r.git(&["commit", "-m", "modules"]);
+    let config = r.git(&["config", "--local", "--list"]);
+    let exclude = r.0.join(".git/info/exclude");
+    std::fs::write(&exclude, "notes.out").unwrap();
+    let one = checkout_in(&r, "one/lib");
+    let two = checkout_in(&r, "two/lib");
+    let expected = r.0.canonicalize().unwrap().join(".worktrees");
+    for path in [&one, &two] {
+        assert_eq!(
+            path.parent().unwrap().parent(),
+            Some(expected.as_path()),
+            "{path:?}"
+        );
+        assert!(path
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("lib"));
+    }
+    assert_ne!(one.parent(), two.parent());
+    assert_eq!(r.git(&["status", "--porcelain"]), "");
+    assert_eq!(r.git(&["-C", "one/lib", "status", "--porcelain"]), "");
+    r.git(&["add", "-A"]);
+    assert_eq!(r.git(&["diff", "--cached", "--name-only"]), "");
+    assert_eq!(r.git(&["config", "--local", "--list"]), config);
+    assert_eq!(
+        std::fs::read_to_string(exclude).unwrap(),
+        "notes.out\n.worktrees/\n"
+    );
+    assert!(!r.0.join(".gitignore").exists());
+    assert!(!r.0.join("one/.worktrees").exists());
+}
+
+#[test]
+fn a_new_default_preserves_an_old_sibling_checkout_by_binding() {
+    let r = Repo::new();
+    let former = r.0.parent().unwrap().canonicalize().unwrap();
+    let id = r.run(&["task", "create", "old"]);
+    let out = r
+        .cmd(&["task", "start", &id, "--json"])
+        .env("STW_TASK_WORKTREES", &former)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let old = std::path::Path::new(doc["worktree"].as_str().unwrap());
+    assert_eq!(old.parent(), Some(former.as_path()));
+    let new = checkout_in(&r, ".");
+    assert_eq!(
+        new.parent().unwrap(),
+        r.0.canonicalize().unwrap().join(".worktrees/repo")
+    );
+    let reason = rejected(r.cmd(&["task", "start", &id]));
+    assert!(reason.contains(old.to_str().unwrap()), "{reason}");
+    assert!(r
+        .git(&["worktree", "list", "--porcelain"])
+        .contains(old.to_str().unwrap()));
+    std::fs::write(old.join("legacy"), "still here").unwrap();
+    for args in [vec!["add", "legacy"], vec!["commit", "-m", "old path"]] {
+        let out = r.cmd(&args).current_dir(old).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    assert_eq!(
+        r.git(&["-C", old.to_str().unwrap(), "show", "HEAD:legacy"]),
+        "still here"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_task_directories_never_redirect_the_checkout_or_exclude() {
+    for name in [".worktrees", ".worktrees/repo", ".git/info/exclude"] {
+        let r = Repo::new();
+        let outside = r.0.parent().unwrap().join("private");
+        let link = r.0.join(name);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        if name.ends_with("exclude") {
+            std::fs::write(&outside, "protected").unwrap();
+            std::fs::remove_file(&link).unwrap();
+        } else {
+            std::fs::create_dir(&outside).unwrap();
+        }
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let id = r.run(&["task", "create", "safety"]);
+        let previous = r.git(&["worktree", "list", "--porcelain"]);
+        let out = r.cmd(&["task", "start", &id]).output().unwrap();
+        assert!(!out.status.success(), "{name}: {out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(link.to_str().unwrap()),
+            "{out:?}"
+        );
+        assert_eq!(r.git(&["worktree", "list", "--porcelain"]), previous);
+        if name.ends_with("exclude") {
+            assert_eq!(std::fs::read(&outside).unwrap(), b"protected");
+        } else {
+            assert!(std::fs::read_dir(outside).unwrap().next().is_none());
+        }
+    }
+}
+
+#[test]
+fn a_tracked_ignore_override_cannot_expose_task_checkouts_to_git_add() {
+    let r = Repo::new();
+    std::fs::write(r.0.join(".gitignore"), "!.worktrees/\n").unwrap();
+    r.git(&["add", ".gitignore"]);
+    r.git(&["commit", "-m", "show worktree folders"]);
+    let id = r.run(&["task", "create", "protected"]);
+    let worktrees = r.git(&["worktree", "list", "--porcelain"]);
+    let out = r.cmd(&["task", "start", &id]).output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains(".worktrees"),
+        "{out:?}"
+    );
+    assert_eq!(r.git(&["worktree", "list", "--porcelain"]), worktrees);
+    assert_eq!(
+        std::fs::read(r.0.join(".gitignore")).unwrap(),
+        b"!.worktrees/\n"
+    );
+    r.git(&["add", "-A"]);
+    assert_eq!(r.git(&["diff", "--cached", "--name-only"]), "");
 }
 
 #[test]
