@@ -308,7 +308,11 @@ pub(crate) struct Checkout {
 }
 
 impl Checkout {
-    pub(crate) fn open(cwd: &Path, repair: bool, require_task: bool) -> Result<Self> {
+    pub(crate) fn open(
+        cwd: &Path,
+        repair: bool,
+        copy: Option<&mut super::copy::Progress>,
+    ) -> Result<Self> {
         use crate::task_storage::store::{commit, STATE};
         let top = crate::repo::discover::discover(cwd)
             .and_then(|repo| repo.workdir().map(Path::to_owned))
@@ -322,7 +326,7 @@ impl Checkout {
                 "Task metadata is missing; restore the Task state before editing file tracking",
             ));
         }
-        if require_task && !native {
+        if copy.is_some() && !native {
             return Err(Error::preflight("run inside an active Task worktree"));
         }
         let mut lock = None;
@@ -346,7 +350,18 @@ impl Checkout {
             task = Some(commit::active(&repo, &top, &id, repo.head_id()?.detach())?);
         }
         if repair {
-            super::publish::recover(&top, &admin).map_err(|e| Error::preflight(e.message))?;
+            if let Some(progress) = copy {
+                super::publish::recover_with_progress(&top, &admin, progress)
+                    .map_err(|e| Error::preflight(e.message))?;
+                if !progress.writes.is_empty() {
+                    // Recovery can advance the stored Task without moving HEAD.
+                    // Keep the lock and read the new claim before planning another copy.
+                    let id = commit::binding(&repo)?;
+                    task = Some(commit::active(&repo, &top, &id, repo.head_id()?.detach())?);
+                }
+            } else {
+                super::publish::recover(&top, &admin).map_err(|e| Error::preflight(e.message))?;
+            }
             if admin.join("index.lock").try_exists()? {
                 return Err(Error::preflight(
                     "the worktree index is locked by another Git process",

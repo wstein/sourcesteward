@@ -163,7 +163,16 @@ pub(crate) fn require_none_waiting(admin: &Path) -> Result<()> {
 
 /// Finish or drop what a killed commit left, when HEAD and both indexes prove which.
 pub(crate) fn recover(top: &Path, admin: &Path) -> Result<()> {
-    super::copy::recover(top, admin).map_err(|error| Refusal::failed(error.to_string()))?;
+    recover_with_progress(top, admin, &mut Default::default())
+}
+
+pub(super) fn recover_with_progress(
+    top: &Path,
+    admin: &Path,
+    progress: &mut super::copy::Progress,
+) -> Result<()> {
+    super::copy::recover(top, admin, progress)
+        .map_err(|error| Refusal::failed(error.to_string()))?;
     let marker = admin.join(MARKER);
     if !marker.try_exists().map_err(|e| path_failed(&marker, e))? {
         return Ok(());

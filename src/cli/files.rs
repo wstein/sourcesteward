@@ -115,7 +115,7 @@ fn execute(action: Action, args: &FileArgs) -> Result<Plan, Refused> {
     let cwd = std::env::current_dir()
         .and_then(|cwd| cwd.canonicalize())
         .map_err(|e| refuse("file-required", e.to_string(), "stw --help"))?;
-    let checkout = git::Checkout::open(&cwd, !args.dry_run, false)
+    let checkout = git::Checkout::open(&cwd, !args.dry_run, None)
         .map_err(|err| refuse("file-required", err.to_string(), "git status"))?;
     let top = checkout.top.clone();
     let paths = args
@@ -276,7 +276,7 @@ pub(super) fn pair(args: Pair, moving: bool) -> crate::error::Result<u8> {
 
 fn transfer(args: Pair, moving: bool, command: &str) -> crate::error::Result<u8> {
     let cwd = std::env::current_dir()?.canonicalize()?;
-    let checkout = git::Checkout::open(&cwd, !args.dry_run, false)?;
+    let checkout = git::Checkout::open(&cwd, !args.dry_run, None)?;
     let inside = |name: &str| {
         git::inside(&checkout.top, &cwd, name).ok_or_else(|| {
             crate::error::Error::usage(format!("{name} is not a file inside this worktree"))
@@ -316,7 +316,7 @@ fn transfer(args: Pair, moving: bool, command: &str) -> crate::error::Result<u8>
 
 pub(super) fn status(json: bool) -> crate::error::Result<u8> {
     use crate::record::domain::FileStore;
-    let checkout = git::Checkout::open(&std::env::current_dir()?, false, false)?;
+    let checkout = git::Checkout::open(&std::env::current_dir()?, false, None)?;
     let files = GitFiles::new(checkout.top).changes(&[])?;
     let mut items = Vec::new();
     for file in files {

@@ -211,7 +211,7 @@ pub(super) fn copy(args: CopyArgs) -> Result<u8> {
 fn apply(args: CopyArgs, progress: &mut crate::record::copy::Progress) -> Result<u8> {
     let source = crate::record::show::read(&args.oid)?;
     let source = gix::ObjectId::from_hex(source.oid.as_bytes())?;
-    let checkout = git::Checkout::open(&std::env::current_dir()?, true, true)?;
+    let checkout = git::Checkout::open(&std::env::current_dir()?, true, Some(progress))?;
     let done = crate::record::copy::apply(checkout, source, args.no_commit, progress)?;
     if args.json {
         use stw_model::{Envelope, Outcome};
@@ -222,16 +222,7 @@ fn apply(args: CopyArgs, progress: &mut crate::record::copy::Progress) -> Result
             data: Some(
                 serde_json::json!({"source":source.to_string(),"tree":done.tree.to_string(),"head":done.head.map(|id| id.to_string())}),
             ),
-            writes: if args.no_commit {
-                vec!["worktree".into(), "index".into()]
-            } else {
-                vec![
-                    "worktree".into(),
-                    "index".into(),
-                    "HEAD".into(),
-                    "Task".into(),
-                ]
-            },
+            writes: progress.writes.clone(),
             operation: done.operation.map(stw_model::OperationId),
             next: vec![],
             notices: vec![],

@@ -28,7 +28,11 @@ pub(super) const PENDING: &str = "stw-copy-pending";
 /// Recovery runs under the same Task lease as commit, finish and file edits.
 /// The worktree-local pointer names a prepared journal entry, not a source
 /// inferred from commit text, which a user may have edited or duplicated.
-pub(super) fn recover(top: &std::path::Path, admin: &std::path::Path) -> Result<()> {
+pub(super) fn recover(
+    top: &std::path::Path,
+    admin: &std::path::Path,
+    progress: &mut Progress,
+) -> Result<()> {
     use crate::task_storage::store::commit;
     let marker = admin.join(PENDING);
     if !marker.try_exists()? {
@@ -93,6 +97,7 @@ pub(super) fn recover(top: &std::path::Path, admin: &std::path::Path) -> Result<
         if state.lookup_entry_by_path(path.as_str())?.is_none() {
             let active = commit::active(&repo, top, &task, before)?;
             active.advance_from(&repo, top, before, after, Some(source))?;
+            progress.writes.push("Task".into());
         } else {
             let active = commit::active(&repo, top, &task, after)?;
             active.check_copy(&repo, top, after, source)?;
@@ -309,7 +314,7 @@ pub(crate) fn apply(
     for path in &added {
         if let Err(error) = check_destination(top, path) {
             if op.is_some() {
-                recover(top, repo.git_dir())?;
+                recover(top, repo.git_dir(), progress)?;
             }
             return Err(error);
         }
@@ -350,7 +355,9 @@ pub(crate) fn apply(
             .map_err(|e| Error::repository(format!(
                 "HEAD moved to {replacement}; keep it. After fixing the metadata error, stw commit will recover the copy: {e}"
             )))?;
-        progress.writes.push("Task".into());
+        if !progress.writes.iter().any(|name| name == "Task") {
+            progress.writes.push("Task".into());
+        }
         journal
             .finish_ref(
                 repo,
