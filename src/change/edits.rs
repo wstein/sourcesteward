@@ -257,7 +257,15 @@ fn apply(ctx: &Ctx, name: &str, dry: bool) -> Result<Report> {
     report.field("worktree", json!(ws));
     report.field("head", json!(head.to_string()));
     recover::validate(ctx, name, oid, "stw edits list")?;
-    let conflicts = autostash::conflicts(ctx, oid, head)?;
+    // Linked owners carry a suffix in the ref. Move selects the checkout
+    // conversion and submodule rules by operation, just as when parking.
+    let item = autostash::Move {
+        id: id.split_once('-').map_or(id, |(operation, _)| operation),
+        ws: &ws,
+        old: head,
+        new: oid,
+    };
+    let conflicts = autostash::restore_conflicts(ctx, item, oid)?;
     let _ = writeln!(report.text, "{} at {head}", ws.display());
     for path in &conflicts {
         let _ = writeln!(report.text, "conflicting file: {path}");
@@ -273,36 +281,31 @@ fn apply(ctx: &Ctx, name: &str, dry: bool) -> Result<Report> {
             "stw edits list",
         ));
     }
-    // Linked owners carry a suffix in the ref. Move selects the checkout
-    // conversion and submodule rules by operation, just as when parking.
-    let item = autostash::Move {
-        id: id.split_once('-').map_or(id, |(operation, _)| operation),
-        ws: &ws,
-        old: head,
-        new: oid,
-    };
     let look = "stw edits list";
-    if standalone(id) {
-        if admin.join("locked").exists()
-            || close::OPERATION_MARKERS
-                .iter()
-                .any(|marker| admin.join(marker).exists())
-        {
-            return Err(Refusal::new(
-                "worktree-busy",
-                "a Git operation is in progress or the checkout is locked",
-                look,
-            ));
-        }
-        if item.needs_clean_checkout(ctx)? {
-            return Err(Refusal::new(
-                "uncommitted-work",
-                "save the local changes first",
-                look,
-            ));
-        }
-    } else {
-        land::require_prepare_worktree(ctx, &ws, &admin, head, look)?;
+    if admin.join("locked").exists()
+        || close::OPERATION_MARKERS
+            .iter()
+            .any(|marker| admin.join(marker).exists())
+    {
+        return Err(Refusal::new(
+            "worktree-busy",
+            "a Git operation is in progress or the checkout is locked",
+            look,
+        ));
+    }
+    if !standalone(id) && ctx.head_of(&admin)? != (Some(head), None) {
+        return Err(Refusal::new(
+            "unsaved-head",
+            "the worktree must be detached at the saved head",
+            look,
+        ));
+    }
+    if item.needs_clean_checkout(ctx)? {
+        return Err(Refusal::new(
+            "uncommitted-work",
+            "save the local tracked changes first",
+            look,
+        ));
     }
     autostash::restore_pin(ctx, item, name)?;
     report.writes = vec!["index", "worktree"];

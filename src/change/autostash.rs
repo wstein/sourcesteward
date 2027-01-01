@@ -182,10 +182,7 @@ impl Move<'_> {
     }
 
     pub(super) fn needs_clean_checkout(&self, ctx: &Ctx) -> Result<bool> {
-        Ok(!self.tracked(ctx)?.is_empty()
-            || !self
-                .git(WorktreeOp::Untracked { ignored: false })?
-                .is_empty())
+        Ok(!self.tracked(ctx)?.is_empty())
     }
 
     fn tracked(&self, ctx: &Ctx) -> Result<Vec<String>> {
@@ -347,11 +344,22 @@ fn applicable(ctx: &Ctx, backup: &Backup<'_>) -> Result<bool> {
 }
 
 pub(super) fn conflicts(ctx: &Ctx, oid: ObjectId, head: ObjectId) -> Result<Vec<String>> {
+    Ok(merge_plan(ctx, oid, head)?.0)
+}
+
+/// Preview both layers and record only the paths that would actually change.
+fn merge_plan(
+    ctx: &Ctx,
+    oid: ObjectId,
+    head: ObjectId,
+) -> Result<(Vec<String>, std::collections::BTreeSet<Vec<u8>>)> {
+    use gix::diff::tree_with_rewrites::Change;
     use gix::merge::plumbing::tree::TreatAsUnresolved;
     let (parent, index, work) = layers(ctx, oid)?;
     let repo = crate::replay::sandbox(&ctx.repo).map_err(|e| Refusal::failed(e.to_string()))?;
     let tree = |id: ObjectId| -> Result<ObjectId> { Ok(repo.find_commit(id)?.tree_id()?.detach()) };
     let mut current = tree(head)?;
+    let mut changed = std::collections::BTreeSet::new();
     for (from, to) in [(tree(parent)?, index), (index, work)] {
         let options = repo.tree_merge_options()?;
         let mut outcome = repo.merge_trees(from, current, to, Default::default(), options)?;
@@ -370,11 +378,86 @@ pub(super) fn conflicts(ctx: &Ctx, oid: ObjectId, head: ObjectId) -> Result<Vec<
             if paths.is_empty() {
                 return Err(Refusal::failed("unresolved merge without file names"));
             }
-            return Ok(paths.into_iter().collect());
+            return Ok((paths.into_iter().collect(), changed));
         }
-        current = outcome.tree.write()?.detach();
+        let next = outcome.tree.write()?.detach();
+        let before = repo.find_tree(current)?;
+        let after = repo.find_tree(next)?;
+        for change in repo.diff_tree_to_tree(
+            &before,
+            &after,
+            gix::diff::Options::default().with_rewrites(None),
+        )? {
+            let (location, mode) = match change {
+                Change::Addition {
+                    location,
+                    entry_mode,
+                    ..
+                }
+                | Change::Deletion {
+                    location,
+                    entry_mode,
+                    ..
+                }
+                | Change::Modification {
+                    location,
+                    entry_mode,
+                    ..
+                }
+                | Change::Rewrite {
+                    location,
+                    entry_mode,
+                    ..
+                } => (location, entry_mode),
+            };
+            if !mode.is_tree() {
+                changed.insert(location.to_vec());
+            }
+        }
+        current = next;
     }
-    Ok(Vec::new())
+    Ok((Vec::new(), changed))
+}
+
+/// Loose files matter only where restoring a saved layer would write or remove a path.
+pub(super) fn restore_conflicts(ctx: &Ctx, item: Move<'_>, oid: ObjectId) -> Result<Vec<String>> {
+    let (mut conflicts, changed) = merge_plan(ctx, oid, item.old)?;
+    if !conflicts.is_empty() {
+        return Ok(conflicts);
+    }
+    let checkout = crate::repo::open(item.ws)?;
+    let ignore_case = checkout.config_snapshot().boolean("core.ignorecase") == Some(true);
+    for ignored in [false, true] {
+        let loose = item.git(WorktreeOp::Untracked { ignored })?;
+        for path in loose.split(|b| *b == 0).filter(|path| !path.is_empty()) {
+            if changed
+                .iter()
+                .any(|target| paths_overlap(path, target, ignore_case))
+            {
+                conflicts.push(String::from_utf8_lossy(path).into_owned());
+            }
+        }
+    }
+    conflicts.sort();
+    conflicts.dedup();
+    Ok(conflicts)
+}
+
+fn paths_overlap(a: &[u8], b: &[u8], ignore_case: bool) -> bool {
+    let mut a = a.split(|byte| *byte == b'/');
+    let mut b = b.split(|byte| *byte == b'/');
+    loop {
+        match (a.next(), b.next()) {
+            (Some(left), Some(right))
+                if if ignore_case {
+                    left.eq_ignore_ascii_case(right)
+                } else {
+                    left == right
+                } => {}
+            (Some(_), Some(_)) => return false,
+            _ => return true,
+        }
+    }
 }
 
 pub(super) fn restore_pin(ctx: &Ctx, item: Move<'_>, name: &str) -> Result<()> {
@@ -384,15 +467,14 @@ pub(super) fn restore_pin(ctx: &Ctx, item: Move<'_>, name: &str) -> Result<()> {
         new: oid,
         ..
     } = item;
-    let saved = ctx.repo.find_commit(oid)?;
-    let index = saved
-        .parent_ids()
-        .nth(1)
-        .ok_or_else(|| Refusal::failed("missing stash index"))?
-        .detach();
-    // An ignored file may block the index even if absent in the worktree layer.
-    Move { new: index, ..item }.preview(&ctx.repo)?;
-    item.preview(&ctx.repo)?;
+    let conflicts = restore_conflicts(ctx, item, oid)?;
+    if !conflicts.is_empty() {
+        return Err(Refusal::new(
+            "untracked-in-the-way",
+            format!("files in the way: {}", conflicts.join(", ")),
+            "stw edits list",
+        ));
+    }
     let checkout = crate::repo::open(ws)?;
     if checkout.common_dir().canonicalize()? != ctx.common
         || checkout.workdir().and_then(|dir| dir.canonicalize().ok()) != Some(ws.canonicalize()?)
