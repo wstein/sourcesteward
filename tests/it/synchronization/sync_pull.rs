@@ -673,7 +673,7 @@ fn with_submodule() -> D {
 }
 
 #[test]
-fn sync_pin_restore_leaves_the_dirty_submodule_and_refuses_new_loose_files() {
+fn sync_pin_restore_leaves_dirty_submodule_and_unrelated_loose_files() {
     let d = with_submodule();
     std::fs::write(d.ws.join("base.txt"), "pending\n").unwrap();
     let oid = d.w.git(&d.ws, &["stash", "create"]);
@@ -684,16 +684,50 @@ fn sync_pin_restore_leaves_the_dirty_submodule_and_refuses_new_loose_files() {
     std::fs::write(&sub, "inside\n").unwrap();
     let loose = d.ws.join("new.txt");
     std::fs::write(&loose, "keep\n").unwrap();
-    let refused = edits(&d, &["restore", pin], 2);
-    assert_eq!(refused["error"]["code"], "uncommitted-work", "{refused}");
-    assert_eq!(std::fs::read_to_string(&loose).unwrap(), "keep\n");
-    std::fs::rename(loose, d.w.p("aside")).unwrap();
+    std::fs::write(d.ws.join(".git/info/exclude"), "ignored.txt\n").unwrap();
+    std::fs::write(d.ws.join("ignored.txt"), "ignored work\n").unwrap();
+    edits(&d, &["restore", pin, "--dry-run"], 0);
     edits(&d, &["restore", pin], 0);
+    assert_eq!(std::fs::read_to_string(&loose).unwrap(), "keep\n");
+    assert_eq!(
+        std::fs::read_to_string(d.ws.join("ignored.txt")).unwrap(),
+        "ignored work\n"
+    );
     assert_eq!(std::fs::read_to_string(&sub).unwrap(), "inside\n");
     assert_eq!(
         std::fs::read_to_string(d.ws.join("base.txt")).unwrap(),
         "pending\n"
     );
+    assert_eq!(d.w.git(&d.ws, &["rev-parse", pin]), oid);
+}
+
+#[test]
+fn sync_pin_restore_refuses_untracked_case_collision_without_writes() {
+    let d = diverged();
+    d.w.git(&d.ws, &["config", "core.ignorecase", "true"]);
+    std::fs::write(d.ws.join("Foo"), "saved\n").unwrap();
+    d.w.git(&d.ws, &["add", "Foo"]);
+    let oid = d.w.git(&d.ws, &["stash", "create"]);
+    let pin = "refs/stw/autostash/sync/stash-20261228T120000Z-010203040506";
+    d.w.git(&d.ws, &["update-ref", pin, &oid]);
+    d.w.git(&d.ws, &["reset", "--hard", "-q", "HEAD"]);
+    std::fs::write(d.ws.join("foo"), "local\n").unwrap();
+    let index = std::fs::read(d.ws.join(".git/index")).unwrap();
+    let preview = edits(&d, &["restore", pin, "--dry-run"], 0);
+    assert!(
+        preview["conflicts"].as_array().is_some_and(|paths| paths
+            .iter()
+            .any(|path| path.as_str().is_some_and(|s| s.eq_ignore_ascii_case("foo")))),
+        "{preview}"
+    );
+    let refused = edits(&d, &["restore", pin], 2);
+    assert!(
+        refused["error"]["code"] == "untracked-in-the-way"
+            || refused["error"]["code"] == "edits-conflict",
+        "{refused}"
+    );
+    assert_eq!(std::fs::read(d.ws.join("foo")).unwrap(), b"local\n");
+    assert_eq!(std::fs::read(d.ws.join(".git/index")).unwrap(), index);
     assert_eq!(d.w.git(&d.ws, &["rev-parse", pin]), oid);
 }
 
@@ -987,4 +1021,336 @@ fn sync_pin_restore_hints_work_from_the_workspace_root() {
     );
     run(&restore.split_whitespace().collect::<Vec<_>>());
     assert_eq!(std::fs::read(d.ws.join("base.txt")).unwrap(), b"pending\n");
+}
+
+#[test]
+fn killed_sync_autostash_names_the_pin_and_preserves_each_layer() {
+    for step in [
+        "autostash-before-clean",
+        "autostash-before-publish",
+        "autostash-after-publish",
+    ] {
+        for next in ["pull", "sync"] {
+            let d = diverged();
+            std::fs::write(d.ws.join("base.txt"), b"staged work\n").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(
+                    d.ws.join("base.txt"),
+                    std::fs::Permissions::from_mode(0o755),
+                )
+                .unwrap();
+            }
+            d.w.git(&d.ws, &["add", "base.txt"]);
+            std::fs::write(d.ws.join("shared.txt"), b"unstaged work\n").unwrap();
+            std::fs::write(d.ws.join("untracked.txt"), b"untracked work\n").unwrap();
+            let killed = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+                .fixture_env_clear()
+                .env("PATH", std::env::var_os("PATH").unwrap())
+                .env("HOME", &d.w.home)
+                .env("STW_TEST_JOURNAL_NO_FSYNC", "1")
+                .env("STW_UNDO_KILL_AT", step)
+                .current_dir(&d.ws)
+                .args(["sync", "--rebase", "--autostash", "--json", "--root"])
+                .arg(&d.ws)
+                .output()
+                .unwrap();
+            assert!(killed.status.code().is_none(), "{step}: {killed:?}");
+            let pin = d.w.git(
+                &d.ws,
+                &[
+                    "for-each-ref",
+                    "--format=%(refname)",
+                    "refs/stw/autostash/sync/",
+                ],
+            );
+            assert!(pin.starts_with("refs/stw/autostash/sync/"), "{step}: {pin}");
+            let pin_oid = d.w.git(&d.ws, &["rev-parse", &pin]);
+            let backup = d.w.p("backup");
+            let copied = std::process::Command::new("cp")
+                .fixture_env_clear()
+                .env("PATH", std::env::var_os("PATH").unwrap())
+                .arg("-a")
+                .arg(&d.ws)
+                .arg(&backup)
+                .output()
+                .unwrap();
+            assert!(copied.status.success(), "{copied:?}");
+            assert_eq!(d.w.git(&backup, &["rev-parse", &pin]), pin_oid);
+            assert_eq!(
+                std::fs::read(backup.join("untracked.txt")).unwrap(),
+                b"untracked work\n"
+            );
+            let recovery = d.w.git(
+                &d.ws,
+                &[
+                    "for-each-ref",
+                    "--format=%(objectname)",
+                    "refs/stw/recovery/sync/",
+                ],
+            );
+            assert!(
+                recovery.lines().any(|id| id == d.local.as_str()),
+                "{step}: {recovery}"
+            );
+            #[cfg(unix)]
+            assert!(d
+                .w
+                .git(&d.ws, &["ls-tree", &format!("{pin}^2"), "base.txt"])
+                .starts_with("100755 "));
+            assert_eq!(
+                d.w.git(&d.ws, &["show", &format!("{pin}^2:base.txt")]),
+                "staged work"
+            );
+            assert_eq!(
+                d.w.git(&d.ws, &["show", &format!("{pin}:shared.txt")]),
+                "unstaged work"
+            );
+            assert_eq!(
+                std::fs::read(d.ws.join("untracked.txt")).unwrap(),
+                b"untracked work\n"
+            );
+            let before_retry = head(&d);
+            if step == "autostash-after-publish" {
+                assert!(is_ancestor(&d, &d.upstream, &before_retry));
+            } else {
+                assert_eq!(before_retry, d.local);
+            }
+            let index = std::fs::read(d.ws.join(".git/index")).unwrap();
+            let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_stw"));
+            command
+                .fixture_env_clear()
+                .env("PATH", std::env::var_os("PATH").unwrap())
+                .env("HOME", &d.w.home)
+                .current_dir(&d.ws)
+                .arg(next);
+            if next == "sync" {
+                command.args(["--json", "--root"]).arg(&d.ws);
+            }
+            let result = command.output().unwrap();
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            );
+            assert!(
+                text.contains(pin.as_str())
+                    && text.contains("stw edits list")
+                    && text.contains("stw edits restore"),
+                "{step} {next}: {text}"
+            );
+            assert_eq!(d.w.git(&d.ws, &["rev-parse", &pin]), pin_oid);
+            assert_eq!(
+                std::fs::read(d.ws.join("untracked.txt")).unwrap(),
+                b"untracked work\n"
+            );
+            assert_eq!(std::fs::read(d.ws.join(".git/index")).unwrap(), index);
+            if step == "autostash-before-clean" {
+                assert_eq!(d.w.git(&d.ws, &["show", ":base.txt"]), "staged work");
+                #[cfg(unix)]
+                assert!(d
+                    .w
+                    .git(&d.ws, &["ls-files", "--stage", "base.txt"])
+                    .starts_with("100755 "));
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    assert_eq!(
+                        std::fs::metadata(d.ws.join("base.txt")).unwrap().mode() & 0o777,
+                        0o755
+                    );
+                }
+                assert_eq!(
+                    std::fs::read(d.ws.join("shared.txt")).unwrap(),
+                    b"unstaged work\n"
+                );
+            } else {
+                edits(&d, &["restore", &pin, "--dry-run"], 0);
+                edits(&d, &["restore", &pin], 0);
+                assert_eq!(d.w.git(&d.ws, &["show", ":base.txt"]), "staged work");
+                #[cfg(unix)]
+                assert!(d
+                    .w
+                    .git(&d.ws, &["ls-files", "--stage", "base.txt"])
+                    .starts_with("100755 "));
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    assert_eq!(
+                        std::fs::metadata(d.ws.join("base.txt")).unwrap().mode() & 0o777,
+                        0o755
+                    );
+                }
+                assert_eq!(
+                    std::fs::read(d.ws.join("shared.txt")).unwrap(),
+                    b"unstaged work\n"
+                );
+                assert_eq!(
+                    std::fs::read(d.ws.join("untracked.txt")).unwrap(),
+                    b"untracked work\n"
+                );
+                assert_eq!(d.w.git(&d.ws, &["rev-parse", &pin]), pin_oid);
+            }
+        }
+    }
+}
+
+#[test]
+fn edits_list_reports_metadata_for_both_layers_and_unknown_objects() {
+    let d = diverged();
+    let base = head(&d);
+    std::fs::write(d.ws.join("base.txt"), b"staged work\n").unwrap();
+    d.w.git(&d.ws, &["add", "base.txt"]);
+    // The worktree returns to the base, but its staged layer is still different.
+    std::fs::write(d.ws.join("base.txt"), b"base\n").unwrap();
+    std::fs::write(d.ws.join("shared.txt"), b"unstaged work\n").unwrap();
+    std::fs::write(d.ws.join("untracked.txt"), b"not saved\n").unwrap();
+    let oid = d.w.git(&d.ws, &["stash", "create"]);
+    let pin = "refs/stw/autostash/sync/stash-20261228T120000Z-010203040506";
+    d.w.git(&d.ws, &["update-ref", pin, &oid]);
+    let missing = "refs/stw/autostash/sync/stash-20261228T120001Z-010203040506";
+    let loose_ref = d.ws.join(".git").join(missing);
+    std::fs::create_dir_all(loose_ref.parent().unwrap()).unwrap();
+    std::fs::write(&loose_ref, b"1111111111111111111111111111111111111111\n").unwrap();
+    let incomplete = "refs/stw/autostash/sync/stash-20261228T120002Z-010203040506";
+    let tree = d.w.git(&d.ws, &["write-tree"]);
+    let root_commit = d.w.git(&d.ws, &["commit-tree", &tree, "-m", "not a stash"]);
+    d.w.git(&d.ws, &["update-ref", incomplete, &root_commit]);
+
+    let list = edits(&d, &["list"], 0);
+    let rows = list["edits"].as_array().unwrap();
+    let row = rows.iter().find(|row| row["ref"] == pin).unwrap();
+    assert_eq!(row["oid"], oid);
+    assert_eq!(row["base"], base);
+    assert_eq!(
+        row["files"], 2,
+        "both layers count, without double-counting a path: {row}"
+    );
+    let time = row["time"].as_str().expect("creation time");
+    let expected_time = d.w.git(&d.ws, &["show", "-s", "--format=%cI", pin]);
+    assert_eq!(time, expected_time, "{row}");
+    let unknown = rows.iter().find(|row| row["ref"] == missing).unwrap();
+    for key in ["time", "base", "files"] {
+        assert!(
+            unknown.get(key).is_some_and(Value::is_null),
+            "{key}: {unknown}"
+        );
+    }
+    let partial = rows.iter().find(|row| row["ref"] == incomplete).unwrap();
+    assert_eq!(
+        partial["time"],
+        d.w.git(&d.ws, &["show", "-s", "--format=%cI", &root_commit])
+    );
+    assert!(
+        partial.get("base").is_some_and(Value::is_null)
+            && partial.get("files").is_some_and(Value::is_null),
+        "{partial}"
+    );
+
+    let text = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .fixture_env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", &d.w.home)
+        .current_dir(&d.ws)
+        .args(["edits", "list"])
+        .output()
+        .unwrap();
+    assert!(text.status.success(), "{text:?}");
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(
+        text.contains(pin)
+            && text.contains(base.as_str())
+            && text.contains(time)
+            && text.contains("2"),
+        "{text}"
+    );
+    let missing_line = text
+        .lines()
+        .find(|line| line.contains(missing))
+        .expect(&text);
+    assert_eq!(missing_line.matches("unknown").count(), 3, "{missing_line}");
+    let incomplete_line = text
+        .lines()
+        .find(|line| line.contains(incomplete))
+        .expect(&text);
+    assert_eq!(
+        incomplete_line.matches("unknown").count(),
+        2,
+        "{incomplete_line}"
+    );
+    assert_eq!(d.w.git(&d.ws, &["rev-parse", pin]), oid);
+    assert_eq!(
+        std::fs::read(d.ws.join("untracked.txt")).unwrap(),
+        b"not saved\n"
+    );
+}
+
+#[test]
+fn a_stopped_rebase_is_continued_before_restoring_the_saved_edits() {
+    let d = conflicting();
+    std::fs::write(d.ws.join("base.txt"), b"staged work\n").unwrap();
+    d.w.git(&d.ws, &["add", "base.txt"]);
+    std::fs::write(d.ws.join("untracked.txt"), b"untracked work\n").unwrap();
+    let (code, output, error) = d.w.stw(&d.ws, &["--rebase", "--autostash"]);
+    assert_eq!(code, 1, "{output} {error}");
+    assert_eq!(repo(&output, "ws")["result"], "conflict");
+    let pin = d.w.git(
+        &d.ws,
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/stw/autostash/sync/",
+        ],
+    );
+    let oid = d.w.git(&d.ws, &["rev-parse", &pin]);
+    assert!(d.ws.join(".git/rebase-merge").is_dir() || d.ws.join(".git/rebase-apply").is_dir());
+    std::fs::write(d.ws.join("shared.txt"), b"one\nRESOLVED\nthree\n").unwrap();
+    d.w.git(&d.ws, &["add", "shared.txt"]);
+    d.w.git(&d.ws, &["-c", "core.editor=true", "rebase", "--continue"]);
+    assert!(!d.ws.join(".git/rebase-merge").exists() && !d.ws.join(".git/rebase-apply").exists());
+    assert!(is_ancestor(&d, &d.upstream, "HEAD"));
+    edits(&d, &["restore", &pin, "--dry-run"], 0);
+    edits(&d, &["restore", &pin], 0);
+    assert_eq!(d.w.git(&d.ws, &["show", ":base.txt"]), "staged work");
+    assert_eq!(
+        std::fs::read(d.ws.join("untracked.txt")).unwrap(),
+        b"untracked work\n"
+    );
+    assert_eq!(d.w.git(&d.ws, &["rev-parse", &pin]), oid);
+}
+
+#[test]
+fn sync_pin_restore_ignores_an_untracked_path_unchanged_in_both_saved_layers() {
+    let d = diverged();
+    std::fs::write(d.ws.join("base.txt"), b"saved staged\n").unwrap();
+    d.w.git(&d.ws, &["add", "base.txt"]);
+    let oid = d.w.git(&d.ws, &["stash", "create"]);
+    let pin = "refs/stw/autostash/sync/stash-20261228T120000Z-010203040506";
+    d.w.git(&d.ws, &["update-ref", pin, &oid]);
+    d.w.git(
+        &d.ws,
+        &[
+            "restore",
+            "--source=HEAD",
+            "--staged",
+            "--worktree",
+            "--",
+            "base.txt",
+        ],
+    );
+    d.w.git(&d.ws, &["rm", "-q", "shared.txt"]);
+    d.w.git(&d.ws, &["commit", "-qm", "delete unrelated file"]);
+    let before = head(&d);
+    std::fs::write(d.ws.join("shared.txt"), b"untracked work\n").unwrap();
+    let preview = edits(&d, &["restore", pin, "--dry-run"], 0);
+    assert_eq!(preview["conflicts"], serde_json::json!([]), "{preview}");
+    edits(&d, &["restore", pin], 0);
+    assert_eq!(d.w.git(&d.ws, &["show", ":base.txt"]), "saved staged");
+    assert_eq!(
+        std::fs::read(d.ws.join("shared.txt")).unwrap(),
+        b"untracked work\n"
+    );
+    assert_eq!(head(&d), before);
+    assert_eq!(d.w.git(&d.ws, &["rev-parse", pin]), oid);
 }
