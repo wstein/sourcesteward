@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Overview, WebRepository, WebTask } from "../src/api.gen.ts";
-import { date, dayTime, log, rows, withEnds, type LogTask } from "../src/log.ts";
+import { NO_FILTER, date, dayTime, log, onDemand, rows, withEnds, type LogTask } from "../src/log.ts";
 import { formatLog, parseLog } from "../src/route.ts";
 
 const task = (id: string, state: WebTask["state"], more: Partial<LogTask> = {}): LogTask => ({
@@ -89,8 +89,13 @@ test("the address holds the filter; a foreign state is none", () => {
 
 test("a finished Task stands in History under the day it was finished; on the Stream it stays open", () => {
     const done: Overview = { ...overview, repositories: [repo("a", [task("F1", "finished", { record_at: 2, ended_at: 9 }), task("F2", "on-stream", { record_at: 3 })])] };
-    assert.deepEqual(log(done, { q: "", state: "" }).map(g => [g.key, g.entries.map(e => e.task.id).join(" ")]), [["open", "F2"], ["history", "F1"]]);
+    assert.deepEqual(log(done, NO_FILTER).map(g => [g.key, g.entries.map(e => e.task.id).join(" ")]), [["open", "F2"], ["history", "F1"]]);
     assert.equal(dayTime(done.repositories[0]!.tasks[0]!), 9);
-    assert.equal(rows(log(done, { q: "", state: "finished" })), 1);
-    assert.deepEqual(parseLog("#tasks&state=finished"), { q: "", state: "finished" });
+    assert.equal(rows(log(done, { ...NO_FILTER, state: "finished" })), 1);
+    assert.deepEqual(parseLog("#tasks&state=finished"), { ...NO_FILTER, state: "finished" });
+});
+
+test("only landed and abandoned Tasks are counted on demand; a finished one comes counted", () => {
+    const states = ["finished", "landed", "abandoned", "on-stream"] as const;
+    assert.deepEqual(states.map(state => onDemand(task("x", state))), [false, true, true, false]);
 });

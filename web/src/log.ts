@@ -33,6 +33,8 @@ export const LOGGED: Record<TaskState, Logged> = {
 };
 
 export const ended = (task: WebTask) => LOGGED[task.state].group !== "open";
+/** The overview does not count these: the page asks for each when its row comes into view. */
+export const onDemand = (task: WebTask) => task.state === "landed" || task.state === "abandoned";
 
 /** A Task with when it ended, which the server tells the Tasks page apart from the overview. */
 export type LogTask = WebTask & { ended_at?: number | null };

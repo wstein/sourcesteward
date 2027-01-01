@@ -4,7 +4,7 @@
     import Copy from "./Copy.svelte";
     import { focus } from "./focus.svelte.ts";
     import { folds } from "./folds.svelte.ts";
-    import { clock, day, dayTime, ended, log, LOGGED, withEnds, type Filter, type Group } from "./log.ts";
+    import { clock, day, dayTime, ended, log, LOGGED, onDemand, withEnds, type Filter, type Group } from "./log.ts";
     import { counted, countWhenSeen } from "./counts.svelte.ts";
     import { number, numbers, partial, people, series } from "./model.ts";
     import { format } from "./route.ts";
@@ -68,7 +68,7 @@
                         {const task = $derived(entry.task)}
                         {const state = $derived(LOGGED[task.state])}
                         {const key = $derived(entry.repo.key + "/" + task.id + "/" + task.record)}
-                        {const over = $derived(ended(task))}
+                        {const over = $derived(onDemand(task))}
                         {const work = $derived(over ? counted(key) : task.work)}
                         {const files = $derived(work?.files)}
                         {const none = $derived(work?.added === 0 && work?.removed === 0)}
