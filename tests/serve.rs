@@ -2448,46 +2448,48 @@ fn a_task_stands_on_a_copy_and_through_a_merge_only_where_one_is_certain() {
     let _ = (merged, changed);
 }
 
+const DATED: &str = "--date=@1700000000 +0000";
+
+/// A Record of the Task that adds `file`, written with plain Git at a date of its own and then counted by `stw`.
+fn dated_record(tree: &PathBuf, file: &str) {
+    std::fs::write(tree.join(file), format!("{file}\n")).unwrap();
+    git(tree, &["add", file]);
+    git(
+        tree,
+        &["commit", "-q", "-m", &format!("feat: {file}"), DATED],
+    );
+    write_record(tree, "starter", "other");
+}
+
 #[test]
 fn a_task_is_not_what_it_stands_on() {
     let temp = tempfile::tempdir().unwrap();
     let one = repository(&temp, "one");
     stw(&one, &["init"]);
-    // The change that the Task will record is already below its base, by the same author at the same time: a Record
-    // takes the time of the clock, so the commit below is dated a little ahead and the Record waits for it.
-    let clock = || {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-    };
-    let at = clock().as_secs() + 4;
+    // The change that the Task will record is already below its base, by the same author at the same time. The Record
+    // is a plain commit of that date, which the next `stw commit` counts for the Task with its own.
     std::fs::write(one.join("x"), "x\n").unwrap();
     git(&one, &["add", "x"]);
+    git(&one, &["commit", "-q", "-m", "feat: x", DATED]);
+    git(&one, &["rm", "-q", "x"]);
+    // Dated apart too: in the second of the Record that counts it, it could pass for a changed copy of that.
     git(
         &one,
         &[
             "commit",
             "-q",
             "-m",
-            "feat: x",
-            &format!("--date={at} +0000"),
+            "without x",
+            "--date=@1600000000 +0000",
         ],
     );
-    git(&one, &["rm", "-q", "x"]);
-    git(&one, &["commit", "-q", "-m", "without x"]);
     let (own, tree) = started(&one, "own", "starter");
-    std::fs::write(tree.join("x"), "x\n").unwrap();
-    std::thread::sleep(Duration::from_secs(at).saturating_sub(clock()));
-    record(&tree, "starter", "x", "feat: x");
-    assert_eq!(
-        git(&tree, &["log", "-1", "--format=%at"]),
-        at.to_string(),
-        "the Record is dated like the commit below"
-    );
+    dated_record(&tree, "x");
 
     let server = Server::start(&[&one]);
     let found = server.overview();
     let tasks = found["repositories"][0]["tasks"].as_array().unwrap();
     let task = tasks.iter().find(|task| task["id"] == own).unwrap();
+    assert_eq!(task["records"], 2, "the dated commit counts: {task}");
     assert_eq!(task["base"]["task"], serde_json::Value::Null, "{task}");
 }
