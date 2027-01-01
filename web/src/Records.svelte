@@ -8,7 +8,7 @@
     import { tick, untrack } from "svelte";
     import type { Overview, WebRecords, WebRecordRow } from "./api.gen.ts";
     import Chip from "./Chip.svelte";
-    import { fit } from "./labels.ts";
+    import { fit, labelTitle } from "./labels.ts";
     import { limits } from "./layout.ts";
     import Commit from "./Commit.svelte";
     import Copy from "./Copy.svelte";
@@ -197,8 +197,8 @@
                         <!-- HEAD and the branch need about 100 px side by side; with less they are counted as well. -->
                         {const found = $derived(fit(row.labels, row.labels.length > 1 && taken < 100 ? -1 : taken))}
                         {#each found.shown as label (label.kind + label.name)}
-                            {#if label.kind === "head"}<span class="record-label" data-kind={label.kind} title={label.kind}>{label.name}</span>
-                            {:else}<Copy value={label.name} label="Copy the name {label.name}"><span class="record-label" data-kind={label.kind} title={label.kind}>{label.name}</span></Copy>{/if}
+                            {#if label.kind === "head"}<span class="record-label" data-kind={label.kind} title={labelTitle(label)}>{label.name}</span>
+                            {:else}<Copy value={label.name} label="Copy the name {label.name}"><span class="record-label" data-kind={label.kind} title={labelTitle(label)}>{label.name}</span></Copy>{/if}
                         {/each}
                         {#if found.rest.length}
                             {const names = $derived(found.rest.map(label => label.name).join(", "))}

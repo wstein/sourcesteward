@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fit } from "../src/labels.ts";
+import { fit, labelTitle } from "../src/labels.ts";
 
 const labels = [
     { kind: "tag" as const, name: "v2.0" },
@@ -25,4 +25,8 @@ test("HEAD and the Stream show without room, as does a first label; no labels gi
     assert.deepEqual(fit(labels, -1).shown, []);
     assert.equal(fit(labels, -1).rest.length, labels.length);
     assert.deepEqual(fit([], 100), { shown: [], rest: [] });
+});
+
+test("the tooltip of a label names it, which may be cut short", () => {
+    assert.equal(labelTitle({ kind: "branch", name: "feature/a-very-long-name" }), "branch: feature/a-very-long-name");
 });
