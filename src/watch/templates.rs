@@ -143,6 +143,10 @@ fn sample_details(kind: Kind) -> Result<Details, String> {
                 "epoch": 0
             })
         }
+        kind if Kind::TASKS.contains(&kind) => json!({
+            "task": "", "holder": null, "previous_holder": null, "revision": null,
+            "cursor": {"state": "", "repository": "", "offset": 0, "selection": []}
+        }),
         _ => json!({}),
     };
     Details::decode(kind, &fields.to_string())
@@ -164,6 +168,10 @@ fn context(event: &Event) -> Value {
     if let Details::HeadChanged(details) = &event.details {
         value["old_head"] = json!(details.old);
         value["head"] = json!(details.new);
+    }
+    if let Details::Task(task) = &event.details {
+        value["details"].as_object_mut().unwrap().remove("cursor");
+        value["details"]["state"] = json!(task.cursor.state);
     }
     escape_strings(&mut value);
     value

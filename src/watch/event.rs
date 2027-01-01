@@ -64,9 +64,26 @@ pub enum Kind {
     Reopened,
     Unreadable,
     MessagePosted,
+    TaskSnapshot,
+    TaskCreated,
+    TaskStarted,
+    TaskFinished,
+    TaskSaved,
+    TaskLanded,
+    TaskHolderChanged,
 }
 
 impl Kind {
+    pub const TASKS: [Kind; 7] = [
+        Kind::TaskSnapshot,
+        Kind::TaskCreated,
+        Kind::TaskStarted,
+        Kind::TaskFinished,
+        Kind::TaskSaved,
+        Kind::TaskLanded,
+        Kind::TaskHolderChanged,
+    ];
+
     /// The kinds of `stw watch --changes`. They are not in `ALL`, which is the GitHub set of schema v1.
     pub const CHANGES: [Kind; 21] = [
         Kind::Snapshot,
@@ -168,6 +185,13 @@ impl Kind {
             Kind::Reopened => "reopened",
             Kind::Unreadable => "unreadable",
             Kind::MessagePosted => "message-posted",
+            Kind::TaskSnapshot => "task-snapshot",
+            Kind::TaskCreated => "task-created",
+            Kind::TaskStarted => "task-started",
+            Kind::TaskFinished => "task-finished",
+            Kind::TaskSaved => "task-saved",
+            Kind::TaskLanded => "task-landed",
+            Kind::TaskHolderChanged => "task-holder-changed",
         }
     }
 
@@ -176,6 +200,7 @@ impl Kind {
         Kind::ALL
             .into_iter()
             .chain(Kind::CHANGES)
+            .chain(Kind::TASKS)
             .find(|k| k.as_str() == name)
     }
 }
@@ -429,6 +454,7 @@ pub enum Details {
     WikiChanged(ActivityChange),
     BranchHeadChanged(BranchHeadChanged),
     Change(ChangeEvent),
+    Task(super::tasks::TaskEvent),
 }
 
 /// The details of every kind of `stw watch --changes`: the Change, the patch-set head the event is about, who acted, the
@@ -488,6 +514,7 @@ impl Details {
             Details::WikiChanged(_) => Kind::WikiChanged,
             Details::BranchHeadChanged(_) => Kind::BranchHeadChanged,
             Details::Change(details) => details.kind,
+            Details::Task(details) => details.kind,
         }
     }
 
@@ -496,6 +523,11 @@ impl Details {
     pub fn decode(kind: Kind, json: &str) -> Result<Details, String> {
         fn d<T: serde::de::DeserializeOwned>(json: &str) -> Result<T, String> {
             serde_json::from_str(json).map_err(|e| e.to_string())
+        }
+        if Kind::TASKS.contains(&kind) {
+            let mut details: super::tasks::TaskEvent = d(json)?;
+            details.kind = kind;
+            return Ok(Details::Task(details));
         }
         if kind.is_change() {
             let mut details: ChangeEvent = d(json)?;
@@ -525,7 +557,7 @@ impl Details {
             Kind::DiscussionChanged => Details::DiscussionChanged(d(json)?),
             Kind::WikiChanged => Details::WikiChanged(d(json)?),
             Kind::BranchHeadChanged => Details::BranchHeadChanged(d(json)?),
-            _ => unreachable!("the kinds of the changes are decoded above"),
+            _ => unreachable!("the local kinds are decoded above"),
         })
     }
 }

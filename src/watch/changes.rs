@@ -49,10 +49,11 @@ pub struct ChangeCursor {
     pub patch_sets: u64,
 }
 
-/// What `--changes` is asked to watch.
+/// What the local Change or Task poll is asked to watch.
 pub struct Config {
     /// A directory of the repository (the Changes are read there).
     pub repo: PathBuf,
+    pub tasks: bool,
     pub agent: Option<String>,
     pub only: Vec<String>,
     pub topic: Option<String>,
@@ -135,6 +136,7 @@ impl Until {
                         ev.kind() == *kind
                             && id.as_ref().is_none_or(|id| match &ev.details {
                                 Details::Change(d) => names(state, &d.change, id),
+                                Details::Task(d) => d.task == *id,
                                 _ => false,
                             })
                     })
@@ -410,6 +412,19 @@ pub(super) fn summary(d: &ChangeEvent) -> String {
 
 /// One cycle: observe, compare with the cursors, apply and return the events to print.
 fn cycle(core: &mut Core, config: &Config, now: i64) -> Result<Vec<Event>, String> {
+    if config.tasks {
+        if core.state.changes_baselined {
+            return Err(
+                "this state directory already watches Changes; use a different --state-dir".into(),
+            );
+        }
+        return super::tasks::cycle(core, config, now);
+    }
+    if core.state.task_cursor.is_some() {
+        return Err(
+            "this state directory already watches Tasks; use a different --state-dir".into(),
+        );
+    }
     let known_open: BTreeSet<String> = core
         .state
         .changes
@@ -970,6 +985,11 @@ pub fn run(
 ) -> Result<u8, WatchError> {
     let (mut core, _) = Core::open(dir, limits.baseline, out)?;
     if core.baseline {
+        // Unlike a poll of current values, the Task journal records the
+        // exact cursor, including how far an interrupted commit got.
+        if limits.baseline {
+            core.state.task_cursor = None;
+        }
         core.state.changes.clear();
         core.state.changes_baselined = false;
         core.state.changes_overflow = false;
@@ -1006,7 +1026,10 @@ pub fn run(
             core.close();
             return Err(err);
         }
-        if written.iter().any(|ev| ev.kind() != Kind::Snapshot) {
+        if written
+            .iter()
+            .any(|ev| !matches!(ev.kind(), Kind::Snapshot | Kind::TaskSnapshot))
+        {
             last_event = now;
         }
         if !limits.until.is_empty()

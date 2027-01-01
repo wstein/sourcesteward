@@ -74,6 +74,10 @@ impl State {
                 }
                 return;
             }
+            Details::Task(details) => {
+                self.task_cursor = Some(details.cursor.clone());
+                return;
+            }
             Details::Change(details) => return self.apply_change(details),
             Details::ReposChanged(_) => return self.apply_repos(ev),
             Details::WatchError(_) | Details::WatchRecovered(_) | Details::WatchStalled(_) => {

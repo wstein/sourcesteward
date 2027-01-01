@@ -170,6 +170,8 @@ pub struct State {
     pub(super) source_errors: BTreeMap<String, u64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) activity: BTreeMap<String, ActivityState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) task_cursor: Option<super::tasks::Cursor>,
     /// The cursors of `stw watch --changes`, one per Change; empty for a GitHub watcher.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) changes: BTreeMap<String, super::changes::ChangeCursor>,
@@ -213,6 +215,7 @@ impl State {
             branches: BTreeMap::new(),
             source_errors: BTreeMap::new(),
             activity: BTreeMap::new(),
+            task_cursor: None,
             changes: BTreeMap::new(),
             changes_baselined: false,
             changes_overflow: false,

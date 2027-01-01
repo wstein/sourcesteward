@@ -69,14 +69,21 @@ pub(super) fn line(event: &Event, change_repo: Option<&Repo>) -> Result<String, 
             detail.remove("agent");
         }
     }
+    // The journal needs the whole cursor for replay. Consumers only need the
+    // immutable State ID to inspect the event at the same point in history.
+    if let super::event::Details::Task(task) = &event.details {
+        details.remove("cursor");
+        details.insert(
+            "state".into(),
+            serde_json::Value::String(task.cursor.state.clone()),
+        );
+    }
     let item = watch::Event {
         seq: event.seq,
         id: event.id.clone(),
         time: event.time.clone(),
         repo: event.repo.clone().map(Repo).or_else(|| {
-            event
-                .kind()
-                .is_change()
+            (event.kind().is_change() || super::event::Kind::TASKS.contains(&event.kind()))
                 .then(|| change_repo.cloned())
                 .flatten()
         }),

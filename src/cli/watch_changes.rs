@@ -42,13 +42,36 @@ pub(super) fn run(a: WatchArgs, json: bool) -> Result<u8> {
             Error::usage(format!("--change: {typed:?} is no Change id or prefix"))
         })?);
     }
+    for id in &a.task {
+        only.push(crate::watch::tasks::task_id(id).map_err(Error::usage)?);
+    }
     only.sort();
+    if a.tasks {
+        only.dedup();
+    }
     let entries = a
         .until_event
         .iter()
-        .map(|entry| changes::parse_until(entry))
+        .map(|entry| {
+            if a.tasks {
+                crate::watch::tasks::parse_until(entry)
+            } else {
+                changes::parse_until(entry)
+            }
+        })
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(Error::usage)?;
+    if a.tasks && !only.is_empty() {
+        for entry in &entries {
+            if let changes::Until::Kind(_, Some(id)) = entry {
+                if !only.contains(id) {
+                    return Err(Error::usage(format!(
+                        "Task {id} is outside the --task selection"
+                    )));
+                }
+            }
+        }
+    }
     let interval_secs = match a.interval.as_deref() {
         Some(text) => {
             let secs = command::parse_duration_secs(text).map_err(Error::usage)?;
@@ -95,12 +118,18 @@ pub(super) fn run(a: WatchArgs, json: bool) -> Result<u8> {
                 a.topic.as_deref().unwrap_or(""),
                 wi.as_deref().unwrap_or("")
             );
+            let selection = if a.tasks {
+                format!("tasks={}", only.join(","))
+            } else {
+                selection
+            };
             command::state_dir_for_changes(&git_dir.to_string_lossy(), &selection)
         }
     };
     let model_repo = crate::output::model_repo(&repo)?;
     let config = changes::Config {
         repo: cwd,
+        tasks: a.tasks,
         agent: a.for_agent.clone(),
         only,
         topic: a.topic.clone(),
@@ -141,7 +170,12 @@ pub(super) fn run(a: WatchArgs, json: bool) -> Result<u8> {
     };
     match result {
         Ok(code) => {
-            say_why_stopped(&output, started, crate::watch::stop::MISSED_CHANGES);
+            let resume = if a.tasks {
+                "the next run follows the saved State cursor and reports each intermediate Task transition"
+            } else {
+                crate::watch::stop::MISSED_CHANGES
+            };
+            say_why_stopped(&output, started, resume);
             Ok(code)
         }
         Err(err) => Ok(crate::watch::output::refused(

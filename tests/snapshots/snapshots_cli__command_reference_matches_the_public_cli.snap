@@ -5281,6 +5281,15 @@ Options:
       --changes
           Watch the local Changes: new patch sets, reviews, votes, findings, phase, topic, work item, labels, claims and landing. No network and no gh
 
+      --tasks
+          Watch local Task events in the State history. No network and no gh
+
+      --task <ID>
+          With --tasks: select a full Task ID. Repeatable
+
+      --json
+          Print JSON Lines explicitly (the default)
+
       --for <AGENT>
           With --changes: only what needs the attention of this agent (the kinds of `stw review inbox`; `human` for decisions)
 
@@ -5412,6 +5421,10 @@ stw watch --changes watches the local Changes instead of GitHub (no network, no 
   --for AGENT shows what needs that agent; --change ID, --topic NAME and --wi ID select Changes.
   --until-event takes these kinds, KIND:ID, clear:ID, findings:ID and phase:ID=PHASE (a state that already holds counts).
   Interval: --interval DURATION from 1s [default: 2s].
+
+stw watch --tasks reads the first-parent history of the local State.
+  task-created, task-started, task-finished, task-saved, task-landed, task-holder-changed.
+  Use --until-event KIND or KIND:ID to wait. The first run prints a task-snapshot.
 
 See https://github.com/wstein/sourcesteward/blob/main/docs/review-and-watch.md
 

@@ -1,0 +1,136 @@
+//! Local Task transitions from the pinned State history. The cursor in a journal event
+//! also names the part of its metadata commit already appended in case a write stops.
+use super::changes::{Config, Until};
+use super::event::{event_id, format_utc, Details, Event, Kind};
+use super::Core;
+use crate::task_storage::store::events::{history, Action, Transition};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cursor {
+    pub repository: String,
+    pub selection: Vec<String>,
+    pub state: String,
+    pub offset: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskEvent {
+    #[serde(skip, default = "snapshot")]
+    pub kind: Kind,
+    pub task: String,
+    pub holder: Option<String>,
+    pub previous_holder: Option<String>,
+    pub revision: Option<u64>,
+    pub cursor: Cursor,
+}
+
+fn snapshot() -> Kind {
+    Kind::TaskSnapshot
+}
+
+pub(crate) fn task_id(text: &str) -> Result<String, String> {
+    crate::change::meta::normalize_id(text)
+        .filter(|id| id.len() == 21)
+        .ok_or_else(|| format!("{text:?}: expected a full Task ID"))
+}
+
+pub(crate) fn parse_until(entry: &str) -> Result<Until, String> {
+    let (kind, task) = match entry.split_once(':') {
+        Some((kind, task)) => (kind, Some(task_id(task)?)),
+        None => (entry, None),
+    };
+    let kind = Kind::parse(kind)
+        .filter(|kind| Kind::TASKS.contains(kind) && *kind != Kind::TaskSnapshot)
+        .ok_or_else(|| format!("--until-event {entry:?}: expected a Task event kind"))?;
+    Ok(Until::Kind(kind, task))
+}
+
+fn event(now: i64, cursor: Cursor, transition: Option<Transition>) -> Event {
+    let (kind, task, previous_holder, holder, revision) = match transition {
+        None => (Kind::TaskSnapshot, String::new(), None, None, None),
+        Some(step) => {
+            let (kind, revision) = match step.action {
+                Action::Created => (Kind::TaskCreated, None),
+                Action::Started => (Kind::TaskStarted, None),
+                Action::Finished => (Kind::TaskFinished, None),
+                Action::Saved(number) => (Kind::TaskSaved, Some(number)),
+                Action::Landed => (Kind::TaskLanded, None),
+                Action::HolderChanged => (Kind::TaskHolderChanged, None),
+            };
+            let clean = |actor: String| crate::tidy_similarity::mask_bytes(actor.as_bytes(), 200);
+            (
+                kind,
+                step.task,
+                step.before.map(clean),
+                step.holder.map(clean),
+                revision,
+            )
+        }
+    };
+    let key = format!("{}:{}:{task}", cursor.repository, cursor.state);
+    Event::new(
+        event_id(None, None, kind, &key),
+        format_utc(now),
+        None,
+        None,
+        Details::Task(TaskEvent {
+            kind,
+            task,
+            holder,
+            previous_holder,
+            revision,
+            cursor,
+        }),
+    )
+}
+
+pub(super) fn cycle(core: &mut Core, config: &Config, now: i64) -> Result<Vec<Event>, String> {
+    let previous = core.state.task_cursor.as_ref();
+    if previous.is_some_and(|cursor| cursor.selection != config.only) {
+        return Err("this state directory belongs to another Task selection".into());
+    }
+    let seen = previous.map(|cursor| (cursor.state.as_str(), cursor.offset));
+    let history = history(&config.repo, seen, &config.only).map_err(|e| e.to_string())?;
+    let mut cursor = Cursor {
+        repository: history.repository,
+        selection: config.only.clone(),
+        state: history.tip.clone(),
+        offset: 0,
+    };
+    let Some(previous) = previous else {
+        let baseline = event(now, cursor, None);
+        core.state.apply(&baseline);
+        return Ok(vec![baseline]);
+    };
+    if previous.repository != cursor.repository {
+        return Err("this state directory belongs to another repository".into());
+    }
+    if previous.offset == 0 && previous.state == history.tip {
+        return Ok(Vec::new());
+    }
+    let mut events = Vec::new();
+    for step in history.steps {
+        let skip = if step.state == previous.state {
+            previous.offset
+        } else {
+            0
+        };
+        if skip > step.transitions.len() {
+            return Err("invalid offset in saved Task cursor".into());
+        }
+        for (index, transition) in step.transitions.into_iter().enumerate().skip(skip) {
+            cursor.state.clone_from(&step.state);
+            cursor.offset = index + 1;
+            events.push(event(now, cursor.clone(), Some(transition)));
+        }
+    }
+    // A fully written cycle also covers State commits without matching events.
+    // On partial replay the journal restores the exact event position instead.
+    cursor.state = history.tip;
+    cursor.offset = 0;
+    core.state.task_cursor = Some(cursor);
+    Ok(events)
+}

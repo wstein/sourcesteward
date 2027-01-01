@@ -32,6 +32,10 @@ stw watch --changes watches the local Changes instead of GitHub (no network, no 
   --until-event takes these kinds, KIND:ID, clear:ID, findings:ID and phase:ID=PHASE (a state that already holds counts).
   Interval: --interval DURATION from 1s [default: 2s].
 
+stw watch --tasks reads the first-parent history of the local State.
+  task-created, task-started, task-finished, task-saved, task-landed, task-holder-changed.
+  Use --until-event KIND or KIND:ID to wait. The first run prints a task-snapshot.
+
 See https://github.com/wstein/sourcesteward/blob/main/docs/review-and-watch.md";
 
 #[derive(Args)]
@@ -39,6 +43,15 @@ pub(super) struct WatchArgs {
     /// Watch the local Changes: new patch sets, reviews, votes, findings, phase, topic, work item, labels, claims and landing. No network and no gh.
     #[arg(long, conflicts_with_all = ["all", "status", "prs", "workflows", "issues", "reviews", "discussions", "wiki", "branch", "all_branches", "repo", "workspace", "config", "ignore_author", "ignore_label", "max_open_prs", "detail_every"])]
     pub(super) changes: bool,
+    /// Watch local Task events in the State history. No network and no gh.
+    #[arg(long, conflicts_with_all = ["changes", "all", "status", "prs", "workflows", "issues", "reviews", "discussions", "wiki", "branch", "all_branches", "repo", "workspace", "config", "ignore_author", "ignore_label", "max_open_prs", "detail_every"])]
+    pub(super) tasks: bool,
+    /// With --tasks: select a full Task ID. Repeatable.
+    #[arg(long, value_name = "ID", requires = "tasks")]
+    pub(super) task: Vec<String>,
+    /// Print JSON Lines explicitly (the default).
+    #[arg(long, conflicts_with_all = ["human", "template", "template_string"])]
+    pub(super) json: bool,
     /// With --changes: only what needs the attention of this agent (the kinds of `stw review inbox`; `human` for decisions).
     #[arg(long = "for", value_name = "AGENT", requires = "changes")]
     pub(super) for_agent: Option<String>,
@@ -236,7 +249,7 @@ pub(super) fn say_why_stopped<W: std::io::Write>(
 
 pub(super) fn run_watch(a: WatchArgs) -> Result<u8> {
     let command = if a.status { "watch status" } else { "watch" };
-    let json = !a.human && a.template.is_none() && a.template_string.is_empty();
+    let json = a.json || (!a.human && a.template.is_none() && a.template_string.is_empty());
     history_result(command, json, run_watch_inner(a, json))
 }
 
@@ -245,7 +258,7 @@ fn run_watch_inner(a: WatchArgs, json: bool) -> Result<u8> {
     use crate::watch::event::Kind;
     use crate::watch_reader::host::HostObserver;
     use crate::watch_reader::http::WatchHttp;
-    if a.changes {
+    if a.changes || a.tasks {
         return super::watch_changes::run(a, json);
     }
     let until = !a.until_event.is_empty();
@@ -297,7 +310,7 @@ fn run_watch_inner(a: WatchArgs, json: bool) -> Result<u8> {
         return Err(Error::usage("--timeout is only valid with --until-event"));
     }
     for kind in &a.until_event {
-        if !Kind::parse(kind).is_some_and(|kind| !kind.is_change()) {
+        if !Kind::parse(kind).is_some_and(|kind| Kind::ALL.contains(&kind)) {
             return Err(Error::usage(format!(
                 "--until-event: {kind:?} is not an event kind"
             )));
