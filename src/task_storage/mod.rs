@@ -59,6 +59,18 @@ impl Wire for String {
     }
 }
 
+impl Wire for bool {
+    fn value(&self) -> Value {
+        Value::Boolean(*self)
+    }
+    fn parse(value: Value) -> Result<Self> {
+        match value {
+            Value::Boolean(value) => Ok(value),
+            _ => Err("expected boolean"),
+        }
+    }
+}
+
 impl<const N: usize> Wire for [u8; N] {
     fn value(&self) -> Value {
         Value::Bytes(self.to_vec())
@@ -374,6 +386,133 @@ fields!(Number {
     5 occurrence: Id,
 });
 
+/// The start of a local review session. A missing checkout means read-only inspection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReviewPayload {
+    Start {
+        head: Oid,
+        checkout: Option<Id>,
+        delta: Option<Id>,
+    },
+    Finding {
+        classification: u64,
+        text: String,
+        file: Option<String>,
+        line: Option<u64>,
+    },
+    Reply {
+        finding: Id,
+        text: String,
+    },
+    WithdrawFinding {
+        finding: Id,
+        reason: String,
+    },
+    Vote {
+        value: i64,
+        reason: String,
+        independent: Option<bool>,
+    },
+}
+
+impl Wire for ReviewPayload {
+    fn value(&self) -> Value {
+        let mut fields = Fields::new();
+        match self {
+            Self::Start {
+                head,
+                checkout,
+                delta,
+            } => {
+                1u64.add(&mut fields, 0);
+                head.add(&mut fields, 1);
+                checkout.add(&mut fields, 2);
+                delta.add(&mut fields, 3);
+            }
+            Self::Finding {
+                classification,
+                text,
+                file,
+                line,
+            } => {
+                2u64.add(&mut fields, 0);
+                classification.add(&mut fields, 1);
+                text.add(&mut fields, 2);
+                file.add(&mut fields, 3);
+                line.add(&mut fields, 4);
+            }
+            Self::Reply { finding, text } => {
+                3u64.add(&mut fields, 0);
+                finding.add(&mut fields, 1);
+                text.add(&mut fields, 2);
+            }
+            Self::WithdrawFinding { finding, reason } => {
+                4u64.add(&mut fields, 0);
+                finding.add(&mut fields, 1);
+                reason.add(&mut fields, 2);
+            }
+            Self::Vote {
+                value,
+                reason,
+                independent,
+            } => {
+                5u64.add(&mut fields, 0);
+                value.add(&mut fields, 1);
+                reason.add(&mut fields, 2);
+                independent.add(&mut fields, 3);
+            }
+        }
+        Value::Map(fields)
+    }
+
+    fn parse(value: Value) -> Result<Self> {
+        let mut fields = value.fields()?;
+        let kind = u64::field(&mut fields, 0)?;
+        let result = match kind {
+            1 => Self::Start {
+                head: Wire::field(&mut fields, 1)?,
+                checkout: Wire::field(&mut fields, 2)?,
+                delta: Wire::field(&mut fields, 3)?,
+            },
+            2 => Self::Finding {
+                classification: Wire::field(&mut fields, 1)?,
+                text: Wire::field(&mut fields, 2)?,
+                file: Wire::field(&mut fields, 3)?,
+                line: Wire::field(&mut fields, 4)?,
+            },
+            3 => Self::Reply {
+                finding: Wire::field(&mut fields, 1)?,
+                text: Wire::field(&mut fields, 2)?,
+            },
+            4 => Self::WithdrawFinding {
+                finding: Wire::field(&mut fields, 1)?,
+                reason: Wire::field(&mut fields, 2)?,
+            },
+            5 => Self::Vote {
+                value: Wire::field(&mut fields, 1)?,
+                reason: Wire::field(&mut fields, 2)?,
+                independent: Wire::field(&mut fields, 3)?,
+            },
+            _ => return Err("unsupported review event kind"),
+        };
+        closed(fields)?;
+        Ok(result)
+    }
+}
+
+fields!(ReviewEvent {
+    3 id: Id,
+    4 session: Id,
+    5 repository: Id,
+    6 task: Id,
+    7 occurrence: Id,
+    8 revision: RevisionRef,
+    9 actor: Actor,
+    10 recorded_at: i64,
+    11 payload: ReviewPayload,
+    12 number: u64,
+});
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
     Repository(Repository),
@@ -382,6 +521,7 @@ pub enum Entry {
     Manifest(Manifest),
     Occurrence(Occurrence),
     Number(Number),
+    ReviewEvent(ReviewEvent),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -421,7 +561,7 @@ impl<'a> Document<'a> {
     pub fn read(raw: &'a [u8]) -> Result<Self> {
         let [profile, kind, schema] = cbor::registry(raw)?;
         if profile != 1
-            || !matches!(kind, 1 | 4..=7 | 19)
+            || !matches!(kind, 1 | 4..=7 | 19 | 20)
             || schema != if kind == 5 { 2 } else { 1 }
         {
             return Ok(Self::Opaque(raw));
@@ -441,6 +581,7 @@ impl<'a> Document<'a> {
             6 => Entry::Manifest(Manifest::parse(body)?),
             7 => Entry::Occurrence(Occurrence::parse(body)?),
             19 => Entry::Number(Number::parse(body)?),
+            20 => Entry::ReviewEvent(ReviewEvent::parse(body)?),
             _ => return Err("unsupported register entry"),
         };
         entry.validate()?;
@@ -487,6 +628,7 @@ impl Entry {
             Self::Manifest(x) => (6, x.value()),
             Self::Occurrence(x) => (7, x.value()),
             Self::Number(x) => (19, x.value()),
+            Self::ReviewEvent(x) => (20, x.value()),
         };
         let mut map = body.fields()?;
         map.insert(0, 1u64.value());
@@ -542,6 +684,50 @@ impl Entry {
                 }
             }
             Self::Number(x) if x.number == 0 => return Err("expected positive revision number"),
+            Self::ReviewEvent(x) => {
+                if x.revision.task != x.task
+                    || x.number == 0
+                    || !matches!(&x.actor, Actor::Declared(_))
+                {
+                    return Err("invalid review subject or actor");
+                }
+                match &x.payload {
+                    ReviewPayload::Start { .. } if x.id != x.session => {
+                        return Err("invalid review session identity")
+                    }
+                    ReviewPayload::Finding {
+                        classification,
+                        text,
+                        file,
+                        line,
+                    } if !(1..=3).contains(classification)
+                        || text.trim().is_empty()
+                        || text.chars().count() > 2000
+                        || file.is_some() != line.is_some()
+                        || *line == Some(0) =>
+                    {
+                        return Err("invalid review finding")
+                    }
+                    ReviewPayload::Reply { text, .. }
+                        if text.trim().is_empty() || text.chars().count() > 2000 =>
+                    {
+                        return Err("invalid review reply")
+                    }
+                    ReviewPayload::WithdrawFinding { reason, .. }
+                        if reason.trim().is_empty() || reason.chars().count() > 2000 =>
+                    {
+                        return Err("invalid withdrawal reason")
+                    }
+                    ReviewPayload::Vote { value, reason, .. }
+                        if !(-2..=2).contains(value)
+                            || reason.trim().is_empty()
+                            || reason.chars().count() > 2000 =>
+                    {
+                        return Err("invalid review vote")
+                    }
+                    _ => {}
+                }
+            }
             _ => {}
         }
         Ok(())

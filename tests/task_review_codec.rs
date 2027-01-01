@@ -1,0 +1,164 @@
+#[path = "common/isolate.rs"]
+mod isolate;
+
+use stw::task_storage::{Actor, Document, Entry, Id, Oid, ReviewEvent, ReviewPayload, RevisionRef};
+
+fn start() -> ReviewEvent {
+    ReviewEvent {
+        id: Id([6; 13]),
+        session: Id([6; 13]),
+        repository: Id([2; 13]),
+        task: Id([1; 13]),
+        occurrence: Id([3; 13]),
+        revision: RevisionRef {
+            task: Id([1; 13]),
+            digest: [4; 32],
+        },
+        actor: Actor::Declared("R".into()),
+        recorded_at: 42,
+        number: 1,
+        payload: ReviewPayload::Start {
+            head: Oid::Sha1([5; 20]),
+            checkout: None,
+            delta: None,
+        },
+    }
+}
+
+#[test]
+fn start_has_an_independent_profile_one_vector() {
+    let event = Entry::ReviewEvent(start());
+    let bytes = event.bytes().unwrap();
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(
+        hex,
+        concat!(
+            "ad000101140201034d06060606060606060606060606044d06060606060606060606060606",
+            "054d02020202020202020202020202064d01010101010101010101010101074d0303030303",
+            "030303030303030308a3004d01010101010101010101010101010202582004040404040404",
+            "0404040404040404040404040404040404040404040404040409a200010161520a182a",
+            "0ba2000101a20001015405050505050505050505050505050505050505050c01",
+        )
+    );
+    assert_eq!(Document::read(&bytes).unwrap(), Document::Known(event));
+}
+
+#[test]
+fn start_rejects_mismatched_subject_session_and_unknown_actor() {
+    let mut event = start();
+    event.revision.task = Id([9; 13]);
+    assert!(Entry::ReviewEvent(event).bytes().is_err());
+    let mut event = start();
+    event.session = Id([9; 13]);
+    assert!(Entry::ReviewEvent(event).bytes().is_err());
+    let mut event = start();
+    event.actor = Actor::Unknown;
+    assert!(Entry::ReviewEvent(event).bytes().is_err());
+}
+
+#[test]
+fn review_event_rejects_duplicate_and_unordered_keys() {
+    let mut bytes = Entry::ReviewEvent(start()).bytes().unwrap();
+    bytes[0] += 1;
+    bytes.extend([0, 1]);
+    assert!(Document::read(&bytes).is_err());
+}
+
+#[test]
+fn finding_has_an_independent_profile_one_vector() {
+    let mut event = start();
+    event.id = Id([7; 13]);
+    event.payload = ReviewPayload::Finding {
+        classification: 2,
+        text: "check".into(),
+        file: Some("README.md".into()),
+        line: Some(1),
+    };
+    let entry = Entry::ReviewEvent(event);
+    let bytes = entry.bytes().unwrap();
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(
+        hex,
+        concat!(
+            "ad000101140201034d07070707070707070707070707044d06060606060606060606060606",
+            "054d02020202020202020202020202064d01010101010101010101010101074d0303030303",
+            "030303030303030308a3004d01010101010101010101010101010202582004040404040404",
+            "0404040404040404040404040404040404040404040404040409a200010161520a182a",
+            "0ba5000201020265636865636b0369524541444d452e6d6404010c01"
+        )
+    );
+    assert_eq!(Document::read(&bytes).unwrap(), Document::Known(entry));
+}
+
+#[test]
+fn reply_has_an_independent_profile_one_vector() {
+    let mut event = start();
+    event.id = Id([8; 13]);
+    event.payload = ReviewPayload::Reply {
+        finding: Id([7; 13]),
+        text: "noted".into(),
+    };
+    let entry = Entry::ReviewEvent(event);
+    let bytes = entry.bytes().unwrap();
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(
+        hex,
+        concat!(
+            "ad000101140201034d08080808080808080808080808044d06060606060606060606060606",
+            "054d02020202020202020202020202064d01010101010101010101010101074d0303030303",
+            "030303030303030308a3004d01010101010101010101010101010202582004040404040404",
+            "0404040404040404040404040404040404040404040404040409a200010161520a182a",
+            "0ba30003014d0707070707070707070707070702656e6f7465640c01"
+        )
+    );
+    assert_eq!(Document::read(&bytes).unwrap(), Document::Known(entry));
+}
+
+#[test]
+fn withdrawal_has_an_independent_profile_one_vector() {
+    let mut event = start();
+    event.id = Id([8; 13]);
+    event.payload = ReviewPayload::WithdrawFinding {
+        finding: Id([7; 13]),
+        reason: "noted".into(),
+    };
+    let entry = Entry::ReviewEvent(event);
+    let bytes = entry.bytes().unwrap();
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(
+        hex,
+        concat!(
+            "ad000101140201034d08080808080808080808080808044d06060606060606060606060606",
+            "054d02020202020202020202020202064d01010101010101010101010101074d0303030303",
+            "030303030303030308a3004d01010101010101010101010101010202582004040404040404",
+            "0404040404040404040404040404040404040404040404040409a200010161520a182a",
+            "0ba30004014d0707070707070707070707070702656e6f7465640c01"
+        )
+    );
+    assert_eq!(Document::read(&bytes).unwrap(), Document::Known(entry));
+}
+
+#[test]
+fn vote_has_an_independent_profile_one_vector() {
+    let mut event = start();
+    event.id = Id([8; 13]);
+    event.payload = ReviewPayload::Vote {
+        value: -1,
+        reason: "noted".into(),
+        independent: Some(false),
+    };
+    let entry = Entry::ReviewEvent(event);
+    let bytes = entry.bytes().unwrap();
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(
+        hex,
+        concat!(
+            "ad000101140201034d08080808080808080808080808044d06060606060606060606060606",
+            "054d02020202020202020202020202064d01010101010101010101010101074d0303030303",
+            "030303030303030308a3004d01010101010101010101010101010202582004040404040404",
+            "0404040404040404040404040404040404040404040404040409a200010161520a182a",
+            "0ba40005012002656e6f74656403f40c01"
+        )
+    );
+    assert_eq!(Document::read(&bytes).unwrap(), Document::Known(entry));
+}
