@@ -464,7 +464,7 @@ fn history(
     if rows.is_empty() {
         return Err(Error::repository("empty private review history"));
     }
-    verify_history_parents(repo, tip, &event_blobs)?;
+    verify_history_parents(repo, tip, &event_blobs, &rows)?;
     let state = snapshot(repo)
         .map_err(failure)?
         .ok_or_else(|| Error::repository("private review history has no repository state"))?;
@@ -630,6 +630,7 @@ fn verify_history_parents(
     repo: &gix::Repository,
     tip: gix::ObjectId,
     event_blobs: &[gix::ObjectId],
+    events: &[crate::task_storage::ReviewEvent],
 ) -> Result<()> {
     use gix::objs::Kind;
     // Bound object work even for a crafted chain; valid MAX_EVENTS SHA-1 trees
@@ -639,7 +640,7 @@ fn verify_history_parents(
     let mut current = tip;
     for count in (1..=event_blobs.len()).rev() {
         let commit = repo.find_commit(current).map_err(failure)?;
-        let parents: Vec<_> = commit.parent_ids().take(2).map(|id| id.detach()).collect();
+        let parents: Vec<_> = commit.parent_ids().take(3).map(|id| id.detach()).collect();
         if count == 1 {
             if !parents.is_empty() {
                 return Err(Error::repository(
@@ -648,10 +649,26 @@ fn verify_history_parents(
             }
             break;
         }
-        if parents.len() != 1 {
+        let state = match &events[count - 1].payload {
+            crate::task_storage::ReviewPayload::Address {
+                state: Some(state), ..
+            } => Some(state),
+            _ => None,
+        };
+        let valid_parents = match state {
+            Some(state) => parents.len() == 2 && parents[1].to_string() == state.hex(),
+            None => parents.len() == 1,
+        };
+        if !valid_parents {
             return Err(Error::repository(
                 "invalid private review history parent chain",
             ));
+        }
+        if state.is_some() {
+            let header = repo.find_header(parents[1]).map_err(failure)?;
+            if header.kind() != Kind::Commit {
+                return Err(Error::repository("invalid private review State parent"));
+            }
         }
         current = parents[0];
         let header = repo.find_header(current).map_err(failure)?;
@@ -946,8 +963,9 @@ pub(crate) fn read_history(repo: &gix::Repository, reference: &str) -> Result<se
                 finding,
                 fix_task,
                 record,
+                state,
             } => {
-                json!({"kind":"address", "finding":key(*finding), "fix_task":key(*fix_task), "record":record.hex(), "provenance":"unknown"})
+                json!({"kind":"address", "finding":key(*finding), "fix_task":key(*fix_task), "record":record.hex(), "state":state.map(|oid| oid.hex()), "provenance":"unknown"})
             }
             ReviewPayload::Confirmation {
                 finding,

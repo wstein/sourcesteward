@@ -211,7 +211,7 @@ fn address_has_an_independent_profile_one_vector() {
     };
     assert!(
         matches!(&entry, Entry::ReviewEvent(event) if event.payload == ReviewPayload::Address {
-            finding: Id([7; 13]), fix_task: Id([1; 13]), record: Oid::Sha1([9; 20]),
+        finding: Id([7; 13]), fix_task: Id([1; 13]), record: Oid::Sha1([9; 20]), state: None,
         })
     );
     assert_eq!(entry.bytes().unwrap(), bytes);
@@ -229,6 +229,24 @@ fn confirmation_has_an_independent_profile_one_vector() {
     assert!(
         matches!(&entry, Entry::ReviewEvent(event) if event.payload == ReviewPayload::Confirmation {
             finding: Id([7; 13]), address: Id([8; 13]), record: Oid::Sha1([9; 20]),
+        })
+    );
+    assert_eq!(entry.bytes().unwrap(), bytes);
+}
+
+#[test]
+fn address_can_name_a_pinned_state_in_profile_one() {
+    let bytes = review_transition_vector(concat!(
+        "a50007014d07070707070707070707070707024d01010101010101010101010101",
+        "03a2000101540909090909090909090909090909090909090909",
+        "04a2000101540a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"
+    ));
+    let Document::Known(entry) = Document::read(&bytes).unwrap() else {
+        panic!("expected known address")
+    };
+    assert!(
+        matches!(&entry, Entry::ReviewEvent(event) if event.payload == ReviewPayload::Address {
+            finding: Id([7; 13]), fix_task: Id([1; 13]), record: Oid::Sha1([9; 20]), state: Some(Oid::Sha1([10; 20])),
         })
     );
     assert_eq!(entry.bytes().unwrap(), bytes);

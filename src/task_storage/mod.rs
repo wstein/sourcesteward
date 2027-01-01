@@ -421,6 +421,7 @@ pub enum ReviewPayload {
         finding: Id,
         fix_task: Id,
         record: Oid,
+        state: Option<Oid>,
     },
     Confirmation {
         finding: Id,
@@ -484,11 +485,13 @@ impl Wire for ReviewPayload {
                 finding,
                 fix_task,
                 record,
+                state,
             } => {
                 7u64.add(&mut fields, 0);
                 finding.add(&mut fields, 1);
                 fix_task.add(&mut fields, 2);
                 record.add(&mut fields, 3);
+                state.add(&mut fields, 4);
             }
             Self::Confirmation {
                 finding,
@@ -540,6 +543,7 @@ impl Wire for ReviewPayload {
                 finding: Wire::field(&mut fields, 1)?,
                 fix_task: Wire::field(&mut fields, 2)?,
                 record: Wire::field(&mut fields, 3)?,
+                state: Wire::field(&mut fields, 4)?,
             },
             8 => Self::Confirmation {
                 finding: Wire::field(&mut fields, 1)?,
