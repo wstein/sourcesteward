@@ -707,3 +707,118 @@ fn a_kill_after_completion_keeps_independent_edits_and_retries() {
         );
     }
 }
+
+/// The verified incoming path is a literal filename, not a Git pathspec pattern.
+fn interrupted_pathspec(command: &str, deleted: bool) {
+    let f = Fixture::new();
+    let seed = f.w.p("seed");
+    for name in ["invoice[1].txt", "invoice1.txt"] {
+        std::fs::write(seed.join(name), b"base\n").unwrap();
+    }
+    f.w.git(
+        &seed,
+        &[
+            "--literal-pathspecs",
+            "add",
+            "--",
+            "invoice[1].txt",
+            "invoice1.txt",
+        ],
+    );
+    f.w.git(&seed, &["commit", "-qm", "both files"]);
+    f.send_tip();
+    f.w.git(&f.local, &["fetch", "-q", "origin"]);
+    f.w.git(&f.local, &["merge", "--ff-only", "origin/main"]);
+    std::fs::write(f.local.join("invoice1.txt"), b"staged own work\n").unwrap();
+    f.w.git(&f.local, &["add", "--", "invoice1.txt"]);
+    std::fs::write(f.local.join("invoice1.txt"), b"unstaged own work\n").unwrap();
+    let staged = f.w.git(&f.local, &["show", ":invoice1.txt"]);
+    if deleted {
+        f.w.git(
+            &seed,
+            &["--literal-pathspecs", "rm", "--", "invoice[1].txt"],
+        );
+        f.w.git(&seed, &["commit", "-qm", "remove target"]);
+    } else {
+        std::fs::write(seed.join("invoice[1].txt"), b"incoming\n").unwrap();
+        f.w.git(
+            &seed,
+            &["--literal-pathspecs", "add", "--", "invoice[1].txt"],
+        );
+        f.w.git(&seed, &["commit", "-qm", "change target"]);
+    }
+    f.send_tip();
+    let killed = f
+        .command(command)
+        .env("STW_UNDO_KILL_AT", "ff-after-ref")
+        .output()
+        .unwrap();
+    assert!(killed.status.code().is_none(), "{command}: {killed:?}");
+    let lock = f.local.join(".git/index.lock");
+    if lock.exists() {
+        std::fs::rename(&lock, f.local.join(".git/saved-lock")).unwrap();
+    }
+    let retry = f.refuse(command);
+    assert!(retry.contains("git --literal-pathspecs restore"), "{retry}");
+    let guide = include_str!("../../../../docs/status-and-sync.md");
+    if deleted {
+        assert!(guide.contains("git --literal-pathspecs rm --cached -f --ignore-unmatch -- PATH"));
+        f.w.git(
+            &f.local,
+            &[
+                "--literal-pathspecs",
+                "rm",
+                "--cached",
+                "-f",
+                "--ignore-unmatch",
+                "--",
+                "invoice[1].txt",
+            ],
+        );
+        assert!(f
+            .w
+            .git(
+                &f.local,
+                &["--literal-pathspecs", "ls-files", "--", "invoice[1].txt"]
+            )
+            .is_empty());
+    } else {
+        assert!(guide
+            .contains("git --literal-pathspecs restore --source=HEAD --staged --worktree -- PATH"));
+        f.w.git(
+            &f.local,
+            &[
+                "--literal-pathspecs",
+                "restore",
+                "--source=HEAD",
+                "--staged",
+                "--worktree",
+                "--",
+                "invoice[1].txt",
+            ],
+        );
+        assert_eq!(
+            std::fs::read(f.local.join("invoice[1].txt")).unwrap(),
+            b"incoming\n"
+        );
+    }
+    assert_eq!(f.w.git(&f.local, &["show", ":invoice1.txt"]), staged);
+    assert_eq!(
+        std::fs::read(f.local.join("invoice1.txt")).unwrap(),
+        b"unstaged own work\n"
+    );
+}
+
+#[test]
+fn interrupted_restore_treats_the_selected_filename_literally() {
+    for command in ["pull", "sync"] {
+        interrupted_pathspec(command, false);
+    }
+}
+
+#[test]
+fn interrupted_deletion_treats_the_selected_filename_literally() {
+    for command in ["pull", "sync"] {
+        interrupted_pathspec(command, true);
+    }
+}
