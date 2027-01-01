@@ -1,0 +1,351 @@
+{
+  "$defs": {
+    "AgentTool": {
+      "examples": [
+        "claude",
+        "codex",
+        "grok",
+        "agy"
+      ],
+      "type": "string"
+    },
+    "FileKind": {
+      "anyOf": [
+        {
+          "examples": [
+            "text",
+            "binary",
+            "submodule"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Larger than the limit.",
+          "examples": [
+            "large"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A secret name in a checkout: not read.",
+          "examples": [
+            "secret"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Stored through a filter program, which is not run.",
+          "examples": [
+            "filtered"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Not read in time.",
+          "examples": [
+            "unread"
+          ],
+          "type": "string"
+        }
+      ],
+      "description": "Whether a file has lines to show, and if not, why."
+    },
+    "FileStatus": {
+      "examples": [
+        "added",
+        "modified",
+        "deleted",
+        "renamed"
+      ],
+      "type": "string"
+    },
+    "LabelKind": {
+      "examples": [
+        "head",
+        "stream",
+        "branch",
+        "tag"
+      ],
+      "type": "string"
+    },
+    "WebCommit": {
+      "properties": {
+        "added": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "author": {
+          "type": "string"
+        },
+        "files": {
+          "description": "Changed files and lines against its first parent; absent when not read.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "on_stream": {
+          "description": "Whether the Stream of the Task holds it.",
+          "type": "boolean"
+        },
+        "removed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "subject": {
+          "type": "string"
+        },
+        "time": {
+          "description": "Committer time.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentTool"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The tool that its `Co-Authored-By` line names."
+        }
+      },
+      "required": [
+        "added",
+        "author",
+        "files",
+        "id",
+        "on_stream",
+        "removed",
+        "subject",
+        "time",
+        "tool"
+      ],
+      "type": "object"
+    },
+    "WebFile": {
+      "properties": {
+        "added": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/FileKind"
+        },
+        "mode": {
+          "description": "`100644 → 100755`, only when the mode changed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "old_path": {
+          "description": "The former path of a rename.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "removed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "similarity": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/FileStatus"
+        },
+        "unsaved": {
+          "description": "The checkout differs from its last commit here, or does not track it.",
+          "type": "boolean"
+        },
+        "untracked": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "added",
+        "kind",
+        "mode",
+        "old_path",
+        "path",
+        "removed",
+        "similarity",
+        "status",
+        "unsaved",
+        "untracked"
+      ],
+      "type": "object"
+    },
+    "WebFiles": {
+      "properties": {
+        "files": {
+          "description": "At most 1000, by path.",
+          "items": {
+            "$ref": "#/$defs/WebFile"
+          },
+          "type": "array"
+        },
+        "total": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "files",
+        "total"
+      ],
+      "type": "object"
+    },
+    "WebLabel": {
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/LabelKind"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "name"
+      ],
+      "type": "object"
+    },
+    "WebRecordTask": {
+      "description": "The Task a Record or an unassigned commit belongs to.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "short": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "short",
+        "title"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/api/1/record.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "api": {
+      "type": "string"
+    },
+    "children": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "files": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WebFiles"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "labels": {
+      "items": {
+        "$ref": "#/$defs/WebLabel"
+      },
+      "type": "array"
+    },
+    "message": {
+      "type": "string"
+    },
+    "message_cut": {
+      "type": "boolean"
+    },
+    "name": {
+      "type": "string"
+    },
+    "parents": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "record": {
+      "$ref": "#/$defs/WebCommit"
+    },
+    "repository": {
+      "type": "string"
+    },
+    "task": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WebRecordTask"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "unassigned": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "api",
+    "children",
+    "files",
+    "labels",
+    "message",
+    "message_cut",
+    "name",
+    "parents",
+    "record",
+    "repository",
+    "task",
+    "unassigned"
+  ],
+  "title": "WebRecordPage",
+  "type": "object"
+}

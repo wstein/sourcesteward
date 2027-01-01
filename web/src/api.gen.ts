@@ -2,6 +2,7 @@
 export type AgentTool = "claude" | "codex" | "grok" | "agy";
 export type FileKind = "text" | "binary" | "submodule" | "large" | "secret" | "filtered" | "unread";
 export type FileStatus = "added" | "modified" | "deleted" | "renamed";
+export type LabelKind = "head" | "stream" | "branch" | "tag";
 export type LineKind = "context" | "added" | "removed" | "hunk" | "note";
 export type PushIdentity = "same" | "author" | "committer" | "both" | "unknown";
 export type TaskState = "not-started" | "in-work" | "planned" | "elsewhere" | "finished" | "landed" | "abandoned" | "unreadable" | "on-stream" | "unread" | "unsaved";
@@ -38,6 +39,14 @@ export interface WebFiles {
   files: WebFile[];
   total: number;
 }
+export interface WebLabel {
+  kind: LabelKind;
+  name: string;
+}
+export interface WebLabelled {
+  name: string;
+  record: string;
+}
 export interface WebLine {
   kind: LineKind;
   new: number | null;
@@ -51,6 +60,22 @@ export interface WebPush {
   command_copy: string | null;
   count: number;
   identity: PushIdentity;
+}
+export interface WebRecordRow {
+  author: string;
+  id: string;
+  labels: WebLabel[];
+  parents: string[];
+  subject: string;
+  task: WebRecordTask | null;
+  time: number;
+  tool: AgentTool | null;
+  unassigned: boolean;
+}
+export interface WebRecordTask {
+  id: string;
+  short: string;
+  title: string | null;
 }
 export interface WebRelease {
   known: boolean;
@@ -101,6 +126,11 @@ export interface WebTask {
   work: WebWork | null;
   worktree: string | null;
 }
+export interface WebUncommitted {
+  files: number;
+  head: string | null;
+  task: WebRecordTask;
+}
 export interface WebWork {
   added: number | null;
   files: number | null;
@@ -113,6 +143,7 @@ export interface Overview {
   repositories: WebRepository[];
   unavailable: Unavailable[];
   version: string;
+  workspace: string | null;
 }
 export interface WebTaskPage {
   api: string;
@@ -149,4 +180,29 @@ export interface WebDiff {
 export interface WebEnds {
   api: string;
   ends: WebEnd[];
+}
+export interface WebRecords {
+  api: string;
+  cut: boolean;
+  from: number;
+  name: string;
+  records: WebRecordRow[];
+  repository: string;
+  streams: WebLabelled[];
+  total: number;
+  uncommitted: WebUncommitted[];
+}
+export interface WebRecordPage {
+  api: string;
+  children: string[];
+  files: WebFiles | null;
+  labels: WebLabel[];
+  message: string;
+  message_cut: boolean;
+  name: string;
+  parents: string[];
+  record: WebCommit;
+  repository: string;
+  task: WebRecordTask | null;
+  unassigned: boolean;
 }

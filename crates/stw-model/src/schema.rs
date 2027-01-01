@@ -155,6 +155,12 @@ pub fn web_task(closed: bool) -> Value {
 pub fn web_commit(closed: bool) -> Value {
     generate::<web::WebCommitPage>(closed)
 }
+pub fn web_records(closed: bool) -> Value {
+    generate::<web::WebRecords>(closed)
+}
+pub fn web_record(closed: bool) -> Value {
+    generate::<web::WebRecordPage>(closed)
+}
 pub fn web_ends(closed: bool) -> Value {
     generate::<web::WebEnds>(closed)
 }
@@ -259,6 +265,8 @@ pub fn files() -> Vec<(&'static str, Value)> {
         ("api/1/commit.json", web_commit(false)),
         ("api/1/diff.json", web_diff(false)),
         ("api/1/ends.json", web_ends(false)),
+        ("api/1/records.json", web_records(false)),
+        ("api/1/record.json", web_record(false)),
         (
             "model/1/repository.json",
             generate::<repository::Repository>(false),

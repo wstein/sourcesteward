@@ -19,6 +19,8 @@ pub struct Overview {
     pub root: PathBuf,
     /// Ordered by ID.
     pub tasks: Vec<Task>,
+    /// The registered Streams: name and branch.
+    pub streams: Vec<(String, String)>,
     /// How many metadata commits this answer had to read.
     pub walked: usize,
     /// How many finished Tasks were verified and how many commits were read to say what is reachable.
@@ -169,6 +171,9 @@ pub fn tasks(dir: &Path) -> Result<Option<Overview>> {
         repository: key(state.repository),
         root,
         tasks: tasks.into_values().collect(),
+        streams: (state.streams.iter())
+            .map(|stream| (stream.name.clone(), stream.branch.clone()))
+            .collect(),
         walked,
         verified: counted.verified,
         reached: counted.reached,

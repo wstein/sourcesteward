@@ -57,6 +57,7 @@ pub(super) fn overview(roots: &[PathBuf], numbers: &Numbers) -> Overview {
     Overview {
         api: "v1".into(),
         version: crate::version::full(),
+        workspace: workspace(roots),
         unavailable: UNAVAILABLE.to_vec(),
         repositories: roots
             .iter()
@@ -64,6 +65,12 @@ pub(super) fn overview(roots: &[PathBuf], numbers: &Numbers) -> Overview {
             .map(|(root, name)| repository(root, name, numbers))
             .collect(),
     }
+}
+
+/// The name of the served folder that holds all served folders, if there is one.
+fn workspace(roots: &[PathBuf]) -> Option<String> {
+    let top = (roots.iter()).find(|top| roots.iter().all(|other| other.starts_with(top)))?;
+    Some(top.file_name()?.to_string_lossy().into_owned())
 }
 
 /// The shortest tail of each folder that no other served folder has.
@@ -249,6 +256,12 @@ pub(super) fn job(
     })
 }
 
+/// The short form of each Task ID, unique among them.
+pub(super) fn shorts(found: &[overview::Task]) -> Vec<String> {
+    let ids: BTreeSet<&str> = found.iter().map(|task| task.id.as_str()).collect();
+    found.iter().map(|task| short(&ids, &task.id)).collect()
+}
+
 /// The Records of all Tasks: none of them is another Task's unassigned work.
 pub(super) fn records(tasks: &[overview::Task]) -> Arc<HashSet<gix::ObjectId>> {
     Arc::new(
@@ -308,8 +321,7 @@ pub(super) fn web_work(work: Work) -> WebWork {
 }
 
 fn tasks(found: Vec<overview::Task>, work: impl Fn(&str) -> Option<Work>) -> Vec<WebTask> {
-    let ids: BTreeSet<&str> = found.iter().map(|task| task.id.as_str()).collect();
-    let short: Vec<String> = found.iter().map(|task| short(&ids, &task.id)).collect();
+    let short = shorts(&found);
     found
         .into_iter()
         .zip(short)

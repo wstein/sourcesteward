@@ -1,0 +1,227 @@
+{
+  "$defs": {
+    "AgentTool": {
+      "examples": [
+        "claude",
+        "codex",
+        "grok",
+        "agy"
+      ],
+      "type": "string"
+    },
+    "LabelKind": {
+      "examples": [
+        "head",
+        "stream",
+        "branch",
+        "tag"
+      ],
+      "type": "string"
+    },
+    "WebLabel": {
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/LabelKind"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "name"
+      ],
+      "type": "object"
+    },
+    "WebLabelled": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "record": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "record"
+      ],
+      "type": "object"
+    },
+    "WebRecordRow": {
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "$ref": "#/$defs/WebLabel"
+          },
+          "type": "array"
+        },
+        "parents": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "task": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WebRecordTask"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent for a Record of no Task, which is complete as it is."
+        },
+        "time": {
+          "description": "Committer time.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentTool"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unassigned": {
+          "description": "A commit of the Task's checkout that is not assigned to it yet.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "author",
+        "id",
+        "labels",
+        "parents",
+        "subject",
+        "task",
+        "time",
+        "tool",
+        "unassigned"
+      ],
+      "type": "object"
+    },
+    "WebRecordTask": {
+      "description": "The Task a Record or an unassigned commit belongs to.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "short": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "short",
+        "title"
+      ],
+      "type": "object"
+    },
+    "WebUncommitted": {
+      "description": "Files of a Task's checkout that are not committed.",
+      "properties": {
+        "files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "head": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "task": {
+          "$ref": "#/$defs/WebRecordTask"
+        }
+      },
+      "required": [
+        "files",
+        "head",
+        "task"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/api/1/records.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "api": {
+      "type": "string"
+    },
+    "cut": {
+      "description": "The history is longer than is read.",
+      "type": "boolean"
+    },
+    "from": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "name": {
+      "type": "string"
+    },
+    "records": {
+      "items": {
+        "$ref": "#/$defs/WebRecordRow"
+      },
+      "type": "array"
+    },
+    "repository": {
+      "type": "string"
+    },
+    "streams": {
+      "description": "Streams of the repository, by name.",
+      "items": {
+        "$ref": "#/$defs/WebLabelled"
+      },
+      "type": "array"
+    },
+    "total": {
+      "description": "How many Records the filter lets through; the page holds those from `from` on.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "uncommitted": {
+      "items": {
+        "$ref": "#/$defs/WebUncommitted"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "api",
+    "cut",
+    "from",
+    "name",
+    "records",
+    "repository",
+    "streams",
+    "total",
+    "uncommitted"
+  ],
+  "title": "WebRecords",
+  "type": "object"
+}

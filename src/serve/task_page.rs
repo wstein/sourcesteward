@@ -596,6 +596,41 @@ pub(super) fn net_diff(roots: &[PathBuf], key: &str, id: &str, file: usize) -> O
     Some(out)
 }
 
+/// What the page of one Record shows of its commit.
+pub(super) struct Parts {
+    pub record: WebCommit,
+    pub message: String,
+    pub message_cut: bool,
+    pub files: Option<WebFiles>,
+}
+
+pub(super) fn record_parts(repo: &gix::Repository, oid: ObjectId) -> Option<Parts> {
+    let deadline = Instant::now() + BUDGET;
+    let raw = repo.find_commit(oid).ok()?;
+    let (message, message_cut) = shortened(&raw.message_raw().ok()?.to_str_lossy());
+    Some(Parts {
+        record: commit(repo, oid, None, deadline)?,
+        message,
+        message_cut,
+        files: of_commit(repo, oid, deadline).map(|entries| files(repo, &entries, None, deadline)),
+    })
+}
+
+pub(super) fn record_diff(
+    repo: &gix::Repository,
+    root: &Path,
+    oid: ObjectId,
+    file: usize,
+) -> Option<WebDiff> {
+    let entries = of_commit(repo, oid, Instant::now() + BUDGET)?;
+    let entry = entries.get(file)?;
+    let mut out = diff(repo, entry, None);
+    if out.kind == FileKind::Submodule {
+        raised(root, entry.path.as_ref(), &mut out);
+    }
+    Some(out)
+}
+
 /// The checked commit of a Task, from the text of the address.
 fn member(found: &Found, commit: &str) -> Option<ObjectId> {
     let id = ObjectId::from_hex(commit.as_bytes()).ok()?;
@@ -610,16 +645,20 @@ pub(super) fn commit_page(
 ) -> Option<WebCommitPage> {
     let found = find(roots, key, id)?;
     let oid = member(&found, oid)?;
-    let deadline = Instant::now() + BUDGET;
-    let raw = found.repo.find_commit(oid).ok()?;
-    let (message, message_cut) = shortened(&raw.message_raw().ok()?.to_str_lossy());
+    let parts = record_parts(&found.repo, oid)?;
+    let parents = found.repo.find_commit(oid).ok()?;
+    let mut record = parts.record;
+    record.on_stream = stream_tip(&found)
+        .is_some_and(|tip| repo::is_ancestor(&found.repo, oid, tip).unwrap_or(false));
     Some(WebCommitPage {
-        record: commit(&found.repo, oid, stream_tip(&found), deadline)?,
-        message,
-        message_cut,
-        parents: raw.parent_ids().map(|parent| parent.to_string()).collect(),
-        files: of_commit(&found.repo, oid, deadline)
-            .map(|entries| files(&found.repo, &entries, None, deadline)),
+        record,
+        message: parts.message,
+        message_cut: parts.message_cut,
+        parents: parents
+            .parent_ids()
+            .map(|parent| parent.to_string())
+            .collect(),
+        files: parts.files,
     })
 }
 
@@ -632,13 +671,7 @@ pub(super) fn commit_diff(
 ) -> Option<WebDiff> {
     let found = find(roots, key, id)?;
     let oid = member(&found, oid)?;
-    let entries = of_commit(&found.repo, oid, Instant::now() + BUDGET)?;
-    let entry = entries.get(file)?;
-    let mut out = diff(&found.repo, entry, None);
-    if out.kind == FileKind::Submodule {
-        raised(&found.root, entry.path.as_ref(), &mut out);
-    }
-    Some(out)
+    record_diff(&found.repo, &found.root, oid, file)
 }
 
 #[cfg(test)]

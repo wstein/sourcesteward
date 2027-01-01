@@ -1,10 +1,11 @@
 //! The HTTP surface: GET only, for this machine's own browser only.
 use super::numbers::Numbers;
+use super::records::{self, Records};
 use super::shown;
 use super::snapshot;
 use super::task_page;
 use crate::error::{Error, Result};
-use axum::extract::{Path, Request, State};
+use axum::extract::{Path, RawQuery, Request, State};
 use axum::http::{header, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -47,6 +48,7 @@ struct App {
     roots: Vec<PathBuf>,
     changed: watch::Sender<u64>,
     numbers: Numbers,
+    records: Records,
 }
 
 pub(super) fn serve(port: u16, roots: Vec<PathBuf>) -> Result<u8> {
@@ -64,6 +66,7 @@ pub(super) fn serve(port: u16, roots: Vec<PathBuf>) -> Result<u8> {
         let app = Arc::new(App {
             roots,
             numbers: Numbers::new(changed.clone()),
+            records: Records::default(),
             changed,
         });
         tokio::spawn(poll(app.clone()));
@@ -84,6 +87,12 @@ pub(super) fn serve(port: u16, roots: Vec<PathBuf>) -> Result<u8> {
             .route(
                 "/api/v1/tasks/{repo}/{task}/records/{record}/diff/{file}",
                 get(commit_diff),
+            )
+            .route("/api/v1/records/{repo}", get(record_log))
+            .route("/api/v1/records/{repo}/{record}", get(record_page))
+            .route(
+                "/api/v1/records/{repo}/{record}/diff/{file}",
+                get(record_diff),
             )
             .layer(middleware::from_fn(move |request: Request, next: Next| {
                 guard(port, request, next)
@@ -167,6 +176,39 @@ where
         Ok(None) => StatusCode::NOT_FOUND.into_response(),
         _ => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
+}
+
+async fn record_log(
+    State(app): State<Arc<App>>,
+    Path(repo): Path<String>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let wanted = records::Wanted::parse(query.as_deref().unwrap_or_default());
+    answer(app, move |app| {
+        app.records.log(&app.roots, &app.numbers, &repo, &wanted)
+    })
+    .await
+}
+
+async fn record_page(
+    State(app): State<Arc<App>>,
+    Path((repo, record)): Path<(String, String)>,
+) -> Response {
+    answer(app, move |app| {
+        app.records.page(&app.roots, &app.numbers, &repo, &record)
+    })
+    .await
+}
+
+async fn record_diff(
+    State(app): State<Arc<App>>,
+    Path((repo, record, file)): Path<(String, String, usize)>,
+) -> Response {
+    answer(app, move |app| {
+        app.records
+            .diff(&app.roots, &app.numbers, &repo, &record, file)
+    })
+    .await
 }
 
 async fn task(State(app): State<Arc<App>>, Path((repo, task)): Path<(String, String)>) -> Response {

@@ -1721,3 +1721,68 @@ fn an_ended_task_without_a_base_has_zeros_and_only_a_read_count_is_kept() {
     std::fs::rename(&aside, &object).unwrap();
     assert_eq!(numbers(&ended).1["added"], 1);
 }
+
+#[test]
+fn the_records_of_a_repository_show_streams_tags_tasks_and_one_record() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    stw(&one, &["init"]);
+    let (id, tree) = started(&one, "Check headings", "starter");
+    write_record(&tree, "starter", "a");
+    let record = git(&tree, &["rev-parse", "HEAD"]);
+    std::fs::write(tree.join("b"), "b\n").unwrap();
+    git(&tree, &["add", "b"]);
+    git(&tree, &["commit", "-q", "-m", "plain"]);
+    let plain = git(&tree, &["rev-parse", "HEAD"]);
+    git(&one, &["tag", "v1"]);
+    git(&one, &["branch", "side", &record]);
+    let server = Server::start(&[&one]);
+    let overview = server.overview();
+    assert_eq!(overview["workspace"], "one", "{overview}");
+    let key = overview["repositories"][0]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let get = |rest: &str| server.get(&format!("/api/v1/records/{key}{rest}"));
+
+    let (status, found) = get("");
+    assert_eq!(status, 200, "{found}");
+    let rows = found["records"].as_array().unwrap();
+    assert_eq!(rows.len(), 3, "{found}");
+    assert_eq!(rows[0]["id"], plain);
+    assert_eq!(
+        (&rows[0]["unassigned"], &rows[0]["task"]["id"]),
+        (&true.into(), &id.clone().into())
+    );
+    assert_eq!(
+        (&rows[1]["unassigned"], &rows[1]["task"]["id"]),
+        (&false.into(), &id.clone().into())
+    );
+    assert!(rows[2]["task"].is_null(), "{found}");
+    assert_eq!(rows[1]["parents"][0], rows[2]["id"]);
+    let labels: Vec<&str> = (rows[2]["labels"].as_array().unwrap().iter())
+        .map(|label| label["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["HEAD", "main", "v1"], "{found}");
+    assert_eq!(rows[1]["labels"][0]["name"], "side");
+
+    // Streams alone leave the open Task out.
+    assert_eq!(get("?show=streams").1["total"], 1);
+    // A filter and a piece of the list.
+    assert_eq!(get("?q=feat%3A+a").1["total"], 1);
+    assert_eq!(get("?q=check+head").1["total"], 2);
+    let part = get("?from=1&limit=1").1;
+    assert_eq!((&part["total"], &part["from"]), (&3.into(), &1.into()));
+    assert_eq!(part["records"][0]["id"], record);
+
+    let (status, page) = get(&format!("/{record}"));
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["record"]["subject"], "feat: a");
+    assert_eq!(page["children"][0], plain);
+    assert_eq!(page["files"]["files"][0]["path"], "a");
+    assert_eq!(get(&format!("/{record}/diff/0")).0, 200);
+    assert_eq!(get(&format!("/{record}/diff/7")).0, 404);
+    assert_eq!(get(&format!("/{}", "0".repeat(40))).0, 404);
+    assert_eq!(get("/nonsense").0, 404);
+    assert_eq!(server.get("/api/v1/records/local-0000").0, 404);
+}

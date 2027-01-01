@@ -132,6 +132,8 @@ record!(WebRepository {
 record!(Overview {
     api:String,
     /// Version of the answering `stw`.
+    /// The folder of the served repository that holds all others; absent when none does.
+    workspace:Option<String>,
     version:String,
     /// What the page shows elsewhere and this version does not record.
     unavailable:Vec<Unavailable>,
@@ -278,5 +280,87 @@ record!(WebTaskPage {
     /// The body of the youngest Record.
     description:Option<String>,
     /// From the base to the checkout, without one to the youngest Record; absent when not read.
+    files:Option<WebFiles>
+});
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum LabelKind {
+    Head,
+    Stream,
+    Branch,
+    Tag,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct WebLabel {
+    pub name: String,
+    pub kind: LabelKind,
+}
+
+/// The Task a Record or an unassigned commit belongs to.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct WebRecordTask {
+    pub id: String,
+    pub short: String,
+    pub title: Option<String>,
+}
+
+record!(WebRecordRow {
+    id:String,
+    parents:Vec<String>,
+    subject:String,
+    author:String,
+    /// Committer time.
+    time:i64,
+    tool:Option<AgentTool>,
+    labels:Vec<WebLabel>,
+    /// Absent for a Record of no Task, which is complete as it is.
+    task:Option<WebRecordTask>,
+    /// A commit of the Task's checkout that is not assigned to it yet.
+    unassigned:bool
+});
+
+/// Files of a Task's checkout that are not committed.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct WebUncommitted {
+    pub task: WebRecordTask,
+    pub head: Option<String>,
+    pub files: u64,
+}
+
+record!(WebRecords {
+    api:String,
+    repository:String,
+    name:String,
+    records:Vec<WebRecordRow>,
+    /// How many Records the filter lets through; the page holds those from `from` on.
+    total:u64,
+    from:u64,
+    uncommitted:Vec<WebUncommitted>,
+    /// Streams of the repository, by name.
+    streams:Vec<WebLabelled>,
+    /// The history is longer than is read.
+    cut:bool
+});
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct WebLabelled {
+    pub name: String,
+    pub record: String,
+}
+
+record!(WebRecordPage {
+    api:String,
+    repository:String,
+    name:String,
+    record:WebCommit,
+    message:String,
+    message_cut:bool,
+    parents:Vec<String>,
+    children:Vec<String>,
+    labels:Vec<WebLabel>,
+    task:Option<WebRecordTask>,
+    unassigned:bool,
     files:Option<WebFiles>
 });
