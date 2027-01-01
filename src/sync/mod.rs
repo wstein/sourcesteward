@@ -215,22 +215,16 @@ pub fn sync_repo(r: &RepoRef, gh: Option<&Client>, o: &Opts) -> SyncRec {
         rec.reason = "cannot read repository state".into();
         rec.err = Some(e.to_string());
     }
-    match crate::change::edits::sync_pin_advice(&r.path) {
-        Ok(advice) => {
-            for line in advice {
-                if !rec.reason.is_empty() {
-                    rec.reason.push_str("; ");
-                }
-                rec.reason.push_str(&line);
-            }
-        }
-        Err(_) => {
-            if !rec.reason.is_empty() {
-                rec.reason.push_str("; ");
-            }
-            rec.reason
-                .push_str("could not inspect Preserved Edits; run stw edits list");
-        }
+    let advice = match crate::change::edits::sync_pin_advice(&r.path) {
+        Ok(lines) => lines.join("; "),
+        Err(_) => "could not inspect Preserved Edits; run stw edits list".into(),
+    };
+    if !advice.is_empty() {
+        rec.reason = if rec.reason.is_empty() {
+            advice
+        } else {
+            format!("{advice}; {}", rec.reason)
+        };
     }
     rec
 }
