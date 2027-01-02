@@ -31,8 +31,10 @@ impl Repo {
     }
     fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
-        let r = Self(temp.path().join("repo"), temp);
+        let mut r = Self(temp.path().join("repo"), temp);
         std::fs::create_dir(&r.0).unwrap();
+        // The program names checkouts by their real path, and the temporary folder may be behind a link.
+        r.0 = r.0.canonicalize().unwrap();
         r.git(&["init", "-b", "main"]);
         r.git(&["config", "user.name", "Example"]);
         r.git(&["config", "user.email", "example@example.test"]);
