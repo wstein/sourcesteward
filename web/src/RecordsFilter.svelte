@@ -18,12 +18,16 @@
     }
 </script>
 
-<div class="bar-row log-filter" role="search" aria-label="Filter">
+<div class="bar-row log-filter records-filter" role="search" aria-label="Filter">
     <label>Filter <input type="search" value={at.q} placeholder="Subject, author, ID, Task" aria-label="Filter by text" oninput={event => choose({ q: event.currentTarget.value })} /></label>
-    <label>from <input type="date" value={at.since} aria-label="From this day" onchange={event => choose({ since: event.currentTarget.value })} /></label>
-    <label>to <input type="date" value={at.until} aria-label="Up to this day" onchange={event => choose({ until: event.currentTarget.value })} /></label>
-    <button type="button" onclick={() => choose({ q: "", since: "", until: "" })}>Clear</button>
-    <ScopeToggle />
+    <span class="log-days">
+        <label>from <input type="date" value={at.since} aria-label="From this day" onchange={event => choose({ since: event.currentTarget.value })} /></label>
+        <label>to <input type="date" value={at.until} aria-label="Up to this day" onchange={event => choose({ until: event.currentTarget.value })} /></label>
+    </span>
+    <span class="log-marks">
+        <button type="button" onclick={() => choose({ q: "", since: "", until: "" })}>Clear</button>
+        <ScopeToggle />
+    </span>
 </div>
 <div class="bar-row log-filter records-show">
     <span>Show</span>

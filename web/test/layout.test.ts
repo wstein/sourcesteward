@@ -76,4 +76,10 @@ test("a set star, the current page and the filters of the Tasks", async () => {
     // Starred, Clear and Scopes break a line together, and the text field gives way first.
     assert.match(read("LogFilter.svelte"), /<span class="log-marks">[\s\S]*Starred<\/button>[\s\S]*Clear<\/button>\s*<ScopeToggle \/>\s*<\/span>/);
     assert.ok(css.includes("\n.log-filter label.log-search { flex: 1 1 11rem; max-width: 18.75rem; }\n"));
+    // The two days break a line together.
+    // The page Records holds them together in the same groups.
+    assert.match(read("RecordsFilter.svelte"), /<span class="log-days">\s*<label>from [^\n]*<\/label>\s*<label>to [^\n]*<\/label>\s*<\/span>\s*<span class="log-marks">\s*<button [^\n]*Clear<\/button>\s*<ScopeToggle \/>\s*<\/span>/);
+    assert.ok(read("app.css").includes("\n@media (min-width: 31rem) and (max-width: 33rem) { .records-filter .log-days input { width: 8.25rem; } }\n"));
+    assert.ok(read("app.css").includes("\n@media (max-width: 23.375rem) { .records-filter :is(.log-days, .log-marks) { display: contents; } }\n"));
+    assert.match(read("LogFilter.svelte"), /<span class="log-days">\s*<label>from [^\n]*<\/label>\s*<label>to [^\n]*<\/label>\s*<\/span>/);
 });

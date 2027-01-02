@@ -15,8 +15,10 @@
 
 <div class="bar-row log-filter" role="search" aria-label="Filter">
     <label class="log-search">Filter <input type="search" value={filter.q} placeholder="Title, ID, holder, last Record" aria-label="Filter by text" oninput={event => choose({ ...filter, q: event.currentTarget.value })} /></label>
-    <label>from <input type="date" value={filter.since} aria-label="From this day" onchange={event => choose({ ...filter, since: event.currentTarget.value })} /></label>
-    <label>to <input type="date" value={filter.until} aria-label="Up to this day" onchange={event => choose({ ...filter, until: event.currentTarget.value })} /></label>
+    <span class="log-days">
+        <label>from <input type="date" value={filter.since} aria-label="From this day" onchange={event => choose({ ...filter, since: event.currentTarget.value })} /></label>
+        <label>to <input type="date" value={filter.until} aria-label="Up to this day" onchange={event => choose({ ...filter, until: event.currentTarget.value })} /></label>
+    </span>
     <div class="log-states" role="group" aria-label="State">
         {#each LOG_STATES as [key, label]}
             <button type="button" aria-pressed={filter.state === key} title={key === "on-stream" ? "Also Tasks whose Records are on the Stream as copies with other IDs" : undefined} onclick={() => choose({ ...filter, state: filter.state === key ? "" : key })}>{label}</button>

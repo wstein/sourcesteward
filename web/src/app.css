@@ -250,7 +250,14 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 /* The text field gives way before the filters of the Tasks take a second line. */
 .log-filter label.log-search { flex: 1 1 11rem; max-width: 18.75rem; }
 .log-filter .log-search input { flex: 1; width: 0; min-width: 0; }
+/* The two days break a line together, as far as both fit into one. */
+.log-days { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; }
+@media (max-width: 34rem) { .log-filter label.log-search { flex-basis: 100%; max-width: none; } }
 .log-marks { display: flex; align-items: center; gap: .6rem; }
+/* On the page Records the groups must not make the bar higher: just short of room the days are narrower, and where
+   they cannot share a line at all every field wraps by itself. */
+@media (min-width: 31rem) and (max-width: 33rem) { .records-filter .log-days input { width: 8.25rem; } }
+@media (max-width: 23.375rem) { .records-filter :is(.log-days, .log-marks) { display: contents; } }
 /* The room of the bold word, so that pressing it moves nothing. */
 .star-filter { min-width: 4.75rem; text-align: center; }
 .log-states { display: flex; flex-wrap: wrap; gap: .25rem; }
