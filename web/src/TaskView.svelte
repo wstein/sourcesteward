@@ -1,6 +1,7 @@
 <!-- One Task beside the overview, laid out as the opened Change of the present viewer. -->
 <script lang="ts">
     import { stateWords } from "./log.ts";
+    import TaskItems from "./TaskItems.svelte";
     import Chip from "./Chip.svelte";
     import type { WebTaskPage } from "./api.gen.ts";
     import Commit from "./Commit.svelte";
@@ -123,6 +124,7 @@
             <p class="change-sync">{!page.release.known ? "Release unknown" : page.release.tag === null ? "Not released yet" : "Release " + page.release.tag}</p>
         {/if}
         {#if note(page)}<p class="task-note">{note(page)}</p>{/if}
+        <TaskItems repo={route.repo} task={route.task} {version} />
         {#if page.description}<Markdown text={page.description} />{/if}
     </header>
     <div class="tabs" role="tablist" aria-label="Task details">

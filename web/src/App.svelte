@@ -4,6 +4,8 @@
     import { prefixed } from "./prefix.ts";
     import { onMount } from "svelte";
     import type { Overview } from "./api.gen.ts";
+    import Backlog from "./Backlog.svelte";
+    import { parseBacklog, formatBacklog, sourceFor } from "./backlog.ts";
     import Browse from "./Browse.svelte";
     import FileView from "./FileView.svelte";
     import Fold from "./Fold.svelte";
@@ -40,6 +42,7 @@
     let now = $state(Date.now());
 
     let route = $state(parse(location.hash));
+    let backlog = $state(parseBacklog(location.hash));
     let filter = $state(parseLog(location.hash));
     let graph = $state(parseRecords(location.hash));
     let browsed = $state(parseFiles(location.hash));
@@ -50,7 +53,7 @@
     const REPO_KEY = "stw-monitor-repository";
     let chosen = $state((() => { try { return localStorage.getItem(REPO_KEY) ?? ""; } catch { return ""; } })());
     const served = $derived(overview?.repositories.map(repo => repo.key) ?? []);
-    const shown = $derived(shownRepo(served, (route ?? graph ?? browsed)?.repo, chosen));
+    const shown = $derived(shownRepo(served, (route ?? graph ?? browsed ?? backlog)?.repo, chosen));
     const repository = $derived(overview?.repositories.find(repo => repo.key === shown));
     // The Tasks list those of the chosen repository alone.
     const listed = $derived(overview && repository ? { ...overview, repositories: [repository] } : overview);
@@ -61,7 +64,8 @@
     function choosePage(key: string) {
         select(key);
         // Only a page of a repository moves with it; its own filter stays as it is.
-        if (graph) location.hash = key ? formatRecords(switched(graph, key)) : "#records";
+        if (backlog) location.hash = formatBacklog({ ...backlog, repo: key, number: null });
+        else if (graph) location.hash = key ? formatRecords(switched(graph, key)) : "#records";
         else if (browsed) location.hash = filesPage(key);
         else if (choosing) location.hash = pageOf(choosing, key);
         else if (route) location.hash = logAddress;
@@ -84,6 +88,7 @@
     }
     function navigate() {
         route = parse(location.hash);
+        backlog = parseBacklog(location.hash);
         filter = parseLog(location.hash);
         graph = parseRecords(location.hash);
         browsed = parseFiles(location.hash);
@@ -93,7 +98,7 @@
     }
 
     // The Tasks are the start page: every address that names no other page leads to them.
-    const log = $derived(route || graph || browsed || choosing ? null : filter ?? NO_FILTER);
+    const log = $derived(route || graph || browsed || choosing || backlog ? null : filter ?? NO_FILTER);
     const work = $derived(overview ? entries(overview) : []);
     const grouped = $derived(groups(work, order, now, focus.has));
 
@@ -143,12 +148,13 @@
     });
 </script>
 
-<svelte:head><title>{NAME} · {route ? route.task.slice(0, 4) : graph || choosing === "records" ? "Records" : browsed || choosing ? "Files" : "Tasks"}</title></svelte:head>
+<svelte:head><title>{NAME} · {backlog ? backlog.number ? "W" + backlog.number : "Backlog" : route ? route.task.slice(0, 4) : graph || choosing === "records" ? "Records" : browsed || choosing ? "Files" : "Tasks"}</title></svelte:head>
 <svelte:window onhashchange={navigate} onkeydown={event => { if (event.key === "Escape") drawer = false; }} />
 
 <div class="toolbar">
     <div class="bar-row nav-row">
-        <span class="app-name">{NAME}{overview?.workspace && overview.repositories.length > 1 ? " · " + overview.workspace : ""}</span>
+        <div class="workspace-nav"><span class="app-name">{NAME}{overview?.workspace && overview.repositories.length > 1 ? " · " + overview.workspace : ""}</span>
+            <nav aria-label="Workspace"><a href="#backlog" aria-current={backlog ? "page" : undefined}>Backlog</a></nav></div>
         {#if overview?.repositories.length}
             <nav class="repo-nav" aria-label="Repository">
                 {#if served.length > 1}
@@ -228,7 +234,12 @@
     <button type="button" class="side-open" title="Show the active work" aria-label="Show the active work" aria-expanded={drawer} onclick={() => { drawer = !drawer; }}>☰ Work</button>
 </div>
 <main id="task">
-    {#if route}
+    {#if backlog}
+        <svelte:boundary>
+            <Backlog at={backlog} repo={sourceFor(overview, backlog.repo || shown)} {overview} {version} />
+            {#snippet failed(error)}<p class="side-note wait-warning" role="alert">This backlog cannot show the answer of stw serve: {String(error)}</p>{/snippet}
+        </svelte:boundary>
+    {:else if route}
         <p class="task-close"><a href={logAddress}>Close</a></p>
         {#key route.repo + "/" + route.task}
             <svelte:boundary>
@@ -278,3 +289,11 @@
     {/if}
 </main>
 </div>
+
+<style>
+    .workspace-nav { display: flex; align-items: center; gap: .9rem; }
+    .workspace-nav a { color: inherit; text-decoration: none; padding: .1rem 0; border-bottom: 2px solid transparent; }
+    .workspace-nav a[aria-current="page"] { border-bottom-color: currentColor; font-weight: 600; }
+    .workspace-nav a:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+    @media (forced-colors: active) { .workspace-nav a:not([aria-current="page"]) { border-bottom-color: Canvas; } }
+</style>
