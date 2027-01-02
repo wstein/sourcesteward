@@ -39,9 +39,11 @@ keys 3 and 4. A reply (3) stores the original finding ID at key 1 and text at
 key 2. A reply has its own event ID; it is not another top-level finding.
 A finding withdrawal (4) stores the original finding ID at key 1 and its reason
 at key 2. A vote (5) stores the value at key 1 and the reason at key 2, and may
-store independence as a Boolean at key 3. `review finish` leaves that field
-out: `finish` and `status` derive independence from the Task history each time
-they read, and an absent field is never read as independent. A vote
+store independence as a Boolean at key 3. `review finish` writes `false` there
+for a reviewer who had taken the Task over by then, and otherwise leaves the
+field out: `finish` and `status` derive independence from the Task history each
+time they read, and an absent field is never read as independent. A later take
+changes neither an earlier vote nor an earlier confirmation. A vote
 withdrawal (6) stores the original vote ID at key 1 and its reason at key 2;
 it never rewrites the original vote. An address (7) stores the finding ID at
 key 1, the Task that made the fix at key 2, the fix Record at key 3 and the Task
@@ -73,15 +75,17 @@ checkout with `review address FINDING --commit RECORD`. The Record must belong
 to exactly one Task and match its verified Finish evidence. This association
 does not close the finding; the reviewer confirms it separately.
 A vote is independent when the reviewer is not among the contributors of the
-Task: its holders, who finished it, and for each of its Records the
-contributors of what was applied in that Task before the Record first appears
-and of what the Record was taken from, followed through every Task behind
-those. What is applied later never counts, and an own earlier Record put back
+Task: its holders, including whoever took it over before or after the save, who
+finished it, and for each of its Records the contributors of what was applied in
+that Task before the Record first appears and of what the Record was taken from,
+followed through every Task behind those. A Record also counts where those
+Records were taken from that left the Task in the write that brought it, as an
+amendment, a new message, a rebase or a squash does. What is applied later never counts, and an own earlier Record put back
 adds nobody. Copies made with `stw record copy` are traced, also with
 `--no-commit` and across copies of copies. For work taken over with plain Git,
 only what can be shown counts: a Record with the same patch as a Record of
 another Task, or a `cherry picked from commit` line. A change that was altered
-on the way and carries no such line is not traced; the vote then carries the
+outside a Task on the way and carries no such line is not traced; the vote then carries the
 notice about Git Records. Unclear origin is unknown, never independent: such a
 +2 is informational, not CLEAR, and finish gives the reason in text and JSON.
 
