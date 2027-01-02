@@ -6609,9 +6609,9 @@ fn f06d_abandoned_follow_up_cannot_address_the_finding() {
     );
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert!(
-        error["error"].as_str().unwrap().contains("active Task"),
-        "{error}"
+    assert_eq!(
+        error["error"],
+        format!("Task {task} is abandoned; to go on with it run stw task reopen {task}")
     );
     assert_eq!(f.git(&f.root, &["count-objects", "-v"]), objects);
     assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
