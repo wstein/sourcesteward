@@ -2505,7 +2505,7 @@ fn v02_positive_one_is_not_clear() {
     assert_eq!(vote["revision"], f.revision);
     assert_eq!(vote["clear"], false);
     assert!(
-        matches!(f.event(2).payload, stw::task_storage::ReviewPayload::Vote { value: 1, ref reason, independent: None } if reason == "Reviewed this Revision")
+        matches!(f.event(2).payload, stw::task_storage::ReviewPayload::Vote { value: 1, ref reason, independent: None, .. } if reason == "Reviewed this Revision")
     );
 }
 
@@ -9084,4 +9084,229 @@ fn a_lock_left_by_a_landing_names_the_landing_first() {
     let land = error.find(&format!("stw task land {id}")).expect(error);
     let remove = error.find("remove").expect(error);
     assert!(land < remove, "{error}");
+}
+
+fn foreign_origin_fixture() -> (Fixture, String, String) {
+    let f = Fixture::saved();
+    f.git(&f.root, &["checkout", "-q", "--detach"]);
+    std::fs::write(f.root.join("foreign.txt"), "foreign\n").unwrap();
+    f.git(&f.root, &["add", "foreign.txt"]);
+    f.git(&f.root, &["commit", "-qm", "foreign"]);
+    let source = f.git(&f.root, &["rev-parse", "HEAD"]);
+    f.git(&f.root, &["checkout", "-q", "main"]);
+    let (_, tree) = started_by(&f, "integrator");
+    f.run(&tree, "integrator", &["record", "copy", &source]);
+    let revision = saved_by(&f, "integrator", &tree);
+    (f, source, revision)
+}
+
+fn foreign_origin_vote(
+    f: &Fixture,
+    actor: &str,
+    revision: &str,
+    source: &str,
+    vote: &str,
+) -> std::process::Output {
+    f.run(
+        &f.root,
+        actor,
+        &["review", "start", revision, "--no-worktree"],
+    );
+    f.stw(
+        &f.root,
+        actor,
+        &[
+            "review",
+            "finish",
+            "--vote",
+            vote,
+            "--confirm-foreign-origin",
+            source,
+            "-m",
+            "Checked the upstream source and its authorship",
+            "--json",
+        ],
+    )
+}
+
+#[test]
+fn foreign_origin_confirmation_is_explicit_stored_and_shown() {
+    let (f, source, revision) = foreign_origin_fixture();
+    let out = foreign_origin_vote(&f, "reviewer", &revision, &source, "2");
+    assert!(out.status.success(), "{out:?}");
+    let vote: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(vote["independent"], true, "{vote}");
+    assert_eq!(vote["clear"], true, "{vote}");
+    let history: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reader",
+        &["review", "status", &revision, "--json"],
+    ))
+    .unwrap();
+    let event = history["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["kind"] == "vote")
+        .unwrap();
+    assert_eq!(event["independent"], true, "{event}");
+    assert_eq!(event["foreign_origins"][0]["source"], source);
+    assert_eq!(
+        event["foreign_origins"][0]["reason"],
+        "Checked the upstream source and its authorship"
+    );
+    let text = f.run(&f.root, "reader", &["review", "status", &revision]);
+    assert!(
+        text.contains(&source) && text.contains("foreign origin"),
+        "{text}"
+    );
+    // Another reviewer's later vote does not inherit this declaration.
+    let later = clear_by(&f, "another", &revision);
+    assert_eq!(later["independent"], serde_json::Value::Null, "{later}");
+}
+
+#[test]
+fn foreign_origin_confirmation_cannot_be_made_by_a_contributor() {
+    let (f, source, revision) = foreign_origin_fixture();
+    let before = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let out = foreign_origin_vote(&f, "integrator", &revision, &source, "2");
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("independent"),
+        "{out:?}"
+    );
+    assert_eq!(before, f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]));
+    let history = f.run(
+        &f.root,
+        "reader",
+        &["review", "status", &revision, "--json"],
+    );
+    assert!(!history.contains("\"kind\":\"vote\""), "{history}");
+}
+
+#[test]
+fn foreign_origin_confirmation_refuses_a_source_not_used_by_the_revision() {
+    let (f, _, revision) = foreign_origin_fixture();
+    let out = foreign_origin_vote(&f, "reviewer", &revision, &f.head, "2");
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("foreign"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn foreign_origin_confirmation_requires_a_positive_vote() {
+    for value in ["-2", "-1", "0"] {
+        let (f, source, revision) = foreign_origin_fixture();
+        let out = foreign_origin_vote(&f, "reviewer", &revision, &source, value);
+        assert!(!out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("positive vote"),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
+fn foreign_origin_confirmation_does_not_replace_missing_state_evidence() {
+    let (f, source, revision) = foreign_origin_fixture();
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let tree = f.git(&f.root, &["rev-parse", "refs/stw/v2/state^{tree}"]);
+    let detached = f.git(&f.root, &["commit-tree", &tree, "-m", "missing history"]);
+    f.git(
+        &f.root,
+        &["update-ref", "refs/stw/v2/state", &detached, &state],
+    );
+    let out = foreign_origin_vote(&f, "reviewer", &revision, &source, "2");
+    assert!(!out.status.success(), "{out:?}");
+}
+
+#[test]
+fn foreign_origin_confirmation_requires_every_source_and_rejects_duplicates() {
+    let (f, first, _) = foreign_origin_fixture();
+    f.git(&f.root, &["checkout", "-q", "--detach"]);
+    std::fs::write(f.root.join("another.txt"), "another source\n").unwrap();
+    f.git(&f.root, &["add", "another.txt"]);
+    f.git(&f.root, &["commit", "-qm", "another foreign source"]);
+    let second = f.git(&f.root, &["rev-parse", "HEAD"]);
+    f.git(&f.root, &["checkout", "-q", "main"]);
+    let (_, tree) = started_by(&f, "next-integrator");
+    f.run(&tree, "next-integrator", &["record", "copy", &first]);
+    f.run(&tree, "next-integrator", &["record", "copy", &second]);
+    let revision = saved_by(&f, "next-integrator", &tree);
+    let partial = foreign_origin_vote(&f, "reviewer", &revision, &first, "2");
+    assert!(!partial.status.success(), "{partial:?}");
+    assert!(
+        String::from_utf8_lossy(&partial.stdout).contains(&second),
+        "{partial:?}"
+    );
+    let duplicate = f.stw(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "finish",
+            "--clear",
+            "--confirm-foreign-origin",
+            &first,
+            "--confirm-foreign-origin",
+            &first,
+            "-m",
+            "checked",
+            "--json",
+        ],
+    );
+    assert!(!duplicate.status.success(), "{duplicate:?}");
+    assert!(
+        String::from_utf8_lossy(&duplicate.stdout).contains("only once"),
+        "{duplicate:?}"
+    );
+    let complete: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "finish",
+            "--clear",
+            "--confirm-foreign-origin",
+            &first,
+            "--confirm-foreign-origin",
+            &second,
+            "-m",
+            "checked both upstream sources",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(complete["clear"], true, "{complete}");
+}
+
+#[test]
+fn foreign_origin_confirmation_keeps_contributors_of_a_matching_record() {
+    let f = Fixture::saved();
+    let tree = f.git(&f.root, &["rev-parse", &format!("{}^{{tree}}", f.head)]);
+    let parent = f.git(&f.root, &["rev-parse", &format!("{}^", f.head)]);
+    let source = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &parent,
+            "-m",
+            "upstream message",
+        ],
+    );
+    let (_, integrator) = started_by(&f, "integrator");
+    f.run(&integrator, "integrator", &["record", "copy", &source]);
+    let revision = saved_by(&f, "integrator", &integrator);
+    let out = foreign_origin_vote(&f, "author", &revision, &source, "2");
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("independent"),
+        "{out:?}"
+    );
+    let independent = foreign_origin_vote(&f, "outsider", &revision, &source, "2");
+    assert!(independent.status.success(), "{independent:?}");
 }

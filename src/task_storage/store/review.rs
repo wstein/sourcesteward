@@ -1473,10 +1473,11 @@ pub(crate) fn read_history(repo: &gix::Repository, reference: &str) -> Result<se
                 value,
                 reason,
                 independent: told,
+                foreign_origins,
             } => {
                 let (authors, independence_reason) = author_cache
-                    .entry(event.number)
-                    .or_insert_with(|| match recorded_authors(repo, saved, state) {
+                    .entry((event.number, foreign_origins.clone()))
+                    .or_insert_with(|| match vote_authors(repo, saved, state, foreign_origins) {
                         Ok(authors) => (Some(authors), None),
                         Err(error) => (None, Some(error.to_string())),
                     });
@@ -1485,7 +1486,11 @@ pub(crate) fn read_history(repo: &gix::Repository, reference: &str) -> Result<se
                 let independent = authors
                     .as_ref()
                     .map(|authors| !taken && !authors.actors.contains(actor));
-                json!({"kind":"vote", "value":value, "reason":reason, "independent":independent, "independence_reason":independence_reason.as_deref(), "withdrawn":withdrawn.contains(&event.id)})
+                let origins: Vec<_> = foreign_origins
+                    .iter()
+                    .map(|source| json!({"source":source.hex(), "reason":reason}))
+                    .collect();
+                json!({"kind":"vote", "value":value, "reason":reason, "independent":independent, "independence_reason":independence_reason.as_deref(), "withdrawn":withdrawn.contains(&event.id), "foreign_origins":origins})
             }
             ReviewPayload::WithdrawVote { vote, reason } => {
                 json!({"kind":"vote-withdrawal", "vote":key(*vote), "reason":reason})
@@ -1645,7 +1650,8 @@ fn confirmation_proof(
         pinned,
         state,
     ) {
-        Ok(holders) => holders,
+        Ok(holders) if holders.foreign_origins.is_empty() => holders,
+        Ok(_) => return Ok(None),
         Err(_) => return Ok(None),
     };
     let Actor::Declared(ref address_actor) = address.actor else {
@@ -1863,6 +1869,7 @@ struct Authorship {
     actors: BTreeSet<String>,
     git_reconciled: bool,
     matched: Vec<Match>,
+    foreign_origins: BTreeSet<Oid>,
 }
 
 /// A Record that repeats one of another Task, and who counts because of it.
@@ -2511,10 +2518,11 @@ impl Sources<'_> {
             }
         }
         if held.is_empty() {
-            // Its own cause, apart from every other unknown origin.
-            return Err(Error::repository(
-                "the copied commit was never a Record of another Task, so who wrote it cannot be checked",
-            ));
+            // This is a separate, explicitly confirmable cause. Every other
+            // missing piece of evidence still makes the traversal fail.
+            self.repo.find_commit(object_id(source)?).map_err(failure)?;
+            self.found.foreign_origins.insert(source);
+            return self.matching(into, source);
         }
         let mut originals = Vec::new();
         let mut copies = Vec::new();
@@ -2758,6 +2766,41 @@ fn recorded_authors(
     saved: &Subject,
     tip: gix::ObjectId,
 ) -> Result<Authorship> {
+    vote_authors(repo, saved, tip, &[])
+}
+
+/// A declaration belongs to one vote, never to the Task or another reviewer.
+fn vote_authors(
+    repo: &gix::Repository,
+    saved: &Subject,
+    tip: gix::ObjectId,
+    confirmed: &[Oid],
+) -> Result<Authorship> {
+    let authors = recorded_sources(repo, saved, tip)?;
+    let confirmed: BTreeSet<_> = confirmed.iter().copied().collect();
+    if !confirmed.is_subset(&authors.foreign_origins) {
+        return Err(Error::preflight(
+            "a confirmed commit is not a foreign origin of this saved Revision",
+        ));
+    }
+    if confirmed != authors.foreign_origins {
+        let missing: Vec<_> = authors
+            .foreign_origins
+            .difference(&confirmed)
+            .map(|id| id.hex())
+            .collect();
+        return Err(Error::repository(format!(
+            "the copied commit was never a Record of another Task, so who wrote it cannot be checked; explicitly confirm each foreign origin with --confirm-foreign-origin COMMIT: {}", missing.join(", ")
+        )));
+    }
+    Ok(authors)
+}
+
+fn recorded_sources(
+    repo: &gix::Repository,
+    saved: &Subject,
+    tip: gix::ObjectId,
+) -> Result<Authorship> {
     let known = (saved.occurrence, tip);
     if let Some(found) = memo(repo, |memo| memo.recorded.get(&known).cloned()) {
         return found.map_err(Error::repository);
@@ -2833,9 +2876,10 @@ fn reviewer_independence(
     saved: &Subject,
     state: gix::ObjectId,
     actor: &str,
+    foreign_origins: &[Oid],
 ) -> (Option<bool>, Option<String>, Vec<String>) {
     // one who holds the Task by now is no outsider, even if that came after the save
-    let found = recorded_authors(repo, saved, state).and_then(|mut authors| {
+    let found = vote_authors(repo, saved, state, foreign_origins).and_then(|mut authors| {
         authors
             .actors
             .extend(taken_over_by(repo, &saved.task_name, state)?);
@@ -2953,6 +2997,7 @@ pub(crate) fn finish(
     reason: &str,
     revision: Option<&str>,
     session: Option<&str>,
+    confirmed: &[String],
 ) -> Result<Vote> {
     use crate::task_storage::{ReviewEvent, ReviewPayload};
     if actor == "unknown" || !crate::change::claim::valid_agent(actor) {
@@ -2962,6 +3007,23 @@ pub(crate) fn finish(
         return Err(Error::preflight(
             "provide a vote from -2 to +2 and a reason",
         ));
+    }
+    if !confirmed.is_empty() && value <= 0 {
+        return Err(Error::preflight("foreign origins require a positive vote"));
+    }
+    let foreign_origins: Vec<Oid> = confirmed
+        .iter()
+        .map(|name| {
+            let id = repo
+                .rev_parse_single(name.as_str())
+                .map_err(failure)?
+                .detach();
+            repo.find_commit(id).map_err(failure)?;
+            record_id(id)
+        })
+        .collect::<Result<_>>()?;
+    if foreign_origins.iter().collect::<BTreeSet<_>>().len() != foreign_origins.len() {
+        return Err(Error::preflight("confirm each foreign origin only once"));
     }
     let id = random_id().map_err(failure)?;
     let mut pinned_session = None;
@@ -2993,6 +3055,7 @@ pub(crate) fn finish(
                 value: saved_value,
                 reason: ref saved_reason,
                 independent: _,
+                foreign_origins: ref saved_origins,
             } = vote.payload
             else {
                 continue;
@@ -3000,6 +3063,7 @@ pub(crate) fn finish(
             if vote.actor != Actor::Declared(actor.into())
                 || saved_value != value
                 || saved_reason != reason
+                || saved_origins != &foreign_origins
             {
                 continue;
             }
@@ -3043,7 +3107,7 @@ pub(crate) fn finish(
                     .ok_or_else(|| Error::preflight("run stw init first"))?;
                 let saved = subject_at(repo, &reference, Some(state))?;
                 let (independent, reason, notes) =
-                    reviewer_independence(repo, &saved, state, actor);
+                    reviewer_independence(repo, &saved, state, actor, &foreign_origins);
                 let mut warnings = target_warnings(repo, &saved)?;
                 warnings.extend(notes);
                 if value == 2 {
@@ -3164,7 +3228,17 @@ pub(crate) fn finish(
             }
         }
         let (independent, independence_reason, notes) =
-            reviewer_independence(repo, &subject, state, actor);
+            reviewer_independence(repo, &subject, state, actor, &foreign_origins);
+        if !foreign_origins.is_empty() {
+            // A declaration cannot cover missing State history, a Task holder,
+            // or a source that is not actually foreign to this occurrence.
+            vote_authors(repo, &subject, state, &foreign_origins)?;
+            if independent != Some(true) {
+                return Err(Error::preflight(
+                    "only an independent reviewer may confirm a foreign origin",
+                ));
+            }
+        }
         warnings.extend(notes);
         if value == 2 {
             warnings.extend(standing_objections(repo, &rows, &subject, state, actor));
@@ -3192,6 +3266,7 @@ pub(crate) fn finish(
                     .iter()
                     .any(|holder| holder == actor)
                     .then_some(false),
+                foreign_origins: foreign_origins.clone(),
             },
         };
         if append_once(repo, old, rows.len() + 1, &event)? {

@@ -1537,6 +1537,9 @@ Options:
       --vote <VOTE>
           Record an explicit value from -2 to +2
 
+      --confirm-foreign-origin <COMMIT>
+          Confirm a copied commit that never belonged to a Task; repeat for each source and explain with --message
+
   -m, --message <MESSAGE>
           Reason for this vote
 

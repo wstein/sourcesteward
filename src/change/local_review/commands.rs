@@ -166,6 +166,9 @@ pub(crate) enum Command {
         /// Record an explicit value from -2 to +2
         #[arg(long, allow_hyphen_values = true, conflicts_with_all = ["clear", "changes", "abstain"])]
         vote: Option<i64>,
+        /// Confirm a copied commit that never belonged to a Task; repeat for each source and explain with --message
+        #[arg(long, value_name = "COMMIT")]
+        confirm_foreign_origin: Vec<String>,
         /// Reason for this vote
         #[arg(short = 'm', long)]
         message: String,
@@ -339,8 +342,23 @@ fn event_line(event: &serde_json::Value) -> String {
             } else {
                 ""
             };
+            let origins = event["foreign_origins"]
+                .as_array()
+                .map(|origins| {
+                    origins
+                        .iter()
+                        .filter_map(|origin| origin["source"].as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default();
+            let origins = if origins.is_empty() {
+                String::new()
+            } else {
+                format!("; foreign origin confirmed: {origins}")
+            };
             format!(
-                "vote {id} {:+} [{independent}{withdrawn}] by {actor}: {}",
+                "vote {id} {:+} [{independent}{withdrawn}] by {actor}: {}{origins}",
                 event["value"].as_i64().unwrap_or(0),
                 text("reason")
             )
@@ -483,6 +501,7 @@ impl Command {
             changes,
             abstain,
             vote,
+            confirm_foreign_origin,
             message,
         } = &self
         {
@@ -507,6 +526,7 @@ impl Command {
                     message,
                     revision.as_deref(),
                     session.as_deref(),
+                    confirm_foreign_origin,
                 )?;
                 // An unknown independence cannot establish a direct CLEAR.
                 let clear = value == 2 && result.independent == Some(true);
