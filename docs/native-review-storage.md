@@ -80,7 +80,11 @@ finished it, and for each of its Records the contributors of what was applied in
 that Task before the Record first appears and of what the Record was taken from,
 followed through every Task behind those. A Record also counts where those
 Records were taken from that left the Task in the write that brought it, as an
-amendment, a new message, a rebase or a squash does. What is applied later never counts, and an own earlier Record put back
+amendment, a new message, a rebase or a squash does. Of these, only the ones
+with the same change count, if there are any. Otherwise those count that no
+other new Record repeats, and among them only the ones that share a file with the
+Record, unless none does. What is applied later never counts, and an own earlier
+Record put back
 adds nobody. Copies made with `stw record copy` are traced, also with
 `--no-commit` and across copies of copies. For work taken over with plain Git,
 only what can be shown counts: a Record with the same patch as a Record of
