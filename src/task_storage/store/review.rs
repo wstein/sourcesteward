@@ -2396,10 +2396,37 @@ impl Sources<'_> {
                 }
             }
         }
-        Ok(held
+        let parts: Vec<Oid> = held
             .into_iter()
             .filter(|(_, change)| left[change] > 0)
             .map(|(old, _)| old)
+            .collect();
+        // with several changed at once, one that shares no file with the Record is not part of it
+        let files = self.files_of(record)?;
+        let mut near = Vec::new();
+        for old in &parts {
+            if !self.files_of(*old)?.is_disjoint(&files) {
+                near.push(*old);
+            }
+        }
+        Ok(if near.is_empty() { parts } else { near })
+    }
+
+    fn files_of(&self, record: Oid) -> Result<BTreeSet<Vec<u8>>> {
+        let commit = self.repo.find_commit(object_id(record)?).map_err(failure)?;
+        let new = commit.tree().map_err(failure)?;
+        let old = match commit.parent_ids().next() {
+            Some(parent) => self
+                .repo
+                .find_commit(parent.detach())
+                .map_err(failure)?
+                .tree()
+                .map_err(failure)?,
+            None => self.repo.empty_tree(),
+        };
+        Ok(crate::patch_id::changed_files(self.repo, &old, &new)?
+            .into_iter()
+            .map(|file| file.path.to_vec())
             .collect())
     }
 

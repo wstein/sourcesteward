@@ -8952,3 +8952,44 @@ fn equal_changes_in_one_task_cannot_be_told_apart() {
         assert_outsider(&f, &revision);
     }
 }
+
+/// One autosquash changes cleo's own Record and her copy. Whoever takes her own one does not
+/// get the author of the copied one.
+#[test]
+fn two_fixups_at_once_do_not_share_their_origins() {
+    let f = Fixture::saved();
+    let (_, ada) = started_by(&f, "ada");
+    std::fs::write(ada.join("ada.txt"), "ada\n").unwrap();
+    f.run(&ada, "ada", &["add", "--", "ada.txt"]);
+    f.run(&ada, "ada", &["commit", "-m", "ada"]);
+    let written = f.git(&ada, &["rev-parse", "HEAD"]);
+    saved_by(&f, "ada", &ada);
+    let (_, cleo) = started_by(&f, "cleo");
+    std::fs::write(cleo.join("own.txt"), "own\n").unwrap();
+    f.run(&cleo, "cleo", &["add", "--", "own.txt"]);
+    f.run(&cleo, "cleo", &["commit", "-m", "own"]);
+    f.git(&cleo, &["status", "--porcelain"]);
+    f.run(&cleo, "cleo", &["record", "copy", &written]);
+    let own = f.git(&cleo, &["rev-parse", "HEAD~1"]);
+    let copy = f.git(&cleo, &["rev-parse", "HEAD"]);
+    for (file, target) in [("own.txt", &own), ("ada.txt", &copy)] {
+        std::fs::write(cleo.join(file), "more\n").unwrap();
+        f.git(&cleo, &["commit", "-qa", &format!("--fixup={target}")]);
+    }
+    let rebased = Command::new("git")
+        .current_dir(&cleo)
+        .env("GIT_SEQUENCE_EDITOR", "true")
+        .args(["rebase", "-q", "-i", "--autosquash", "HEAD~4"])
+        .output()
+        .unwrap();
+    assert!(rebased.status.success(), "{rebased:?}");
+    let first = f.git(&cleo, &["rev-parse", "HEAD~1"]);
+    saved_by(&f, "cleo", &cleo);
+    let (_, ben) = started_by(&f, "ben");
+    f.git(&ben, &["status", "--porcelain"]);
+    f.run(&ben, "ben", &["record", "copy", &first]);
+    let revision = saved_by(&f, "ben", &ben);
+    assert_contributor(&f, "cleo", &revision);
+    let vote = clear_by(&f, "ada", &revision);
+    assert_eq!(vote["independent"], true, "{vote}");
+}
