@@ -2,8 +2,9 @@
 
 [Source Steward 101](examples.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/) · [GitHub access](status-and-sync.md#github-access)
 
-These review commands cover Changes and pull requests. Independent review of a
-[saved Task Revision](working-model.md#tasks-on-main) is planned.
+These commands cover independent review of a [saved Task Revision](working-model.md#tasks-on-main)
+on `main`, as well as the earlier Change and pull request workflows. Task review and landing
+are available in development builds, but are not yet in a public release.
 
 ## Review a local Change
 

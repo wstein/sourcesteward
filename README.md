@@ -103,15 +103,15 @@ flowchart LR
 | Revision | A saved, immutable state of a Task. |
 | Topic | An ordered group of Tasks that can be integrated together. |
 | Stream | The authoritative history into which work is integrated. Enforcing an append-only history is planned. |
-| Work Item | A versioned description of the intended work, planned for the Task workflow. |
+| Work Item | A versioned description of the intended work, managed with `stw wi` on `main`. |
 
 ## Quick Start
 
-**Target workflow · partly implemented.** Use a disposable Git repository with an upstream.
+**Task workflow on `main`.** Use a disposable Git repository with an upstream.
 In its first clone, run `stw init` on `main` to register the default Stream.
 For a repository already registered elsewhere, see `stw init --help` before using another clone.
-Only the steps below marked `on main` are available in development builds. The author gives
-the saved Revision to an independent reviewer. The coordinator lands the approved Task.
+All steps below are available in development builds on `main`, but are not yet in a public release.
+The author gives the saved Revision to an independent reviewer. The coordinator lands the approved Task.
 
 ```sh
 # Author
@@ -136,7 +136,7 @@ For historical reference, see the [v0.7.0 documentation](https://github.com/wste
 
 ## Human and Agent Collaboration
 
-The planned Task workflow gives each author a separate worktree and each reviewer a
+The Task workflow on `main` gives each author a separate worktree and each reviewer a
 specific Revision to check. A coordinator can then compare the evidence with the project's
 review policy before landing. You choose how to run and coordinate the agents.
 Source Steward coordinates work, not workers.

@@ -266,7 +266,8 @@ For a later Revision, confirm the finding again in a review session of that Revi
 even when its fix Record is unchanged.
 
 An independent reviewer checks the exact saved Revision. Topics that land several Tasks
-together are planned. The [target workflow](https://github.com/wstein/sourcesteward#quick-start) marks each planned command.
+together are planned. The [quick start](https://github.com/wstein/sourcesteward#quick-start) shows
+the Task workflow available in development builds on `main`, before its first public release.
 
 
 ## The path of a Change

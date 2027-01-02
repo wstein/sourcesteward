@@ -15,11 +15,17 @@ agent added the test alongside the fix. The diff alone cannot tell you whether i
 The author can [finish and save the Task](working-model.md#tasks-on-main). The result is a
 Revision, an immutable version of the work.
 
-## What is planned
+## Review and land on main
 
-An independent reviewer will check that Revision. If the author then changes how the
-parser handles empty input, the earlier verdict will still describe the earlier behavior.
-The new behavior will need another review before integration under the review policy.
+An independent reviewer checks that Revision with `stw review start TASK/N` and records
+a vote with `stw review finish`. `stw review check TASK/N` shows whether its review
+requirements are fulfilled and names any missing points. `stw task land TASK` requires
+an effective independent approval of that saved Revision before it integrates the Task.
 
-The existing [Change review commands](review-and-watch.md#review-a-local-change)
-act on saved patch sets of Changes. They cannot approve a Task Revision.
+If the author changes how the parser handles empty input and saves another Revision,
+the earlier verdict still describes the earlier behavior. The new Revision needs its own review.
+Task review and landing are available in development builds on `main`, but are not yet
+in a public release. Landing several Tasks together in a Topic remains planned.
+
+The earlier [Change review commands](review-and-watch.md#review-a-local-change)
+act on saved patch sets of Changes; their verdicts do not approve Task Revisions.

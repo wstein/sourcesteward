@@ -73,7 +73,12 @@ instead select the session with `--session ID` on either command.
 The actor can
 withdraw a direct vote with `stw review withdraw VOTE -m REASON`; this appends a
 new event and leaves the original unchanged. `stw review status TASK/N --json`
-reads the Task's local private history after validating its saved bindings.
+reads the Task's local private history after validating its saved bindings. Its `check` field
+contains the same review decision and missing requirements as `stw review check TASK/N`,
+including `approved`, the counted `votes`, and all `missing` points. The text form
+`stw review status TASK/N` shows the events followed by that same decision and the
+next steps for any missing requirements. These review requirements are also used by
+Task landing; other landing conditions are checked separately.
 For an ID lookup, `--task TASK` on `address`, `withdraw`, or a finding
 withdrawal limits the search to that Task; replies use `--revision TASK/N`.
 A full ID can identify an event despite an unreadable unrelated Task, which is
