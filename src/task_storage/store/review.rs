@@ -1419,28 +1419,6 @@ pub(crate) struct Vote {
     pub(crate) warnings: Vec<String>,
 }
 
-/// Verify that an Address's State is on the current first-parent State history.
-fn contains_state(
-    repo: &gix::Repository,
-    mut current: gix::ObjectId,
-    pinned: gix::ObjectId,
-) -> Result<bool> {
-    let boundary = crate::repo::shallow_boundary(repo).map_err(failure)?;
-    loop {
-        if current == pinned {
-            return Ok(true);
-        }
-        if boundary.contains(&current) {
-            return Err(Error::repository("incomplete State history"));
-        }
-        let commit = repo.find_commit(current).map_err(failure)?;
-        let Some(previous) = commit.parent_ids().next().map(|id| id.detach()) else {
-            return Ok(false);
-        };
-        current = previous;
-    }
-}
-
 /// Re-establish the fix Task and reviewer independence from the Address's pinned State.
 fn confirmation_proof(
     repo: &gix::Repository,
@@ -1464,7 +1442,11 @@ fn confirmation_proof(
         return Err(Error::repository("Address does not match finding"));
     }
     let pinned = gix::ObjectId::from_hex(pinned.hex().as_bytes()).map_err(failure)?;
-    if !contains_state(repo, state, pinned)? {
+    // the Address's State must be on the current first-parent State history
+    if !index_at(repo, finding.repository, state)?
+        .states
+        .contains(&pinned)
+    {
         return Err(Error::repository(
             "Address State is not in this State history",
         ));
@@ -1743,6 +1725,67 @@ struct Match {
     actors: BTreeSet<String>,
 }
 
+/// What has already been read of State histories. Everything here follows from
+/// the object IDs in its key, so it stays valid; it is dropped for another
+/// repository, and when it has grown over several State tips.
+#[derive(Default)]
+struct Memo {
+    repository: std::path::PathBuf,
+    indexes: BTreeMap<gix::ObjectId, Rc<Index>>,
+    holders: BTreeMap<(String, gix::ObjectId), Authorship>,
+    authors: BTreeMap<(String, gix::ObjectId, gix::ObjectId), Kept>,
+    recorded: BTreeMap<(Id, gix::ObjectId), Kept>,
+}
+
+type Kept = std::result::Result<Authorship, String>;
+
+thread_local! {
+    static MEMO: RefCell<Memo> = RefCell::default();
+}
+
+fn memo<T>(repo: &gix::Repository, read: impl FnOnce(&mut Memo) -> T) -> T {
+    MEMO.with(|memo| {
+        let mut memo = memo.borrow_mut();
+        if memo.repository != repo.git_dir() || memo.indexes.len() > 4 {
+            *memo = Memo {
+                repository: repo.git_dir().to_owned(),
+                ..Memo::default()
+            };
+        }
+        read(&mut memo)
+    })
+}
+
+fn index_at(repo: &gix::Repository, repository: Id, tip: gix::ObjectId) -> Result<Rc<Index>> {
+    if let Some(index) = memo(repo, |memo| memo.indexes.get(&tip).cloned()) {
+        if index.repository != repository {
+            return Err(Error::repository("repository identity changed"));
+        }
+        return Ok(index);
+    }
+    let index = Rc::new(Index::read(repo, repository, tip)?);
+    memo(repo, |memo| memo.indexes.insert(tip, index.clone()));
+    Ok(index)
+}
+
+/// The entries of a State tree that say anything about the Task `name`.
+fn task_entries(tree: &gix::Tree<'_>, name: &str) -> Result<[Option<gix::ObjectId>; 5]> {
+    let mut entries = [None; 5];
+    for (entry, path) in entries.iter_mut().zip([
+        format!("tasks/{}/{name}.cbor", &name[..2]),
+        format!("claims/{name}.json"),
+        format!("finished/{name}"),
+        format!("revisions/{name}"),
+        format!("origins/{name}"),
+    ]) {
+        *entry = tree
+            .lookup_entry_by_path(path.as_str())
+            .map_err(failure)?
+            .map(|found| found.object_id());
+    }
+    Ok(entries)
+}
+
 /// Read all holders and Finish actors from the first-parent State history.
 
 fn task_holders(
@@ -1754,6 +1797,10 @@ fn task_holders(
     tip: gix::ObjectId,
 ) -> Result<Authorship> {
     use super::events::Action;
+    let known = (name.to_owned(), tip);
+    if let Some(found) = memo(repo, |memo| memo.holders.get(&known).cloned()) {
+        return Ok(found);
+    }
     let boundary = crate::repo::shallow_boundary(repo).map_err(failure)?;
     let mut authors = Authorship::default();
     let mut current = tip;
@@ -1770,6 +1817,7 @@ fn task_holders(
             {
                 return Err(Error::repository("incomplete Task history"));
             }
+            memo(repo, |memo| memo.holders.insert(known, authors.clone()));
             return Ok(authors);
         };
         let older = repo
@@ -1777,6 +1825,10 @@ fn task_holders(
             .map_err(failure)?
             .tree()
             .map_err(failure)?;
+        if task_entries(&older, name)? == task_entries(&newer, name)? {
+            current = previous;
+            continue;
+        }
         let old_origins = task_origins(&older, name)?;
         let new_origins = task_origins(&newer, name)?;
         if old_origins
@@ -1870,6 +1922,7 @@ struct TaskIdentity<'a> {
 /// One pass over the State history up to one tip: where each Record, copy origin and
 /// applied source first appears.
 struct Index {
+    repository: Id,
     /// Patch ID to the Records that have it; read on the first comparison.
     patches: OnceCell<BTreeMap<gix::ObjectId, Vec<Oid>>>,
     /// Oldest first.
@@ -1899,6 +1952,7 @@ impl Index {
         }
         states.reverse();
         let mut index = Self {
+            repository,
             patches: OnceCell::new(),
             states,
             tasks: BTreeMap::new(),
@@ -2319,7 +2373,26 @@ fn task_authors_at(
     cutoff: gix::ObjectId,
     observed: gix::ObjectId,
 ) -> Result<Authorship> {
-    let index = Rc::new(Index::read(repo, owner.repository, observed)?);
+    let known = (owner.name.to_owned(), cutoff, observed);
+    if let Some(found) = memo(repo, |memo| memo.authors.get(&known).cloned()) {
+        return found.map_err(Error::repository);
+    }
+    let found = read_authors(repo, owner, cutoff, observed);
+    let kept = match &found {
+        Ok(authors) => Ok(authors.clone()),
+        Err(error) => Err(error.to_string()),
+    };
+    memo(repo, |memo| memo.authors.insert(known, kept));
+    found
+}
+
+fn read_authors(
+    repo: &gix::Repository,
+    owner: TaskIdentity<'_>,
+    cutoff: gix::ObjectId,
+    observed: gix::ObjectId,
+) -> Result<Authorship> {
+    let index = index_at(repo, owner.repository, observed)?;
     let at = index.position(cutoff)?;
     let mut sources = Sources {
         repo,
@@ -2343,28 +2416,45 @@ fn recorded_authors(
     saved: &Subject,
     tip: gix::ObjectId,
 ) -> Result<Authorship> {
+    let known = (saved.occurrence, tip);
+    if let Some(found) = memo(repo, |memo| memo.recorded.get(&known).cloned()) {
+        return found.map_err(Error::repository);
+    }
+    let found = authors_at_save(repo, saved, tip);
+    let kept = match &found {
+        Ok(authors) => Ok(authors.clone()),
+        Err(error) => Err(error.to_string()),
+    };
+    memo(repo, |memo| memo.recorded.insert(known, kept));
+    found
+}
+
+fn authors_at_save(
+    repo: &gix::Repository,
+    saved: &Subject,
+    tip: gix::ObjectId,
+) -> Result<Authorship> {
     use super::events::Action;
-    let boundary = crate::repo::shallow_boundary(repo).map_err(failure)?;
-    let mut current = tip;
-    loop {
-        if boundary.contains(&current) {
-            return Err(Error::repository("incomplete State history"));
-        }
-        let commit = repo.find_commit(current).map_err(failure)?;
-        let newer = commit.tree().map_err(failure)?;
-        if registered(&newer).map_err(failure)?.repository != saved.repository {
-            return Err(Error::repository("repository identity changed"));
-        }
-        let previous = commit
-            .parent_ids()
-            .next()
-            .map(|id| id.detach())
-            .ok_or_else(|| Error::repository("saved Revision has no State history"))?;
-        let older = repo
-            .find_commit(previous)
+    let index = index_at(repo, saved.repository, tip)?;
+    let path = format!("revisions/{}", saved.task_name);
+    let tree_of = |state: gix::ObjectId| -> Result<gix::Tree<'_>> {
+        repo.find_commit(state)
             .map_err(failure)?
             .tree()
-            .map_err(failure)?;
+            .map_err(failure)
+    };
+    let revisions = |tree: &gix::Tree<'_>| -> Result<Option<gix::ObjectId>> {
+        Ok(tree
+            .lookup_entry_by_path(path.as_str())
+            .map_err(failure)?
+            .map(|entry| entry.object_id()))
+    };
+    for position in (1..index.states.len()).rev() {
+        let (previous, current) = (index.states[position - 1], index.states[position]);
+        let (older, newer) = (tree_of(previous)?, tree_of(current)?);
+        if revisions(&older)? == revisions(&newer)? {
+            continue;
+        }
         let changes = super::events::compare(
             repo,
             previous,
@@ -2392,8 +2482,8 @@ fn recorded_authors(
             };
             return task_authors_at(repo, owner, current, tip);
         }
-        current = previous;
     }
+    Err(Error::repository("saved Revision has no State history"))
 }
 
 fn reviewer_independence(
