@@ -1060,12 +1060,13 @@ pub fn run(
     out: &mut dyn Output,
     pace: &mut dyn Pace,
 ) -> Result<u8, WatchError> {
-    let (mut core, report) = Core::open_checked(dir, limits.baseline, out, |state| {
-        if limits.baseline && state.applied_seq == state.printed_seq {
-            return Ok(());
-        }
-        check_selection(state, config)
-    })?;
+    let (mut core, _, replay) =
+        Core::open_checked(dir, limits.baseline, out, config.tasks, |state| {
+            if limits.baseline && state.applied_seq == state.printed_seq {
+                return Ok(());
+            }
+            check_selection(state, config)
+        })?;
     if core.baseline {
         // Unlike a poll of current values, the Task journal records the
         // exact cursor, including how far an interrupted commit got.
@@ -1091,15 +1092,13 @@ pub fn run(
     }
     // Core::open reprints unacknowledged lines before the first poll. A
     // transient event can be present only there, even within a partial step.
-    let replay_hit = if config.tasks && report.reprinted > 0 && !limits.until.is_empty() {
-        let replay = core.journal.after(core.tail() - report.reprinted)?;
-        limits
+    let replay_hit = config.tasks
+        && !replay.is_empty()
+        && limits
             .until
             .iter()
-            .any(|entry| entry.met(&replay, &core.state))
-    } else {
-        false
-    };
+            .any(|entry| entry.met(&replay, &core.state));
+    drop(replay);
     let started = pace.now_secs();
     let mut last_event = started;
     loop {

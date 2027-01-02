@@ -116,6 +116,30 @@ fn task_watch_replays_an_unconfirmed_first_inbox_after_a_closed_pipe() {
 }
 
 #[test]
+fn task_watch_reprints_unconfirmed_messages_without_a_state_file() {
+    let repo = Repo::new();
+    for workspace in [false, true] {
+        let agent = format!("lost{workspace}");
+        repo.run(&["message", "send", "--to", &agent, "-m", "never printed"]);
+        let (dir, mut first) = interrupted_task_poll(&repo, workspace, "--json");
+        fail_task_output(first.args(["--for", &agent, "--once"]));
+        assert!(std::fs::read_to_string(dir.join("journal.jsonl"))
+            .unwrap()
+            .contains("never printed"));
+        std::fs::remove_file(dir.join("state.json")).unwrap();
+        let retry = || {
+            let (_, mut watch) = interrupted_task_poll(&repo, workspace, "--json");
+            let result = watch.args(["--for", &agent, "--once"]).output().unwrap();
+            assert!(result.status.success(), "{result:?}");
+            String::from_utf8(result.stdout).unwrap()
+        };
+        let printed = retry();
+        assert!(printed.contains("never printed"), "{workspace}: {printed}");
+        assert!(retry().is_empty());
+    }
+}
+
+#[test]
 fn task_watch_rejects_another_reader_before_printing_pending_events() {
     let repo = Repo::new();
     let task = repo.run(&["task", "create", "alternate selection"]);
@@ -201,6 +225,7 @@ fn task_watch_distinguishes_a_module_named_like_the_workspace_root() {
     }
     assert!(watch().is_empty());
     std::fs::remove_file(repo.1.path().join("task-cursor/state.json")).unwrap();
+    assert_eq!(watch(), events);
     assert!(watch().is_empty());
 }
 
@@ -406,6 +431,11 @@ fn task_watch_workspace_keeps_each_repository_cursor_through_a_read_error() {
     assert!(later.iter().all(|e| e["repo"] == "module"), "{later:?}");
     assert!(watch().is_empty());
     std::fs::remove_file(repo.1.path().join("task-cursor/state.json")).unwrap();
+    let messages: Vec<_> = broken
+        .into_iter()
+        .filter(|e| e["kind"] == "message-posted")
+        .collect();
+    assert_eq!(watch(), messages);
     assert!(watch().is_empty());
 }
 
@@ -760,10 +790,7 @@ fn task_watch_filtered_replay_keeps_seen_messages() {
     assert_eq!(current[0]["details"]["detail"]["text"], "current");
     std::fs::remove_file(repo.1.path().join("task-cursor/state.json")).unwrap();
     let replay = watch();
-    assert!(
-        replay.iter().all(|e| e["kind"] == "task-snapshot"),
-        "{replay:?}"
-    );
+    assert_eq!(replay, current);
     assert!(watch().is_empty());
 }
 

@@ -177,7 +177,8 @@ impl Core {
         baseline: bool,
         out: &mut dyn Output,
     ) -> Result<(Core, OpenReport), WatchError> {
-        Self::open_checked(dir, baseline, out, |_| Ok(()))
+        Self::open_checked(dir, baseline, out, false, |_| Ok(()))
+            .map(|(core, report, _)| (core, report))
     }
 
     /// Check the state under its lock, including journalled transitions
@@ -186,8 +187,9 @@ impl Core {
         dir: &Path,
         baseline: bool,
         out: &mut dyn Output,
+        recover_messages: bool,
         check: impl FnOnce(&State) -> Result<(), WatchError>,
-    ) -> Result<(Core, OpenReport), WatchError> {
+    ) -> Result<(Core, OpenReport, Vec<Event>), WatchError> {
         ensure_state_dir(dir)?;
         let lock = lock::acquire(dir)?;
         let journal = Journal::open(dir)?;
@@ -237,9 +239,13 @@ impl Core {
             lock: Some(lock),
             broken: false,
         };
+        let replay_messages = lost && recover_messages && !baseline;
         if lost {
-            // The journal rebuilt the counters; the observed truth is unknown: baseline silently.
-            core.state.printed_seq = tail;
+            // A Task message cannot be reconstructed by polling State. Keep
+            // the unknown output position pending until printing succeeds.
+            if !replay_messages {
+                core.state.printed_seq = tail;
+            }
             core.state.repos = None;
             core.state.skipped.clear();
             core.baseline = true;
@@ -249,17 +255,24 @@ impl Core {
             save_state(dir, &core.state)?;
             out.after(Step::ReplayState)?;
         }
-        let pending = core.journal.after(core.state.printed_seq)?;
+        let pending = if replay_messages {
+            events
+                .into_iter()
+                .filter(|ev| ev.kind() == event::Kind::MessagePosted)
+                .collect()
+        } else {
+            core.journal.after(core.state.printed_seq)?
+        };
         for (i, ev) in pending.iter().enumerate() {
             out.print(ev)?;
             out.after(Step::ReplayPrint(i + 1))?;
         }
         report.reprinted = pending.len() as u64;
-        if !pending.is_empty() {
+        if core.state.printed_seq != tail {
             core.state.printed_seq = tail;
             save_state(dir, &core.state)?;
         }
-        Ok((core, report))
+        Ok((core, report, pending))
     }
 
     /// `seq` of the last journalled event.
