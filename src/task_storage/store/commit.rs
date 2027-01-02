@@ -1274,6 +1274,35 @@ impl Active {
         Ok((path, bytes))
     }
 
+    /// Remember that the changes of `source` were put into the worktree of this
+    /// Task without a commit, so that its contributors stay known.
+    pub(crate) fn note_applied(
+        &self,
+        repo: &gix::Repository,
+        top: &Path,
+        source: ObjectId,
+    ) -> Result<()> {
+        let path = format!("applied/{}/{source}.json", self.id);
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "kind": "applied from",
+            "source": source.to_string(),
+        }))
+        .map_err(refusal)?;
+        for attempt in 0..32 {
+            let current = self.latest(repo, top)?;
+            let tree = repo.find_commit(current)?.tree()?;
+            if tree.lookup_entry_by_path(&path).map_err(refusal)?.is_some() {
+                return Ok(());
+            }
+            let entry = (path.clone(), bytes.clone());
+            if publish(repo, Some(current), &tree, [entry], "apply Record")? {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2 + attempt));
+        }
+        Err(contention(repo))
+    }
+
     /// Only the last own Record above the target Stream can be replaced.
     pub(crate) fn require_replacement(
         &self,

@@ -149,7 +149,19 @@ fn record_copy_without_commit_applies_changes_but_never_moves_head_or_task() {
     let oid = r.git(&["rev-parse", "main"]);
     r.run(&["record", "copy", &oid, "--no-commit"]);
     assert_eq!(r.git(&["rev-parse", "HEAD"]), old);
-    assert_eq!(r.git(&["rev-parse", "refs/stw/v2/state"]), metadata);
+    // The only State change remembers where the applied changes came from.
+    let written = r.git(&[
+        "diff-tree",
+        "-r",
+        "--name-only",
+        &metadata,
+        "refs/stw/v2/state",
+    ]);
+    assert!(
+        written.starts_with("applied/") && written.ends_with(&format!("/{oid}.json")),
+        "{written}"
+    );
+    assert_eq!(written.lines().count(), 1, "{written}");
     assert_eq!(std::fs::read(r.0.join("copied")).unwrap(), b"first");
 
     r.file("copied", "changed");

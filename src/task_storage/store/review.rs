@@ -1867,8 +1867,8 @@ struct TaskIdentity<'a> {
     name: &'a str,
 }
 
-/// One pass over the State history up to one tip: where each Record and
-/// copy origin first appears.
+/// One pass over the State history up to one tip: where each Record, copy origin and
+/// applied source first appears.
 struct Index {
     /// Patch ID to the Records that have it; read on the first comparison.
     patches: OnceCell<BTreeMap<gix::ObjectId, Vec<Oid>>>,
@@ -1878,6 +1878,7 @@ struct Index {
     /// Record to the Tasks that held it, with the first State that did.
     records: BTreeMap<Oid, BTreeMap<String, usize>>,
     origins: BTreeMap<(String, Oid), usize>,
+    applied: BTreeMap<(String, gix::ObjectId), usize>,
 }
 
 impl Index {
@@ -1903,6 +1904,7 @@ impl Index {
             tasks: BTreeMap::new(),
             records: BTreeMap::new(),
             origins: BTreeMap::new(),
+            applied: BTreeMap::new(),
         };
         // an entry that an older State had is not read again
         let mut seen = BTreeSet::new();
@@ -1947,10 +1949,17 @@ impl Index {
                     .strip_suffix(".json")
                     .and_then(|hex| gix::ObjectId::from_hex(hex.as_bytes()).ok())
                     .ok_or_else(|| Error::repository("invalid copy origin name"))?;
-                index
-                    .origins
-                    .entry((name.to_owned(), record_id(object)?))
-                    .or_insert(position);
+                if folder == "origins" {
+                    index
+                        .origins
+                        .entry((name.to_owned(), record_id(object)?))
+                        .or_insert(position);
+                } else {
+                    index
+                        .applied
+                        .entry((name.to_owned(), object))
+                        .or_insert(position);
+                }
             }
         }
         Ok(index)
@@ -1975,7 +1984,7 @@ fn object_id(record: Oid) -> Result<gix::ObjectId> {
     gix::ObjectId::from_hex(record.hex().as_bytes()).map_err(failure)
 }
 
-/// The files of `tasks` and `origins` that no older State had, as
+/// The files of `tasks`, `origins` and `applied` that no older State had, as
 /// (folder, path below it, blob).
 fn changed_files(
     repo: &gix::Repository,
@@ -1983,7 +1992,7 @@ fn changed_files(
     seen: &mut BTreeSet<(String, gix::ObjectId)>,
 ) -> Result<Vec<(&'static str, String, gix::ObjectId)>> {
     let mut files = Vec::new();
-    for folder in ["tasks", "origins"] {
+    for folder in ["tasks", "origins", "applied"] {
         let Some(root) = tree.lookup_entry_by_path(folder).map_err(failure)? else {
             continue;
         };
@@ -2088,6 +2097,17 @@ impl Sources<'_> {
             .collect();
         for record in records {
             self.taken_from(name, record, at)?;
+        }
+        let applied: Vec<(gix::ObjectId, usize)> = self
+            .index
+            .applied
+            .iter()
+            .filter(|((task, _), position)| task == name && **position <= at)
+            .map(|((_, source), position)| (*source, *position))
+            .collect();
+        for (source, position) in applied {
+            self.source(name, record_id(source)?, position, at)
+                .map_err(|error| Error::repository(format!("applied {source}: {error}")))?;
         }
         Ok(())
     }
@@ -2276,6 +2296,11 @@ impl Sources<'_> {
     fn took_over(&self, task: &str, record: Oid, patch: Option<gix::ObjectId>) -> Result<bool> {
         if self.index.origins.contains_key(&(task.to_owned(), record)) {
             return Ok(true);
+        }
+        for (_, source) in self.index.applied.keys().filter(|(own, _)| own == task) {
+            if patch_of(self.repo, record_id(*source)?)? == patch {
+                return Ok(true);
+            }
         }
         Ok(false)
     }

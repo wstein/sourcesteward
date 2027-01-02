@@ -7784,6 +7784,73 @@ fn own_git_work_stays_independent_of_other_tasks() {
     assert_eq!(vote["independent"], true, "{vote}");
 }
 
+/// `second` puts the fixture Record into its checkout without a commit.
+fn applied_without_commit(plain_git: bool) {
+    let f = Fixture::saved();
+    let (_, tree) = started_by(&f, "second");
+    f.run(&tree, "second", &["record", "copy", &f.head, "--no-commit"]);
+    // changed before the commit, so only the remembered source tells
+    std::fs::write(tree.join("README.md"), "after, edited\n").unwrap();
+    f.run(&tree, "second", &["add", "--", "README.md"]);
+    if plain_git {
+        f.git(&tree, &["commit", "-a", "-m", "applied"]);
+    } else {
+        f.run(&tree, "second", &["commit", "-m", "applied"]);
+    }
+    let revision = saved_by(&f, "second", &tree);
+    assert_contributor(&f, "author", &revision);
+    assert_outsider(&f, &revision);
+}
+
+#[test]
+fn a_record_applied_without_commit_counts_its_holders() {
+    applied_without_commit(false);
+}
+
+#[test]
+fn a_record_applied_then_committed_with_git_counts_its_holders() {
+    applied_without_commit(true);
+}
+
+#[test]
+fn who_wrote_an_applied_fix_cannot_confirm_its_finding() {
+    let (f, finding) = finding_fixture(Some("--blocking"));
+    let (_, helper) = started_by(&f, "helper");
+    std::fs::write(helper.join("fix.txt"), "fix\n").unwrap();
+    f.run(&helper, "helper", &["add", "--", "fix.txt"]);
+    f.run(&helper, "helper", &["commit", "-m", "the fix"]);
+    let fix = f.git(&helper, &["rev-parse", "HEAD"]);
+    reopen_review_task(&f);
+    f.run(
+        &f.author,
+        "author",
+        &["record", "copy", &fix, "--no-commit"],
+    );
+    std::fs::write(f.author.join("fix.txt"), "fix, edited\n").unwrap();
+    f.run(&f.author, "author", &["add", "--", "fix.txt"]);
+    f.run(&f.author, "author", &["commit", "-m", "address finding"]);
+    let id = finding["id"].as_str().unwrap();
+    f.run(
+        &f.author,
+        "author",
+        &["review", "address", id, "--commit", "HEAD"],
+    );
+    let next = saved_by(&f, "author", &f.author);
+    f.run(
+        &f.root,
+        "helper",
+        &["review", "start", &next, "--no-worktree"],
+    );
+    let refused = f.stw(&f.root, "helper", &["review", "resolve", id]);
+    assert!(!refused.status.success(), "{refused:?}");
+    f.run(
+        &f.root,
+        "outsider",
+        &["review", "start", &next, "--no-worktree"],
+    );
+    f.run(&f.root, "outsider", &["review", "resolve", id]);
+}
+
 /// The chain of copies is followed, and other copies in a source Task do not hide it.
 #[test]
 fn a_copy_of_a_copy_counts_both_holders() {
@@ -7921,4 +7988,25 @@ fn a_copy_of_a_commit_no_task_had_names_its_own_cause() {
             .contains("was never a Record of another Task"),
         "{vote}"
     );
+}
+
+#[test]
+fn a_recorded_copy_does_not_make_its_taker_a_contributor_of_the_source() {
+    for no_commit in [false, true] {
+        let f = Fixture::saved();
+        let (_, second) = started_by(&f, "second");
+        if no_commit {
+            f.run(
+                &second,
+                "second",
+                &["record", "copy", &f.head, "--no-commit"],
+            );
+            f.run(&second, "second", &["commit", "-m", "applied"]);
+        } else {
+            f.run(&second, "second", &["record", "copy", &f.head]);
+        }
+        saved_by(&f, "second", &second);
+        let vote = clear_by(&f, "second", &f.revision);
+        assert_eq!(vote["independent"], true, "{no_commit}: {vote}");
+    }
 }

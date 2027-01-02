@@ -293,7 +293,7 @@ pub(crate) fn apply(
         result
     };
     if no_commit {
-        task.check(repo, top)?;
+        task.note_applied(repo, top, source)?;
     } else {
         task.check_copy(repo, top, replacement, source)?;
     }
