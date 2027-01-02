@@ -715,6 +715,51 @@ fn sync_pin_restore_leaves_dirty_submodule_and_unrelated_loose_files() {
 }
 
 #[test]
+fn regression_nested_repository_blocks_restore_preview_and_apply() {
+    let d = diverged();
+    let nested = d.ws.join("nest");
+    std::fs::create_dir(&nested).unwrap();
+    std::fs::write(nested.join("file"), b"saved\n").unwrap();
+    d.w.git(&d.ws, &["add", "nest/file"]);
+    let oid = d.w.git(&d.ws, &["stash", "create"]);
+    let pin = "refs/stw/autostash/sync/stash-20261228T120000Z-010203040506";
+    d.w.git(&d.ws, &["update-ref", pin, &oid]);
+    d.w.git(&d.ws, &["reset", "--hard", "-q", "HEAD"]);
+    std::fs::create_dir(&nested).unwrap();
+    d.w.git(&nested, &["init", "-q"]);
+    std::fs::write(nested.join("keep"), b"nested work\n").unwrap();
+    let index = std::fs::read(d.ws.join(".git/index")).unwrap();
+    let preview = edits(&d, &["restore", pin, "--dry-run"], 0);
+    assert!(
+        preview["conflicts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p == "nest/"),
+        "{preview}"
+    );
+    let refused = edits(&d, &["restore", pin], 2);
+    assert_eq!(
+        refused["error"]["code"], "untracked-in-the-way",
+        "{refused}"
+    );
+    assert_eq!(
+        std::fs::read(nested.join("keep")).unwrap(),
+        b"nested work\n"
+    );
+    assert!(nested.join(".git").is_dir());
+    assert_eq!(std::fs::read(d.ws.join(".git/index")).unwrap(), index);
+    assert_eq!(d.w.git(&d.ws, &["rev-parse", pin]), oid);
+    std::fs::rename(&nested, d.ws.join("nest-backup")).unwrap();
+    edits(&d, &["restore", pin], 0);
+    assert_eq!(std::fs::read(nested.join("file")).unwrap(), b"saved\n");
+    assert_eq!(
+        std::fs::read(d.ws.join("nest-backup/keep")).unwrap(),
+        b"nested work\n"
+    );
+}
+
+#[test]
 fn sync_pin_restore_refuses_untracked_case_collision_without_writes() {
     let d = diverged();
     d.w.git(&d.ws, &["config", "core.ignorecase", "true"]);
