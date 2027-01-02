@@ -1004,7 +1004,7 @@ reopening, `--until-event task-finished:ID` is met only by the next finish. A ne
 state directory does not report a revision saved before it, and after a lost
 `state.json` a repeated message of an earlier save can end the wait. Therefore
 always compare the revision number of the event, or of `stw task show ID`, with
-the one you reviewed. A holder change, a reopening and a kind
+the one you reviewed. A holder change, a reopening, an abandonment and a kind
 without an ID require an event. The first snapshot skips earlier history.
 Use `--baseline` to start again at the current tip. JSON Lines is the default and `--json` selects it explicitly.
 
