@@ -1012,7 +1012,7 @@ Use `--baseline` to start again at the current tip. JSON Lines is the default an
 | --- | --- |
 | `task-created` | A new Task appears. |
 | `task-started` | A checkout acquires the claim of an unclaimed Task. |
-| `task-holder-changed` | The claim changes hands, appears or is released. |
+| `task-holder-changed` | The claim changes hands, appears or is released, or `stw task take` takes over a finished Task. |
 | `task-finished` | The Task has verified Finish evidence and no claim. |
 | `task-saved` | A saved revision receives a new number. |
 | `task-reopened` | A finished Task gets a claim again, by `stw task reopen`. It is not reported as started. |

@@ -50,6 +50,7 @@ The terms of `stw`, with links to further details where available. A term marked
   Enforcing an append-only history is **planned**.
 - **Stw-Id**: the commit trailer `Stw-Id: ID` that says which Change a commit belongs to.
   See [Which change a commit belongs to](worktrees-and-handoff.md#which-change-a-commit-belongs-to).
+- **take**: gives a started Task to another author, who then holds it: `stw task take`.
 - **Task**: the Records that belong together as one unit of work with a target Stream in a repository registered
   with `stw init`. A Record made with plain Git in the Task worktree is assigned to the Task only when `stw`
   takes it over, for example on the next successful `stw commit`.

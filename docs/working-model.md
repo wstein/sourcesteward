@@ -64,7 +64,7 @@ what `HEAD` holds. The message of the failed command says how to go back instead
 checkout of the repository. The Task gets its claim back in the checkout it was finished in, and `add`,
 `commit`, `amend`, `reword`, `record copy`, `task finish` and `task save` work there as before.
 
-- Only the author of the finish can reopen it.
+- Only the author of the finish can reopen it, or whoever took the Task over.
 - Records, saved Revisions, `HEAD` and the files of the checkout stay as they are. Reopening makes no Revision;
   finishing with `--save` makes the next one when the Records changed, and it is not reviewed by itself.
 - A landed Task, or one whose Records are all on the Stream, is refused: plan the rework as a new Task. When only
@@ -76,6 +76,21 @@ checkout of the repository. The Task gets its claim back in the checkout it was 
   [task-reopen.json](../schema/cli/1/task-reopen.json). On a Task that is open already it says so.
 
 If a reopen is interrupted, `stw status` in the checkout asks to run it again.
+
+### Take over a Task
+
+`stw task take ID` gives a running or a finished Task to the caller, for example when its author cannot go
+on. Run it in any checkout of the repository; the Task is always named.
+
+- The Task, its Records, its saved Revisions, its checkout and uncommitted changes stay as they are.
+- The earlier author cannot add or change Records of the Task with `stw` any more, nor reopen it; saving a
+  finished Task stays open to everyone. Plain Git still works in the checkout, and the next `stw` command of
+  the new holder takes over what `HEAD` holds.
+- A finished Task stays finished; open it again with `stw task reopen ID`.
+- `stw task show ID` lists the contributors: everyone who has held the Task, the present holder last.
+- A Task that has not been started, is abandoned or has landed is refused. A command that writes the Task is
+  waited for.
+- `--json` returns schema version 1: [task-take.json](../schema/cli/1/task-take.json).
 
 ### List and inspect Tasks
 
