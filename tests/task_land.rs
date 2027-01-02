@@ -181,22 +181,6 @@ fn local_work_in_the_way_stops_the_preview() {
 }
 
 #[test]
-fn a_repository_with_a_remote_does_not_land_locally() {
-    let r = Repo::new();
-    let done = r.done("one");
-    r.git(&["remote", "add", "origin", "/nonexistent"]);
-    let message = refusal(r.preview(&done.id));
-    assert!(
-        message.contains("has no upstream")
-            && message.contains("git branch --set-upstream-to=REMOTE/main main"),
-        "{message}"
-    );
-    r.git(&["config", "branch.main.remote", "origin"]);
-    let message = refusal(r.preview(&done.id));
-    assert!(message.contains("has an upstream"), "{message}");
-}
-
-#[test]
 fn without_an_approval_nothing_lands() {
     let r = Repo::new();
     let done = r.done("one");
@@ -877,4 +861,309 @@ fn a_reopen_preview_names_the_open_landing_like_the_reopen() {
             assert!(stderr.contains(&next), "{step} {args:?}: {stderr}");
         }
     }
+}
+
+impl Repo {
+    /// A bare repository beside this one as `origin`, with `main` mapped to it.
+    fn with_remote() -> (Self, PathBuf) {
+        let r = Self::new();
+        let bare = r.1.path().canonicalize().unwrap().join("origin.git");
+        git_in(
+            &r.0,
+            &["init", "--bare", "-b", "main", bare.to_str().unwrap()],
+        );
+        r.git(&["remote", "add", "origin", bare.to_str().unwrap()]);
+        r.git(&["push", "-u", "origin", "main"]);
+        (r, bare)
+    }
+
+    /// Someone else adds a commit on the remote.
+    fn overtake(&self, bare: &Path) -> String {
+        let other = self.1.path().join("other");
+        git_in(
+            self.1.path(),
+            &["clone", bare.to_str().unwrap(), other.to_str().unwrap()],
+        );
+        let who = [
+            "-c",
+            "user.name=Other",
+            "-c",
+            "user.email=other@example.test",
+        ];
+        git_in(
+            &other,
+            &[&who[..], &["commit", "--allow-empty", "-m", "theirs"]].concat(),
+        );
+        git_in(&other, &["push", "origin", "main"]);
+        git_in(&other, &["rev-parse", "HEAD"])
+    }
+}
+
+fn hook(bare: &Path, name: &str, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = bare.join("hooks").join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(&path, PermissionsExt::from_mode(0o755)).unwrap();
+}
+
+fn tip_of(bare: &Path) -> String {
+    git_in(bare, &["rev-parse", "main"])
+}
+
+/// A refusal leaves the Task as it was: finished, not landing, and both Streams where they were.
+fn untouched(r: &Repo, bare: &Path, id: &str, local: &str, remote: &str) {
+    assert_eq!((r.main(), tip_of(bare)), (local.into(), remote.into()));
+    let landing = format!("refs/stw/v2/state:landing/{id}.json");
+    let found = Command::new("git")
+        .current_dir(&r.0)
+        .args(["cat-file", "-e", &landing])
+        .output()
+        .unwrap();
+    assert!(!found.status.success(), "a landing stayed open");
+}
+
+#[test]
+fn a_remote_stream_is_landed_there_and_the_local_branch_follows() {
+    let (r, bare) = Repo::with_remote();
+    let done = r.done("one");
+    let outcome = r.land(&done.id, &Options::default()).unwrap();
+    assert_eq!(outcome.remote.as_deref(), Some("origin"));
+    assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+    assert_eq!(tip_of(&bare), done.head);
+    assert_eq!(r.main(), done.head);
+    assert_eq!(r.git(&["rev-parse", "origin/main"]), done.head);
+    assert!(r.0.join("one").exists());
+}
+
+#[test]
+fn landing_sends_the_records_of_the_stream_and_nothing_else() {
+    let (r, bare) = Repo::with_remote();
+    let (id, worktree) = r.start("a title nobody may see");
+    r.commit(&worktree, "one");
+    r.run(&worktree, &["task", "finish", "--save"]);
+    r.land(&id, &Options::default()).unwrap();
+    let refs = git_in(&bare, &["for-each-ref", "--format=%(refname)"]);
+    assert_eq!(refs, "refs/heads/main");
+    let sorted = |text: String| {
+        let mut lines: Vec<String> = text
+            .lines()
+            .map(|line| line.split(' ').next().unwrap().to_owned())
+            .collect();
+        lines.sort();
+        lines
+    };
+    let all = sorted(git_in(
+        &bare,
+        &[
+            "cat-file",
+            "--batch-all-objects",
+            "--batch-check=%(objectname)",
+        ],
+    ));
+    assert_eq!(
+        all,
+        sorted(git_in(&bare, &["rev-list", "--objects", "main"]))
+    );
+    for object in all {
+        let content = git_in(&bare, &["cat-file", "-p", &object]);
+        assert!(!content.contains("nobody may see"), "{content}");
+        assert!(!content.contains("lander"), "{content}");
+    }
+}
+
+#[test]
+fn a_preview_of_a_remote_landing_writes_nothing() {
+    let (r, bare) = Repo::with_remote();
+    let base = r.main();
+    let done = r.done("one");
+    let state = r.state();
+    assert_eq!(r.preview(&done.id).unwrap().new, done.head);
+    assert_eq!(r.state(), state);
+    untouched(&r, &bare, &done.id, &base, &base);
+}
+
+#[test]
+fn a_stream_that_moved_on_the_remote_is_out_of_date() {
+    let (r, bare) = Repo::with_remote();
+    let base = r.main();
+    let done = r.done("one");
+    let theirs = r.overtake(&bare);
+    for result in [r.preview(&done.id), r.land(&done.id, &Options::default())] {
+        let message = refusal(result);
+        assert!(
+            message.contains("out of date: origin/main is at"),
+            "{message}"
+        );
+    }
+    untouched(&r, &bare, &done.id, &base, &theirs);
+}
+
+#[test]
+fn a_local_stream_ahead_of_the_remote_does_not_land() {
+    let (r, bare) = Repo::with_remote();
+    let base = r.main();
+    let done = r.done("one");
+    r.git(&["commit", "--allow-empty", "-m", "only here"]);
+    let local = r.main();
+    let message = refusal(r.land(&done.id, &Options::default()));
+    assert!(
+        message.contains("holds Records that origin/main does not"),
+        "{message}"
+    );
+    untouched(&r, &bare, &done.id, &local, &base);
+}
+
+#[test]
+fn a_stream_without_a_mapping_does_not_land() {
+    let (r, bare) = Repo::with_remote();
+    let base = r.main();
+    let done = r.done("one");
+    r.git(&["branch", "--unset-upstream", "main"]);
+    let message = refusal(r.land(&done.id, &Options::default()));
+    assert!(
+        message.contains("--set-upstream-to=REMOTE/main main"),
+        "{message}"
+    );
+    untouched(&r, &bare, &done.id, &base, &base);
+}
+
+#[test]
+fn a_remote_that_is_not_one_place_or_a_shallow_history_is_refused() {
+    let (r, bare) = Repo::with_remote();
+    let base = r.main();
+    let done = r.done("one");
+    let url = bare.to_str().unwrap();
+    let land = || refusal(r.land(&done.id, &Options::default()));
+    r.git(&["config", "remote.origin.pushurl", "/elsewhere"]);
+    assert!(land().contains("is not one place"));
+    r.git(&["config", "remote.origin.pushurl", url]);
+    r.git(&["config", "--add", "remote.origin.pushurl", "/elsewhere"]);
+    assert!(land().contains("is not one place"));
+    r.git(&["config", "--unset-all", "remote.origin.pushurl"]);
+    std::fs::write(r.0.join(".git/shallow"), format!("{base}\n")).unwrap();
+    assert!(land().contains("shallow"));
+    untouched(&r, &bare, &done.id, &base, &base);
+}
+
+#[test]
+fn a_remote_without_atomic_pushes_is_named() {
+    let (r, bare) = Repo::with_remote();
+    let base = r.main();
+    let done = r.done("one");
+    git_in(&bare, &["config", "receive.advertiseAtomic", "false"]);
+    for result in [r.preview(&done.id), r.land(&done.id, &Options::default())] {
+        let message = refusal(result);
+        assert!(
+            message.contains("does not support atomic pushes"),
+            "{message}"
+        );
+    }
+    untouched(&r, &bare, &done.id, &base, &base);
+}
+
+#[test]
+fn a_refused_push_changes_nothing() {
+    let (r, bare) = Repo::with_remote();
+    let base = r.main();
+    let done = r.done("one");
+    hook(&bare, "pre-receive", "exit 1");
+    let message = refusal(r.land(&done.id, &Options::default()));
+    assert!(message.contains("the remote refused the push"), "{message}");
+    untouched(&r, &bare, &done.id, &base, &base);
+}
+
+#[test]
+fn a_push_that_someone_else_overtook_lands_nothing() {
+    let (r, bare) = Repo::with_remote();
+    let base = r.main();
+    let done = r.done("one");
+    let tree = git_in(&bare, &["rev-parse", "main^{tree}"]);
+    // While the push is received, the branch moves.
+    hook(
+        &bare,
+        "pre-receive",
+        &format!(
+            "unset GIT_QUARANTINE_PATH\n\
+             theirs=$(GIT_AUTHOR_NAME=o GIT_AUTHOR_EMAIL=o@x GIT_COMMITTER_NAME=o GIT_COMMITTER_EMAIL=o@x \
+             git commit-tree {tree} -p {base} -m theirs)\ngit update-ref refs/heads/main $theirs"
+        ),
+    );
+    let message = refusal(r.land(&done.id, &Options::default()));
+    assert!(message.contains("nothing was landed"), "{message}");
+    let theirs = tip_of(&bare);
+    assert!(theirs != base && theirs != done.head, "{theirs}");
+    untouched(&r, &bare, &done.id, &base, &theirs);
+}
+
+#[test]
+fn a_connection_lost_after_the_update_is_a_landing() {
+    let (r, bare) = Repo::with_remote();
+    let done = r.done("one");
+    hook(&bare, "post-receive", "kill -9 $PPID");
+    r.land(&done.id, &Options::default()).unwrap();
+    assert_eq!(tip_of(&bare), done.head);
+    assert_eq!(r.main(), done.head);
+}
+
+#[test]
+fn an_unknown_result_keeps_the_task_until_it_is_looked_up() {
+    let (r, bare) = Repo::with_remote();
+    let base = r.main();
+    let done = r.done("one");
+    let away = bare.with_extension("away");
+    hook(
+        &bare,
+        "post-receive",
+        &format!("mv '{}' '{}'", bare.display(), away.display()),
+    );
+    for result in [
+        r.land(&done.id, &Options::default()),
+        r.land(&done.id, &Options::default()),
+        r.preview(&done.id),
+    ] {
+        let message = refusal(result);
+        assert!(
+            message.contains("it is unknown whether origin/main has"),
+            "{message}"
+        );
+    }
+    assert_eq!(r.main(), base);
+    let refused = r.cmd(&r.0, &["task", "start", &done.id]);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("a landing of Task"), "{refused:?}");
+    std::fs::rename(&away, &bare).unwrap();
+    let outcome = r.land(&done.id, &Options::default()).unwrap();
+    assert!(outcome.resumed);
+    assert_eq!((r.main(), tip_of(&bare)), (done.head.clone(), done.head));
+}
+
+#[test]
+fn a_remote_landing_killed_around_the_push_is_settled_by_the_next_one() {
+    for (step, pushed) in [("land-review-held", false), ("land-pushed", true)] {
+        let (r, bare) = Repo::with_remote();
+        let base = r.main();
+        let done = r.done("one");
+        killed_at(&r, &done.id, step);
+        assert_eq!(tip_of(&bare) == done.head, pushed, "{step}");
+        assert_eq!(r.main(), base, "{step}");
+        let outcome = land_reviewed(&r, &done.id).unwrap();
+        assert_eq!(outcome.resumed, pushed, "{step}");
+        assert_eq!((r.main(), tip_of(&bare)), (done.head.clone(), done.head));
+    }
+}
+
+#[test]
+fn a_local_branch_that_cannot_follow_is_reported() {
+    let (r, bare) = Repo::with_remote();
+    let base = r.main();
+    let done = r.done("one");
+    std::fs::write(r.0.join("one"), "own work").unwrap();
+    let outcome = r.land(&done.id, &Options::default()).unwrap();
+    assert_eq!(outcome.warnings.len(), 1, "{:?}", outcome.warnings);
+    assert!(outcome.warnings[0].contains("the local main did not follow"));
+    assert_eq!((r.main(), tip_of(&bare)), (base, done.head));
+    assert_eq!(
+        std::fs::read_to_string(r.0.join("one")).unwrap(),
+        "own work"
+    );
 }

@@ -5,6 +5,9 @@ use crate::task_storage::{Lifecycle, Task};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+mod remote;
+use remote::{Failed, Remote};
+
 /// What an approval is asked for.
 pub struct Request {
     pub task: String,
@@ -49,6 +52,8 @@ pub struct Outcome {
     pub revision: u64,
     /// The full branch name of the Stream.
     pub branch: String,
+    /// The remote that has the Stream, none for a repository without a remote.
+    pub remote: Option<String>,
     pub old: String,
     pub new: String,
     pub records: Vec<String>,
@@ -69,6 +74,8 @@ struct Landing {
     revision: u64,
     occurrence: String,
     branch: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    remote: Option<Remote>,
     old: String,
     new: String,
     records: Vec<String>,
@@ -481,6 +488,7 @@ struct Plan {
     approval: Approval,
     /// The checkout of the Stream's branch, when there is one.
     checkout: Option<PathBuf>,
+    remote: Option<Remote>,
 }
 
 fn open_in(dir: &Path) -> Result<gix::Repository> {
@@ -491,35 +499,6 @@ fn open_in(dir: &Path) -> Result<gix::Repository> {
 
 fn commit_id(hex: &str) -> Result<gix::ObjectId> {
     gix::ObjectId::from_hex(hex.as_bytes()).map_err(refusal)
-}
-
-/// A repository with a remote has its Streams there. Landing only here would give two histories.
-fn require_local_authority(repo: &gix::Repository, branch: &str) -> Result<()> {
-    let names: Vec<String> = repo.remote_names().iter().map(|n| n.to_string()).collect();
-    if names.is_empty() {
-        return Ok(());
-    }
-    let short = branch.strip_prefix("refs/heads/").unwrap_or(branch);
-    let upstream = repo
-        .config_snapshot()
-        .string(format!("branch.{short}.remote").as_str())
-        .is_some();
-    let what = if upstream {
-        format!("the Stream {short} has an upstream")
-    } else {
-        format!(
-            "the Stream {short} has no upstream, but the repository has remotes ({})",
-            names.join(", ")
-        )
-    };
-    let way = if upstream {
-        String::new()
-    } else {
-        format!("; name the branch it belongs to with git branch --set-upstream-to=REMOTE/{short} {short}")
-    };
-    Err(Error::preflight(format!(
-        "{what}; this version cannot land on a remote and does not land only locally beside one{way}"
-    )))
 }
 
 /// The working trees that have `branch` checked out.
@@ -640,24 +619,88 @@ fn plan(repo: &gix::Repository, id: &str, approve: Approve<'_>) -> Result<Plan> 
         .find(|stream| stream.id == task.target)
         .ok_or_else(|| Error::preflight("the Stream of the Task is not registered"))?
         .branch;
-    require_local_authority(repo, &branch)?;
-    let tip = crate::repo::resolve(repo, &branch)
+    let remote = remote::authority(repo, &branch)?;
+    let local = crate::repo::resolve(repo, &branch)
         .ok_or_else(|| Error::preflight(format!("the Stream branch {branch} is missing")))?;
+    let (at, tip) = match &remote {
+        None => (branch.clone(), local),
+        Some(remote) => {
+            let at = remote::label(remote);
+            let tip = remote::tip(repo, remote)
+                .map_err(Error::preflight)?
+                .ok_or_else(|| {
+                    Error::preflight(format!("{at} is missing; push the Stream first"))
+                })?;
+            (at, tip)
+        }
+    };
     let base = commit_id(&manifest.base.hex())?;
     let head = commit_id(&manifest.head.hex())?;
-    if crate::repo::is_ancestor(repo, head, tip).map_err(refusal)? {
+    let there = match &remote {
+        None => crate::repo::is_ancestor(repo, head, tip).map_err(refusal)?,
+        Some(remote) => remote::holds(repo, remote, tip, head).map_err(Error::preflight)?,
+    };
+    if there {
         return Err(Error::preflight(format!(
-            "the Records of Task {id} are already on {branch}, but no landing is recorded; there is nothing to do"
+            "the Records of Task {id} are already on {at}, but no landing is recorded; there is nothing to do"
         )));
     }
     if tip != base {
         return Err(Error::preflight(format!(
-            "the base of Task {id} is out of date: {branch} is at {tip}, the saved Revision starts at {base}; \
-             bring the Task onto {branch}, finish it with stw task finish --save and get the new Revision reviewed"
+            "the base of Task {id} is out of date: {at} is at {tip}, the saved Revision starts at {base}; \
+             bring the Task onto {at}, finish it with stw task finish --save and get the new Revision reviewed"
         )));
     }
-    require_no_detached_work(repo, &branch)?;
-    let found = checkouts(repo, &branch);
+    let checkout = match &remote {
+        None => local_checkout(repo, &branch, head)?,
+        // The local branch follows the remote after the landing: it may lag, never lead.
+        Some(_) => {
+            if !crate::repo::is_ancestor(repo, local, base).map_err(refusal)? {
+                return Err(Error::preflight(format!(
+                    "{branch} holds Records that {at} does not; push or move them before landing"
+                )));
+            }
+            None
+        }
+    };
+    let approval = approve(&Request {
+        task: id.to_owned(),
+        revision: saved.number,
+        occurrence: key(saved.occurrence),
+        head: head.to_string(),
+    })
+    .map_err(Error::preflight)?;
+    if let Some(remote) = &remote {
+        remote::probe(repo, remote, &tip.to_string(), &head.to_string())?;
+    }
+    Ok(Plan {
+        outcome: Outcome {
+            task: id.to_owned(),
+            revision: saved.number,
+            branch,
+            remote: remote.as_ref().map(|remote| remote.name.clone()),
+            old: tip.to_string(),
+            new: head.to_string(),
+            records: manifest.records.iter().map(|r| r.hex()).collect(),
+            checks: Vec::new(),
+            resumed: false,
+            warnings: Vec::new(),
+        },
+        approval,
+        checkout,
+        remote,
+        subject: subject(&tree, id)?,
+    })
+}
+
+/// The one checkout of the Stream's branch, if it can follow to `head`.
+fn local_checkout(
+    repo: &gix::Repository,
+    branch: &str,
+    head: gix::ObjectId,
+) -> Result<Option<PathBuf>> {
+    require_no_detached_work(repo, branch)?;
+    let found = checkouts(repo, branch);
     if let Some(gone) = found.iter().find(|dir| !dir.is_dir()) {
         return Err(Error::preflight(format!(
             "{branch} is checked out in {}, which is missing; bring the folder back or run git worktree prune",
@@ -683,29 +726,7 @@ fn plan(repo: &gix::Repository, id: &str, approve: Approve<'_>) -> Result<Plan> 
             Error::preflight(format!("{} cannot follow the Stream: {e}", dir.display()))
         })?;
     }
-    let approval = approve(&Request {
-        task: id.to_owned(),
-        revision: saved.number,
-        occurrence: key(saved.occurrence),
-        head: head.to_string(),
-    })
-    .map_err(Error::preflight)?;
-    Ok(Plan {
-        outcome: Outcome {
-            task: id.to_owned(),
-            revision: saved.number,
-            branch,
-            old: tip.to_string(),
-            new: head.to_string(),
-            records: manifest.records.iter().map(|r| r.hex()).collect(),
-            checks: Vec::new(),
-            resumed: false,
-            warnings: Vec::new(),
-        },
-        approval,
-        checkout,
-        subject: subject(&tree, id)?,
-    })
+    Ok(checkout)
 }
 
 fn quoted(text: &str) -> String {
@@ -752,18 +773,32 @@ fn resume(repo: &gix::Repository, id: &str, dry_run: bool) -> Result<Option<Outc
         return Ok(None);
     }
     let new = commit_id(&landing.new)?;
-    // A Stream that cannot be read proves nothing: the record of the landing must stay.
-    let tip = crate::repo::resolve(repo, &landing.branch).ok_or_else(|| {
-        Error::preflight(format!(
-            "it is unknown whether {} has the Records of Task {id}: it cannot be read; restore the branch, then run \
-             stw task land {id} again",
-            landing.branch
-        ))
-    })?;
-    if !crate::repo::is_ancestor(repo, new, tip).map_err(refusal)? {
-        return Ok(None);
-    }
-    let warnings = left_behind(repo, &landing)?;
+    let warnings = match &landing.remote {
+        None => {
+            // A Stream that cannot be read proves nothing: the record of the landing must stay.
+            let tip = crate::repo::resolve(repo, &landing.branch).ok_or_else(|| {
+                Error::preflight(format!(
+                    "it is unknown whether {} has the Records of Task {id}: it cannot be read; restore the branch, then run \
+                     stw task land {id} again",
+                    landing.branch
+                ))
+            })?;
+            if !crate::repo::is_ancestor(repo, new, tip).map_err(refusal)? {
+                return Ok(None);
+            }
+            left_behind(repo, &landing)?
+        }
+        Some(remote) => {
+            if !remote::has(repo, remote, new).map_err(|why| unknown(id, remote, &why))? {
+                return Ok(None);
+            }
+            if dry_run {
+                Vec::new()
+            } else {
+                remote::follow(repo, remote, &landing.branch, new)
+            }
+        }
+    };
     if !dry_run {
         conclude(repo, id)?;
     }
@@ -771,6 +806,7 @@ fn resume(repo: &gix::Repository, id: &str, dry_run: bool) -> Result<Option<Outc
         task: id.to_owned(),
         revision: landing.revision,
         branch: landing.branch,
+        remote: landing.remote.map(|remote| remote.name),
         old: landing.old,
         new: landing.new,
         records: landing.records,
@@ -797,13 +833,15 @@ fn changed_here(
         .collect())
 }
 
-/// Fast-forward the Stream from exactly the old tip, with its checkout when it has one.
-fn move_stream(repo: &gix::Repository, plan: &Plan) -> std::result::Result<(), String> {
-    let branch = plan.outcome.branch.as_str();
-    let text = |error: Error| error.to_string();
-    let old = commit_id(&plan.outcome.old).map_err(text)?;
-    let new = commit_id(&plan.outcome.new).map_err(text)?;
-    match &plan.checkout {
+/// Fast-forward the local branch from exactly `old`, with its checkout when it has one.
+fn advance(
+    repo: &gix::Repository,
+    branch: &str,
+    old: gix::ObjectId,
+    new: gix::ObjectId,
+    checkout: Option<&PathBuf>,
+) -> std::result::Result<(), String> {
+    match checkout {
         Some(dir) => {
             let there = crate::repo::open(dir).map_err(|e| e.to_string())?;
             crate::sync::fast_forward::fast_forward_with(
@@ -842,22 +880,22 @@ fn move_stream(repo: &gix::Repository, plan: &Plan) -> std::result::Result<(), S
     }
 }
 
-/// A move that reports a failure says nothing about the Stream, so the caller reads it again: `now` is its tip. Only
-/// a Stream that is read and does not have the Records proves that nothing was landed and lets the record of the
-/// landing go. Otherwise the record stays, and the next landing of the Task finds out.
-fn failed_move(
-    repo: &gix::Repository,
-    plan: &Plan,
-    now: Option<gix::ObjectId>,
-    why: &str,
-) -> Error {
-    let (id, branch) = (&plan.outcome.task, &plan.outcome.branch);
+/// A move that reports a failure says nothing about the Stream, so the caller has read it again. Only a Stream that
+/// was read and does not have the Records proves that nothing was landed and lets the record of the landing go.
+/// Otherwise the record stays, and the next landing of the Task finds out.
+fn failed_move(repo: &gix::Repository, plan: &Plan, failed: Failed) -> Error {
+    let Failed { why, has } = failed;
+    let id = &plan.outcome.task;
+    let branch = plan
+        .remote
+        .as_ref()
+        .map_or_else(|| plan.outcome.branch.clone(), remote::label);
     let again = format!("run stw task land {id} again");
-    let read = || -> Result<(gix::ObjectId, gix::ObjectId, bool)> {
-        let (old, new) = (commit_id(&plan.outcome.old)?, commit_id(&plan.outcome.new)?);
-        let tip = now.ok_or_else(|| Error::repository("the Stream cannot be read"))?;
-        let has = crate::repo::is_ancestor(repo, new, tip).map_err(refusal)?;
-        Ok((old, new, has))
+    let read = || -> std::result::Result<(gix::ObjectId, gix::ObjectId, bool), String> {
+        let text = |error: Error| error.to_string();
+        let old = commit_id(&plan.outcome.old).map_err(text)?;
+        let new = commit_id(&plan.outcome.new).map_err(text)?;
+        Ok((old, new, has?))
     };
     match read() {
         Ok((old, new, false)) => {
@@ -886,6 +924,39 @@ fn failed_move(
             "it is unknown whether {branch} has the Records of Task {id}: {error}; {why}; {again} to find out"
         )),
     }
+}
+
+/// Bring the Records onto the Stream: on its remote, or here when there is none.
+fn move_stream(repo: &gix::Repository, plan: &Plan) -> std::result::Result<(), Failed> {
+    let branch = plan.outcome.branch.as_str();
+    let (old, new) = (&plan.outcome.old, &plan.outcome.new);
+    if let Some(remote) = &plan.remote {
+        return remote::push(repo, remote, old, new);
+    }
+    let here = || -> std::result::Result<(gix::ObjectId, gix::ObjectId), String> {
+        let text = |error: Error| error.to_string();
+        Ok((commit_id(old).map_err(text)?, commit_id(new).map_err(text)?))
+    };
+    let (old, new) = here().map_err(|why| Failed {
+        why,
+        has: Ok(false),
+    })?;
+    advance(repo, branch, old, new, plan.checkout.as_ref()).map_err(|why| {
+        let has = crate::repo::resolve(repo, branch)
+            .ok_or_else(|| "the Stream cannot be read".to_owned())
+            .and_then(|tip| {
+                crate::repo::is_ancestor(repo, new, tip).map_err(|error| error.to_string())
+            });
+        Failed { why, has }
+    })
+}
+
+fn unknown(id: &str, remote: &Remote, why: &str) -> Error {
+    Error::repository(format!(
+        "it is unknown whether {} has the Records of Task {id}: {why}; the Task stays as it is until \
+         stw task land {id} can look it up",
+        remote::label(remote)
+    ))
 }
 
 /// The approval of the command line. It does not read the reviews of a Task Revision yet, so it never approves.
@@ -952,7 +1023,7 @@ pub fn land_with(
     if crate::signals::stopped() {
         return Err(Error::repository("interrupted; nothing was landed"));
     }
-    let plan = ready;
+    let mut plan = ready;
     begin(&repo, actor, &plan)?;
     let held = match &plan.approval.review {
         Some((refname, tip)) => hold_review(&repo, id, refname, tip.as_deref()).map(Some),
@@ -966,12 +1037,15 @@ pub fn land_with(
         }
     };
     crate::journal::kill_point("land-review-held");
-    if let Err(why) = move_stream(&repo, &plan) {
-        let now = crate::repo::resolve(&repo, &plan.outcome.branch);
-        return Err(failed_move(&repo, &plan, now, &why));
+    if let Err(failed) = move_stream(&repo, &plan) {
+        return Err(failed_move(&repo, &plan, failed));
     }
     drop(reviews);
     crate::journal::kill_point("land-after-move");
+    if let Some(remote) = &plan.remote {
+        let new = commit_id(&plan.outcome.new)?;
+        plan.outcome.warnings = remote::follow(&repo, remote, &plan.outcome.branch, new);
+    }
     conclude(&repo, id)?;
     Ok(plan.outcome)
 }
@@ -990,6 +1064,7 @@ fn begin(repo: &gix::Repository, actor: &str, plan: &Plan) -> Result<()> {
         revision: outcome.revision,
         occurrence: key(occurrence),
         branch: outcome.branch.clone(),
+        remote: plan.remote.clone(),
         old: outcome.old.clone(),
         new: outcome.new.clone(),
         records: outcome.records.clone(),
@@ -1042,6 +1117,7 @@ mod tests {
                 task: "0".repeat(21),
                 revision: 1,
                 branch: "refs/heads/main".into(),
+                remote: None,
                 old: old.to_string(),
                 new: new.to_string(),
                 records: vec![new.to_string()],
@@ -1054,10 +1130,13 @@ mod tests {
                 review: None,
             },
             checkout: None,
+            remote: None,
         };
-        let said =
-            |now| failed_move(&repo, &plan, now, "the ref could not be put back").to_string();
-        assert!(said(Some(new)).contains("has the Records of Task"));
-        assert!(said(None).contains("it is unknown whether"));
+        let said = |has| {
+            let why = "the ref could not be put back".to_owned();
+            failed_move(&repo, &plan, Failed { why, has }).to_string()
+        };
+        assert!(said(Ok(true)).contains("has the Records of Task"));
+        assert!(said(Err("gone".into())).contains("it is unknown whether"));
     }
 }

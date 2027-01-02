@@ -97,7 +97,12 @@ fn upstream(r: &gix::Repository, root: &Path, name: &str) -> Result<(RemoteName,
 
 /// Keep the checked-out Stream's normal tracking ref current. Never honor a fetch
 /// destination in the local Stream or Task namespace, or follow a symbolic alias.
-fn track(r: &gix::Repository, name: &str, remote: &RemoteName, tip: ObjectId) -> Result<()> {
+pub(crate) fn track(
+    r: &gix::Repository,
+    name: &str,
+    remote: &RemoteName,
+    tip: ObjectId,
+) -> Result<()> {
     use gix::refs::transaction::PreviousValue;
     let tracking = repo::upstream_of(r, name);
     let Some(full) = tracking.full else {

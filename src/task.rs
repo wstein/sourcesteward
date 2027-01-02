@@ -87,7 +87,7 @@ pub(crate) enum Action {
     /// Fast-forward the Stream of a finished and saved Task to its Records.
     ///
     /// This version does not yet use the reviews of a Task Revision, so it refuses every Task for lack of an approval.
-    /// Only a repository without a remote lands. A check runs with /bin/sh in a temporary checkout of the commit.
+    /// With a remote the Stream lands there, by a push; the local branch follows. A check runs with /bin/sh in a temporary checkout of the commit.
     Land(LandArgs),
     /// Claim a planned Task and check out its current Stream tip in a new detached worktree.
     ///
@@ -321,6 +321,7 @@ pub(crate) fn land(args: &LandArgs) -> Result<u8> {
                     "task": outcome.task,
                     "revision": outcome.revision,
                     "stream": outcome.branch,
+                    "remote": outcome.remote,
                     "old": outcome.old,
                     "new": outcome.new,
                     "records": outcome.records,
@@ -339,6 +340,10 @@ pub(crate) fn land(args: &LandArgs) -> Result<u8> {
         .branch
         .strip_prefix("refs/heads/")
         .unwrap_or(&outcome.branch);
+    let stream = match &outcome.remote {
+        Some(remote) => format!("{stream} of {remote}"),
+        None => stream.to_owned(),
+    };
     let what = match (args.dry_run, outcome.resumed) {
         (true, false) => "would land",
         (true, true) => "would conclude the interrupted landing of",
