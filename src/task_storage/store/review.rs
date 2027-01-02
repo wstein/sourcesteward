@@ -1301,21 +1301,10 @@ pub(crate) struct Vote {
     pub(crate) warnings: Vec<String>,
 }
 
-fn blocks_clear(classifications: impl IntoIterator<Item = u64>, nit_limit: Option<usize>) -> bool {
-    let mut nits = 0usize;
-    for classification in classifications {
-        match classification {
-            3 => return true,
-            2 => {
-                nits += 1;
-                if nit_limit.is_some_and(|limit| nits > limit) {
-                    return true;
-                }
-            }
-            _ => {}
-        }
-    }
-    false
+fn blocks_clear(classifications: impl IntoIterator<Item = u64>) -> bool {
+    classifications
+        .into_iter()
+        .any(|classification| classification == 3)
 }
 
 fn release_review_checkout(
@@ -1538,7 +1527,7 @@ pub(crate) fn finish(
                     _ => None,
                 }
             });
-            if blocks_clear(classifications, None) {
+            if blocks_clear(classifications) {
                 return Err(Error::preflight("an open blocking finding prevents CLEAR"));
             }
         }
@@ -2456,28 +2445,13 @@ pub(crate) fn start(
 }
 
 #[cfg(test)]
-mod clear_limit_tests {
+mod clear_tests {
     use super::blocks_clear;
 
     #[test]
-    fn v06a_limit_is_inclusive() {
-        assert!(!blocks_clear([2, 2], Some(2)));
-    }
-
-    #[test]
-    fn v06b_info_is_not_a_nit() {
-        assert!(!blocks_clear([1], Some(0)));
-    }
-
-    #[test]
-    fn v06c_above_limit_refuses_clear() {
-        assert!(blocks_clear([2, 2, 2], Some(2)));
-    }
-
-    #[test]
-    fn absent_limit_does_not_remove_blocking_finding() {
-        assert!(!blocks_clear([2, 2, 2], None));
-        assert!(blocks_clear([3], None));
+    fn nits_and_information_do_not_remove_a_blocking_finding() {
+        assert!(!blocks_clear([1, 2, 2, 2]));
+        assert!(blocks_clear([1, 2, 3]));
     }
 }
 #[cfg(test)]
