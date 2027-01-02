@@ -2977,6 +2977,98 @@ fn effective_votes<'a>(
     latest
 }
 
+/// Approve only the exact saved subject and pin the private history that supplied its votes.
+pub(crate) fn approval(
+    repo: &gix::Repository,
+    request: &super::land::Request,
+) -> std::result::Result<super::land::Approval, String> {
+    use crate::task_storage::ReviewPayload;
+    let reference = format!("{}/{}", request.task, request.revision);
+    let refused = |why: String| format!("Revision {reference} has no effective approval: {why}");
+    let unreadable = |error: Error| {
+        refused(format!(
+            "cannot read the reviews: {error}; inspect them with stw review status {reference}"
+        ))
+    };
+    let state = snapshot(repo)
+        .map_err(|error| unreadable(failure(error)))?
+        .ok_or_else(|| refused("cannot read the reviews: repository State is missing".into()))?;
+    let saved = subject_at(repo, &reference, Some(state)).map_err(&unreadable)?;
+    if key(saved.occurrence) != request.occurrence || saved.manifest.head.hex() != request.head {
+        return Err(refused(
+            "the saved Revision changed while landing; retry stw task land".into(),
+        ));
+    }
+    // Read the tip first, then validate precisely that history. Landing holds this tip while moving the Stream.
+    let tip = task_tip(repo, &request.task).map_err(&unreadable)?;
+    let rows = task_history_at(repo, &request.task, tip, Some(state)).map_err(&unreadable)?;
+    let authors = recorded_authors(repo, &saved, state)
+        .map_err(|error| refused(format!("independence cannot be established: {error}")))?;
+    let latest = effective_votes(&rows, &saved);
+    for (actor, row) in &latest {
+        if let ReviewPayload::Vote {
+            value, independent, ..
+        } = row.payload
+        {
+            if value < 0 && independent != Some(false) && !authors.actors.contains(*actor) {
+                return Err(refused(format!(
+                    "{actor} holds {value} (vote {}); resolve it in a new Revision, or {actor} can run stw review withdraw {} -m REASON; \
+                     to save a new Revision without a code fix, run stw task reopen {}, stw reword -m MESSAGE, then stw task finish --save",
+                    key(row.id), key(row.id), request.task
+                )));
+            }
+        }
+    }
+    for (finding, _) in open_findings(repo, &rows, &saved, state) {
+        if matches!(
+            finding.payload,
+            ReviewPayload::Finding {
+                classification: 3,
+                ..
+            }
+        ) {
+            let id = key(finding.id);
+            return Err(refused(format!(
+                "finding {id} is open; its finder can run stw review resolve {id} --withdrawn --note REASON; \
+                 for an older finding whose fix is in this Revision run stw review start {reference}, then stw review resolve {id} in that session; \
+                 otherwise run stw task reopen {} (another holder first runs stw task take {}), fix it, \
+                 stw task finish --save, stw review address {id} --commit RECORD, then review the new Revision and run stw review resolve {id} in that session",
+                request.task, request.task
+            )));
+        }
+    }
+    let mut votes = Vec::new();
+    let mut contributors = Vec::new();
+    for (actor, row) in latest {
+        if let ReviewPayload::Vote {
+            value: 2,
+            independent,
+            ..
+        } = row.payload
+        {
+            if independent == Some(false) || authors.actors.contains(actor) {
+                contributors.push(format!("{actor} contributed to the Task"));
+            } else {
+                votes.push(key(row.id));
+            }
+        }
+    }
+    if votes.is_empty() {
+        let reason = if contributors.is_empty() {
+            format!("no CLEAR on {reference}")
+        } else {
+            contributors.join("; ")
+        };
+        return Err(refused(format!(
+            "{reason}; an independent reviewer runs stw review start {reference}, then stw review finish --revision {reference} --clear -m REASON"
+        )));
+    }
+    Ok(super::land::Approval {
+        votes,
+        review: Some((review_ref(&request.task), tip.map(|tip| tip.to_string()))),
+    })
+}
+
 /// Votes below zero that other reviewers, not known to have contributed, still
 /// hold on this Revision.
 fn standing_objections(
@@ -4563,7 +4655,7 @@ mod state_verify_tests {
         assert_eq!(loose_object_count(&repo), objects);
     }
     #[test]
-    fn history_reads_all_subjects_from_its_pinned_state() {
+    fn history_pins_subjects_and_approval_rejects_changed_subjects() {
         use crate::task_storage::{
             Actor, Id, Lifecycle, Manifest, Number, Occurrence, Oid, Origin, Provenance,
             Repository, ReviewEvent, ReviewPayload, Stream, Task,
@@ -4672,6 +4764,25 @@ mod state_verify_tests {
             "fixture",
         )
         .unwrap();
+        for (requested_occurrence, requested_head) in [
+            (key(Id([19; 13])), base.to_string()),
+            (
+                key(occurrence),
+                "1111111111111111111111111111111111111111".into(),
+            ),
+        ] {
+            let request = super::super::land::Request {
+                task: task_name.clone(),
+                revision: 1,
+                occurrence: requested_occurrence,
+                head: requested_head,
+            };
+            let error = approval(&repo, &request).unwrap_err();
+            assert!(
+                error.contains("the saved Revision changed while landing"),
+                "{error}"
+            );
+        }
         let event = ReviewEvent {
             id: session,
             session,

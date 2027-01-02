@@ -1018,19 +1018,14 @@ fn unknown(id: &str, remote: &Remote, why: &str) -> Error {
     ))
 }
 
-/// The approval of the command line. It does not read the reviews of a Task Revision yet, so it never approves.
-pub(crate) fn no_approval(request: &Request) -> std::result::Result<Approval, String> {
-    Err(format!(
-        "Revision {}/{} has no effective review approval; this version does not yet use the reviews of a Task Revision, \
-         so it cannot be landed",
-        request.task, request.revision
-    ))
-}
-
 /// Land as the command line does, in the current directory.
 pub(crate) fn land(id: &str, options: &Options) -> Result<Outcome> {
     let actor = crate::change::claim::claim_agent(None)?;
-    land_with(&std::env::current_dir()?, &actor, id, options, &no_approval)
+    let dir = std::env::current_dir()?;
+    let repo = open_in(&dir)?;
+    land_with(&dir, &actor, id, options, &|request| {
+        review::approval(&repo, request)
+    })
 }
 
 pub fn land_with(

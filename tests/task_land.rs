@@ -602,7 +602,7 @@ fn the_checkout_of_a_killed_check_is_removed_by_the_next_landing() {
 }
 
 #[test]
-fn the_command_refuses_every_task_for_lack_of_an_approval() {
+fn approval_gate_requires_clear_and_names_the_next_review() {
     let r = Repo::new();
     let base = r.main();
     let done = r.done("one");
@@ -613,10 +613,13 @@ fn the_command_refuses_every_task_for_lack_of_an_approval() {
         let message = String::from_utf8_lossy(&out.stderr).into_owned();
         assert_eq!(out.status.code(), Some(2), "{message}");
         assert!(
-            message.contains("has no effective review approval"),
+            message.contains("has no effective approval: no CLEAR on"),
             "{message}"
         );
-        assert!(!message.contains("stw "), "no command to run: {message}");
+        assert!(
+            message.contains("stw review start") && message.contains("stw review finish"),
+            "{message}"
+        );
         args.extend(["--dry-run", "--json"]);
         let out = r.cmd(&r.0, &args);
         let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -1338,6 +1341,360 @@ fn an_open_landing_is_not_repeated_on_another_branch() {
             assert_eq!((tip_of(&bare), trunk()), (base, done.head));
         }
     }
+}
+
+impl Repo {
+    fn as_actor(&self, actor: &str, args: &[&str]) -> std::process::Output {
+        Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&self.0)
+            .env("STW_ACTOR", actor)
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    fn json_as(&self, actor: &str, args: &[&str]) -> serde_json::Value {
+        let output = self.as_actor(actor, args);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    fn review_start(&self, actor: &str, revision: &str) {
+        self.json_as(
+            actor,
+            &["review", "start", revision, "--no-worktree", "--json"],
+        );
+    }
+
+    fn vote(&self, actor: &str, revision: &str, value: &str) -> String {
+        self.review_start(actor, revision);
+        let vote = self.json_as(
+            actor,
+            &[
+                "review",
+                "finish",
+                "--revision",
+                revision,
+                "--vote",
+                value,
+                "-m",
+                "Reviewed",
+                "--json",
+            ],
+        );
+        vote["id"].as_str().expect("vote id").into()
+    }
+
+    fn gate_refusal(&self, done: &Done, why: &str) -> String {
+        let base = self.main();
+        let state = self.state();
+        let output = self.cmd(&self.0, &["task", "land", &done.id, "--dry-run"]);
+        let message = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(
+            message.contains(&format!("Revision {}/", done.id))
+                && message.contains("has no effective approval:"),
+            "{message}"
+        );
+        assert!(message.contains(why), "expected {why:?}: {message}");
+        assert_eq!((self.main(), self.state()), (base, state));
+        message
+    }
+}
+
+#[test]
+fn approval_gate_lands_through_the_cli_locally_and_on_a_remote() {
+    for remote in [false, true] {
+        let (r, bare) = if remote {
+            let (r, bare) = Repo::with_remote();
+            (r, Some(bare))
+        } else {
+            (Repo::new(), None)
+        };
+        let done = r.done("approved");
+        let vote = r.vote("reviewer", &format!("{}/1", done.id), "+2");
+        let base = r.main();
+        let state = r.state();
+        r.run(&r.0, &["land", &done.id, "--dry-run", "--check", "exit 1"]);
+        assert_eq!((r.main(), r.state()), (base, state));
+        // The author may land, but the approval must come from an independent reviewer.
+        r.run(&r.0, &["task", "land", &done.id, "--check", "true"]);
+        assert_eq!(r.main(), done.head);
+        if let Some(bare) = bare {
+            assert_eq!(tip_of(&bare), done.head);
+        }
+        let record: serde_json::Value = serde_json::from_str(&r.git(&[
+            "show",
+            &format!("refs/stw/v2/state:landing/{}.json", done.id),
+        ]))
+        .unwrap();
+        assert_eq!(record["actor"], "author");
+        assert_eq!(record["votes"], serde_json::json!([vote]));
+        assert_eq!(record["review"], format!("{REVIEWS}/{}", done.id));
+    }
+}
+
+#[test]
+fn approval_gate_uses_latest_unwithdrawn_vote_on_this_occurrence() {
+    let r = Repo::new();
+    let done = r.done("latest");
+    let revision = format!("{}/1", done.id);
+    for value in ["0", "+1"] {
+        r.vote("reviewer", &revision, value);
+        r.gate_refusal(&done, "no CLEAR on");
+    }
+    let author_vote = r.vote("author", &revision, "+2");
+    assert!(!author_vote.is_empty());
+    r.gate_refusal(&done, "author contributed to the Task");
+    let vote = r.vote("reviewer", &revision, "+2");
+    r.run(&r.0, &["land", &done.id, "--dry-run"]);
+    let newer = r.vote("reviewer", &revision, "+1");
+    r.gate_refusal(&done, "author contributed to the Task");
+    r.json_as(
+        "reviewer",
+        &["review", "withdraw", &newer, "-m", "superseded", "--json"],
+    );
+    r.run(&r.0, &["land", &done.id, "--dry-run"]);
+    r.json_as(
+        "reviewer",
+        &["review", "withdraw", &vote, "-m", "withdrawn", "--json"],
+    );
+    r.gate_refusal(&done, "author contributed to the Task");
+}
+
+#[test]
+fn approval_gate_reports_objections_and_open_blockers_after_clear() {
+    let r = Repo::new();
+    let done = r.done("findings");
+    let revision = format!("{}/1", done.id);
+    r.vote("reviewer", &revision, "+2");
+    let objection = r.vote("critic", &revision, "-1");
+    let message = r.gate_refusal(&done, "critic holds -1");
+    assert!(
+        message.contains(&objection) && message.contains("stw review withdraw"),
+        "{message}"
+    );
+    r.json_as(
+        "critic",
+        &[
+            "review",
+            "withdraw",
+            &objection,
+            "-m",
+            "withdrawn",
+            "--json",
+        ],
+    );
+    r.review_start("finder", &revision);
+    r.json_as(
+        "finder",
+        &["review", "comment", "--nit", "Consider this", "--json"],
+    );
+    r.json_as(
+        "finder",
+        &["review", "comment", "Consider this too", "--json"],
+    );
+    r.run(&r.0, &["land", &done.id, "--dry-run"]);
+    let finding = r.json_as(
+        "finder",
+        &["review", "comment", "--blocking", "Needs a fix", "--json"],
+    );
+    let id = finding["id"].as_str().unwrap();
+    let message = r.gate_refusal(&done, &format!("finding {id} is open"));
+    for command in [
+        "stw review resolve",
+        "stw task reopen",
+        "stw task take",
+        "stw task finish --save",
+        "stw review address",
+        "stw review start",
+    ] {
+        assert!(message.contains(command), "{command}: {message}");
+    }
+    r.json_as(
+        "finder",
+        &[
+            "review",
+            "resolve",
+            id,
+            "--withdrawn",
+            "--note",
+            "withdrawn",
+            "--json",
+        ],
+    );
+    r.run(&r.0, &["land", &done.id, "--dry-run"]);
+}
+
+#[test]
+fn approval_gate_does_not_carry_clear_to_a_new_revision_or_a_new_holder() {
+    let r = Repo::new();
+    let mut done = r.done("revision");
+    r.vote("reviewer", &format!("{}/1", done.id), "+2");
+    r.run(&r.0, &["task", "reopen", &done.id]);
+    r.run(&done.worktree, &["reword", "-m", "Updated record"]);
+    done.head = git_in(&done.worktree, &["rev-parse", "HEAD"]);
+    r.run(&done.worktree, &["task", "finish", "--save"]);
+    r.gate_refusal(&done, "no CLEAR on");
+    let output = r.as_actor("reviewer", &["task", "take", &done.id]);
+    assert!(output.status.success(), "{output:?}");
+    r.vote("reviewer", &format!("{}/2", done.id), "+2");
+    r.gate_refusal(&done, "reviewer contributed to the Task");
+}
+
+#[test]
+fn approval_gate_fails_closed_for_unreadable_or_legacy_reviews() {
+    for legacy in [false, true] {
+        let r = Repo::new();
+        let done = r.done("unreadable");
+        r.vote("reviewer", &format!("{}/1", done.id), "+2");
+        if legacy {
+            r.git(&["update-ref", "-d", &format!("{REVIEWS}/{}", done.id)]);
+            r.git(&["update-ref", REVIEWS, &done.head]);
+        } else {
+            r.git(&["update-ref", &format!("{REVIEWS}/{}", done.id), &done.head]);
+        }
+        let message = r.gate_refusal(&done, "cannot read the reviews:");
+        assert!(message.contains("stw review status"), "{message}");
+    }
+}
+
+#[test]
+fn approval_gate_unknown_authorship_cannot_be_fixed_by_another_reviewer() {
+    let r = Repo::new();
+    r.git(&["checkout", "-q", "--detach"]);
+    std::fs::write(r.0.join("foreign"), "foreign").unwrap();
+    r.git(&["add", "foreign"]);
+    r.git(&["commit", "-qm", "foreign"]);
+    let foreign = r.git(&["rev-parse", "HEAD"]);
+    r.git(&["checkout", "-q", "main"]);
+    let (_id, worktree) = r.start("copy");
+    r.commit(&worktree, "author-base");
+    r.run(&worktree, &["record", "copy", &foreign]);
+    let head = git_in(&worktree, &["rev-parse", "HEAD"]);
+    r.run(&worktree, &["task", "finish", "--save"]);
+    // A copy from a Task must not conceal that its source was never a Record of any Task.
+    let copied = head;
+    let second = r.json_as(
+        "second",
+        &["task", "create", "copy again", "--start", "--json"],
+    );
+    let id = second["id"].as_str().unwrap().to_owned();
+    let worktree = PathBuf::from(second["worktree"].as_str().unwrap());
+    std::fs::write(worktree.join("second-base"), "base").unwrap();
+    git_in(&worktree, &["add", "second-base"]);
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&worktree)
+        .env("STW_ACTOR", "second")
+        .args(["commit", "-m", "base"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    git_in(&worktree, &["cherry-pick", &copied]);
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&worktree)
+        .env("STW_ACTOR", "second")
+        .args(["task", "finish", "--save"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let head = git_in(&worktree, &["rev-parse", "HEAD"]);
+    let done = Done { id, head, worktree };
+    for actor in ["reviewer", "another"] {
+        r.vote(actor, &format!("{}/1", done.id), "+2");
+        r.gate_refusal(&done, "independence cannot be established:");
+    }
+}
+
+#[test]
+fn approval_gate_rechecks_a_vote_withdrawn_during_checks() {
+    let r = Repo::new();
+    let done = r.done("withdrawn");
+    let vote = r.vote("reviewer", &format!("{}/1", done.id), "+2");
+    let base = r.main();
+    let command = format!(
+        "cd '{}' && STW_ACTOR=reviewer '{}' review withdraw {} -m withdrawn",
+        r.0.display(),
+        env!("CARGO_BIN_EXE_stw"),
+        vote
+    );
+    let output = r.cmd(&r.0, &["land", &done.id, "--check", &command]);
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(message.contains("no CLEAR on"), "{message}");
+    assert_eq!(r.main(), base);
+}
+
+#[test]
+fn approval_gate_rechecks_a_new_vote_or_finding_during_checks() {
+    for finding in [false, true] {
+        let r = Repo::new();
+        let done = r.done("concurrent");
+        let revision = format!("{}/1", done.id);
+        r.vote("reviewer", &revision, "+2");
+        r.review_start("critic", &revision);
+        let base = r.main();
+        let action = if finding {
+            "comment --blocking later"
+        } else {
+            "finish --changes -m changes"
+        };
+        let command = format!(
+            "cd '{}' && STW_ACTOR=critic '{}' review {}",
+            r.0.display(),
+            env!("CARGO_BIN_EXE_stw"),
+            action
+        );
+        let output = r.cmd(&r.0, &["land", &done.id, "--check", &command]);
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(
+            message.contains(if finding {
+                "is open"
+            } else {
+                "critic holds -1"
+            }),
+            "{message}"
+        );
+        assert_eq!(r.main(), base);
+    }
+}
+
+#[test]
+fn approval_gate_only_independent_effective_objections_prevent_landing() {
+    let r = Repo::new();
+    let done = r.done("objections");
+    let revision = format!("{}/1", done.id);
+    r.vote("reviewer", &revision, "+2");
+    r.vote("author", &revision, "-2");
+    r.run(&r.0, &["land", &done.id, "--dry-run"]);
+    r.vote("critic", &revision, "-2");
+    r.gate_refusal(&done, "critic holds -2");
+    r.vote("critic", &revision, "+1");
+    r.run(&r.0, &["land", &done.id, "--dry-run"]);
+}
+
+#[test]
+fn approval_gate_reports_an_open_finding_from_an_older_revision() {
+    let r = Repo::new();
+    let done = r.done("older");
+    let revision = format!("{}/1", done.id);
+    r.review_start("finder", &revision);
+    let finding = r.json_as(
+        "finder",
+        &["review", "comment", "--blocking", "Still open", "--json"],
+    );
+    r.run(&r.0, &["task", "reopen", &done.id]);
+    r.run(&done.worktree, &["reword", "-m", "Revised"]);
+    r.run(&done.worktree, &["task", "finish", "--save"]);
+    let message = r.gate_refusal(
+        &done,
+        &format!("finding {} is open", finding["id"].as_str().unwrap()),
+    );
+    assert!(
+        message.contains("for an older finding whose fix is in this Revision"),
+        "{message}"
+    );
 }
 
 fn second(r: &Repo, args: &[&str]) -> std::process::Output {
