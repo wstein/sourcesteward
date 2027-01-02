@@ -1,5 +1,6 @@
 //! Land the saved Revision of a finished Task on its Stream, by fast-forward only.
 use super::*;
+use crate::git_runner::{self, Hex40, Op, WorktreeOp};
 use crate::task_storage::{Lifecycle, Task};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -31,6 +32,15 @@ type Approve<'a> = &'a dyn Fn(&Request) -> std::result::Result<Approval, String>
 pub struct Options {
     /// Only look whether the Task could land. Writes nothing and runs no check.
     pub dry_run: bool,
+    /// Commands that must pass on the exact commit to be landed, in this order.
+    pub checks: Vec<String>,
+}
+
+/// A command that passed on the landed commit. Private: a command can hold anything.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Check {
+    pub command: String,
+    pub exit: i32,
 }
 
 #[derive(Debug)]
@@ -42,6 +52,8 @@ pub struct Outcome {
     pub old: String,
     pub new: String,
     pub records: Vec<String>,
+    /// The required checks that ran. None ran when none was required, and never in a preview.
+    pub checks: Vec<Check>,
     /// The Records were already on the Stream: an interrupted landing was concluded.
     pub resumed: bool,
     /// What the caller still has to look after.
@@ -60,6 +72,7 @@ struct Landing {
     old: String,
     new: String,
     records: Vec<String>,
+    checks: Vec<Check>,
     votes: Vec<String>,
     /// The review ref held while the Stream moves.
     review: Option<String>,
@@ -316,6 +329,151 @@ fn hold_review(
     Ok(held)
 }
 
+/// The checkout the required checks run in, of exactly the commit to be landed. Its name is fixed for the Task, so
+/// that a later landing removes what a killed one left.
+struct Candidate {
+    root: PathBuf,
+    path: String,
+}
+
+/// The name of the temporary checkout of a Task, in whatever temporary directory it was made.
+fn candidate_name(repo: &gix::Repository, id: &str) -> Result<String> {
+    let (_, tree) = state_tree(repo)?;
+    let repository = key(registered(&tree).map_err(refusal)?.repository);
+    Ok(format!("stw-land-{repository}-{id}"))
+}
+
+fn git_root(repo: &gix::Repository) -> PathBuf {
+    crate::repo::worktrees::main_work_tree(repo).unwrap_or_else(|| repo.common_dir().to_owned())
+}
+
+fn remove_checkout(root: &Path, path: &str) -> Result<()> {
+    let remove = WorktreeOp::RemoveWorktree {
+        path: path.to_owned(),
+        force: true,
+    };
+    git_runner::shared()
+        .run(root, Op::Worktree(remove))
+        .map_err(failure)?;
+    Ok(())
+}
+
+/// Remove the checkout that a killed check of this Task left. Only under the lock of the Task.
+fn remove_candidate(repo: &gix::Repository, id: &str) -> Result<()> {
+    let name = candidate_name(repo, id)?;
+    for linked in repo.worktrees().map_err(failure)? {
+        let Ok(base) = linked.base() else { continue };
+        if base.file_name().is_some_and(|found| found == name.as_str()) {
+            let path = base
+                .to_str()
+                .ok_or_else(|| Error::preflight("expected a UTF-8 temporary directory"))?;
+            remove_checkout(&git_root(repo), path)?;
+        }
+    }
+    Ok(())
+}
+
+impl Candidate {
+    fn add(repo: &gix::Repository, id: &str, head: &str) -> Result<Self> {
+        let folder = std::env::temp_dir()
+            .canonicalize()?
+            .join(candidate_name(repo, id)?);
+        let path = folder
+            .to_str()
+            .ok_or_else(|| Error::preflight("expected a UTF-8 temporary directory"))?
+            .to_owned();
+        let candidate = Self {
+            root: git_root(repo),
+            path,
+        };
+        if folder.symlink_metadata().is_ok() {
+            return Err(Error::preflight(format!(
+                "{} is in the way of the checks and is not a worktree of this repository; move it away",
+                candidate.path
+            )));
+        }
+        create_own_folder(&folder)?;
+        let base = Hex40::parse(head).ok_or_else(|| Error::preflight("expected SHA-1"))?;
+        let add = WorktreeOp::AddWorktree {
+            path: candidate.path.clone(),
+            base,
+            checkout: true,
+        };
+        git_runner::shared()
+            .run(&candidate.root, Op::Worktree(add))
+            .map_err(failure)?;
+        Ok(candidate)
+    }
+
+    /// The command must pass and leave the commit and its files as they were, ignored files aside.
+    fn check(&self, command: &str, head: &str) -> Result<Check> {
+        eprintln!("stw: check: {command}");
+        let path = Path::new(&self.path);
+        let code = crate::check_runner::run(path, command)?;
+        let failed = |why: String| {
+            Err(Error::repository(format!(
+                "{why}: {command}; nothing was landed"
+            )))
+        };
+        if crate::signals::stopped() {
+            return failed("the check was interrupted".into());
+        }
+        if code != Some(0) {
+            let how = code.map_or("a signal".to_owned(), |code| format!("exit {code}"));
+            return failed(format!("the check ended with {how}"));
+        }
+        let there = crate::repo::open(path).map_err(refusal)?;
+        let detached = there.head_name().map_err(failure)?.is_none();
+        if !detached || there.head_id().map_err(failure)?.to_string() != head {
+            return failed("the check moved HEAD".into());
+        }
+        let left = git_runner::shared()
+            .run(path, Op::Worktree(WorktreeOp::StatusAll))
+            .map_err(failure)?;
+        if !left.stdout.is_empty() {
+            return failed("the check changed files".into());
+        }
+        Ok(Check {
+            command: command.to_owned(),
+            exit: 0,
+        })
+    }
+}
+
+/// An empty folder that only its user can enter, for git to check out into.
+fn create_own_folder(folder: &Path) -> Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(folder)?;
+    Ok(())
+}
+
+impl Drop for Candidate {
+    fn drop(&mut self) {
+        if let Err(error) = remove_checkout(&self.root, &self.path) {
+            eprintln!(
+                "warning: the checkout of the checks stays at {}: {error}",
+                self.path
+            );
+        }
+    }
+}
+
+fn run_checks(
+    repo: &gix::Repository,
+    id: &str,
+    head: &str,
+    commands: &[String],
+) -> Result<Vec<Check>> {
+    let candidate = Candidate::add(repo, id, head)?;
+    crate::journal::kill_point("land-checking");
+    commands
+        .iter()
+        .map(|command| candidate.check(command, head))
+        .collect()
+}
+
 /// Everything a landing was decided on.
 struct Plan {
     subject: Subject,
@@ -540,6 +698,7 @@ fn plan(repo: &gix::Repository, id: &str, approve: Approve<'_>) -> Result<Plan> 
             old: tip.to_string(),
             new: head.to_string(),
             records: manifest.records.iter().map(|r| r.hex()).collect(),
+            checks: Vec::new(),
             resumed: false,
             warnings: Vec::new(),
         },
@@ -611,6 +770,7 @@ fn resume(repo: &gix::Repository, id: &str, dry_run: bool) -> Result<Option<Outc
         old: landing.old,
         new: landing.new,
         records: landing.records,
+        checks: landing.checks,
         resumed: true,
         warnings,
     }))
@@ -751,18 +911,38 @@ pub fn land_with(
             None => Ok(plan(&repo, id, approve)?.outcome),
         };
     }
+    // From here Ctrl-C ends a check and is held while the Stream moves.
+    crate::signals::arm_stop().map_err(failure)?;
     let _only = task_lock(&repo, id)?;
     if let Some(left) = begun(&state_tree(&repo)?.1, id)? {
         if let Some(refname) = &left.review {
             release_left(&repo, id, refname)?;
         }
     }
+    remove_candidate(&repo, id)?;
     if let Some(outcome) = resume(&repo, id, false)? {
         return Ok(outcome);
     }
     // A record left by a landing that did not move the Stream has no effect and is replaced.
     drop_plan(&repo, id)?;
-    let plan = plan(&repo, id, approve)?;
+    let mut ready = plan(&repo, id, approve)?;
+    if !options.checks.is_empty() {
+        let checks = run_checks(&repo, id, &ready.outcome.new, &options.checks)?;
+        // The checks take time: everything must still hold for the commit they ran on.
+        let again = plan(&repo, id, approve)?;
+        let same = |plan: &Plan| (plan.outcome.old.clone(), plan.outcome.new.clone());
+        if same(&again) != same(&ready) || again.subject != ready.subject {
+            return Err(Error::preflight(format!(
+                "Task {id} or its Stream changed while the checks ran; nothing was landed"
+            )));
+        }
+        ready = again;
+        ready.outcome.checks = checks;
+    }
+    if crate::signals::stopped() {
+        return Err(Error::repository("interrupted; nothing was landed"));
+    }
+    let plan = ready;
     begin(&repo, actor, &plan)?;
     let held = match &plan.approval.review {
         Some((refname, tip)) => hold_review(&repo, id, refname, tip.as_deref()).map(Some),
@@ -803,6 +983,7 @@ fn begin(repo: &gix::Repository, actor: &str, plan: &Plan) -> Result<()> {
         old: outcome.old.clone(),
         new: outcome.new.clone(),
         records: outcome.records.clone(),
+        checks: outcome.checks.clone(),
         votes: plan.approval.votes.clone(),
         review: plan.approval.review.as_ref().map(|(name, _)| name.clone()),
         actor: actor.to_owned(),
@@ -854,6 +1035,7 @@ mod tests {
                 old: old.to_string(),
                 new: new.to_string(),
                 records: vec![new.to_string()],
+                checks: Vec::new(),
                 resumed: false,
                 warnings: Vec::new(),
             },

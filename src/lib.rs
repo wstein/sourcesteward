@@ -34,7 +34,9 @@ pub mod journal;
 /// way to it.
 #[doc(hidden)]
 pub mod landing {
-    pub use crate::task_storage::store::land::{land_with, Approval, Options, Outcome, Request};
+    pub use crate::task_storage::store::land::{
+        land_with, Approval, Check, Options, Outcome, Request,
+    };
 }
 pub mod lint_files;
 pub mod lint_pr;

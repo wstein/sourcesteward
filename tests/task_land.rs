@@ -362,7 +362,14 @@ fn crash_child() {
     };
     let (dir, id) = target.split_once('\n').unwrap();
     let approve = |request: &Request| approved_at(Path::new(dir), request);
-    let _ = land_with(Path::new(dir), "lander", id, &Options::default(), &approve);
+    let checks = std::env::var("LAND_CHECK").unwrap_or_else(|_| "true".into());
+    let options = match checks.as_str() {
+        "" => Options::default(),
+        check => checked(&[check]),
+    };
+    let result = land_with(Path::new(dir), "lander", id, &options, &approve);
+    let said = result.map_or_else(|error| error.to_string(), |_| "landed".into());
+    std::fs::write(Path::new(dir).join("../child.out"), said).unwrap();
 }
 
 fn killed_at(r: &Repo, id: &str, step: &str) {
@@ -511,6 +518,105 @@ fn a_landing_killed_after_the_move_is_concluded_by_the_next_one() {
     }
 }
 
+fn checked(commands: &[&str]) -> Options {
+    Options {
+        checks: commands.iter().map(|c| c.to_string()).collect(),
+        ..Options::default()
+    }
+}
+
+fn worktrees(r: &Repo) -> usize {
+    r.git(&["worktree", "list", "--porcelain"])
+        .lines()
+        .filter(|line| line.starts_with("worktree "))
+        .count()
+}
+
+#[test]
+fn required_checks_run_on_the_exact_commit_in_a_checkout_of_their_own() {
+    let r = Repo::new();
+    let done = r.done("one");
+    // Local work of the caller is not part of the candidate.
+    std::fs::write(r.0.join("local"), "local").unwrap();
+    let before = worktrees(&r);
+    let exact = format!("test \"$(git rev-parse HEAD)\" = {}", done.head);
+    let commands = [exact.as_str(), "test -f one && ! test -e local"];
+    let outcome = r.land(&done.id, &checked(&commands)).unwrap();
+    assert_eq!(outcome.checks.len(), 2);
+    assert_eq!(worktrees(&r), before);
+    let record = r.git(&[
+        "show",
+        &format!("refs/stw/v2/state:landing/{}.json", done.id),
+    ]);
+    let record: serde_json::Value = serde_json::from_str(&record).unwrap();
+    assert_eq!(record["checks"][1]["command"], commands[1]);
+}
+
+#[test]
+fn a_check_that_fails_or_changes_the_candidate_lands_nothing() {
+    let r = Repo::new();
+    let base = r.main();
+    let done = r.done("one");
+    let before = worktrees(&r);
+    for (command, why) in [
+        ("exit 3", "ended with exit 3"),
+        ("echo changed > one", "changed files"),
+        ("touch new", "changed files"),
+        ("git commit -q --allow-empty -m more", "moved HEAD"),
+    ] {
+        let error = r.land(&done.id, &checked(&["true", command])).unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains(why), "{command}: {message}");
+        assert_eq!(r.main(), base, "{command}");
+        assert_eq!(worktrees(&r), before, "{command}");
+    }
+}
+
+#[test]
+fn what_the_checks_ran_on_must_still_hold_afterwards() {
+    let r = Repo::new();
+    let done = r.done("one");
+    let main = r.0.display().to_string();
+    let moved = format!("git -C '{main}' commit -q --allow-empty -m other");
+    let message = refusal(r.land(&done.id, &checked(&[&moved])));
+    assert!(message.contains("out of date"), "{message}");
+
+    let r = Repo::new();
+    let base = r.main();
+    let done = r.done("one");
+    let first = std::sync::atomic::AtomicBool::new(true);
+    let approve = |request: &Request| {
+        if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            approved(request)
+        } else {
+            Err("the vote was withdrawn".into())
+        }
+    };
+    let refused = land_with(&r.0, "lander", &done.id, &checked(&["true"]), &approve);
+    assert!(refusal(refused).contains("withdrawn"));
+    assert_eq!(r.main(), base);
+}
+
+#[test]
+fn a_preview_runs_no_check() {
+    let r = Repo::new();
+    let done = r.done("one");
+    let mut options = checked(&["exit 1"]);
+    options.dry_run = true;
+    assert!(r.land(&done.id, &options).unwrap().checks.is_empty());
+}
+
+#[test]
+fn the_checkout_of_a_killed_check_is_removed_by_the_next_landing() {
+    let r = Repo::new();
+    let done = r.done("one");
+    let before = worktrees(&r);
+    killed_at(&r, &done.id, "land-checking");
+    assert_eq!(worktrees(&r), before + 1);
+    r.land(&done.id, &checked(&["true"])).unwrap();
+    assert_eq!(worktrees(&r), before);
+}
+
 #[test]
 fn a_missing_identity_is_named_before_anything_runs() {
     let r = Repo::new();
@@ -597,4 +703,66 @@ fn a_foreign_review_lock_stays_also_when_a_landing_is_open() {
         std::fs::read_to_string(lock_of(&r, &done.id)).unwrap(),
         "someone else\n"
     );
+}
+
+/// Land in a process of its own, which may take signals, and return what it said.
+fn land_in_child(r: &Repo, id: &str, check: &str) -> String {
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "crash_child"])
+        .env("LAND_CHILD", format!("{}\n{id}", r.0.display()))
+        .env("LAND_CHECK", check)
+        .output()
+        .unwrap()
+        .status;
+    assert!(status.success(), "{status:?}");
+    std::fs::read_to_string(r.0.join("../child.out")).unwrap()
+}
+
+#[test]
+fn an_interrupt_ends_the_check_and_leaves_no_checkout() {
+    let r = Repo::new();
+    let base = r.main();
+    let done = r.done("one");
+    let before = worktrees(&r);
+    let said = land_in_child(&r, &done.id, "kill -INT $PPID; sleep 1");
+    assert!(said.contains("the check was interrupted"), "{said}");
+    assert_eq!((r.main(), worktrees(&r)), (base, before));
+}
+
+#[test]
+fn a_landing_without_checks_removes_what_a_killed_check_left() {
+    let r = Repo::new();
+    let done = r.done("one");
+    let before = worktrees(&r);
+    killed_at(&r, &done.id, "land-checking");
+    assert_ne!(worktrees(&r), before);
+    r.land(&done.id, &Options::default()).unwrap();
+    assert_eq!(worktrees(&r), before);
+}
+
+#[test]
+fn the_checkout_of_a_check_is_for_its_user_only() {
+    let r = Repo::new();
+    let done = r.done("one");
+    let check = "test \"$(ls -ld . | cut -c1-10)\" = drwx------";
+    r.land(&done.id, &checked(&[check])).unwrap();
+}
+
+#[test]
+fn a_new_revision_saved_while_a_check_runs_stops_the_landing() {
+    let r = Repo::new();
+    let base = r.main();
+    let done = r.done("one");
+    let stw = env!("CARGO_BIN_EXE_stw");
+    let check = format!(
+        "cd '{}' && export STW_ACTOR=author && '{stw}' task reopen {} && '{stw}' task finish --save",
+        done.worktree.display(),
+        done.id
+    );
+    let message = refusal(r.land(&done.id, &checked(&[&check])));
+    assert!(
+        message.contains("changed while the checks ran"),
+        "{message}"
+    );
+    assert_eq!(r.main(), base);
 }
