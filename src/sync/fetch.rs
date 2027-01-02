@@ -274,24 +274,24 @@ fn scheme_name(scheme: &Scheme) -> &'static str {
     }
 }
 
-/// The URL as shown to the user: user name and password are removed.
+/// The URL as shown to the user: user name and password are removed, parameter values and fragment are hidden.
 fn display_url(url: &gix::Url) -> String {
     let mut plain = url.clone();
     plain.user = None;
     plain.password = None;
-    plain.to_bstring().to_string()
+    git_runner::redact(&plain.to_bstring().to_string(), &[])
 }
 
 /// `msg` with the URL's credentials removed (the full URL becomes the plain one, a lone password becomes `***`).
 fn scrub(msg: &str, url: Option<&gix::Url>) -> String {
     let Some(url) = url else {
-        return msg.to_string();
+        return git_runner::redact(msg, &[]);
     };
     let mut out = msg.replace(&url.to_bstring().to_string(), &display_url(url));
     if let Some(pw) = url.password.as_deref().filter(|p| !p.is_empty()) {
         out = out.replace(pw, "***");
     }
-    out
+    git_runner::redact(&out, &[])
 }
 
 /// Answer a credentials request of the transport: the GitHub token for `github.com` over https only,

@@ -657,6 +657,19 @@ fn an_unreachable_remote_is_named_without_its_parameters() {
     assert!(error.contains("127.0.0.1:1/x.git?key=***"), "{error}");
 }
 
+#[test]
+fn a_fetch_message_names_the_remote_without_its_parameters() {
+    let url = gix::url::parse(gix::bstr::BStr::new("ssh://host/x.git?key=zzz")).unwrap();
+    let message = "no answer from ssh://host/x.git?key=zzz";
+    let text = format!("{:?}", stw::sync::fetch::failure(message, Some(&url)));
+    assert!(!text.contains("zzz"), "{text}");
+    assert_eq!(
+        text.matches("ssh://host/x.git?key=***").count(),
+        2,
+        "{text}"
+    );
+}
+
 // ---- real git, confined to tempdirs --------------------------------------------------------------
 
 fn real_git_available() -> bool {

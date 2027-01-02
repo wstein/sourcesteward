@@ -102,6 +102,18 @@ fn a_clone_brings_the_data_records_in_and_excludes_the_worktrees_directory() {
 }
 
 #[test]
+fn a_clone_names_the_address_without_its_parameters() {
+    let (keep, bare, _one) = remote();
+    let named = keep.path().join("o.git?key=zzz");
+    std::fs::rename(&bare, &named).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let (code, out, err) = clone(work.path(), &[named.to_str().unwrap(), "copy"]);
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(!out.contains("zzz"), "{out}");
+    assert!(out.contains("o.git?key=*** into"), "{out}");
+}
+
+#[test]
 fn a_remote_without_data_records_is_no_error() {
     let (_keep, bare, _one) = remote();
     let work = tempfile::tempdir().unwrap();

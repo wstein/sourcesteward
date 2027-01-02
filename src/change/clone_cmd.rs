@@ -233,7 +233,10 @@ fn execute(args: CloneArgs, cloned: &mut Option<Cloned>) -> Result<Report> {
             warnings,
         )
     })?;
-    report.text = format!("Cloned {} into {}\n", args.url, target.display());
+    report.text = git_runner::redact(
+        &format!("Cloned {} into {}\n", args.url, target.display()),
+        &[],
+    );
     for w in warnings {
         report.text.push_str(&format!("warning: {w}\n"));
     }
