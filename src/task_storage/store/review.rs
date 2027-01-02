@@ -593,6 +593,44 @@ fn task_snapshot(repo: &gix::Repository) -> Result<Vec<(String, Option<gix::Obje
         .collect())
 }
 
+/// Bind a reply or disposition to its original review event.
+fn followup_event(
+    id: Id,
+    parent: &crate::task_storage::ReviewEvent,
+    actor: Actor,
+    payload: crate::task_storage::ReviewPayload,
+) -> crate::task_storage::ReviewEvent {
+    crate::task_storage::ReviewEvent {
+        id,
+        session: parent.session,
+        repository: parent.repository,
+        task: parent.task,
+        occurrence: parent.occurrence,
+        revision: parent.revision.clone(),
+        actor,
+        recorded_at: gix::date::Time::now_local_or_utc().seconds,
+        number: parent.number,
+        payload,
+    }
+}
+
+/// Recheck the selected event against the latest Task history after a CAS retry.
+fn selected_event<'a>(
+    rows: &'a [crate::task_storage::ReviewEvent],
+    target: &str,
+    kind: &str,
+    matches: impl Fn(&crate::task_storage::ReviewEvent) -> bool,
+) -> Result<&'a crate::task_storage::ReviewEvent> {
+    let mut found = rows
+        .iter()
+        .filter(|row| matches(row) && key(row.id).starts_with(target));
+    match (found.next(), found.next()) {
+        (None, _) => Err(Error::preflight(format!("no {kind} matches that ID"))),
+        (Some(one), None) => Ok(one),
+        (Some(_), Some(_)) => Err(Error::preflight(format!("{kind} ID is ambiguous"))),
+    }
+}
+
 /// Full random IDs can be found despite an unreadable unrelated Task. A prefix
 /// cannot prove uniqueness until every Task history was read successfully.
 fn find_event_task(
@@ -1574,7 +1612,7 @@ pub(crate) fn withdraw_vote(
     reason: &str,
     scope: Option<&str>,
 ) -> Result<Reply> {
-    use crate::task_storage::{ReviewEvent, ReviewPayload};
+    use crate::task_storage::ReviewPayload;
     if actor == "unknown" || !crate::change::claim::valid_agent(actor) {
         return Err(Error::preflight("set STW_ACTOR to withdraw a vote"));
     }
@@ -1601,17 +1639,9 @@ pub(crate) fn withdraw_vote(
             |row| matches!(row.payload, ReviewPayload::Vote { .. }),
         )?;
         let (old, rows) = task_history(repo, &task, None)?;
-        let matches: Vec<_> = rows
-            .iter()
-            .filter(|row| {
-                matches!(row.payload, ReviewPayload::Vote { .. }) && key(row.id).starts_with(target)
-            })
-            .collect();
-        let parent = match matches.as_slice() {
-            [parent] => *parent,
-            [] => return Err(Error::preflight("no vote matches that ID")),
-            _ => return Err(Error::preflight("vote ID is ambiguous")),
-        };
+        let parent = selected_event(&rows, target, "vote", |row| {
+            matches!(row.payload, ReviewPayload::Vote { .. })
+        })?;
         if parent.actor != Actor::Declared(actor.into()) {
             return Err(Error::preflight("only the reviewer may withdraw this vote"));
         }
@@ -1628,21 +1658,15 @@ pub(crate) fn withdraw_vote(
                 "vote no longer matches its saved Revision",
             ));
         }
-        let event = ReviewEvent {
+        let event = followup_event(
             id,
-            session: parent.session,
-            repository: parent.repository,
-            task: parent.task,
-            occurrence: parent.occurrence,
-            revision: parent.revision.clone(),
-            actor: parent.actor.clone(),
-            recorded_at: gix::date::Time::now_local_or_utc().seconds,
-            number: parent.number,
-            payload: ReviewPayload::WithdrawVote {
+            parent,
+            parent.actor.clone(),
+            ReviewPayload::WithdrawVote {
                 vote: parent.id,
                 reason: reason.into(),
             },
-        };
+        );
         if append_once(repo, old, rows.len() + 1, &event)? {
             return Ok(Some(Reply {
                 id: key(id),
@@ -1661,7 +1685,7 @@ pub(crate) fn withdraw_finding(
     reason: &str,
     scope: Option<&str>,
 ) -> Result<Reply> {
-    use crate::task_storage::{ReviewEvent, ReviewPayload};
+    use crate::task_storage::ReviewPayload;
     if actor == "unknown" || !crate::change::claim::valid_agent(actor) {
         return Err(Error::preflight("set STW_ACTOR to withdraw a finding"));
     }
@@ -1688,18 +1712,9 @@ pub(crate) fn withdraw_finding(
             |row| matches!(row.payload, ReviewPayload::Finding { .. }),
         )?;
         let (old, rows) = task_history(repo, &task, None)?;
-        let matches: Vec<_> = rows
-            .iter()
-            .filter(|row| {
-                matches!(row.payload, ReviewPayload::Finding { .. })
-                    && key(row.id).starts_with(target)
-            })
-            .collect();
-        let parent = match matches.as_slice() {
-            [parent] => *parent,
-            [] => return Err(Error::preflight("no finding matches that ID")),
-            _ => return Err(Error::preflight("finding ID is ambiguous")),
-        };
+        let parent = selected_event(&rows, target, "finding", |row| {
+            matches!(row.payload, ReviewPayload::Finding { .. })
+        })?;
         if parent.actor != Actor::Declared(actor.into()) {
             return Err(Error::preflight(
                 "only the finder may withdraw this finding",
@@ -1718,21 +1733,15 @@ pub(crate) fn withdraw_finding(
                 "finding no longer matches its saved Revision",
             ));
         }
-        let event = ReviewEvent {
+        let event = followup_event(
             id,
-            session: parent.session,
-            repository: parent.repository,
-            task: parent.task,
-            occurrence: parent.occurrence,
-            revision: parent.revision.clone(),
-            actor: parent.actor.clone(),
-            recorded_at: gix::date::Time::now_local_or_utc().seconds,
-            number: parent.number,
-            payload: ReviewPayload::WithdrawFinding {
+            parent,
+            parent.actor.clone(),
+            ReviewPayload::WithdrawFinding {
                 finding: parent.id,
                 reason: reason.into(),
             },
-        };
+        );
         if append_once(repo, old, rows.len() + 1, &event)? {
             return Ok(Some(Reply {
                 id: key(id),
@@ -1948,7 +1957,7 @@ fn address_with_evidence(
     scope: Option<&str>,
     mut inspect: impl FnMut(&gix::Repository, &std::path::Path, &str, &str) -> Result<AddressEvidence>,
 ) -> Result<Reply> {
-    use crate::task_storage::{ReviewEvent, ReviewPayload};
+    use crate::task_storage::ReviewPayload;
     if target.len() < 4
         || !target
             .bytes()
@@ -1970,18 +1979,9 @@ fn address_with_evidence(
             |row| matches!(row.payload, ReviewPayload::Finding { .. }),
         )?;
         let (old, rows) = task_history(repo, &task, Some(pinned))?;
-        let matches: Vec<_> = rows
-            .iter()
-            .filter(|row| {
-                matches!(row.payload, ReviewPayload::Finding { .. })
-                    && key(row.id).starts_with(target)
-            })
-            .collect();
-        let parent = match matches.as_slice() {
-            [parent] => *parent,
-            [] => return Err(Error::preflight("no finding matches that ID")),
-            _ => return Err(Error::preflight("finding ID is ambiguous")),
-        };
+        let parent = selected_event(&rows, target, "finding", |row| {
+            matches!(row.payload, ReviewPayload::Finding { .. })
+        })?;
         if rows.iter().any(|row| matches!(row.payload, ReviewPayload::WithdrawFinding { finding, .. } if finding == parent.id)) {
             return Err(Error::preflight("finding is withdrawn"));
         }
@@ -2004,23 +2004,17 @@ fn address_with_evidence(
         }
         let state_oid =
             crate::task_storage::Oid::Sha1(state.as_slice().try_into().map_err(failure)?);
-        let event = ReviewEvent {
+        let event = followup_event(
             id,
-            session: parent.session,
-            repository: parent.repository,
-            task: parent.task,
-            occurrence: parent.occurrence,
-            revision: parent.revision.clone(),
-            actor: Actor::Declared(actor.into()),
-            recorded_at: gix::date::Time::now_local_or_utc().seconds,
-            number: parent.number,
-            payload: ReviewPayload::Address {
+            parent,
+            Actor::Declared(actor.into()),
+            ReviewPayload::Address {
                 finding: parent.id,
                 fix_task,
                 record: oid,
                 state: Some(state_oid),
             },
-        };
+        );
         if append_once(repo, old, rows.len() + 1, &event)? {
             return Ok(Some(Reply {
                 id: key(id),
@@ -2039,7 +2033,7 @@ pub(crate) fn reply(
     text: &str,
     scope: Option<&str>,
 ) -> Result<Reply> {
-    use crate::task_storage::{ReviewEvent, ReviewPayload};
+    use crate::task_storage::ReviewPayload;
     if actor == "unknown" || !crate::change::claim::valid_agent(actor) {
         return Err(Error::preflight("set STW_ACTOR to reply"));
     }
@@ -2066,18 +2060,9 @@ pub(crate) fn reply(
             |row| matches!(row.payload, ReviewPayload::Finding { .. }),
         )?;
         let (old, rows) = task_history(repo, &task, None)?;
-        let matches: Vec<_> = rows
-            .iter()
-            .filter(|row| {
-                matches!(row.payload, ReviewPayload::Finding { .. })
-                    && key(row.id).starts_with(target)
-            })
-            .collect();
-        let parent = match matches.as_slice() {
-            [parent] => *parent,
-            [] => return Err(Error::preflight("no finding matches that ID")),
-            _ => return Err(Error::preflight("finding ID is ambiguous")),
-        };
+        let parent = selected_event(&rows, target, "finding", |row| {
+            matches!(row.payload, ReviewPayload::Finding { .. })
+        })?;
         let revision = format!("{}/{}", key(parent.task), parent.number);
         let subject = subject(repo, &revision)?;
         if subject.repository != parent.repository
@@ -2088,21 +2073,15 @@ pub(crate) fn reply(
                 "finding no longer matches its saved Revision",
             ));
         }
-        let event = ReviewEvent {
+        let event = followup_event(
             id,
-            session: parent.session,
-            repository: parent.repository,
-            task: parent.task,
-            occurrence: parent.occurrence,
-            revision: parent.revision.clone(),
-            actor: Actor::Declared(actor.into()),
-            recorded_at: gix::date::Time::now_local_or_utc().seconds,
-            number: parent.number,
-            payload: ReviewPayload::Reply {
+            parent,
+            Actor::Declared(actor.into()),
+            ReviewPayload::Reply {
                 finding: parent.id,
                 text: text.into(),
             },
-        };
+        );
         if append_once(repo, old, rows.len() + 1, &event)? {
             return Ok(Some(Reply {
                 id: key(id),
@@ -2524,6 +2503,41 @@ mod state_verify_tests {
                 state: state.map(to_oid),
             },
         }
+    }
+
+    #[test]
+    fn reselected_event_refuses_an_ambiguous_prefix_and_keeps_parent_binding() {
+        use crate::task_storage::{Actor, Id, ReviewPayload};
+        let first = address_event(None);
+        let mut second = first.clone();
+        second.id.0[12] ^= 1;
+        let first_id = key(first.id);
+        assert_eq!(&first_id[..4], &key(second.id)[..4]);
+        let rows = [first.clone(), second];
+        let err = selected_event(&rows, &first_id[..4], "finding", |_| true).unwrap_err();
+        assert!(err.to_string().contains("ambiguous"));
+        let parent = selected_event(&rows, &first_id, "finding", |_| true).unwrap();
+        assert_eq!(parent.id, first.id);
+        let actor = Actor::Declared("reviewer".into());
+        let event = followup_event(
+            Id([9; 13]),
+            parent,
+            actor.clone(),
+            ReviewPayload::Reply {
+                finding: parent.id,
+                text: "reply".into(),
+            },
+        );
+        assert_eq!(event.actor, actor);
+        assert_eq!(event.session, parent.session);
+        assert_eq!(event.repository, parent.repository);
+        assert_eq!(event.task, parent.task);
+        assert_eq!(event.occurrence, parent.occurrence);
+        assert_eq!(event.revision, parent.revision);
+        assert_eq!(event.number, parent.number);
+        assert!(
+            matches!(event.payload, ReviewPayload::Reply { finding, .. } if finding == parent.id)
+        );
     }
 
     fn loose_object_count(repo: &gix::Repository) -> usize {
