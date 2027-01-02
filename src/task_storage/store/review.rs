@@ -1375,8 +1375,15 @@ fn publish_event(
             if !lock.exists() {
                 return failure(error);
             }
+            let task = refname.rsplit('/').next().unwrap_or_default();
+            let mark = super::land::lock_mark(task);
+            let release = if std::fs::read_to_string(&lock).is_ok_and(|text| text == mark) {
+                format!("run stw task land {task}; only if the lock stays and ")
+            } else {
+                "and if ".into()
+            };
             Error::repository(format!(
-                "the private review history is locked; retry, and if no writer is running remove {}",
+                "the private review history is locked; retry, {release}no writer is running remove {}",
                 lock.display()
             ))
         })?

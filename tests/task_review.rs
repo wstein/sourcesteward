@@ -9061,3 +9061,27 @@ fn an_unchanged_record_is_no_part_of_a_changed_one() {
     let vote = clear_by(&f, "dora", &revision);
     assert_eq!(vote["independent"], true, "{vote}");
 }
+
+#[test]
+fn a_lock_left_by_a_landing_names_the_landing_first() {
+    let f = Fixture::saved();
+    let id = f.revision.split('/').next().unwrap();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let lock = f.root.join(format!(".git/{}.lock", f.review_ref()));
+    std::fs::write(&lock, format!("landing of Task {id} by stw\n")).unwrap();
+    let refused = f.stw(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--clear", "-m", "x", "--json"],
+    );
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    let error: serde_json::Value = serde_json::from_slice(&refused.stdout).unwrap();
+    let error = error["error"].as_str().unwrap();
+    let land = error.find(&format!("stw task land {id}")).expect(error);
+    let remove = error.find("remove").expect(error);
+    assert!(land < remove, "{error}");
+}

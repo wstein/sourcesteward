@@ -266,7 +266,7 @@ impl Drop for Held {
     }
 }
 
-fn lock_mark(id: &str) -> String {
+pub(super) fn lock_mark(id: &str) -> String {
     format!("landing of Task {id} by stw\n")
 }
 
