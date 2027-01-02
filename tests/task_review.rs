@@ -8804,3 +8804,74 @@ fn a_copy_rebased_into_another_context_keeps_its_first_author() {
     assert_contributor(&f, "ada", &revision);
     assert_outsider(&f, &revision);
 }
+
+/// A finished Task of `ada`, not yet saved.
+fn finished_by_ada(f: &Fixture) -> String {
+    let (id, tree) = started_by(f, "ada");
+    f.run(&tree, "ada", &["task", "finish"]);
+    id
+}
+
+fn save(f: &Fixture, actor: &str, id: &str) -> String {
+    let saved: serde_json::Value =
+        serde_json::from_str(&f.run(&f.root, actor, &["task", "save", id, "--json"])).unwrap();
+    saved["revision"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn whoever_passed_a_finished_task_on_is_no_outsider() {
+    let f = Fixture::saved();
+    let id = finished_by_ada(&f);
+    f.run(&f.root, "ben", &["task", "take", &id]);
+    f.run(&f.root, "cleo", &["task", "take", &id]);
+    let revision = save(&f, "cleo", &id);
+    for holder in ["ada", "ben", "cleo"] {
+        assert_contributor(&f, holder, &revision);
+    }
+    assert_outsider(&f, &revision);
+}
+
+#[test]
+fn a_taker_who_never_opened_the_task_is_no_outsider() {
+    let f = Fixture::saved();
+    let id = finished_by_ada(&f);
+    f.run(&f.root, "ben", &["task", "take", &id]);
+    let revision = save(&f, "ada", &id);
+    assert_contributor(&f, "ben", &revision);
+    assert_outsider(&f, &revision);
+}
+
+#[test]
+fn a_take_after_the_save_counts_for_votes_from_then_on() {
+    let f = Fixture::saved();
+    let id = f.revision.split('/').next().unwrap().to_owned();
+    let before = clear_by(&f, "early", &f.revision);
+    assert_eq!(before["clear"], true, "{before}");
+    f.run(&f.root, "early", &["task", "take", &id]);
+    f.run(&f.root, "late", &["task", "take", &id]);
+    assert_contributor(&f, "late", &f.revision);
+    assert_contributor(&f, "early", &f.revision);
+    assert_outsider(&f, &f.revision);
+    let shown: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "outsider",
+        &["review", "status", &f.revision, "--json"],
+    ))
+    .unwrap();
+    let told: Vec<_> = shown["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["kind"] == "vote" && event["actor"] != "outsider")
+        .map(|event| (event["actor"].clone(), event["independent"].clone()))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("early".into(), true.into()),
+            ("late".into(), false.into()),
+            ("early".into(), false.into()),
+        ],
+        "{shown}"
+    );
+}

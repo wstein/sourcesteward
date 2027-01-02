@@ -1462,16 +1462,25 @@ pub(crate) fn read_history(repo: &gix::Repository, reference: &str) -> Result<se
             ReviewPayload::WithdrawFinding { finding, reason } => {
                 json!({"kind":"finding-withdrawal", "finding":key(*finding), "reason":reason})
             }
-            ReviewPayload::Vote { value, reason, .. } => {
+            ReviewPayload::Vote {
+                value,
+                reason,
+                independent: told,
+            } => {
                 let (authors, independence_reason) = author_cache
                     .entry(event.number)
                     .or_insert_with(|| match recorded_authors(repo, saved, state) {
                         Ok(authors) => (Some(authors), None),
                         Err(error) => (None, Some(error.to_string())),
                     });
+                // a take after the vote does not undo it
+                let taken = *told != Some(true)
+                    && taken_over_by(repo, &saved.task_name, state)?
+                        .iter()
+                        .any(|holder| holder == actor);
                 let independent = authors
                     .as_ref()
-                    .map(|authors| !authors.actors.contains(actor));
+                    .map(|authors| !taken && !authors.actors.contains(actor));
                 json!({"kind":"vote", "value":value, "reason":reason, "independent":independent, "independence_reason":independence_reason.as_deref(), "withdrawn":withdrawn.contains(&event.id)})
             }
             ReviewPayload::WithdrawVote { vote, reason } => {
@@ -1621,6 +1630,9 @@ fn confirmation_proof(
         Ok(authors) => authors,
         Err(_) => return Ok(None),
     };
+    authors
+        .actors
+        .extend(taken_over_by(repo, &selected.task_name, state)?);
     let fix_holders = match task_authors_at(
         repo,
         TaskIdentity {
@@ -1939,6 +1951,8 @@ fn task_holders(
     }
     let boundary = crate::repo::shallow_boundary(repo).map_err(failure)?;
     let mut authors = Authorship::default();
+    // a Task that was taken over lists everyone who has held it
+    authors.actors.extend(taken_over_by(repo, name, tip)?);
     let mut current = tip;
     let mut created = false;
     loop {
@@ -2644,6 +2658,16 @@ fn patch_of(repo: &gix::Repository, record: Oid) -> Result<Option<gix::ObjectId>
     })
 }
 
+/// Everyone a take of the Task `name` has recorded up to the State `tip`.
+fn taken_over_by(repo: &gix::Repository, name: &str, tip: gix::ObjectId) -> Result<Vec<String>> {
+    let tree = repo
+        .find_commit(tip)
+        .map_err(failure)?
+        .tree()
+        .map_err(failure)?;
+    super::take::contributors(&tree, name, None)
+}
+
 /// Derive Task holders and the contributors of what it took over from one pinned State.
 fn task_authors_at(
     repo: &gix::Repository,
@@ -2770,7 +2794,14 @@ fn reviewer_independence(
     state: gix::ObjectId,
     actor: &str,
 ) -> (Option<bool>, Option<String>, Vec<String>) {
-    match recorded_authors(repo, saved, state) {
+    // one who holds the Task by now is no outsider, even if that came after the save
+    let found = recorded_authors(repo, saved, state).and_then(|mut authors| {
+        authors
+            .actors
+            .extend(taken_over_by(repo, &saved.task_name, state)?);
+        Ok(authors)
+    });
+    match found {
         Ok(authors) => {
             let mut notes = Vec::new();
             if authors.git_reconciled {
@@ -2825,7 +2856,9 @@ fn standing_objections(
         .filter(|(voter, (value, _))| {
             *value < 0
                 && *voter != actor
-                && reviewer_independence(repo, saved, state, voter).0 != Some(false)
+                // an objection from before a take stays one
+                && recorded_authors(repo, saved, state)
+                    .map_or(true, |authors| !authors.actors.contains(*voter))
         })
         .map(|(voter, (value, id))| {
             format!(
@@ -3110,7 +3143,8 @@ pub(crate) fn finish(
             payload: ReviewPayload::Vote {
                 value,
                 reason: reason.into(),
-                independent: None,
+                // what held when the vote was given: a later take does not undo it
+                independent,
             },
         };
         if append_once(repo, old, rows.len() + 1, &event)? {
