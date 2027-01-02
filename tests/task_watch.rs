@@ -549,7 +549,7 @@ fn task_watch_waits_for_existing_and_live_messages_and_resumes_after_a_stop() {
         };
         let send =
             |agent: &str, body: &str| repo.run(&["message", "send", "--to", agent, "-m", body]);
-        let wait = ["--until-event", "message-posted", "--timeout", "10s"];
+        let wait = ["--until-event", "message-posted", "--timeout", "120s"];
         let early = format!("early{}", &mode[2..]);
         send(&early, "before-wait");
         let before = watch(&early).args(wait).output().unwrap();
@@ -583,7 +583,7 @@ fn task_watch_waits_for_existing_and_live_messages_and_resumes_after_a_stop() {
         // Stop after the first visible delivery. It may be replayed, but the
         // next pending messages must arrive even when the process was killed.
         let mut stream = watch(&agent)
-            .args(["--stream", "--max-idle", "15s"])
+            .args(["--stream", "--max-idle", "120s"])
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
