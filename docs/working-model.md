@@ -176,18 +176,33 @@ A landing also needs all of these, and a configured Git `user.name` and `user.em
 
 - The Task is finished and saved, and the saved Revision is its finished state.
 - The tip of the Stream is the base of the Task. Otherwise the base is out of date.
-- The repository has no remote. Landing on a remote is not available yet, and `stw` does not
-  land only locally beside one.
-- The Stream is checked out in at most one worktree, its folder is there, and no local work or
-  unfinished Git operation is in the way. No worktree is in a rebase or bisect of the Stream.
+- Without a remote, the Stream is checked out in at most one worktree, its folder is there, and
+  no local work or unfinished Git operation is in the way.
+- No worktree is in a rebase or bisect of the Stream.
+
+**Where a Stream lives.** In a repository without a remote, it is the local branch. In a
+repository with a remote, it is the branch on the remote that the local branch tracks, and only
+there is it landed; without such a mapping, landing is refused. The preview and the landing also
+ask for these:
+
+- The remote has one URL, which is both read and pushed to, and takes atomic pushes.
+- The history of the repository is not shallow.
+- The local branch holds nothing that the remote does not have. It may be behind.
+- The remote would take the push, asked with a dry run.
+
+The push is a fast-forward of exactly the checked tip. It sends the Records of the Stream and no
+metadata of `stw`. What the remote has is looked up afterwards, whatever Git reported. A refused
+push changes nothing, here or there. After a confirmed landing the local branch follows; if it
+cannot, the Task is landed and a warning says why. If the result cannot be looked up, it is
+reported as unknown and the Task stays as it is until landing it again finds out.
 
 `--check CMD` names a command that must pass on the commit to be landed; repeat it for more.
 Each runs with `/bin/sh -c` in a temporary checkout of that commit, and must leave it unchanged,
 ignored files aside. Stream, Revision and approval are checked again afterwards. Without
 `--check` the output says that no check was run.
 
-A landing that was interrupted is settled by landing the same Task again: if the Stream already
-has its Records, the Task is closed as landed. If the interruption left the checkout of the
+A landing that was interrupted or left unknown is settled by landing the same Task again: if the
+Stream already has its Records, the Task is closed as landed. If the interruption left the checkout of the
 Stream on the old files, they are not overwritten; the output names them and the Git command that
 takes the landed ones. If moving the Stream fails, `stw` reads it again: only a Stream that
 does not have the Records counts as not landed; otherwise the landing stays open and the next
