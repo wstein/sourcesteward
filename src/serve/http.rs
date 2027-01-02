@@ -378,3 +378,36 @@ async fn events(
     });
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_annotation_waits_until_the_one_before_it_has_ended() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let changed = watch::Sender::new(0);
+            let app = Arc::new(App {
+                roots: Vec::new(),
+                numbers: Numbers::new(changed.clone()),
+                records: Records::default(),
+                annotating: Default::default(),
+                changed,
+            });
+            let turn = app.annotating.clone().lock_owned().await;
+            let mut next = std::pin::pin!(file_annotation(
+                State(app.clone()),
+                Path("x".to_owned()),
+                RawQuery(None),
+            ));
+            let wait = std::time::Duration::from_millis(200);
+            assert!(tokio::time::timeout(wait, &mut next).await.is_err());
+            drop(turn);
+            assert_eq!(next.await.status(), StatusCode::NOT_FOUND);
+        });
+    }
+}

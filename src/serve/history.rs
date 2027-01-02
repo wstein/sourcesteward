@@ -441,4 +441,82 @@ mod tests {
         assert!(blocks(&repo, head, "a.txt", OBJECTS, 1000).is_some());
         assert!(blocks(&repo, head, "a.txt", OBJECTS, 64).is_none());
     }
+
+    /// A Record of the one file `a.txt`, made `n` seconds after the first.
+    fn record(repo: &gix::Repository, text: &str, parents: &[ObjectId], n: i64) -> ObjectId {
+        let blob = repo.write_blob(text).unwrap().detach();
+        let entries = vec![Entry {
+            mode: EntryKind::Blob.into(),
+            filename: "a.txt".into(),
+            oid: blob,
+        }];
+        let who = gix::actor::Signature {
+            name: "Test".into(),
+            email: "test@example.invalid".into(),
+            time: gix::date::Time::new(1_000_000 + n, 0),
+        };
+        let commit = gix::objs::Commit {
+            tree: repo
+                .write_object(gix::objs::Tree { entries })
+                .unwrap()
+                .detach(),
+            parents: parents.iter().copied().collect(),
+            author: who.clone(),
+            committer: who,
+            encoding: None,
+            message: format!("change {n}").into(),
+            extra_headers: Vec::new(),
+        };
+        repo.write_object(commit).unwrap().detach()
+    }
+
+    #[test]
+    fn no_object_is_read_after_the_time_of_a_blame_is_up() {
+        let temp = tempfile::tempdir().unwrap();
+        gix::init(temp.path()).unwrap();
+        let repo = crate::repo::open(temp.path()).unwrap();
+        let budget = |until| Budget {
+            objects: &repo.objects,
+            left: Cell::new(1),
+            bytes: Cell::new(BYTES),
+            until,
+        };
+        assert!(budget(Instant::now() - PATIENCE).spend().is_err());
+        let in_time = budget(Instant::now() + PATIENCE);
+        assert!(in_time.spend().is_ok());
+        assert!(in_time.spend().is_err());
+    }
+
+    #[test]
+    fn the_time_is_looked_at_for_each_side_of_a_merge() {
+        let temp = tempfile::tempdir().unwrap();
+        gix::init(temp.path()).unwrap();
+        let repo = crate::repo::open(temp.path()).unwrap();
+        let base = record(&repo, "one\n", &[], 0);
+        let side = record(&repo, "one\n", &[base], 1);
+        let first = record(&repo, "two\n", &[base], 2);
+        let merge = record(&repo, "two\n", &[first, side], 3);
+        let all = walk(&repo, merge, "a.txt", 100, 100, &|| false);
+        assert_eq!((all.entries.len(), all.stopped), (2, false));
+        // Up at the third look, which is the one for the second side: nothing after the merge is read.
+        let looks = Cell::new(0);
+        let late = || {
+            looks.set(looks.get() + 1);
+            looks.get() >= 3
+        };
+        let cut = walk(&repo, merge, "a.txt", 100, 100, &late);
+        assert_eq!((cut.entries.len(), cut.stopped), (0, true));
+    }
+
+    #[test]
+    fn neighbouring_lines_of_one_record_are_one_block() {
+        let temp = tempfile::tempdir().unwrap();
+        gix::init(temp.path()).unwrap();
+        let repo = crate::repo::open(temp.path()).unwrap();
+        let first = record(&repo, "a\nx\nb\n", &[], 0);
+        let second = record(&repo, "a\nb\n", &[first], 1);
+        let found = blocks(&repo, second, "a.txt", OBJECTS, BYTES).unwrap();
+        let shown: Vec<_> = found.iter().map(|b| (b.start, b.len, &b.record)).collect();
+        assert_eq!(shown, [(0, 2, &first.to_string())]);
+    }
 }
