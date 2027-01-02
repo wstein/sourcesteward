@@ -2049,9 +2049,9 @@ pub(crate) fn check_private_review_transfer(
     settings: Option<&Path>,
 ) -> std::result::Result<(), GitError> {
     let (remote, ids): (&RemoteName, Vec<Hex40>) = match op {
-        Op::PublishBranch { remote, new, .. } | Op::PushFastForward { remote, new, .. } => {
-            (remote, vec![*new])
-        }
+        Op::PublishBranch { remote, new, .. }
+        | Op::PushFastForward { remote, new, .. }
+        | Op::LandPush { remote, new, .. } => (remote, vec![*new]),
         Op::DataPush { remote, refs } => (remote, refs.iter().map(|(_, id)| *id).collect()),
         _ => return Ok(()),
     };
@@ -2064,7 +2064,11 @@ pub(crate) fn check_private_review_transfer(
         .map_err(|_| GitError::Repo("cannot verify private review isolation".into()))?;
     let private = crate::task_storage::store::review::private_outgoing(&repository, &roots)
         .map_err(|_| GitError::Repo("cannot verify private review isolation".into()))?;
-    if private && !crate::change::push::private_destination(repo, remote.as_str(), settings) {
+    // A landing never carries private review data, also not to a destination that is set as private.
+    let may_go = !matches!(op, Op::LandPush { .. });
+    if private
+        && !(may_go && crate::change::push::private_destination(repo, remote.as_str(), settings))
+    {
         return Err(GitError::PrivateReview);
     }
     Ok(())
@@ -3421,6 +3425,68 @@ mod commit_change_args {
             }
             .args();
             assert!(args.iter().any(|arg| arg == flag), "{args:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod landing_transfer {
+    use super::*;
+
+    #[test]
+    fn a_landing_push_carries_no_private_review_data_wherever_it_goes() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().canonicalize().unwrap().join("repo");
+        gix::init(&dir).unwrap();
+        let repo = crate::repo::open(&dir).unwrap();
+        let tree = repo
+            .write_object(gix::objs::Tree::empty())
+            .unwrap()
+            .detach();
+        let signature = gix::actor::SignatureRef {
+            name: "Example".into(),
+            email: "example@example.test".into(),
+            time: "0 +0000",
+        };
+        let private = repo
+            .new_commit_as(signature, signature, "review", tree, None::<gix::ObjectId>)
+            .unwrap()
+            .id;
+        repo.reference(
+            "refs/stw/v2/private-review/G123456789ABCDEFGHJKM",
+            private,
+            gix::refs::transaction::PreviousValue::MustNotExist,
+            "review",
+        )
+        .unwrap();
+        let mut config = std::fs::read_to_string(dir.join(".git/config")).unwrap();
+        config.push_str("[remote \"origin\"]\n\turl = /private\n");
+        std::fs::write(dir.join(".git/config"), config).unwrap();
+        let settings = temp.path().join("settings.json");
+        let text = serde_json::json!({"repositories": [
+            {"path": dir, "origin": "/private", "visibility": "private"}
+        ]});
+        std::fs::write(&settings, text.to_string()).unwrap();
+        let remote = RemoteName::parse("origin").unwrap();
+        let branch = BranchRef::parse("refs/heads/main").unwrap();
+        let new = Hex40::parse(&private.to_string()).unwrap();
+        let check = |op: &Op| check_private_review_transfer(&dir, op, Some(&settings));
+        // The destination counts as private: other pushes may send the data there.
+        let other = Op::PushFastForward {
+            remote: remote.clone(),
+            branch: branch.clone(),
+            new,
+        };
+        assert!(check(&other).is_ok(), "{:?}", check(&other));
+        for dry_run in [false, true] {
+            let landing = Op::LandPush {
+                remote: remote.clone(),
+                branch: branch.clone(),
+                new,
+                expected: new,
+                dry_run,
+            };
+            assert!(matches!(check(&landing), Err(GitError::PrivateReview)));
         }
     }
 }
