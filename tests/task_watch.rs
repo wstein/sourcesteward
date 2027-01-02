@@ -730,3 +730,41 @@ fn task_watch_workspace_keeps_legacy_namesake_positions() {
     assert!(events.iter().all(|e| e["kind"] == "message-posted"));
     assert!(watch().is_empty());
 }
+
+#[test]
+fn task_watch_workspace_named_wait_honors_the_current_holder() {
+    let repo = Repo::new();
+    task_module(&repo, "./", "module");
+    register_module(&repo, "module");
+    let out = repo
+        .cmd(&["task", "create", "existing", "--start", "--json"])
+        .current_dir(repo.0.join("module"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let info: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let id = info["id"].as_str().unwrap();
+    for agent in ["starter", "observer"] {
+        let result = repo
+            .cmd(&[
+                "watch",
+                "--tasks",
+                "--workspace",
+                "--for",
+                agent,
+                "--until-event",
+                &format!("task-started:{id}"),
+                "--timeout",
+                "1s",
+                "--state-dir",
+            ])
+            .arg(repo.1.path().join(agent))
+            .output()
+            .unwrap();
+        assert_eq!(
+            result.status.code(),
+            Some(if agent == "starter" { 0 } else { 4 }),
+            "{result:?}"
+        );
+    }
+}
