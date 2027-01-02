@@ -262,6 +262,7 @@ pub(crate) fn publish_reopen(repo: &gix::Repository, id: &str, finished: &Finish
             return Err(Error::preflight("Task changed while reopening"));
         }
         let View { old, tree, .. } = view(repo, id)?;
+        super::land::require_no_open_landing(&tree, id)?;
         let signature = gix::actor::Signature {
             name: name.clone(),
             email: email.clone(),

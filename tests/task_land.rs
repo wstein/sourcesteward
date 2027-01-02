@@ -831,3 +831,13 @@ fn a_concluded_landing_says_that_no_check_was_run() {
     let said = r.run(&r.0, &["task", "land", &done.id]);
     assert!(said.contains("checks: no check was run"), "{said}");
 }
+
+#[test]
+fn a_task_with_an_open_landing_is_not_reopened() {
+    let r = Repo::new();
+    let done = r.done("one");
+    killed_at(&r, &done.id, "land-review-held");
+    let refused = r.cmd(&done.worktree, &["task", "reopen", &done.id]);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("a landing of Task"), "{refused:?}");
+}
