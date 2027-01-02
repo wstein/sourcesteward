@@ -1339,3 +1339,25 @@ fn an_open_landing_is_not_repeated_on_another_branch() {
         }
     }
 }
+
+fn second(r: &Repo, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&r.0)
+        .env("STW_ACTOR", "second")
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn a_task_with_an_open_landing_is_not_taken_over() {
+    let r = Repo::new();
+    let done = r.done("one");
+    killed_at(&r, &done.id, "land-review-held");
+    let state = r.state();
+    let out = second(&r, &["task", "take", &done.id]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(stderr.contains("a landing of Task"), "{stderr}");
+    assert_eq!(r.state(), state);
+}

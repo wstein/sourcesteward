@@ -115,6 +115,7 @@ pub(crate) fn publish_take(repo: &gix::Repository, id: &str, actor: &str) -> Res
             return Ok(found);
         }
         let View { old, tree, .. } = view(repo, id)?;
+        super::land::require_no_open_landing(&tree, id)?;
         let mut earlier = holders_of(&tree, id)?.map_or_else(Vec::new, |holders| holders.earlier);
         earlier.retain(|name| *name != found.holder && name != actor);
         earlier.push(found.holder.clone());
