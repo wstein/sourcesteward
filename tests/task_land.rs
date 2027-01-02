@@ -1206,7 +1206,41 @@ fn a_bisect_of_the_local_branch_keeps_it_from_following() {
     std::fs::write(r.0.join(".git/BISECT_START"), "main\n").unwrap();
     let outcome = r.land(&done.id, &Options::default()).unwrap();
     let said = outcome.warnings.join("\n");
-    assert!(said.contains("a rebase or bisect of refs/heads/main"), "{said}");
+    assert!(
+        said.contains("a rebase or bisect of refs/heads/main"),
+        "{said}"
+    );
     assert!(!said.contains("before landing"), "{said}");
     assert_eq!((r.main(), tip_of(&bare)), (base, done.head));
+}
+
+#[test]
+fn an_open_landing_is_settled_where_the_remote_moved_to() {
+    let (r, bare) = Repo::with_remote();
+    let done = r.done("one");
+    killed_at(&r, &done.id, "land-pushed");
+    let moved = bare.with_extension("moved");
+    std::fs::rename(&bare, &moved).unwrap();
+    r.git(&["remote", "set-url", "origin", moved.to_str().unwrap()]);
+    let outcome = land_reviewed(&r, &done.id).unwrap();
+    assert!(outcome.resumed);
+    let said = outcome.warnings.join("\n");
+    assert!(said.contains("not the URL of the push"), "{said}");
+    assert_eq!((r.main(), tip_of(&moved)), (done.head.clone(), done.head));
+}
+
+#[test]
+fn an_open_landing_without_its_remote_is_released() {
+    let (r, bare) = Repo::with_remote();
+    let done = r.done("one");
+    killed_at(&r, &done.id, "land-review-held");
+    r.git(&["remote", "remove", "origin"]);
+    let preview = refusal(r.preview(&done.id));
+    assert!(preview.contains("a landing releases it"), "{preview}");
+    let message = refusal(land_reviewed(&r, &done.id));
+    assert!(message.contains("it is released"), "{message}");
+    assert_ne!(tip_of(&bare), done.head);
+    r.run(&r.0, &["task", "save", &done.id]);
+    land_reviewed(&r, &done.id).unwrap();
+    assert_eq!(r.main(), done.head);
 }

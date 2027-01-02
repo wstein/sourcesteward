@@ -158,7 +158,7 @@ pub(super) fn has(
 ) -> std::result::Result<bool, String> {
     if one_url(repo, &remote.name)? != remote.url {
         return Err(format!(
-            "the remote {} has another URL than at the push; restore it",
+            "the remote {} has another URL than at the push",
             remote.name
         ));
     }
@@ -166,6 +166,39 @@ pub(super) fn has(
         Some(tip) => holds(repo, remote, tip, head),
         None => Ok(false),
     }
+}
+
+/// Where a begun landing is looked up now.
+pub(super) struct Seen {
+    /// Whether the Stream has the Records.
+    pub there: bool,
+    /// The remote that has the Stream now, none when the repository has no remote left.
+    pub at: Option<Remote>,
+    /// It is not the URL that was pushed to.
+    pub moved: bool,
+}
+
+/// Ask where the Stream lives now: the remote of the landing may have been renamed, moved or removed.
+pub(super) fn look(
+    repo: &gix::Repository,
+    branch: &str,
+    was: &Remote,
+    head: gix::ObjectId,
+) -> std::result::Result<Seen, String> {
+    let at = authority(repo, branch).map_err(|e| e.to_string())?;
+    let moved = at.as_ref().is_none_or(|now| now.url != was.url);
+    let there = match &at {
+        Some(now) => match tip(repo, now)? {
+            Some(tip) => holds(repo, now, tip, head)?,
+            None => false,
+        },
+        None => {
+            let tip =
+                crate::repo::resolve(repo, branch).ok_or("the local branch cannot be read")?;
+            descends(repo, head, tip)?
+        }
+    };
+    Ok(Seen { there, at, moved })
 }
 
 fn push_op(
@@ -283,7 +316,10 @@ pub(super) fn follow(
             return Ok(());
         }
         if !crate::repo::is_ancestor(repo, local, new).map_err(|e| fail(&e))? {
-            return Err("it holds Records that the remote does not; move them onto the remote branch".to_owned());
+            return Err(
+                "it holds Records that the remote does not; move them onto the remote branch"
+                    .to_owned(),
+            );
         }
         if let Some(admin) = detached_work(repo, branch) {
             return Err(format!(

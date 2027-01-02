@@ -782,6 +782,7 @@ fn resume(repo: &gix::Repository, id: &str, dry_run: bool) -> Result<Option<Outc
         return Ok(None);
     }
     let new = commit_id(&landing.new)?;
+    let mut remote = None;
     let warnings = match &landing.remote {
         None => {
             // A Stream that cannot be read proves nothing: the record of the landing must stay.
@@ -797,15 +798,43 @@ fn resume(repo: &gix::Repository, id: &str, dry_run: bool) -> Result<Option<Outc
             }
             left_behind(repo, &landing)?
         }
-        Some(remote) => {
-            if !remote::has(repo, remote, new).map_err(|why| unknown(id, remote, &why))? {
-                return Ok(None);
+        Some(was) => {
+            let seen = remote::look(repo, &landing.branch, was, new)
+                .map_err(|why| unknown(id, was, &why))?;
+            let place = seen
+                .at
+                .as_ref()
+                .map_or_else(|| remote::short(&landing.branch).to_owned(), remote::label);
+            if !seen.there {
+                // The same place: the landing is planned again. Another one: the caller must know of it first.
+                if !seen.moved {
+                    return Ok(None);
+                }
+                if !dry_run {
+                    drop_plan(repo, id)?;
+                }
+                let released = if dry_run {
+                    "a landing releases it"
+                } else {
+                    "it is released"
+                };
+                return Err(Error::preflight(format!(
+                    "the landing of Task {id} to {} was begun at another URL, and {place} does not have its Records; \
+                     {released}; run stw task land {id} again to land on {place}",
+                    remote::label(was)
+                )));
             }
-            let mut warnings = if dry_run {
-                Vec::new()
-            } else {
-                remote::follow(repo, remote, &landing.branch, new)
-            };
+            let mut warnings = Vec::new();
+            if seen.moved {
+                warnings.push(format!(
+                    "the landing was concluded by what {place} has, which is not the URL of the push"
+                ));
+            }
+            if let Some(now) = &seen.at {
+                if !dry_run {
+                    warnings.extend(remote::follow(repo, now, &landing.branch, new));
+                }
+            }
             // A following checkout that was killed has the branch moved and the old files.
             let moved = match crate::repo::resolve(repo, &landing.branch) {
                 Some(tip) => crate::repo::is_ancestor(repo, new, tip).map_err(refusal)?,
@@ -814,6 +843,7 @@ fn resume(repo: &gix::Repository, id: &str, dry_run: bool) -> Result<Option<Outc
             if moved {
                 warnings.extend(left_behind(repo, &landing)?);
             }
+            remote = seen.at.map(|now| now.name);
             warnings
         }
     };
@@ -824,7 +854,7 @@ fn resume(repo: &gix::Repository, id: &str, dry_run: bool) -> Result<Option<Outc
         task: id.to_owned(),
         revision: landing.revision,
         branch: landing.branch,
-        remote: landing.remote.map(|remote| remote.name),
+        remote,
         old: landing.old,
         new: landing.new,
         records: landing.records,
