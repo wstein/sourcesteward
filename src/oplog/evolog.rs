@@ -247,7 +247,7 @@ pub fn evolog(ctx: &Ctx, arg: &str, limit: usize) -> Result<Evolog> {
                     state,
                     time: iso_of(r.epoch),
                     commit: r.new.clone(),
-                    message: escape_untrusted(&r.message, 200).0,
+                    message: escape_untrusted(&crate::git_runner::redact(&r.message, &[]), 200).0,
                 });
             }
         }

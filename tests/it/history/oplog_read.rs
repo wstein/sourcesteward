@@ -1457,3 +1457,36 @@ fn the_help_names_the_three_commands() {
         assert!(t.contains(w), "{t}");
     }
 }
+
+#[test]
+fn reflog_addresses_are_printed_without_their_parameters() {
+    let fx = Fx::new();
+    let [a, b, _] = three(&fx);
+    fx.branch("x", b);
+    reflog(
+        &fx,
+        "refs/heads/x",
+        &[
+            (
+                Z,
+                &a.to_string(),
+                1_800_000_000,
+                "clone: from https://host/x?key=zzz",
+            ),
+            (
+                &a.to_string(),
+                &b.to_string(),
+                1_800_000_100,
+                "commit (amend): pull https://host/x?key=zzz",
+            ),
+        ],
+    );
+    oplog(&fx, "events.log", "2026-01-01T00:00:00Z\tinstall\n");
+    for args in [&["timeline"][..], &["evolog", "x"]] {
+        let shown = run(&fx, args).text;
+        assert!(!shown.contains("zzz"), "{shown}");
+        assert!(shown.contains("key=***"), "{shown}");
+        let data = json(&fx, args).to_string();
+        assert!(!data.contains("zzz"), "{data}");
+    }
+}

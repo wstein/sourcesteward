@@ -47,6 +47,11 @@ fn can_undo(record: &Record, records: &[Record]) -> &'static str {
     "unknown"
 }
 
+/// Journal text as it is printed: the stored record stays as it is.
+fn shown(text: &str) -> String {
+    crate::git_runner::redact(text, &[])
+}
+
 fn project(
     record: &Record,
     records: &[Record],
@@ -73,7 +78,7 @@ fn project(
         repo: repo.clone(),
         worktree: crate::oplog::worktree_key(common, &record.worktree),
         command: record.command.clone(),
-        args: record.args.clone(),
+        args: record.args.iter().map(|arg| shown(arg)).collect(),
         at: stw_model::history::operation_time(&record.started, record.started_us),
         by: match &record.by {
             Some(by) => Known::Ok { value: by.clone() },
@@ -86,7 +91,7 @@ fn project(
         can_undo: can_undo(record, records).into(),
         undone_by: nonempty(&record.undone_by),
         undo_of: nonempty(&record.undo_of),
-        notes: record.notes.clone(),
+        notes: record.notes.iter().map(|note| shown(note)).collect(),
     })
 }
 
@@ -210,6 +215,21 @@ mod tests {
             .collect();
         assert!(errors.is_empty(), "{errors:?}: {value}");
         value
+    }
+
+    #[test]
+    fn addresses_are_printed_without_their_parameters() {
+        let mut record = record();
+        record.args = vec!["https://host/x?key=zzz".into()];
+        record.notes = vec!["pushed to https://host/x?key=zzz".into()];
+        let v = output(
+            std::slice::from_ref(&record),
+            std::slice::from_ref(&record),
+            &[],
+        );
+        let item = &v["data"]["items"][0];
+        assert_eq!(item["args"], json!(["https://host/x?key=***"]));
+        assert_eq!(item["notes"], json!(["pushed to https://host/x?key=***"]));
     }
 
     #[test]

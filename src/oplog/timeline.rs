@@ -287,7 +287,11 @@ pub fn build(ctx: &super::Ctx, opts: &Options) -> Timeline {
                     old: r.old,
                     new: r.new,
                     origin: "reflog",
-                    message: escape_untrusted(&r.message, NAME_CAP).0,
+                    message: escape_untrusted(
+                        &crate::git_runner::redact(&r.message, &[]),
+                        NAME_CAP,
+                    )
+                    .0,
                     flag,
                     group: None,
                     order,

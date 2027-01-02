@@ -232,7 +232,7 @@ pub fn timeline_steps(
                 .map(Time::from_seconds)
                 .transpose()?,
             kind,
-            &entry.raw_message,
+            &crate::git_runner::redact(&entry.raw_message, &[]),
             Source::Reflog,
         );
         s.sources = sources;
@@ -331,7 +331,7 @@ pub fn timeline(
             old: e.old.clone(),
             new: e.new.clone(),
             origin: e.origin.into(),
-            message: e.raw_message.clone(),
+            message: crate::git_runner::redact(&e.raw_message, &[]),
             flag: e.flag.into(),
             group: e.group.map(|n| format!("g{n}")),
         })
