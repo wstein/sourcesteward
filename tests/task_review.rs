@@ -1489,10 +1489,10 @@ fn address_with_state(f: &Fixture, state: &str) -> stw::task_storage::ReviewEven
 }
 
 #[test]
-fn address_history_retains_its_pinned_state_parent() {
+fn address_history_retains_pinned_state_without_a_state_parent() {
     let (f, _) = finding_fixture(Some("--blocking"));
     let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
-    append_synthetic_review_event_with_parents(&f, address_with_state(&f, &state), &[&state]);
+    append_synthetic_review_event(&f, address_with_state(&f, &state));
     let history: serde_json::Value = serde_json::from_str(&f.run(
         &f.root,
         "observer",
@@ -1502,86 +1502,6 @@ fn address_history_retains_its_pinned_state_parent() {
     let event = history["events"].as_array().unwrap().last().unwrap();
     assert_eq!(event["state"], state);
     assert_eq!(event["provenance"], "unknown");
-}
-
-#[test]
-fn address_history_rejects_a_different_state_parent() {
-    let (f, _) = finding_fixture(Some("--blocking"));
-    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
-    let other = f.git(&f.root, &["rev-parse", "HEAD"]);
-    assert_ne!(state, other);
-    append_synthetic_review_event_with_parents(&f, address_with_state(&f, &state), &[&other]);
-    let result = f.stw(
-        &f.root,
-        "observer",
-        &["review", "status", &f.revision, "--json"],
-    );
-    assert_eq!(result.status.code(), Some(1), "{result:?}");
-    let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert!(
-        error["error"].as_str().unwrap().contains("parent"),
-        "{error}"
-    );
-}
-
-#[test]
-fn address_history_rejects_a_missing_state_parent() {
-    let (f, _) = finding_fixture(Some("--blocking"));
-    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
-    append_synthetic_review_event(&f, address_with_state(&f, &state));
-    let result = f.stw(
-        &f.root,
-        "observer",
-        &["review", "status", &f.revision, "--json"],
-    );
-    assert_eq!(result.status.code(), Some(1), "{result:?}");
-    let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert!(
-        error["error"].as_str().unwrap().contains("parent"),
-        "{error}"
-    );
-}
-
-#[test]
-fn address_history_rejects_an_unclaimed_state_parent() {
-    let (f, _) = finding_fixture(Some("--blocking"));
-    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
-    append_synthetic_review_event_with_parents(&f, synthetic_address(&f), &[&state]);
-    let result = f.stw(
-        &f.root,
-        "observer",
-        &["review", "status", &f.revision, "--json"],
-    );
-    assert_eq!(result.status.code(), Some(1), "{result:?}");
-    let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert!(
-        error["error"].as_str().unwrap().contains("parent"),
-        "{error}"
-    );
-}
-
-#[test]
-fn address_history_rejects_an_extra_parent() {
-    let (f, _) = finding_fixture(Some("--blocking"));
-    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
-    let other = f.git(&f.root, &["rev-parse", "HEAD"]);
-    assert_ne!(state, other);
-    append_synthetic_review_event_with_parents(
-        &f,
-        address_with_state(&f, &state),
-        &[&state, &other],
-    );
-    let result = f.stw(
-        &f.root,
-        "observer",
-        &["review", "status", &f.revision, "--json"],
-    );
-    assert_eq!(result.status.code(), Some(1), "{result:?}");
-    let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert!(
-        error["error"].as_str().unwrap().contains("parent"),
-        "{error}"
-    );
 }
 
 fn synthetic_address(f: &Fixture) -> stw::task_storage::ReviewEvent {
@@ -5658,6 +5578,33 @@ fn f04_active_fix() -> (Fixture, String, String) {
     f.run(&f.author, "author", &["commit", "-m", "address finding"]);
     let fix = f.git(&f.author, &["rev-parse", "HEAD"]);
     (f, finding["id"].as_str().unwrap().to_owned(), fix)
+}
+
+#[test]
+fn f04_address_does_not_lock_state_or_add_a_state_parent() {
+    let (f, finding, fix) = f04_active_fix();
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let previous = f.git(&f.root, &["rev-parse", &f.review_ref()]);
+    let lock = f.root.join(".git/refs/stw/v2/state.lock");
+    std::fs::write(&lock, "held by fixture\n").unwrap();
+    let output = f.stw(
+        &f.author,
+        "author",
+        &["review", "address", &finding, "--commit", &fix, "--json"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(std::fs::read_to_string(&lock).unwrap(), "held by fixture\n");
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+    let line = f.git(
+        &f.root,
+        &["rev-list", "--parents", "-n", "1", &f.review_ref()],
+    );
+    let parents: Vec<_> = line.split_whitespace().collect();
+    assert_eq!(parents.len(), 2, "{line}");
+    assert_eq!(parents[1], previous);
+    assert!(
+        matches!(f.event(3).payload, stw::task_storage::ReviewPayload::Address { state: Some(ref bound), .. } if bound.hex() == state)
+    );
 }
 
 #[test]
