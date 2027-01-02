@@ -2463,7 +2463,7 @@ mod state_verify_tests {
         contents.push_str("\n[user]\n\tname = Test\n\temail = test@example.invalid\n");
         std::fs::write(&config, contents).unwrap();
         drop(repo);
-        let repo = gix::open(dir.path()).unwrap();
+        let repo = crate::repo::open(dir.path()).unwrap();
         let old = gix::ObjectId::from_hex(b"1111111111111111111111111111111111111111").unwrap();
         let moved = gix::ObjectId::from_hex(b"2222222222222222222222222222222222222222").unwrap();
         let review = gix::ObjectId::from_hex(b"3333333333333333333333333333333333333333").unwrap();
@@ -2538,7 +2538,7 @@ mod state_verify_tests {
         let (go_tx, go_rx) = mpsc::channel();
         let (done_tx, done_rx) = mpsc::channel();
         let worker = std::thread::spawn(move || {
-            let mut repo = gix::open(path).unwrap();
+            let mut repo = crate::repo::open(&path).unwrap();
             repo.refs.write_reflog = gix::refs::store::WriteReflog::Always;
             let state_lock = lock_review_state(&repo, old).unwrap();
             let publish =
