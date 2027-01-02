@@ -39,10 +39,14 @@ keys 3 and 4. A reply (3) stores the original finding ID at key 1 and text at
 key 2. A reply has its own event ID; it is not another top-level finding.
 A finding withdrawal (4) stores the original finding ID at key 1 and its reason
 at key 2. A vote (5) stores the value at key 1, the reason at key 2 and, only
-when established, independence as a Boolean at key 3. An absent independence
-field means unknown and must not be interpreted as an independent CLEAR. A vote
+possibly, independence as a Boolean at key 3. `review finish` leaves that field
+out: `finish` and `status` derive independence from the Task history each time
+they read, and an absent field is never read as independent. A vote
 withdrawal (6) stores the original vote ID at key 1 and its reason at key 2;
-it never rewrites the original vote.
+it never rewrites the original vote. An address (7) stores the finding ID at
+key 1, the Task that made the fix at key 2, the fix Record at key 3 and the Task
+State that proves it at key 4. A confirmation (8) stores the finding ID at key 1,
+the address event ID at key 2 and the fix Record at key 3.
 
 An event references the immutable saved Occurrence and RevisionRef; it does not
 copy the Manifest. A reader must verify those links before using an event. A
@@ -68,9 +72,15 @@ After a Task is finished, its finishing actor can address a finding from another
 checkout with `review address FINDING --commit RECORD`. The Record must belong
 to exactly one Task and match its verified Finish evidence. This association
 does not close the finding; the reviewer confirms it separately.
-The independence of a vote remains unknown until its authorship is established.
-A +2 with unknown independence is recorded as informational, not as CLEAR;
-finish explains the missing authorship evidence in text and JSON.
+A vote is independent when the reviewer is not among the contributors of the
+Task: its holders, who finished it, and the contributors of what its Records
+were taken from. Copies made with `stw record copy` are traced, also with
+`--no-commit` and across copies of copies. For work taken over with plain Git,
+only what can be shown counts: a Record with the same patch as a Record of
+another Task, or a `cherry picked from commit` line. A change that was altered
+on the way and carries no such line is not traced; the vote then carries the
+notice about Git Records. Unclear origin is unknown, never independent: such a
++2 is informational, not CLEAR, and finish gives the reason in text and JSON.
 
 After a vote is recorded, `review finish` releases the matching local review
 binding and leaves the checkout and all its files in place. The output names

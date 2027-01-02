@@ -122,9 +122,9 @@ stw commit -m "fix: handle empty parser input"         # on main
 stw task finish --save                                # on main
 
 # Independent reviewer
-stw review start "$REV"                               # planned for Tasks
+stw review start "$REV"
 # Inspect the saved Revision and run the relevant tests before approving.
-stw review finish --clear -m "Tested empty input"     # planned
+stw review finish --clear -m "Tested empty input"
 
 # Coordinator
 stw land "$TASK"                                      # planned

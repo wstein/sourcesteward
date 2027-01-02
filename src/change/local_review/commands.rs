@@ -127,6 +127,8 @@ pub(crate) enum Command {
         blocking: bool,
     },
     /// Associate a Task Record with an open finding
+    ///
+    /// Called by the holder of the Task that made the Record, or by who finished that Task.
     Address {
         #[command(flatten)]
         options: Options,
@@ -140,6 +142,9 @@ pub(crate) enum Command {
         task: Option<String>,
     },
     /// Record a direct vote on a local Task review session
+    ///
+    /// Called by the actor of that session. A +2 grants CLEAR only from a reviewer who is
+    /// independent of the Task.
     Finish {
         #[command(flatten)]
         options: Options,
@@ -181,6 +186,8 @@ pub(crate) enum Command {
     /// Resolve, skip, withdraw or reopen a finding
     ///
     /// Change findings require --head. A Task finder can withdraw with --withdrawn and --note.
+    /// Without an action, an addressed Task finding is confirmed in your open review session;
+    /// the reviewer must be independent of the Task. A Task finding is not reopened.
     Resolve {
         #[command(flatten)]
         options: Options,
