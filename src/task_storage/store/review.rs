@@ -2516,6 +2516,48 @@ fn reviewer_independence(
     }
 }
 
+/// Votes below zero that other reviewers, not known to have contributed, still
+/// hold on this Revision.
+fn standing_objections(
+    repo: &gix::Repository,
+    rows: &[crate::task_storage::ReviewEvent],
+    saved: &Subject,
+    state: gix::ObjectId,
+    actor: &str,
+) -> Vec<String> {
+    use crate::task_storage::ReviewPayload;
+    let mut latest = BTreeMap::new();
+    for row in rows {
+        let ReviewPayload::Vote { value, .. } = row.payload else {
+            continue;
+        };
+        if row.occurrence != saved.occurrence
+            || rows.iter().any(|other| {
+                matches!(other.payload, ReviewPayload::WithdrawVote { vote, .. } if vote == row.id)
+            })
+        {
+            continue;
+        }
+        if let Actor::Declared(voter) = &row.actor {
+            latest.insert(voter.as_str(), (value, row.id));
+        }
+    }
+    latest
+        .into_iter()
+        .filter(|(voter, (value, _))| {
+            *value < 0
+                && *voter != actor
+                && reviewer_independence(repo, saved, state, voter).0 != Some(false)
+        })
+        .map(|(voter, (value, id))| {
+            format!(
+                "{voter} still holds vote {value} on this Revision (vote {})",
+                key(id)
+            )
+        })
+        .collect()
+}
+
 fn git_reconciled_notice() -> String {
     "Git Records reconciled at Finish retain their Git authors; Task holders are responsible for integration".into()
 }
@@ -2633,6 +2675,9 @@ pub(crate) fn finish(
                     reviewer_independence(repo, &saved, state, actor);
                 let mut warnings = target_warnings(repo, &saved)?;
                 warnings.extend(notes);
+                if value == 2 {
+                    warnings.extend(standing_objections(repo, &rows, &saved, state, actor));
+                }
                 if let Some(warning) = independence_warning(value, independent, reason.as_deref()) {
                     warnings.push(warning);
                 }
@@ -2734,6 +2779,9 @@ pub(crate) fn finish(
         let (independent, independence_reason, notes) =
             reviewer_independence(repo, &subject, state, actor);
         warnings.extend(notes);
+        if value == 2 {
+            warnings.extend(standing_objections(repo, &rows, &subject, state, actor));
+        }
         if let Some(warning) =
             independence_warning(value, independent, independence_reason.as_deref())
         {

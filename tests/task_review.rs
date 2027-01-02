@@ -7991,6 +7991,25 @@ fn a_copy_of_a_commit_no_task_had_names_its_own_cause() {
 }
 
 #[test]
+fn a_clear_names_the_standing_objection_of_another_reviewer() {
+    let f = Fixture::saved();
+    f.run(
+        &f.root,
+        "critic",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    f.run(
+        &f.root,
+        "critic",
+        &["review", "finish", "--changes", "-m", "not yet"],
+    );
+    let vote = clear_by(&f, "outsider", &f.revision);
+    assert_eq!(vote["clear"], true, "{vote}");
+    let warnings = vote["warnings"].to_string();
+    assert!(warnings.contains("critic still holds vote -1"), "{vote}");
+}
+
+#[test]
 fn a_recorded_copy_does_not_make_its_taker_a_contributor_of_the_source() {
     for no_commit in [false, true] {
         let f = Fixture::saved();
