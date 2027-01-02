@@ -600,12 +600,61 @@ fn redaction_removes_url_credentials_and_tokens() {
         ("authorization: basic QWxhZGRpbg==", "authorization: ***"),
         ("user@host:path is scp", "user@host:path is scp"),
         ("mail me@example.com", "mail me@example.com"),
+        (
+            "fatal: unable to access 'https://host/a/b.git?private_token=abc/': Could not resolve host",
+            "fatal: unable to access 'https://host/a/b.git?private_token=***': Could not resolve host",
+        ),
+        (
+            "https://host/x?a=1&b=%26%3D%23&flag&c=#part",
+            "https://host/x?a=***&b=***&***&c=#***",
+        ),
+        ("https://host/x?a%3D1", "https://host/x?***"),
+        ("https://host/x#part", "https://host/x#***"),
+        (
+            "To https://u:p@host/x?t=1 and ssh://host:22/y?u=2 end",
+            "To https://host/x?t=*** and ssh://host:22/y?u=*** end",
+        ),
+        ("git@host:a/b.git?t=1", "git@host:a/b.git?t=***"),
+        ("host.example:a/b#t", "host.example:a/b#***"),
+        (
+            "fatal: '/srv/a.git?t=1' does not appear to be a git repository",
+            "fatal: '/srv/a.git?t=***' does not appear to be a git repository",
+        ),
+        (
+            "fatal: repository 'https://host/x?t=a'b c' not found",
+            "fatal: repository 'https://host/x?t=***' not found",
+        ),
+        ("https://host?m=a@b.example", "https://host?m=***"),
+        ("https://host:8#a@b.example", "https://host:8#***"),
+        ("https://user:pa?ss@host/x", "https://host/x"),
+        ("https://user:12?34@host/x", "https://host/x"),
+        (
+            "error: what? see issue #12 at src/lib.rs:3",
+            "error: what? see issue #12 at src/lib.rs:3",
+        ),
     ];
     for (input, want) in cases {
         assert_eq!(redact(input, &secrets), want, "input {input:?}");
     }
     // an empty secret must not redact everything
     assert_eq!(redact("abc", &["".to_string()]), "abc");
+}
+
+#[test]
+fn an_unreachable_remote_is_named_without_its_parameters() {
+    let t = tmp();
+    let repo = t.path().join("repo");
+    gix::init(&repo).unwrap();
+    let config = repo.join(".git/config");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str("[remote \"origin\"]\n\turl = http://127.0.0.1:1/x.git?key=zzz\n");
+    std::fs::write(&config, text).unwrap();
+    let error = Runner::from_process()
+        .run(&repo, Op::FetchOrigin)
+        .unwrap_err()
+        .to_string();
+    assert!(!error.contains("zzz"), "{error}");
+    assert!(error.contains("127.0.0.1:1/x.git?key=***"), "{error}");
 }
 
 // ---- real git, confined to tempdirs --------------------------------------------------------------

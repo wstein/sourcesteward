@@ -3259,13 +3259,15 @@ fn shorten(s: &str, max: usize) -> String {
 
 /// Remove credentials from text that may be shown: `scheme://user[:password]@` (the userinfo is dropped),
 /// GitHub token shapes (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), the value of an
-/// `Authorization:` header, and every value in `secrets`.
+/// `Authorization:` header, the values of the parameters and the fragment of a URL or scp address, and every value
+/// in `secrets`.
 pub fn redact(text: &str, secrets: &[String]) -> String {
     let mut s = text.to_string();
     for sec in secrets.iter().filter(|x| !x.is_empty()) {
         s = s.replace(sec.as_str(), "***");
     }
     s = strip_userinfo(&s);
+    s = mask_parameters(&s);
     s = mask_tokens(&s);
     mask_authorization(&s)
 }
@@ -3279,12 +3281,123 @@ fn strip_userinfo(s: &str) -> String {
         let end = rest
             .find(|c: char| c.is_whitespace() || matches!(c, '/' | '\'' | '"' | '<' | '>'))
             .unwrap_or(rest.len());
-        let authority = &rest[..end];
+        let mut authority = &rest[..end];
+        // An address without a path: an `@` among its parameters does not end the user part.
+        if let Some(cut) = authority.find(['?', '#']) {
+            let tail = &authority[cut..];
+            if is_host(&authority[..cut]) && (tail.starts_with('#') || tail.contains('=')) {
+                authority = &authority[..cut];
+            }
+        }
         if let Some(at) = authority.rfind('@') {
             rest = &rest[at + 1..];
         }
     }
     out.push_str(rest);
+    out
+}
+
+/// `host` or `host:port`, without a user part.
+fn is_host(text: &str) -> bool {
+    let (host, port) = text.split_once(':').unwrap_or((text, ""));
+    !host.is_empty() && !host.contains('@') && port.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Where the address that holds the byte `at` ends. Git quotes addresses, and a quote can be part of one: a quoted
+/// address ends at the quote that no letter or digit follows.
+fn address_end(line: &str, at: usize, quote: Option<char>) -> usize {
+    let closing = |&(i, c): &(usize, char)| {
+        Some(c) == quote
+            && line[at + i + 1..]
+                .chars()
+                .next()
+                .is_none_or(|next| !next.is_alphanumeric())
+    };
+    let rest = &line[at..];
+    rest.char_indices()
+        .find(closing)
+        .or_else(|| {
+            rest.char_indices()
+                .find(|(_, c)| c.is_whitespace() || matches!(c, '<' | '>'))
+        })
+        .map_or(line.len(), |(i, _)| at + i)
+}
+
+/// A URL, or `[user@]host:path` with a host that has a dot or a user.
+fn is_address(word: &str) -> bool {
+    word.contains("://")
+        || word
+            .split_once(':')
+            .is_some_and(|(host, _)| !host.contains(['/', '?', '#']) && host.contains(['@', '.']))
+}
+
+/// Whether the text after a `?` starts like `name=`: a path printed without its host has parameters too.
+fn starts_parameter(query: &str) -> bool {
+    let name = query
+        .find(|c: char| !(c.is_ascii_alphanumeric() || "_-.%[]".contains(c)))
+        .unwrap_or(query.len());
+    name > 0 && query[name..].starts_with('=')
+}
+
+/// `name=value&flag` becomes `name=***&***`.
+fn mask_values(query: &str) -> String {
+    query
+        .split('&')
+        .map(|part| match part.split_once('=') {
+            Some((name, value)) if !value.is_empty() => format!("{name}=***"),
+            None if !part.is_empty() => "***".to_string(),
+            _ => part.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+/// Hide the values of all parameters and the fragment of every address in `s`. Host and path stay.
+fn mask_parameters(s: &str) -> String {
+    s.split_inclusive('\n').map(mask_line_parameters).collect()
+}
+
+fn mask_line_parameters(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let (mut copied, mut from) = (0, 0);
+    while let Some(found) = line[from..].find(['?', '#']) {
+        let at = from + found;
+        from = at + 1;
+        let head = &line[..at];
+        let start = head
+            .char_indices()
+            .rev()
+            .find(|(_, c)| c.is_whitespace() || matches!(c, '\'' | '"' | '<' | '>'))
+            .map_or(0, |(i, c)| i + c.len_utf8());
+        let query = line[at..].starts_with('?');
+        if !is_address(&head[start..]) && !(query && starts_parameter(&line[at + 1..])) {
+            continue;
+        }
+        let quote = head[..start]
+            .chars()
+            .next_back()
+            .filter(|c| matches!(c, '\'' | '"'));
+        let end = address_end(line, at, quote);
+        let tail = &line[at + 1..end];
+        out.push_str(&line[copied..=at]);
+        if query {
+            let (parameters, fragment) = match tail.split_once('#') {
+                Some((parameters, fragment)) => (parameters, Some(fragment)),
+                None => (tail, None),
+            };
+            out.push_str(&mask_values(parameters));
+            match fragment {
+                Some("") => out.push('#'),
+                Some(_) => out.push_str("#***"),
+                None => {}
+            }
+        } else if !tail.is_empty() {
+            out.push_str("***");
+        }
+        copied = end;
+        from = end.max(at + 1);
+    }
+    out.push_str(&line[copied..]);
     out
 }
 
