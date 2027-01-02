@@ -155,6 +155,12 @@ pub struct OpenReport {
     pub truncated_tail_bytes: u64,
 }
 
+/// What a reader of Tasks must not miss: a message or a step. A snapshot is not news.
+fn is_task_news(kind: event::Kind) -> bool {
+    kind == event::Kind::MessagePosted
+        || (event::Kind::TASKS.contains(&kind) && kind != event::Kind::TaskSnapshot)
+}
+
 /// An open state directory: the lock, the journal and the accepted state.
 pub struct Core {
     pub dir: PathBuf,
@@ -187,7 +193,7 @@ impl Core {
         dir: &Path,
         baseline: bool,
         out: &mut dyn Output,
-        recover_messages: bool,
+        recover_tasks: bool,
         check: impl FnOnce(&State) -> Result<(), WatchError>,
     ) -> Result<(Core, OpenReport, Vec<Event>), WatchError> {
         ensure_state_dir(dir)?;
@@ -239,11 +245,11 @@ impl Core {
             lock: Some(lock),
             broken: false,
         };
-        let replay_messages = lost && recover_messages && !baseline;
+        let replay_tasks = lost && recover_tasks && !baseline;
         if lost {
-            // A Task message cannot be reconstructed by polling State. Keep
+            // Task messages and steps cannot be reconstructed by polling. Keep
             // the unknown output position pending until printing succeeds.
-            if !replay_messages {
+            if !replay_tasks {
                 core.state.printed_seq = tail;
             }
             core.state.repos = None;
@@ -255,10 +261,10 @@ impl Core {
             save_state(dir, &core.state)?;
             out.after(Step::ReplayState)?;
         }
-        let pending = if replay_messages {
+        let pending = if replay_tasks {
             events
                 .into_iter()
-                .filter(|ev| ev.kind() == event::Kind::MessagePosted)
+                .filter(|ev| is_task_news(ev.kind()))
                 .collect()
         } else {
             core.journal.after(core.state.printed_seq)?

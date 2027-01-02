@@ -140,6 +140,35 @@ fn task_watch_reprints_unconfirmed_messages_without_a_state_file() {
 }
 
 #[test]
+fn task_watch_repeats_unconfirmed_task_steps_without_a_state_file() {
+    let repo = Repo::new();
+    for workspace in [false, true] {
+        let watch = || {
+            let (_, mut watch) = interrupted_task_poll(&repo, workspace, "--json");
+            watch.arg("--once");
+            watch
+        };
+        assert!(watch().output().unwrap().status.success());
+        repo.run(&["task", "create", "never printed step"]);
+        let (dir, mut broken) = interrupted_task_poll(&repo, workspace, "--json");
+        fail_task_output(broken.arg("--once"));
+        assert!(std::fs::read_to_string(dir.join("journal.jsonl"))
+            .unwrap()
+            .contains("never printed step"));
+        std::fs::remove_file(dir.join("state.json")).unwrap();
+        let printed = watch().output().unwrap();
+        assert!(printed.status.success(), "{printed:?}");
+        let printed = String::from_utf8(printed.stdout).unwrap();
+        assert!(
+            printed.contains("task-created") && printed.contains("never printed step"),
+            "{workspace}: {printed}"
+        );
+        assert!(!printed.contains("task-snapshot"), "{workspace}: {printed}");
+        assert!(watch().output().unwrap().stdout.is_empty());
+    }
+}
+
+#[test]
 fn task_watch_rejects_another_reader_before_printing_pending_events() {
     let repo = Repo::new();
     let task = repo.run(&["task", "create", "alternate selection"]);
@@ -431,11 +460,14 @@ fn task_watch_workspace_keeps_each_repository_cursor_through_a_read_error() {
     assert!(later.iter().all(|e| e["repo"] == "module"), "{later:?}");
     assert!(watch().is_empty());
     std::fs::remove_file(repo.1.path().join("task-cursor/state.json")).unwrap();
-    let messages: Vec<_> = broken
+    // Every journalled message and Task step comes again, in journal order.
+    let news: Vec<_> = [next, broken, later]
+        .concat()
         .into_iter()
-        .filter(|e| e["kind"] == "message-posted")
+        .filter(|e| e["kind"] == "message-posted" || e["kind"] == "task-created")
         .collect();
-    assert_eq!(watch(), messages);
+    assert_eq!(news.len(), 3, "{news:?}");
+    assert_eq!(watch(), news);
     assert!(watch().is_empty());
 }
 

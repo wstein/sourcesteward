@@ -768,7 +768,8 @@ write ordering, so the effect of the fsync calls on such a failure is unverified
 Crash model (the "Replay effects" table of Spec 035): an event is journalled exactly once. `Core::open` replays the lines past `applied_seq`
 into the state (`apply` is idempotent: counters are raised to the value in the event id and never lowered, every other effect sets or
 removes) and prints those past `printed_seq` again (at-least-once). A missing `state.json` with a journal is rebuilt from the journal silently
-(no reprint, the set of repositories is learned again, the first cycle is a baseline), also without a forced baseline (as Go). A corrupt
+(no reprint except Task messages and steps under `--tasks`, the set of repositories is learned again, the first cycle is a
+baseline), also without a forced baseline (as Go). A corrupt
 `state.json`, or a state whose `applied_seq` or `printed_seq` is beyond the journal, is an error unless the baseline is forced; then it
 is rebuilt the same way. After an error the session is unusable until reopened.
 
@@ -991,7 +992,8 @@ contains the requested event, or exits 4 on timeout. Use `--task ID` to select
 a full Task ID, repeat it to select several, and `--until-event KIND:ID` to
 wait for a particular Task in that selection. Events replayed from the journal
 also count. If `state.json` is lost, the watcher can no longer tell which messages
-it printed. It prints the journalled messages again, so a reader can see a message twice.
+and Task steps it printed. It prints the journalled ones again, so a reader can see
+a message or a step twice.
 With a full ID the wait also succeeds if the Task already exists
 (`task-created`), has a base (`task-started`), has verified Finish evidence
 (`task-finished`), has a saved revision (`task-saved`) or is landed
