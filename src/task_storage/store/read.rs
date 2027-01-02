@@ -16,6 +16,8 @@ use crate::task::domain::Tool;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Overview {
+    /// Immutable metadata snapshot used for this view.
+    pub state_tip: gix::ObjectId,
     pub repository: String,
     /// The main checkout, or the Git directory of a bare repository.
     pub root: PathBuf,
@@ -176,6 +178,7 @@ pub fn tasks(dir: &Path) -> Result<Option<Overview>> {
         }
     }
     Ok(Some(Overview {
+        state_tip: tip,
         repository: key(state.repository),
         root,
         tasks: tasks.into_values().collect(),
@@ -190,6 +193,346 @@ pub fn tasks(dir: &Path) -> Result<Option<Overview>> {
         verified: counted.verified,
         reached: counted.reached,
     }))
+}
+
+/// A batch of copied Record checks, with counters kept only for regression tests.
+struct CopyBatch {
+    results: HashMap<String, Option<bool>>,
+    #[cfg(test)]
+    walks: usize,
+    #[cfg(test)]
+    examined: usize,
+    #[cfg(test)]
+    requested: usize,
+}
+
+/// Reuse the Stream reachability read by `tasks`: examine each Stream once for the selected Tasks.
+pub(crate) fn copy_observations(
+    view: &Overview,
+    selected: Option<&str>,
+    deadline: std::time::Instant,
+) -> HashMap<String, Option<bool>> {
+    let fallback = || {
+        view.tasks
+            .iter()
+            .filter(|task| selected.is_none_or(|id| id == task.id))
+            .filter(|task| {
+                task.state == State::Finished && !task.on_stream && !task.history.is_empty()
+            })
+            .map(|task| (task.id.clone(), None))
+            .collect()
+    };
+    let Ok(mut repo) = crate::repo::open(&view.root) else {
+        return fallback();
+    };
+    repo.object_cache_size_if_unset(32 * 1024 * 1024);
+    proof::with(&repo, |known| {
+        // A replaced history invalidates this cache. Without a completed reachability reading, say unknown.
+        copy_observations_from(&repo, known, &view.tasks, selected, deadline).results
+    })
+}
+
+fn copy_observations_from(
+    repo: &gix::Repository,
+    known: &Proofs,
+    tasks: &[Task],
+    selected: Option<&str>,
+    deadline: std::time::Instant,
+) -> CopyBatch {
+    use std::collections::{HashMap, HashSet};
+    struct Wanted<'a> {
+        task: &'a Task,
+        base: gix::ObjectId,
+        authors: HashSet<work::Author>,
+        patches: HashSet<gix::ObjectId>,
+    }
+    let mut batch = CopyBatch {
+        results: HashMap::new(),
+        #[cfg(test)]
+        walks: 0,
+        #[cfg(test)]
+        examined: 0,
+        #[cfg(test)]
+        requested: 0,
+    };
+    let mut streams: BTreeMap<&str, Vec<Wanted<'_>>> = BTreeMap::new();
+    for task in tasks
+        .iter()
+        .filter(|task| selected.is_none_or(|id| id == task.id))
+    {
+        if task.state != State::Finished || task.on_stream || task.history.is_empty() {
+            continue;
+        }
+        #[cfg(test)]
+        {
+            batch.requested += 1;
+        }
+        batch.results.insert(task.id.clone(), None);
+        if std::time::Instant::now() >= deadline {
+            continue;
+        }
+        let (Some(branch), Some(base)) = (task.branch.as_deref(), task.base) else {
+            continue;
+        };
+        let mut authors = HashSet::new();
+        let mut patches = HashSet::new();
+        let mut valid = true;
+        let mut empty = false;
+        for record in &task.history {
+            if std::time::Instant::now() >= deadline {
+                valid = false;
+                break;
+            }
+            let Some(author) = work::written(repo, *record) else {
+                valid = false;
+                break;
+            };
+            match crate::patch_id::commit_patch_id(repo, *record) {
+                Ok(Some(patch)) => {
+                    authors.insert(author);
+                    patches.insert(patch);
+                }
+                Ok(None) => {
+                    empty = true;
+                    break;
+                }
+                Err(_) => {
+                    valid = false;
+                    break;
+                }
+            }
+        }
+        if empty {
+            batch.results.insert(task.id.clone(), Some(false));
+        }
+        if valid && !empty {
+            streams.entry(branch).or_default().push(Wanted {
+                task,
+                base,
+                authors,
+                patches,
+            });
+        }
+    }
+    for (branch, wanted) in streams {
+        let Some(reach) = known.streams.get(branch) else {
+            continue;
+        };
+        #[cfg(test)]
+        {
+            batch.walks += 1;
+        }
+        let mut uncertain =
+            !reach.complete() || known.shallow.iter().any(|id| reach.commits.contains(id));
+        let authors: HashSet<_> = wanted
+            .iter()
+            .flat_map(|task| task.authors.iter().cloned())
+            .collect();
+        let mut candidates: HashMap<work::Author, HashMap<gix::ObjectId, Vec<gix::ObjectId>>> =
+            HashMap::new();
+        for id in &reach.commits {
+            if std::time::Instant::now() >= deadline {
+                uncertain = true;
+                break;
+            }
+            #[cfg(test)]
+            {
+                batch.examined += 1;
+            }
+            let Some(author) = work::written(repo, *id) else {
+                uncertain = true;
+                continue;
+            };
+            if !authors.contains(&author) {
+                continue;
+            }
+            match crate::patch_id::commit_patch_id(repo, *id) {
+                Ok(Some(patch)) => candidates
+                    .entry(author)
+                    .or_default()
+                    .entry(patch)
+                    .or_default()
+                    .push(*id),
+                Ok(None) => {}
+                Err(_) => uncertain = true,
+            }
+        }
+        for task in wanted {
+            let mut left = task.patches;
+            let mut incomplete = uncertain;
+            for author in &task.authors {
+                let Some(by_patch) = candidates.get(author) else {
+                    continue;
+                };
+                left.retain(|patch| {
+                    let Some(ids) = by_patch.get(patch) else {
+                        return true;
+                    };
+                    for id in ids {
+                        if std::time::Instant::now() >= deadline {
+                            incomplete = true;
+                            break;
+                        }
+                        if *id == task.base {
+                            continue;
+                        }
+                        // `tip ^base` includes a merged side branch as long as
+                        // the candidate is not already reachable from base.
+                        match crate::repo::is_ancestor(repo, *id, task.base) {
+                            Ok(false) => return false,
+                            Ok(true) => {}
+                            Err(_) => incomplete = true,
+                        }
+                    }
+                    true
+                });
+            }
+            let found = if left.is_empty() {
+                Some(true)
+            } else if incomplete {
+                None
+            } else {
+                Some(false)
+            };
+            batch.results.insert(task.task.id.clone(), found);
+        }
+    }
+    batch
+}
+
+/// Details read from the same immutable metadata snapshot as an overview.
+#[derive(Debug)]
+pub(crate) struct Details {
+    pub items: Vec<serde_json::Value>,
+    /// Unknown when any part of the revision index cannot be verified.
+    pub revisions: Option<Vec<String>>,
+}
+
+pub(crate) fn details(view: &Overview, selected: Option<&str>) -> HashMap<String, Details> {
+    let Some((repo, tree_id)) = crate::repo::open(&view.root).ok().and_then(|repo| {
+        let tree_id = repo
+            .find_commit(view.state_tip)
+            .ok()?
+            .tree_id()
+            .ok()?
+            .detach();
+        Some((repo, tree_id))
+    }) else {
+        return HashMap::new();
+    };
+    let Ok(tree) = repo.find_tree(tree_id) else {
+        return HashMap::new();
+    };
+    let mut found = HashMap::new();
+    for row in view
+        .tasks
+        .iter()
+        .filter(|row| selected.is_none_or(|id| id == row.id))
+    {
+        if row.id.len() != 21
+            || !row
+                .id
+                .bytes()
+                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+        {
+            continue;
+        }
+        let Some(shard) = row.id.get(..2) else {
+            continue;
+        };
+        let path = format!("tasks/{shard}/{}.cbor", row.id);
+        let Some(raw) = blob(&tree, &path).ok() else {
+            continue;
+        };
+        let Ok(document) = Document::read(&raw) else {
+            continue;
+        };
+        let Ok(Entry::Task(task)) = document.entry() else {
+            continue;
+        };
+        if key(task.id) != row.id {
+            continue;
+        }
+        let items = task
+            .items
+            .iter()
+            .map(|item| {
+                let (scope, owner) = match item.scope {
+                    crate::task_storage::Scope::Repository(id) => ("repository", id),
+                    crate::task_storage::Scope::Workspace(id) => ("workspace", id),
+                };
+                serde_json::json!({"scope": scope, "scope_id": key(owner), "id": key(item.item)})
+            })
+            .collect();
+        found.insert(
+            row.id.clone(),
+            Details {
+                items,
+                revisions: revision_names(&tree, &row.id, task.id),
+            },
+        );
+    }
+    found
+}
+
+/// Check the numbered occurrences and manifests before naming them.
+fn revision_names(tree: &gix::Tree<'_>, id: &str, task: Id) -> Option<Vec<String>> {
+    let Some(last) = super::save::last_saved(tree, id, task).ok()? else {
+        return Some(Vec::new());
+    };
+    let prefix = format!("revisions/{id}");
+    let numbers = tree
+        .lookup_entry_by_path(format!("{prefix}/numbers"))
+        .ok()??
+        .object()
+        .ok()?
+        .try_into_tree()
+        .ok()?;
+    let count = numbers.iter().try_fold(0u64, |count, entry| {
+        entry.ok()?;
+        count.checked_add(1)
+    })?;
+    if last.number > count {
+        return None;
+    }
+    let mut previous = None;
+    let mut names = Vec::new();
+    for n in 1..=last.number {
+        let raw = blob(tree, &format!("{prefix}/numbers/{n}.cbor")).ok()?;
+        let document = Document::read(&raw).ok()?;
+        let Entry::Number(number) = document.entry().ok()? else {
+            return None;
+        };
+        if number.task != task || number.number != n {
+            return None;
+        }
+        let raw = blob(
+            tree,
+            &format!("{prefix}/occurrences/{}.cbor", key(number.occurrence)),
+        )
+        .ok()?;
+        let document = Document::read(&raw).ok()?;
+        let Entry::Occurrence(occurrence) = document.entry().ok()? else {
+            return None;
+        };
+        if occurrence.id != number.occurrence
+            || occurrence.task != task
+            || occurrence.previous != previous
+        {
+            return None;
+        }
+        let digest: String = occurrence
+            .revision
+            .digest
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let manifest = blob(tree, &format!("{prefix}/manifests/{digest}.cbor")).ok()?;
+        occurrence.check_manifest(&manifest).ok()?;
+        previous = Some(occurrence.id);
+        names.push(format!("{id}/{n}"));
+    }
+    (previous == Some(last.occurrence)).then_some(names)
 }
 
 /// How many commits below its base are looked at for the Task that a Task stands on.
@@ -655,4 +998,177 @@ fn author(repo: &gix::Repository, records: &[gix::ObjectId]) -> Option<Tool> {
         let message = commit.message_raw().ok()?.to_string();
         Tool::of_message(&message)
     })
+}
+
+#[cfg(test)]
+pub(crate) mod copy_observation_tests {
+    use super::*;
+    use gix::objs::tree::EntryKind;
+    use std::collections::HashSet;
+    use std::time::{Duration, Instant};
+
+    fn commit(
+        repo: &gix::Repository,
+        parent: Option<gix::ObjectId>,
+        file: Option<&str>,
+        when: i64,
+    ) -> gix::ObjectId {
+        let base = parent
+            .map(|id| repo.find_commit(id).unwrap().tree_id().unwrap().detach())
+            .unwrap_or(repo.empty_tree().id);
+        let mut tree = repo.edit_tree(base).unwrap();
+        if let Some(name) = file {
+            let blob = repo.write_blob(b"contents\n").unwrap().detach();
+            tree.upsert(name, EntryKind::Blob, blob).unwrap();
+        }
+        let sig = gix::actor::Signature {
+            name: "Fixture".into(),
+            email: "fixture@example.invalid".into(),
+            time: gix::date::Time::new(when, 0),
+        };
+        repo.write_object(&gix::objs::Commit {
+            tree: tree.write().unwrap().detach(),
+            parents: parent.into_iter().collect(),
+            author: sig.clone(),
+            committer: sig,
+            encoding: None,
+            message: "fixture".into(),
+            extra_headers: vec![],
+        })
+        .unwrap()
+        .detach()
+    }
+
+    fn finished(id: &str, base: gix::ObjectId, record: gix::ObjectId) -> Task {
+        Task {
+            id: id.into(),
+            title: Some(id.into()),
+            state: State::Finished,
+            stream: Some("main".into()),
+            branch: Some("refs/heads/main".into()),
+            holder: None,
+            finished_by: None,
+            worktree: None,
+            created_at: None,
+            claimed_at: None,
+            since: None,
+            records: Some(1),
+            history: vec![record],
+            predecessor: None,
+            base: Some(base),
+            base_on_stream: None,
+            stands_on: None,
+            recorded: Some(record),
+            on_stream: false,
+            author: None,
+            recorded_at: None,
+            ended_at: None,
+            activity: Vec::new(),
+        }
+    }
+
+    pub(crate) fn finished_for_test() -> Task {
+        let oid = gix::ObjectId::from_hex(b"0000000000000000000000000000000000000000").unwrap();
+        finished("task", oid, oid)
+    }
+
+    #[test]
+    fn copied_record_on_a_merged_side_branch_is_above_the_task_base() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = gix::init(temp.path()).unwrap();
+        let root = commit(&repo, None, None, 1);
+        let base = commit(&repo, Some(root), Some("base"), 2);
+        let record = commit(&repo, Some(base), Some("record"), 3);
+        let side_copy = commit(&repo, Some(root), Some("record"), 3);
+        let past_copy = commit(&repo, Some(side_copy), Some("later"), 4);
+        let sig = gix::actor::Signature {
+            name: "Fixture".into(),
+            email: "fixture@example.invalid".into(),
+            time: gix::date::Time::new(4, 0),
+        };
+        let merge = repo
+            .write_object(&gix::objs::Commit {
+                tree: repo.find_commit(base).unwrap().tree_id().unwrap().detach(),
+                parents: vec![base, side_copy].into(),
+                author: sig.clone(),
+                committer: sig,
+                encoding: None,
+                message: "merge".into(),
+                extra_headers: vec![],
+            })
+            .unwrap()
+            .detach();
+        let mut known = Proofs::default();
+        known
+            .streams
+            .entry("refs/heads/main".into())
+            .or_default()
+            .follow(&repo, merge, &HashSet::new());
+        let tasks = [
+            finished("above", base, record),
+            finished("at-base", side_copy, record),
+            finished("below-base", past_copy, record),
+        ];
+        let found = copy_observations_from(
+            &repo,
+            &known,
+            &tasks,
+            None,
+            Instant::now() + Duration::from_secs(30),
+        );
+        assert_eq!(found.results["above"], Some(true));
+        assert_eq!(found.results["at-base"], Some(false));
+        assert_eq!(found.results["below-base"], Some(false));
+    }
+
+    #[test]
+    fn copies_read_each_stream_once_and_only_the_selected_task() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = gix::init(temp.path()).unwrap();
+        let base = commit(&repo, None, None, 1);
+        let noise = commit(&repo, Some(base), Some("noise"), 2);
+        let record = commit(&repo, Some(base), Some("record"), 3);
+        let copied = commit(&repo, Some(noise), Some("record"), 3);
+        let tasks: Vec<_> = (0..3)
+            .map(|n| finished(&format!("task-{n}"), base, record))
+            .collect();
+        let mut known = Proofs::default();
+        let reach = known.streams.entry("refs/heads/main".into()).or_default();
+        assert_eq!(reach.follow(&repo, copied, &HashSet::new()).0, 3);
+        let all = copy_observations_from(
+            &repo,
+            &known,
+            &tasks,
+            None,
+            Instant::now() + Duration::from_secs(30),
+        );
+        assert_eq!(all.walks, 1);
+        assert_eq!(
+            all.examined, 3,
+            "each Stream commit is read once, not once per Task"
+        );
+        for task in &tasks {
+            assert_eq!(all.results[&task.id], Some(true));
+        }
+        let one = copy_observations_from(
+            &repo,
+            &known,
+            &tasks,
+            Some("task-1"),
+            Instant::now() + Duration::from_secs(30),
+        );
+        assert_eq!(one.requested, 1);
+        assert_eq!(one.results.len(), 1);
+        assert_eq!(one.results["task-1"], Some(true));
+        let stopped = copy_observations_from(
+            &repo,
+            &known,
+            &tasks,
+            None,
+            Instant::now() - Duration::from_secs(1),
+        );
+        for task in &tasks {
+            assert_eq!(stopped.results[&task.id], None);
+        }
+    }
 }

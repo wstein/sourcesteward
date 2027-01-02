@@ -99,7 +99,13 @@ static KNOWN: LazyLock<Mutex<HashMap<PathBuf, Proofs>>> = LazyLock::new(Mutex::d
 /// Run `read` with what is known about this repository.
 pub(super) fn with<T>(repo: &gix::Repository, read: impl FnOnce(&mut Proofs) -> T) -> T {
     let mut known = KNOWN.lock().unwrap_or_else(|broken| broken.into_inner());
-    let known = known.entry(repo.common_dir().to_owned()).or_default();
+    // Linked checkouts can spell the shared Git directory through `worktrees/../..`.
+    // Key the proof by the same directory regardless of which checkout opened it.
+    let common = repo
+        .common_dir()
+        .canonicalize()
+        .unwrap_or_else(|_| repo.common_dir().to_owned());
+    let known = known.entry(common).or_default();
     let border = std::fs::read(repo.common_dir().join("shallow")).ok();
     // Replaced history changes what a commit reaches without changing its ID: nothing is kept then.
     let replaced = repo.references().map_or(true, |refs| {
