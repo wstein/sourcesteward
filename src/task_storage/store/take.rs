@@ -41,6 +41,21 @@ pub(super) fn holders_of(tree: &gix::Tree<'_>, id: &str) -> Result<Option<Holder
     Ok(Some(holders))
 }
 
+/// Everyone who has held the Task, oldest first. `only` is who a Task that was never taken over has had.
+pub(super) fn contributors(
+    tree: &gix::Tree<'_>,
+    id: &str,
+    only: Option<&String>,
+) -> Result<Vec<String>> {
+    Ok(match holders_of(tree, id)? {
+        Some(mut holders) => {
+            holders.earlier.push(holders.holder);
+            holders.earlier
+        }
+        None => only.into_iter().cloned().collect(),
+    })
+}
+
 pub(crate) struct Found {
     /// Who holds it now; the caller, when there is nothing to take.
     pub holder: String,

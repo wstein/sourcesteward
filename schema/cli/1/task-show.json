@@ -119,6 +119,15 @@
         },
         {
           "properties": {
+            "contributors": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "base": {
               "type": [
                 "string",

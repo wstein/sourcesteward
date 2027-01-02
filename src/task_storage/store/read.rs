@@ -406,6 +406,8 @@ pub(crate) struct Details {
     pub items: Vec<serde_json::Value>,
     /// Unknown when any part of the revision index cannot be verified.
     pub revisions: Option<Vec<String>>,
+    /// Everyone who has held the Task, the one who may work on it now last. Unknown when the record is unreadable.
+    pub contributors: Option<Vec<String>>,
 }
 
 pub(crate) fn details(view: &Overview, selected: Option<&str>) -> HashMap<String, Details> {
@@ -469,6 +471,12 @@ pub(crate) fn details(view: &Overview, selected: Option<&str>) -> HashMap<String
             Details {
                 items,
                 revisions: revision_names(&tree, &row.id, task.id),
+                contributors: super::take::contributors(
+                    &tree,
+                    &row.id,
+                    row.holder.as_ref().or(row.finished_by.as_ref()),
+                )
+                .ok(),
             },
         );
     }

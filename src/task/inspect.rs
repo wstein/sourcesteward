@@ -90,6 +90,7 @@ fn document(id: Option<&str>) -> Result<Value> {
                 .map(|path| path.to_string_lossy().into_owned()));
             item["work_items"] = json!(extra.map(|d| &d.items));
             item["revisions"] = json!(extra.and_then(|d| d.revisions.as_ref()));
+            item["contributors"] = json!(extra.and_then(|d| d.contributors.as_ref()));
             // Review state belongs to the separate Task-review work and is not inferred here.
             item["review"] = Value::Null;
             Ok(json!({"outcome":"shown", "writes":[], "repository":view.repository, "task":item}))
@@ -155,6 +156,7 @@ fn text(doc: &Value) -> String {
             ("Work items", "work_items"),
             ("Revisions", "revisions"),
             ("Records", "records"),
+            ("Contributors", "contributors"),
         ] {
             match task[key].as_array() {
                 Some(values) if values.is_empty() => {
