@@ -217,7 +217,7 @@ fn s03a_moved_target_warns_without_changing_reviewed_head() {
 fn s03_newer_unsaved_task_records_warn_without_claim_transfer() {
     let f = Fixture::saved();
     let task = f.revision.split('/').next().unwrap();
-    // Reopen is not yet a command: restore only this fixture's original claim.
+    // Restore only the original claim of this fixture, without the rest of a reopen.
     let current = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
     let index = f._dir.path().join("reopened-index");
     let git_index = |args: &[&str]| {
@@ -280,7 +280,7 @@ fn s03_newer_unsaved_task_records_warn_without_claim_transfer() {
 
 fn save_second_revision(f: &Fixture) -> String {
     let task = f.revision.split('/').next().unwrap();
-    // Reopen has no CLI yet; restore this fixture's own claim and binding only.
+    // Restore the claim and binding of this fixture only, without the rest of a reopen.
     let current = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
     let index = f._dir.path().join("second-revision-index");
     let git_index = |args: &[&str]| {
@@ -5653,8 +5653,8 @@ fn private_review_legacy_ref_is_preserved_without_migration() {
     assert!(refs.is_empty(), "{refs}");
 }
 
-// A fresh claim is reconstructed only inside this isolated fixture because Task
-// reopening does not yet have a CLI command.
+// The claim is written into the State directly, which also gives it to another actor; no
+// command does that.
 fn reopen_review_task(f: &Fixture) {
     reopen_review_task_as(f, "author");
 }
@@ -8335,4 +8335,68 @@ fn putting_an_own_earlier_record_back_keeps_independence_known() {
         assert_contributor(&f, "second", &revision);
         assert_outsider(&f, &revision);
     }
+}
+
+#[test]
+fn a_reopened_task_takes_no_vote_along_and_keeps_its_findings() {
+    let f = Fixture::saved();
+    let task = f.revision.split('/').next().unwrap().to_owned();
+    let earlier = clear_by(&f, "early", &f.revision);
+    assert_eq!(earlier["clear"], true, "{earlier}");
+    f.run(
+        &f.root,
+        "running",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let finding: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "running",
+        &["review", "comment", "still wrong", "--blocking", "--json"],
+    ))
+    .unwrap();
+    f.run(&f.root, "author", &["task", "reopen", &task]);
+    std::fs::write(f.author.join("README.md"), "reworked\n").unwrap();
+    f.run(&f.author, "author", &["commit", "-m", "rework"]);
+    let second = saved_by(&f, "author", &f.author);
+    assert!(second.ends_with("/2"), "{second}");
+
+    // the running review is told that its Revision is no longer the newest
+    let late: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "running",
+        &["review", "finish", "--vote", "+1", "-m", "first", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(late["revision"], f.revision, "{late}");
+    assert!(
+        late["warnings"]
+            .to_string()
+            .contains("Task has a newer saved Revision"),
+        "{late}"
+    );
+    let shown: serde_json::Value =
+        serde_json::from_str(&f.run(&f.root, "early", &["review", "status", &second, "--json"]))
+            .unwrap();
+    let events = shown["events"].as_array().unwrap();
+    assert!(
+        events
+            .iter()
+            .filter(|event| event["kind"] == "vote")
+            .all(|event| event["revision"] != second.as_str()),
+        "{shown}"
+    );
+    assert!(
+        events.iter().any(|event| event["kind"] == "finding"
+            && event["id"] == finding["id"]
+            && event["open"] == true),
+        "{shown}"
+    );
+    // the open finding still blocks the new Revision
+    f.run(
+        &f.root,
+        "late",
+        &["review", "start", &second, "--no-worktree"],
+    );
+    let blocked = f.stw(&f.root, "late", &["review", "finish", "--clear", "-m", "x"]);
+    assert!(!blocked.status.success(), "{blocked:?}");
 }
