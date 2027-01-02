@@ -959,10 +959,16 @@ identical actions do not write another fact.
 Start the watcher once in a registered Git repository. This first run prints a
 `task-snapshot` with the current State commit. Use the same state directory
 from the main checkout or a Task checkout on subsequent runs.
-With `--workspace --tasks` one process follows the root repository and its checked-out
-submodules. Each event names the repository in `repo`. A `watch-error` names a
-repository that cannot be read. Its cursor stays put while the others advance.
-The next successful poll emits `watch-recovered` and catches up from its own cursor.
+With `--workspace --tasks`, every checkout in the workspace, including a Task
+checkout, follows the same repositories. The `repo` field names the root as
+`.` and each checked-out module by its path relative to the root.
+
+If a repository becomes unreadable or a known checkout disappears, the watcher
+prints `watch-error` and keeps that repository’s cursor while the others advance.
+It reports the error again only if the text changes. A new run with the same
+selection and state directory also stays silent about the unchanged error.
+The next successful poll prints `watch-recovered` and catches up from the saved cursor.
+
 Use `--for AGENT` to see unread messages addressed to that agent (including broadcasts)
 and transitions where the agent holds the Task before or after the step or recorded its Finish.
 In `--human`, a Task line includes its ID and title at the event. A message
@@ -984,7 +990,9 @@ poll every two seconds by default. A wait ends after printing the cycle that
 contains the requested event, or exits 4 on timeout. Use `--task ID` to select
 a full Task ID, repeat it to select several, and `--until-event KIND:ID` to
 wait for a particular Task in that selection. Events replayed from the journal
-also count. With a full ID the wait also succeeds if the Task already exists
+also count. If `state.json` is lost, the watcher can no longer tell which messages
+it printed. It prints the journalled messages again, so a reader can see a message twice.
+With a full ID the wait also succeeds if the Task already exists
 (`task-created`), has a base (`task-started`), has verified Finish evidence
 (`task-finished`), has a saved revision (`task-saved`) or is landed
 (`task-landed`). This prints no duplicate event. A holder change and a kind
