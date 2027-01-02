@@ -1051,6 +1051,12 @@ pub fn run(
         core.state.messages.clear();
         core.baseline = false;
     }
+    if config.tasks && core.tail() == 0 {
+        // Persist the initial acknowledgement boundary before the first
+        // append. Otherwise a failed first print looks like a lost state
+        // file, whose recovery deliberately baselines the journal silently.
+        super::statedir::save_state(dir, &core.state)?;
+    }
     // Core::open reprints unacknowledged lines before the first poll. A
     // transient event can be present only there, even within a partial step.
     let replay_hit = if config.tasks && report.reprinted > 0 && !limits.until.is_empty() {

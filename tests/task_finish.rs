@@ -2899,6 +2899,62 @@ fn task_watch_proof_requires_the_finished_record() {
     assert!(!out.status.success() && error.contains(&missing), "{out:?}");
 }
 
+fn interrupted_task_poll(
+    repo: &Repo,
+    workspace: bool,
+    mode: &str,
+) -> (std::path::PathBuf, Command) {
+    let dir = repo.1.path().join(format!("pipe-{workspace}-{mode}"));
+    let mut watch = repo.cmd(&["watch", "--tasks", mode, "--state-dir"]);
+    watch.arg(&dir);
+    if workspace {
+        watch.arg("--workspace");
+    }
+    (dir, watch)
+}
+
+fn fail_task_output(watch: &mut Command) {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let out = watch
+        .stdout(std::process::Stdio::from(writer))
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+}
+
+#[test]
+fn task_watch_replays_an_unconfirmed_first_inbox_after_a_closed_pipe() {
+    let repo = Repo::new();
+    for workspace in [true, false] {
+        for mode in ["--json", "--human"] {
+            let agent = format!("reader{}{}", workspace, &mode[2..]);
+            repo.run(&["message", "send", "--to", &agent, "-m", "first inbox"]);
+            let (dir, mut first) = interrupted_task_poll(&repo, workspace, mode);
+            fail_task_output(first.args(["--for", &agent, "--once"]));
+            let journal = std::fs::read_to_string(dir.join("journal.jsonl")).unwrap();
+            assert!(journal.contains("first inbox"), "{journal}");
+            let (_, mut retry) = interrupted_task_poll(&repo, workspace, mode);
+            let result = retry
+                .args([
+                    "--for",
+                    &agent,
+                    "--until-event",
+                    "message-posted",
+                    "--timeout",
+                    "1s",
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success()
+                    && String::from_utf8_lossy(&result.stdout).contains("first inbox"),
+                "{workspace} {mode} {result:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn interactive_rebase_reconciles_assigned_and_plain_git_records() {
     let mut failed = Vec::new();
