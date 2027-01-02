@@ -79,6 +79,7 @@ pub mod version;
 mod wake;
 pub mod watch;
 pub mod watch_reader;
+mod work_item;
 
 pub(crate) mod worktree;
 

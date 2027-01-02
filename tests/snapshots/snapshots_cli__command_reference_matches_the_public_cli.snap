@@ -41,6 +41,7 @@ Commands:
   init         Create a new repository identity in the first clone only. Repeat to show the ID and default Stream. In another clone, fetch the existing state with git fetch origin refs/stw/v2/state:refs/stw/v2/state
   save         Save a finished Task (short for `stw task save`)
   task         Plan work in a repository with registered Streams
+  wi           Plan and read work items in a repository with registered Streams
   change       Reads the open changes: a change is the unit of work instead of a branch
   edits        Inspect, restore or drop edits kept aside by autostash
   doctor       Check local record integrity (read-only)
@@ -2928,6 +2929,237 @@ Options:
 
       --into <INTO>
           Registered Stream name. Defaults to the repository's configured or only Stream
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw wi`
+
+```text
+Plan and read work items in a repository with registered Streams
+
+Usage: stw wi <COMMAND>
+
+Commands:
+  create    Plan a work item and print its number
+  template  Print the description template of a kind, to fill in and pass with `-F`
+  set       Change the named fields as a new version
+  show      Show one work item
+  list      List the open work items, the most urgent first
+  history   Show the versions of a work item, oldest first
+  close     Close a work item. Landing a Task never closes one
+  reopen    Open a closed work item again
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw wi create`
+
+```text
+Plan a work item and print its number.
+
+A title is enough for a draft. The description is Markdown with the sections `## Why`, `## Scope` (features), `## Reproduce` (bugs) and `## Done when`.
+
+Usage: stw wi create [OPTIONS] <TITLE>
+
+Arguments:
+  <TITLE>
+
+
+Options:
+      --kind <KIND>
+          [default: feature]
+          [possible values: feature, bug, chore, docs]
+
+      --priority <PRIORITY>
+          P0 is the most urgent
+
+          [default: P2]
+          [possible values: P0, P1, P2, P3]
+
+      --description <TEXT>
+          The description as Markdown
+
+  -F, --description-file <PATH>
+          Read the description from a file, or from standard input with `-`
+
+      --number <WI>
+          Keep a number given elsewhere, such as WI-0007
+
+      --json
+          Print a machine-readable result
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw wi template`
+
+```text
+Print the description template of a kind, to fill in and pass with `-F`
+
+Usage: stw wi template <KIND>
+
+Arguments:
+  <KIND>
+          [possible values: feature, bug, chore, docs]
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw wi set`
+
+```text
+Change the named fields as a new version
+
+Usage: stw wi set [OPTIONS] <WI>
+
+Arguments:
+  <WI>
+          The work item, such as WI-0007
+
+Options:
+      --title <TITLE>
+          A new title
+
+      --kind <KIND>
+          [possible values: feature, bug, chore, docs]
+
+      --priority <PRIORITY>
+          [possible values: P0, P1, P2, P3]
+
+      --description <TEXT>
+          The description as Markdown
+
+  -F, --description-file <PATH>
+          Read the description from a file, or from standard input with `-`
+
+      --expect-version <N>
+          Refuse unless this is still the current version
+
+      --json
+          Print a machine-readable result
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw wi show`
+
+```text
+Show one work item
+
+Usage: stw wi show [OPTIONS] <WI>
+
+Arguments:
+  <WI>
+          The work item, such as WI-0007
+
+Options:
+      --version <N>
+          Show an earlier version
+
+      --json
+          Print a machine-readable result
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw wi list`
+
+```text
+List the open work items, the most urgent first
+
+Usage: stw wi list [OPTIONS]
+
+Options:
+      --all
+          Include closed work items
+
+      --json
+          Print a machine-readable result
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw wi history`
+
+```text
+Show the versions of a work item, oldest first
+
+Usage: stw wi history [OPTIONS] <WI>
+
+Arguments:
+  <WI>
+          The work item, such as WI-0007
+
+Options:
+      --json
+          Print a machine-readable result
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw wi close`
+
+```text
+Close a work item. Landing a Task never closes one
+
+Usage: stw wi close [OPTIONS] <WI>
+
+Arguments:
+  <WI>
+          The work item, such as WI-0007
+
+Options:
+      --json
+          Print a machine-readable result
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw wi reopen`
+
+```text
+Open a closed work item again
+
+Usage: stw wi reopen [OPTIONS] <WI>
+
+Arguments:
+  <WI>
+          The work item, such as WI-0007
+
+Options:
+      --json
+          Print a machine-readable result
 
   -h, --help
           Print help (see a summary with '-h')

@@ -281,6 +281,11 @@ enum Command {
         #[command(subcommand)]
         command: crate::task::Action,
     },
+    /// Plan and read work items in a repository with registered Streams
+    Wi {
+        #[command(subcommand)]
+        command: crate::work_item::Action,
+    },
     /// Reads the open changes: a change is the unit of work instead of a branch
     #[command(long_about = "Reads the open changes (no subcommand): a change is the unit of work instead of a branch.\n`start`, `save`, `repair`, `publish`, `land`, `abandon` and `reopen` write.", after_help = crate::change::HELP)]
     Change(crate::change::ChangeArgs),
@@ -400,6 +405,7 @@ fn git_command_label(command: &Command) -> &'static str {
         Command::Init { .. } => "init",
         Command::Task { .. } => "task",
         Command::Save { .. } => "task save",
+        Command::Wi { .. } => "wi",
         Command::Serve(_) => "serve",
         Command::Change(_) => "change",
         Command::Edits(_) => "edits",
@@ -579,6 +585,7 @@ fn run(command: Command) -> Result<u8> {
         })),
         Command::Init { json, stream } => crate::task::init(stream.as_deref(), json),
         Command::Task { command } => crate::task::run(command),
+        Command::Wi { command } => crate::work_item::run(command),
         Command::Save { id, json } => crate::task::run(crate::task::Action::Save { id, json }),
         Command::Serve(args) => crate::serve::run(args),
         Command::Change(args) => run_change(args),

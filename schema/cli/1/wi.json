@@ -1,0 +1,406 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wstein.github.io/sourcesteward/schema/cli/1/wi.json",
+  "title": "stw wi --json",
+  "$defs": {
+    "row": {
+      "type": "object",
+      "properties": {
+        "work_item": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "title": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "feature",
+            "bug",
+            "chore",
+            "docs"
+          ]
+        },
+        "priority": {
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3"
+          ]
+        },
+        "state": {
+          "enum": [
+            "open",
+            "closed"
+          ]
+        },
+        "actor": {
+          "type": "string"
+        },
+        "at": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "work_item",
+        "id",
+        "version",
+        "title",
+        "kind",
+        "priority",
+        "state",
+        "actor",
+        "at"
+      ],
+      "additionalProperties": false
+    },
+    "shown": {
+      "type": "object",
+      "properties": {
+        "work_item": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "title": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "feature",
+            "bug",
+            "chore",
+            "docs"
+          ]
+        },
+        "priority": {
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3"
+          ]
+        },
+        "state": {
+          "enum": [
+            "open",
+            "closed"
+          ]
+        },
+        "actor": {
+          "type": "string"
+        },
+        "at": {
+          "type": "integer"
+        },
+        "description": {
+          "type": "string"
+        },
+        "current_version": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "work_item",
+        "id",
+        "version",
+        "title",
+        "kind",
+        "priority",
+        "state",
+        "actor",
+        "at",
+        "description",
+        "current_version"
+      ],
+      "additionalProperties": false
+    },
+    "step": {
+      "type": "object",
+      "properties": {
+        "work_item": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "title": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "feature",
+            "bug",
+            "chore",
+            "docs"
+          ]
+        },
+        "priority": {
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3"
+          ]
+        },
+        "state": {
+          "enum": [
+            "open",
+            "closed"
+          ]
+        },
+        "actor": {
+          "type": "string"
+        },
+        "at": {
+          "type": "integer"
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "title",
+              "kind",
+              "priority",
+              "state",
+              "description"
+            ]
+          }
+        }
+      },
+      "required": [
+        "work_item",
+        "id",
+        "version",
+        "title",
+        "kind",
+        "priority",
+        "state",
+        "actor",
+        "at",
+        "changed"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "command": {
+      "enum": [
+        "wi create",
+        "wi set",
+        "wi show",
+        "wi list",
+        "wi history",
+        "wi close",
+        "wi reopen"
+      ]
+    },
+    "outcome": {
+      "enum": [
+        "created",
+        "changed",
+        "closed",
+        "reopened",
+        "unchanged",
+        "shown",
+        "listed",
+        "refused",
+        "failed"
+      ]
+    },
+    "writes": {
+      "type": "array",
+      "items": {
+        "const": "metadata"
+      }
+    },
+    "work_item": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/row"
+        },
+        {
+          "$ref": "#/$defs/shown"
+        }
+      ]
+    },
+    "work_items": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/row"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "work_item": {
+                "type": "string"
+              },
+              "state": {
+                "const": "unreadable"
+              },
+              "blocker": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "work_item",
+              "state",
+              "blocker"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "versions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/step"
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "blocker": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "command",
+    "outcome",
+    "writes"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "enum": [
+              "refused",
+              "failed"
+            ]
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "then": {
+        "required": [
+          "blocker"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "enum": [
+              "created",
+              "changed",
+              "closed",
+              "reopened",
+              "unchanged",
+              "shown"
+            ]
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "then": {
+        "required": [
+          "work_item"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "created"
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "then": {
+        "required": [
+          "warnings"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "wi list"
+          },
+          "outcome": {
+            "const": "listed"
+          }
+        },
+        "required": [
+          "command",
+          "outcome"
+        ]
+      },
+      "then": {
+        "required": [
+          "work_items"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "wi history"
+          },
+          "outcome": {
+            "const": "listed"
+          }
+        },
+        "required": [
+          "command",
+          "outcome"
+        ]
+      },
+      "then": {
+        "required": [
+          "versions"
+        ]
+      }
+    }
+  ]
+}

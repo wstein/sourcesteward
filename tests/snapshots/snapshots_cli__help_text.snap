@@ -34,6 +34,7 @@ Commands:
   init         Create a new repository identity in the first clone only. Repeat to show the ID and default Stream. In another clone, fetch the existing state with git fetch origin refs/stw/v2/state:refs/stw/v2/state
   save         Save a finished Task (short for `stw task save`)
   task         Plan work in a repository with registered Streams
+  wi           Plan and read work items in a repository with registered Streams
   change       Reads the open changes: a change is the unit of work instead of a branch
   edits        Inspect, restore or drop edits kept aside by autostash
   doctor       Check local record integrity (read-only)
