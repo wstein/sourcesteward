@@ -64,9 +64,12 @@ class EvidenceTests(unittest.TestCase):
                         self.assertEqual(ci.main(),1)
                         self.assertIn(expected,err.getvalue())
                         self.assertNotIn('secret',err.getvalue())
-            with patch.object(ci,'evidence',side_effect=ValueError('secret-exception')), patch('sys.argv',args), contextlib.redirect_stderr(io.StringIO()) as err:
-                self.assertEqual(ci.main(),1)
-                self.assertNotIn('secret',err.getvalue())
+            for failure in (ValueError('secret-exception'), AttributeError('secret-exception'), RuntimeError('secret-exception')):
+                with self.subTest(nightly=nightly, failure=type(failure).__name__):
+                    with patch.object(ci,'evidence',side_effect=failure), patch('sys.argv',args), contextlib.redirect_stderr(io.StringIO()) as err:
+                        self.assertEqual(ci.main(),1)
+                        self.assertIn('API request failed',err.getvalue())
+                        self.assertNotIn('secret',err.getvalue())
 
     def test_malformed_responses_and_invalid_inputs_fail_closed(self):
         with self.assertRaises(ValueError): ci.evidence('owner/repo','not-a-sha')

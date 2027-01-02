@@ -69,7 +69,7 @@ def main():
         else:
             message = 'Cannot verify CI evidence: API request failed.'
         print(message, file=sys.stderr); return 1
-    except (ValueError, KeyError, TypeError, json.JSONDecodeError, subprocess.SubprocessError, OSError):
+    except Exception:
         print('Cannot verify CI evidence: API request failed.', file=sys.stderr); return 1
     if a.nightly:
         print('run=' + ('false' if 'macos' in found else 'true')); return 0
