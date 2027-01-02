@@ -1,17 +1,26 @@
 //! Generated histories of writing, copying, applying, cherry-picking, removing and handing over
-//! Tasks. A small model says who contributed to each Task; a reviewer the model names must never
-//! be reported as independent. A change altered after a cherry-pick without `-x` is the documented
-//! limit and is not generated.
+//! Tasks. Records add a file of their own or change one line of a shared file, so that a copy can
+//! have another context than its source, and some are copied from commits outside every Task. A
+//! small model says who contributed to each Task: such a person must never be reported as
+//! independent, and a person the model cannot connect with it must be. A change altered after a
+//! cherry-pick without `-x` is the documented limit and is not generated.
 #[path = "common/isolate.rs"]
 mod isolate;
 
 use std::collections::BTreeSet;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 const PEOPLE: [&str; 3] = ["ada", "ben", "cleo"];
-const STEPS: usize = 8;
-const SEEDS: [u64; 5] = [0x9e3779b9, 0x2545f491, 0x6c078965, 0x5851f42d, 0x14057b7e];
+const STEPS: usize = 10;
+const SEEDS: [u64; 6] = [
+    0x9e3779b9, 0x2545f491, 0x6c078965, 0x5851f42d, 0x14057b7e,
+    // relays a foreign or neighbouring change through a third Task
+    3266489917,
+];
+/// Lines of the shared file that can change, each with an unchanged line between them.
+const LINES: usize = 5;
 /// Never does anything but vote.
 const OUTSIDER: &str = "dora";
 
@@ -26,12 +35,15 @@ impl Random {
     }
 }
 
-/// A Record that adds one file, with everyone who had a part in it.
+/// A Record, with everyone who had a part in it.
 #[derive(Clone)]
 struct Record {
     oid: String,
+    /// The file it adds, or `line N` of the shared file.
     file: String,
     people: BTreeSet<&'static str>,
+    /// Part of it comes from a commit that no Task made.
+    unknown: bool,
 }
 
 struct Task {
@@ -40,16 +52,23 @@ struct Task {
     holder: &'static str,
     /// Everyone who held it, and everyone behind what went into it.
     people: BTreeSet<&'static str>,
+    unknown: bool,
     /// Everyone behind what was applied without a commit: part of every later Record.
     applied: BTreeSet<&'static str>,
+    applied_unknown: bool,
+    history: Vec<Record>,
     files: BTreeSet<String>,
+    /// The Tasks it took something from.
+    sources: BTreeSet<usize>,
 }
 
 struct Scene {
     dir: tempfile::TempDir,
     main: PathBuf,
     tasks: Vec<Task>,
-    records: Vec<Record>,
+    records: Vec<(usize, Record)>,
+    /// Files that reached a Task with plain Git, which `stw` can only compare.
+    picked: BTreeSet<String>,
     files: usize,
     story: Vec<String>,
 }
@@ -98,6 +117,7 @@ impl Scene {
             main,
             tasks: Vec::new(),
             records: Vec::new(),
+            picked: BTreeSet::new(),
             files: 0,
             story: Vec::new(),
         };
@@ -107,7 +127,12 @@ impl Scene {
             &scene.main,
             &["config", "user.email", "example@example.test"],
         );
-        scene.git(&scene.main, &["commit", "--allow-empty", "-m", "base"]);
+        let lines: String = (0..2 * LINES)
+            .map(|line| format!("line {line}\n"))
+            .collect();
+        std::fs::write(scene.main.join("shared"), lines).unwrap();
+        scene.git(&scene.main, &["add", "shared"]);
+        scene.git(&scene.main, &["commit", "-m", "base"]);
         scene.run(&scene.main, PEOPLE[0], &["init"]);
         for person in PEOPLE {
             let started: serde_json::Value = serde_json::from_str(&scene.run(
@@ -121,8 +146,12 @@ impl Scene {
                 tree: PathBuf::from(started["worktree"].as_str().unwrap()),
                 holder: person,
                 people: BTreeSet::from([person]),
+                unknown: false,
                 applied: BTreeSet::new(),
+                applied_unknown: false,
+                history: Vec::new(),
                 files: BTreeSet::new(),
+                sources: BTreeSet::new(),
             });
         }
         // an own Record first, so that no copy is a fast-forward
@@ -148,40 +177,123 @@ impl Scene {
     fn hold(&mut self, task: usize, record: Record) {
         let own = &mut self.tasks[task];
         own.people.extend(record.people.iter().copied());
+        own.unknown |= record.unknown;
         own.files.insert(record.file.clone());
-        self.records.push(record);
+        own.history.push(record.clone());
+        self.records.push((task, record));
+    }
+
+    /// A new Record of `task` with what it applied before and what it is taken from.
+    fn made(&self, task: usize, oid: String, file: String, from: Option<&Record>) -> Record {
+        let mut people = self.makers(task);
+        let mut unknown = self.tasks[task].applied_unknown;
+        if let Some(from) = from {
+            people.extend(from.people.iter().copied());
+            unknown |= from.unknown;
+        }
+        Record {
+            oid,
+            file,
+            people,
+            unknown,
+        }
+    }
+
+    fn tree(&self, task: usize) -> (PathBuf, &'static str) {
+        (self.tasks[task].tree.clone(), self.tasks[task].holder)
+    }
+
+    /// Change line `at` of the shared file in `tree`.
+    fn set_line(&self, tree: &Path, at: &str, text: &str) {
+        let at: usize = at.strip_prefix("line ").unwrap().parse().unwrap();
+        let mut lines: Vec<String> = std::fs::read_to_string(tree.join("shared"))
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        lines[2 * at] = text.to_owned();
+        std::fs::write(tree.join("shared"), lines.join("\n") + "\n").unwrap();
     }
 
     fn write(&mut self, task: usize) {
         self.files += 1;
         let file = format!("f{}", self.files);
-        let (tree, holder) = (self.tasks[task].tree.clone(), self.tasks[task].holder);
+        let (tree, holder) = self.tree(task);
         std::fs::write(tree.join(&file), format!("{file}\n")).unwrap();
         self.run(&tree, holder, &["add", "--", &file]);
         self.story.push(format!("{holder}@{task} write {file}"));
-        let people = self.makers(task);
         let oid = self.commit(task, &file);
-        self.hold(task, Record { oid, file, people });
+        let record = self.made(task, oid, file, None);
+        self.hold(task, record);
+    }
+
+    /// Change a line of the shared file that nobody has changed yet.
+    fn write_any_line(&mut self, task: usize, random: &mut Random) {
+        let open: Vec<String> = (0..LINES)
+            .map(|at| format!("line {at}"))
+            .filter(|line| self.records.iter().all(|(_, record)| record.file != *line))
+            .collect();
+        if open.is_empty() {
+            return self.write(task);
+        }
+        let file = open[random.below(open.len())].clone();
+        self.write_line(task, file);
+    }
+
+    fn write_line(&mut self, task: usize, file: String) {
+        let (tree, holder) = self.tree(task);
+        self.story.push(format!("{holder}@{task} write {file}"));
+        self.set_line(&tree, &file, &format!("{holder} wrote"));
+        self.run(&tree, holder, &["add", "--", "shared"]);
+        let oid = self.commit(task, &file);
+        let record = self.made(task, oid, file, None);
+        self.hold(task, record);
+    }
+
+    /// A change that is copied beside a neighbouring one, so that the copy has another context
+    /// than its source, and then taken on by a third Task.
+    fn relay(&mut self, task: usize, random: &mut Random) {
+        let unused: Vec<usize> = (1..LINES)
+            .filter(|at| {
+                [at - 1, *at].iter().all(|at| {
+                    let line = format!("line {at}");
+                    self.records.iter().all(|(_, record)| record.file != line)
+                })
+            })
+            .collect();
+        if unused.is_empty() {
+            return self.follow(task, random);
+        }
+        let at = unused[random.below(unused.len())];
+        let (copier, last) = ((task + 1) % PEOPLE.len(), (task + 2) % PEOPLE.len());
+        self.write_line(task, format!("line {}", at - 1));
+        let source = self.tasks[task].history.last().unwrap().clone();
+        self.write_line(copier, format!("line {at}"));
+        self.copy(copier, task, source, false);
+        self.follow_from(last, copier);
     }
 
     /// A Record whose file `task` does not have.
-    fn source(&self, task: usize, random: &mut Random) -> Option<Record> {
-        let open: Vec<&Record> = self
+    fn source(&self, task: usize, random: &mut Random) -> Option<(usize, Record)> {
+        let open: Vec<&(usize, Record)> = self
             .records
             .iter()
-            .filter(|record| !self.tasks[task].files.contains(&record.file))
+            .filter(|(_, record)| !self.tasks[task].files.contains(&record.file))
             .collect();
         (!open.is_empty()).then(|| open[random.below(open.len())].clone())
     }
 
     /// `record copy` or `git cherry-pick -x`.
     fn take(&mut self, task: usize, random: &mut Random, with_git: bool) {
-        let Some(source) = self.source(task, random) else {
-            return;
-        };
-        let (tree, holder) = (self.tasks[task].tree.clone(), self.tasks[task].holder);
+        if let Some((from, source)) = self.source(task, random) {
+            self.copy(task, from, source, with_git);
+        }
+    }
+
+    fn copy(&mut self, task: usize, from: usize, source: Record, with_git: bool) {
+        let (tree, holder) = self.tree(task);
         self.story.push(format!(
-            "{holder}@{task} {} {}",
+            "{holder}@{task} {} {} of {from}",
             if with_git { "pick" } else { "copy" },
             source.file
         ));
@@ -189,65 +301,183 @@ impl Scene {
         self.git(&tree, &["status", "--porcelain"]);
         if with_git {
             self.git(&tree, &["cherry-pick", "-x", &source.oid]);
+            self.picked.insert(source.file.clone());
         } else {
             self.run(&tree, holder, &["record", "copy", &source.oid]);
         }
         let oid = self.git(&tree, &["rev-parse", "HEAD"]);
-        let mut people = self.makers(task);
-        people.extend(source.people.iter().copied());
-        self.hold(
+        let record = self.made(task, oid, source.file.clone(), Some(&source));
+        self.tasks[task].sources.insert(from);
+        self.hold(task, record);
+        if with_git {
+            // `stw` takes a Git commit over with the next command that writes the Task
+            self.write(task);
+        }
+    }
+
+    fn patch(&self, oid: &str) -> String {
+        let diff = self.git(&self.main, &["show", oid]);
+        let mut child = Command::new("git")
+            .current_dir(&self.main)
+            .args(["patch-id", "--stable"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(child.stdin.take().unwrap(), "{diff}").unwrap();
+        let output = child.wait_with_output().unwrap();
+        String::from_utf8(output.stdout).unwrap()[..40].to_owned()
+    }
+
+    /// `git cherry-pick` of everything another Task has that this one lacks, without `-x`
+    /// where the change stays the same.
+    fn follow(&mut self, task: usize, random: &mut Random) {
+        let from = (task + 1 + random.below(PEOPLE.len() - 1)) % PEOPLE.len();
+        self.follow_from(task, from);
+    }
+
+    fn follow_from(&mut self, task: usize, from: usize) {
+        let mut taken = false;
+        for source in self.tasks[from].history.clone() {
+            if self.tasks[task].files.contains(&source.file) {
+                continue;
+            }
+            let (tree, holder) = self.tree(task);
+            self.story
+                .push(format!("{holder}@{task} follow {} of {from}", source.file));
+            self.git(&tree, &["status", "--porcelain"]);
+            self.git(&tree, &["cherry-pick", &source.oid]);
+            let mut oid = self.git(&tree, &["rev-parse", "HEAD"]);
+            if self.patch(&oid) != self.patch(&source.oid) {
+                let message = format!(
+                    "{}\n\n(cherry picked from commit {})",
+                    source.file, source.oid
+                );
+                self.git(&tree, &["commit", "--amend", "-qm", &message]);
+                oid = self.git(&tree, &["rev-parse", "HEAD"]);
+            }
+            self.picked.insert(source.file.clone());
+            let record = self.made(task, oid, source.file.clone(), Some(&source));
+            self.tasks[task].sources.insert(from);
+            self.hold(task, record);
+            taken = true;
+        }
+        if taken {
+            self.write(task);
+        }
+    }
+
+    /// `record copy` of a commit that no Task made, which another Task then takes on.
+    fn foreign(&mut self, task: usize, random: &mut Random) {
+        self.files += 1;
+        let file = format!("g{}", self.files);
+        let main = self.main.clone();
+        self.git(&main, &["checkout", "-q", "--detach"]);
+        std::fs::write(main.join(&file), format!("{file}\n")).unwrap();
+        self.git(&main, &["add", &file]);
+        self.git(&main, &["commit", "-qm", &file]);
+        let source = self.git(&main, &["rev-parse", "HEAD"]);
+        self.git(&main, &["checkout", "-q", "main"]);
+        let (tree, holder) = self.tree(task);
+        self.story.push(format!("{holder}@{task} foreign {file}"));
+        self.git(&tree, &["status", "--porcelain"]);
+        self.run(&tree, holder, &["record", "copy", &source]);
+        let oid = self.git(&tree, &["rev-parse", "HEAD"]);
+        let mut record = self.made(task, oid, file, None);
+        record.unknown = true;
+        self.hold(task, record);
+        self.follow_from(
+            (task + 1 + random.below(PEOPLE.len() - 1)) % PEOPLE.len(),
             task,
-            Record {
-                oid,
-                file: source.file,
-                people,
-            },
         );
     }
 
     /// `record copy --no-commit`, an edit, and a commit.
     fn apply(&mut self, task: usize, random: &mut Random) {
-        let Some(source) = self.source(task, random) else {
+        let Some((from, source)) = self.source(task, random) else {
             return;
         };
-        let (tree, holder) = (self.tasks[task].tree.clone(), self.tasks[task].holder);
+        let (tree, holder) = self.tree(task);
         self.story
-            .push(format!("{holder}@{task} apply {}", source.file));
+            .push(format!("{holder}@{task} apply {} of {from}", source.file));
         self.git(&tree, &["status", "--porcelain"]);
         self.run(
             &tree,
             holder,
             &["record", "copy", &source.oid, "--no-commit"],
         );
-        self.tasks[task]
-            .applied
-            .extend(source.people.iter().copied());
-        std::fs::write(tree.join(&source.file), format!("{holder} edited\n")).unwrap();
-        self.run(&tree, holder, &["add", "--", &source.file]);
-        let people = self.makers(task);
+        let own = &mut self.tasks[task];
+        own.applied.extend(source.people.iter().copied());
+        own.applied_unknown |= source.unknown;
+        own.sources.insert(from);
+        self.files += 1;
+        let text = format!("{holder} edited {}", self.files);
+        if source.file.starts_with("line ") {
+            self.set_line(&tree, &source.file, &text);
+            self.run(&tree, holder, &["add", "--", "shared"]);
+        } else {
+            std::fs::write(tree.join(&source.file), text + "\n").unwrap();
+            self.run(&tree, holder, &["add", "--", &source.file]);
+        }
         let oid = self.commit(task, &format!("apply {}", source.file));
-        self.hold(
-            task,
-            Record {
-                oid,
-                file: source.file,
-                people,
-            },
-        );
+        let record = self.made(task, oid, source.file.clone(), Some(&source));
+        self.hold(task, record);
     }
 
     /// Remove one file of the Task again; who wrote it stays a contributor.
     fn remove(&mut self, task: usize, random: &mut Random) {
-        let files: Vec<String> = self.tasks[task].files.iter().cloned().collect();
+        let (tree, holder) = self.tree(task);
+        let files: Vec<String> = self.tasks[task]
+            .files
+            .iter()
+            .filter(|file| tree.join(file).exists())
+            .cloned()
+            .collect();
         if files.is_empty() {
             return;
         }
         let file = files[random.below(files.len())].clone();
-        let (tree, holder) = (self.tasks[task].tree.clone(), self.tasks[task].holder);
         self.story.push(format!("{holder}@{task} remove {file}"));
         self.git(&tree, &["rm", "-q", "--", &file]);
+        // two removals of one file would be one change
+        self.files += 1;
+        let marker = format!("r{}", self.files);
+        std::fs::write(tree.join(&marker), &marker).unwrap();
+        self.run(&tree, holder, &["add", "--", &marker]);
         self.commit(task, &format!("remove {file}"));
         self.tasks[task].files.remove(&file);
+    }
+
+    /// For each Task, everyone `stw` may connect with it, and whether it may be unknown. A
+    /// change made with plain Git is only compared, so it joins the Tasks that hold it.
+    fn reach(&self) -> Vec<(BTreeSet<&'static str>, bool)> {
+        let mut reach: Vec<(BTreeSet<&'static str>, bool)> = self
+            .tasks
+            .iter()
+            .map(|task| (task.people.clone(), task.unknown))
+            .collect();
+        loop {
+            let before = reach.clone();
+            for (task, own) in self.tasks.iter().enumerate() {
+                let mut from = own.sources.clone();
+                for (other, theirs) in self.tasks.iter().enumerate() {
+                    if own.history.iter().any(|record| {
+                        self.picked.contains(&record.file)
+                            && theirs.history.iter().any(|same| same.file == record.file)
+                    }) {
+                        from.insert(other);
+                    }
+                }
+                for other in from {
+                    let (people, unknown) = before[other].clone();
+                    reach[task].0.extend(people);
+                    reach[task].1 |= unknown;
+                }
+            }
+            if reach == before {
+                return reach;
+            }
+        }
     }
 
     /// Give the Task to another person. There is no command for it yet, so the Claim in the
@@ -297,6 +527,7 @@ impl Scene {
 
     /// Save every Task and let every person vote on it.
     fn check(&mut self) {
+        let reach = self.reach();
         for task in 0..self.tasks.len() {
             let (tree, holder) = (self.tasks[task].tree.clone(), self.tasks[task].holder);
             let saved: serde_json::Value = serde_json::from_str(&self.run(
@@ -327,21 +558,12 @@ impl Scene {
                     ],
                 ))
                 .unwrap();
-                if self.tasks[task].people.contains(person) {
-                    assert_ne!(
-                        vote["independent"],
-                        true,
-                        "{person} contributed to Task {task}: {vote}\n{}",
-                        self.story.join("\n")
-                    );
-                } else if person == OUTSIDER {
+                let told = || format!("{person}, Task {task}: {vote}\n{}", self.story.join("\n"));
+                if self.tasks[task].people.contains(person) || self.tasks[task].unknown {
+                    assert_ne!(vote["independent"], true, "{}", told());
+                } else if !reach[task].0.contains(person) && !reach[task].1 {
                     // the rule must not be met by calling nobody independent
-                    assert_eq!(
-                        vote["independent"],
-                        true,
-                        "{vote}\n{}",
-                        self.story.join("\n")
-                    );
+                    assert_eq!(vote["independent"], true, "{}", told());
                 }
             }
         }
@@ -355,12 +577,16 @@ fn a_contributor_is_never_reported_independent() {
         let mut scene = Scene::new();
         for _ in 0..STEPS {
             let task = random.below(PEOPLE.len());
-            match random.below(12) {
+            match random.below(16) {
                 0 => scene.write(task),
-                1..=3 => scene.take(task, &mut random, false),
-                4..=5 => scene.take(task, &mut random, true),
-                6..=8 => scene.apply(task, &mut random),
-                9..=10 => scene.remove(task, &mut random),
+                1..=2 => scene.write_any_line(task, &mut random),
+                3 => scene.relay(task, &mut random),
+                4..=6 => scene.take(task, &mut random, false),
+                7 => scene.take(task, &mut random, true),
+                8..=9 => scene.follow(task, &mut random),
+                10..=11 => scene.apply(task, &mut random),
+                12 => scene.remove(task, &mut random),
+                13 => scene.foreign(task, &mut random),
                 _ => scene.hand_over(task, &mut random),
             }
         }
