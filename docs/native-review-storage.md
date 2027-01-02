@@ -38,8 +38,8 @@ Occurrence at key 3. A finding (2) stores its classification at key 1 (1 info,
 keys 3 and 4. A reply (3) stores the original finding ID at key 1 and text at
 key 2. A reply has its own event ID; it is not another top-level finding.
 A finding withdrawal (4) stores the original finding ID at key 1 and its reason
-at key 2. A vote (5) stores the value at key 1, the reason at key 2 and, only
-possibly, independence as a Boolean at key 3. `review finish` leaves that field
+at key 2. A vote (5) stores the value at key 1 and the reason at key 2, and may
+store independence as a Boolean at key 3. `review finish` leaves that field
 out: `finish` and `status` derive independence from the Task history each time
 they read, and an absent field is never read as independent. A vote
 withdrawal (6) stores the original vote ID at key 1 and its reason at key 2;
