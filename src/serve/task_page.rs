@@ -517,7 +517,7 @@ pub(super) fn task(
     if let Some(job) = snapshot::job(&found.root, &found.task, &found.others) {
         numbers.put(
             &found.root,
-            id,
+            &found.task,
             overview::work(&job.dir, job.checkout, &job.task, &job.others, deadline),
             deadline,
         );

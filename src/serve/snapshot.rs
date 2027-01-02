@@ -145,7 +145,7 @@ pub(super) fn repository(root: &PathBuf, name: String, numbers: &Numbers) -> Web
                 .filter_map(|task| job(root, task, &others))
                 .collect();
             numbers.refresh(root, jobs);
-            out.tasks = tasks(found.tasks, |id| numbers.get(root, id));
+            out.tasks = tasks(found.tasks, |task| numbers.of(root, task));
         }
         Ok(None) => {}
         Err(why) => unread(&mut out, root, "cannot read the Tasks", why),
@@ -244,7 +244,6 @@ pub(super) fn job(
         State::Active | State::Elsewhere | State::Finished
     )
     .then(|| Job {
-        id: task.id.clone(),
         // Never the folder the server was started in.
         dir: if task.state == State::Finished {
             root.to_owned()
@@ -310,7 +309,10 @@ pub(super) fn web_work(work: Work) -> WebWork {
     }
 }
 
-fn tasks(found: Vec<overview::Task>, work: impl Fn(&str) -> Option<Work>) -> Vec<WebTask> {
+fn tasks(
+    found: Vec<overview::Task>,
+    work: impl Fn(&overview::Task) -> Option<Work>,
+) -> Vec<WebTask> {
     let short = shorts(&found);
     found
         .into_iter()
@@ -326,7 +328,7 @@ fn tasks(found: Vec<overview::Task>, work: impl Fn(&str) -> Option<Work>) -> Vec
                 )),
                 // Nothing of it can be read: unknown, not "not read yet".
                 State::Unknown => Some(Work::default()),
-                _ => work(&task.id),
+                _ => work(&task),
             };
             let state = state(&task, work);
             // Also once it is on the Stream: finish took a clean checkout.
