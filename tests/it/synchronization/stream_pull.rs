@@ -180,6 +180,34 @@ fn recursive_visits_nested_pins_and_branches_after_a_parent_failure() {
 }
 
 #[test]
+fn regression_recursive_pull_does_not_visit_a_protected_tasks_child() {
+    let f = Fixture::new();
+    f.w.git(
+        &f.local,
+        &["submodule", "add", "-q", "../origin.git", "protected"],
+    );
+    let protected = f.local.join("protected");
+    f.w.git(
+        &protected,
+        &["submodule", "add", "-q", "../origin.git", "nested"],
+    );
+    f.w.commit(&protected, "record", "nested submodule");
+    f.w.git(&f.local, &["add", "protected"]);
+    f.w.commit(&f.local, "super", "record child");
+    let nested = protected.join("nested");
+    f.w.git(&nested, &["checkout", "--detach", &f.old]);
+    let admin = f.w.git(&protected, &["rev-parse", "--absolute-git-dir"]);
+    std::fs::write(PathBuf::from(admin).join("stw-task-binding"), b"active").unwrap();
+    let before_head = f.w.git(&nested, &["rev-parse", "HEAD"]);
+    let before_refs = f.w.git(&nested, &["show-ref"]);
+    let out = f.pull(&["--recursive"], false);
+    assert!(out.contains("active Task checkout is protected"), "{out}");
+    assert!(!out.contains("protected/nested"), "{out}");
+    assert_eq!(f.w.git(&nested, &["rev-parse", "HEAD"]), before_head);
+    assert_eq!(f.w.git(&nested, &["show-ref"]), before_refs);
+}
+
+#[test]
 fn the_stream_updates_beside_a_real_claim_without_moving_the_task() {
     let f = Fixture::new();
     let w = &f.w;
