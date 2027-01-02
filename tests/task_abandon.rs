@@ -209,6 +209,10 @@ fn an_abandoned_running_task_keeps_its_work_and_is_taken_up_again() {
     assert!(done["notes"].to_string().contains("uncommitted"), "{done}");
     assert_eq!(repo.overview(&task.id), "abandoned");
     assert_eq!(
+        shown(&repo, &task.id)["contributors"],
+        serde_json::json!(["author"])
+    );
+    assert_eq!(
         shown(&repo, &task.id)["abandoned"],
         serde_json::json!({"by":"author","reason":"another way"})
     );
@@ -310,6 +314,13 @@ fn an_abandoned_finished_task_keeps_its_revisions_and_only_the_holder_ends_it() 
     second(&repo.main, &["task", "abandon", &task.id]);
     repo.refused(&["task", "reopen", &task.id], "abandoned by second");
     second(&repo.main, &["task", "reopen", &task.id]);
+    git(&repo.main, &["merge", "--ff-only", &task.head()]);
+    second(&repo.main, &["task", "abandon", &task.id]);
+    refused(
+        stw(&repo.main, "second", &["task", "reopen", &task.id]),
+        &format!("every Record of Task {} is already on the Stream", task.id),
+        &repo.main,
+    );
 }
 
 #[test]
@@ -347,7 +358,14 @@ fn the_watcher_tells_that_a_task_was_abandoned_and_taken_up_again() {
         let out = stw(
             &repo.main,
             "author",
-            &["watch", "--tasks", "--json", "--state-dir"],
+            &[
+                "watch",
+                "--tasks",
+                "--for",
+                "author",
+                "--json",
+                "--state-dir",
+            ],
         )
         .arg(&cursor)
         .arg("--once")
@@ -362,6 +380,26 @@ fn the_watcher_tells_that_a_task_was_abandoned_and_taken_up_again() {
     kinds();
     repo.ok(&["task", "abandon", &task.id]);
     assert_eq!(kinds(), ["task-abandoned", "task-holder-changed"]);
+    // A fresh cursor must select the Task by the abandonment after its claim is gone.
+    let selected = stw(
+        &repo.main,
+        "author",
+        &[
+            "watch",
+            "--tasks",
+            "--for",
+            "author",
+            "--until-event",
+            &format!("task-created:{}", task.id),
+            "--timeout",
+            "1s",
+            "--state-dir",
+        ],
+    )
+    .arg(repo.temp.path().join("after-abandon"))
+    .output()
+    .unwrap();
+    assert!(selected.status.success(), "{selected:?}");
     repo.ok(&["task", "reopen", &task.id]);
     assert_eq!(kinds(), ["task-reopened", "task-holder-changed"]);
 }
@@ -372,10 +410,19 @@ fn a_running_abandonment_reopen_completes_an_interrupted_binding() {
     let task = repo.start();
     task.record("one");
     let head = task.head();
-    repo.ok(&["task", "abandon", &task.id]);
     git(
         &repo.main,
         &["worktree", "remove", task.worktree.to_str().unwrap()],
+    );
+    let abandoned = contract(&repo.ok(&["task", "abandon", &task.id, "--json"]));
+    assert!(
+        abandoned["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|note| note
+                == "its checkout is not in this clone; what was not committed stays there"),
+        "{abandoned}"
     );
     git(
         &repo.main,
