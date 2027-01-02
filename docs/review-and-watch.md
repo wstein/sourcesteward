@@ -1015,7 +1015,8 @@ Use `--baseline` to start again at the current tip. JSON Lines is the default an
 | `task-holder-changed` | The claim changes hands, appears or is released, or `stw task take` takes over a finished Task. |
 | `task-finished` | The Task has verified Finish evidence and no claim. |
 | `task-saved` | A saved revision receives a new number. |
-| `task-reopened` | A finished Task gets a claim again, by `stw task reopen`. It is not reported as started. |
+| `task-reopened` | A finished Task gets a claim again, or an abandoned one is taken up, by `stw task reopen`. It is not reported as started. |
+| `task-abandoned` | `stw task abandon` gives a Task up. |
 | `task-landed` | The Task enters the landed state. Reserved until a command can land Tasks. |
 
 `data.details.task` gives the full ID. `state` identifies the metadata commit.

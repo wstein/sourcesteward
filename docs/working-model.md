@@ -92,6 +92,21 @@ on. Run it in any checkout of the repository; the Task is always named.
   waited for.
 - `--json` returns schema version 1: [task-take.json](../schema/cli/1/task-take.json).
 
+### Abandon a Task
+
+`stw task abandon ID` gives up a planned, running or finished Task; `--reason TEXT` says why. Nothing of it
+is deleted.
+
+- Only whoever holds the Task can abandon it: take it over first with `stw task take`. A planned Task has no
+  holder.
+- Records, saved Revisions, review findings, the checkout and its uncommitted changes stay. The Records and the
+  `HEAD` of the checkout are kept reachable, also when the checkout is removed. Uncommitted changes exist only
+  in the checkout.
+- `stw task reopen ID` takes the work up again: a started Task is in work, a planned one is planned. Only
+  whoever abandoned it can.
+- `stw task show ID` names who abandoned it and why. A landed Task stays as it is.
+- `--json` returns schema version 1: [task-abandon.json](../schema/cli/1/task-abandon.json).
+
 ### List and inspect Tasks
 
 `stw task list` reads all Tasks of the current registered repository. `stw task show ID` reads one;
