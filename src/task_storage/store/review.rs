@@ -1198,9 +1198,13 @@ fn append_with_limit(
 pub(crate) fn read_history(repo: &gix::Repository, reference: &str) -> Result<serde_json::Value> {
     use crate::task_storage::ReviewPayload;
     use serde_json::json;
-    let selected = subject(repo, reference)?;
-    let (_, rows) = task_history(repo, &key(selected.task), None)?;
+    let state = snapshot(repo)
+        .map_err(failure)?
+        .ok_or_else(|| Error::preflight("run stw init first"))?;
+    let selected = subject_at(repo, reference, Some(state))?;
+    let (_, rows) = task_history(repo, &key(selected.task), Some(state))?;
     let mut subjects = std::collections::BTreeMap::new();
+    let mut author_cache = std::collections::BTreeMap::new();
     let mut events = Vec::new();
     for event in rows
         .iter()
@@ -1208,7 +1212,7 @@ pub(crate) fn read_history(repo: &gix::Repository, reference: &str) -> Result<se
     {
         if !subjects.contains_key(&event.number) {
             let reference = format!("{}/{}", selected.task_name, event.number);
-            subjects.insert(event.number, subject(repo, &reference)?);
+            subjects.insert(event.number, subject_at(repo, &reference, Some(state))?);
         }
         let saved = subjects.get(&event.number).expect("subject was inserted");
         if saved.occurrence != event.occurrence || saved.revision != event.revision {
@@ -1253,11 +1257,18 @@ pub(crate) fn read_history(repo: &gix::Repository, reference: &str) -> Result<se
             ReviewPayload::WithdrawFinding { finding, reason } => {
                 json!({"kind":"finding-withdrawal", "finding":key(*finding), "reason":reason})
             }
-            ReviewPayload::Vote {
-                value,
-                reason,
-                independent,
-            } => json!({"kind":"vote", "value":value, "reason":reason, "independent":independent}),
+            ReviewPayload::Vote { value, reason, .. } => {
+                let (authors, independence_reason) = author_cache
+                    .entry(event.number)
+                    .or_insert_with(|| match recorded_authors(repo, saved, state) {
+                        Ok(authors) => (Some(authors), None),
+                        Err(error) => (None, Some(error.to_string())),
+                    });
+                let independent = authors
+                    .as_ref()
+                    .map(|authors| !authors.actors.contains(actor));
+                json!({"kind":"vote", "value":value, "reason":reason, "independent":independent, "independence_reason":independence_reason.as_deref()})
+            }
             ReviewPayload::WithdrawVote { vote, reason } => {
                 json!({"kind":"vote-withdrawal", "vote":key(*vote), "reason":reason})
             }
@@ -1373,10 +1384,550 @@ fn release_review_checkout(
     }
 }
 
-fn independence_warning(value: i64, independent: Option<bool>) -> Option<&'static str> {
-    (value == 2 && independent.is_none()).then_some(
-        "authorship history is incomplete; independence is unknown, so this vote is informational and does not grant CLEAR",
+/// Read one Task and its declared claim from a particular State tree.
+fn authored_task_at(
+    repo: &gix::Repository,
+    tree: &gix::Tree<'_>,
+    repository: Id,
+    task_id: Id,
+    target: Id,
+    id: &str,
+) -> Result<Option<(Task, Option<super::start::Claim>)>> {
+    if registered(tree).map_err(failure)?.repository != repository {
+        return Err(Error::repository("repository identity changed"));
+    }
+    let path = format!("tasks/{}/{id}.cbor", &id[..2]);
+    let claim_path = format!("claims/{id}.json");
+    let Some(entry) = tree.lookup_entry_by_path(path.as_str()).map_err(failure)? else {
+        if tree
+            .lookup_entry_by_path(claim_path.as_str())
+            .map_err(failure)?
+            .is_some()
+        {
+            return Err(Error::repository("claim has no Task"));
+        }
+        return Ok(None);
+    };
+    if entry.mode().kind() != EntryKind::Blob {
+        return Err(Error::repository("invalid Task record"));
+    }
+    let raw = blob(tree, &path).map_err(failure)?;
+    let document = Document::read(&raw).map_err(failure)?;
+    let Entry::Task(task) = document.entry().map_err(failure)? else {
+        return Err(Error::repository("invalid Task record"));
+    };
+    if task.id != task_id || task.target != target {
+        return Err(Error::repository("Task identity changed"));
+    }
+    let entry = tree
+        .lookup_entry_by_path(claim_path.as_str())
+        .map_err(failure)?;
+    let claim = read::claim_of(
+        repo,
+        id,
+        entry.map(|entry| (entry.mode().kind() == EntryKind::Blob).then(|| entry.object_id())),
     )
+    .map_err(failure)?;
+    if let Some(claim) = &claim {
+        if claim.actor == "unknown"
+            || !crate::change::claim::valid_agent(&claim.actor)
+            || claim.generation.len() != 21
+        {
+            return Err(Error::repository("incomplete Task claim"));
+        }
+        let data: serde_json::Value =
+            serde_json::from_slice(&blob(tree, &claim_path).map_err(failure)?).map_err(failure)?;
+        if task.base.is_none_or(|base| data["base"] != base.hex()) {
+            return Err(Error::repository("Task claim does not match its base"));
+        }
+    }
+    Ok(Some((task.clone(), claim)))
+}
+
+/// All native copy edges for a Task in this State tree, keyed by result OID.
+fn task_origins(
+    tree: &gix::Tree<'_>,
+    name: &str,
+) -> Result<std::collections::BTreeMap<Oid, gix::ObjectId>> {
+    let mut origins = std::collections::BTreeMap::new();
+    let path = format!("origins/{name}");
+    let Some(directory) = tree.lookup_entry_by_path(path.as_str()).map_err(failure)? else {
+        return Ok(origins);
+    };
+    if directory.mode().kind() != EntryKind::Tree {
+        return Err(Error::repository("invalid Task origins"));
+    }
+    let directory = directory
+        .object()
+        .map_err(failure)?
+        .try_into_tree()
+        .map_err(failure)?;
+    for entry in directory.iter() {
+        let entry = entry.map_err(failure)?;
+        let filename = entry.filename().to_string();
+        let hex = filename
+            .strip_suffix(".json")
+            .ok_or_else(|| Error::repository("invalid copy origin name"))?;
+        let object = gix::ObjectId::from_hex(hex.as_bytes()).map_err(failure)?;
+        if object.to_string() != hex || entry.mode().kind() != EntryKind::Blob {
+            return Err(Error::repository("invalid copy origin name"));
+        }
+        let id = match object.as_slice().len() {
+            20 => Oid::Sha1(object.as_slice().try_into().map_err(failure)?),
+            32 => Oid::Sha256(object.as_slice().try_into().map_err(failure)?),
+            _ => return Err(Error::repository("invalid copy origin OID")),
+        };
+        origins.insert(id, entry.object_id());
+    }
+    Ok(origins)
+}
+
+/// Read all holders and Finish actors from the first-parent State history.
+#[derive(Default)]
+struct Authorship {
+    actors: std::collections::BTreeSet<String>,
+    git_reconciled: bool,
+}
+
+fn task_holders(
+    repo: &gix::Repository,
+    repository: Id,
+    task_id: Id,
+    target: Id,
+    name: &str,
+    tip: gix::ObjectId,
+) -> Result<Authorship> {
+    use super::events::Action;
+    let boundary = crate::repo::shallow_boundary(repo).map_err(failure)?;
+    let mut authors = Authorship::default();
+    let mut current = tip;
+    let mut created = false;
+    loop {
+        if boundary.contains(&current) {
+            return Err(Error::repository("incomplete Task history"));
+        }
+        let commit = repo.find_commit(current).map_err(failure)?;
+        let newer = commit.tree().map_err(failure)?;
+        let Some(previous) = commit.parent_ids().next().map(|id| id.detach()) else {
+            if !created
+                || authored_task_at(repo, &newer, repository, task_id, target, name)?.is_some()
+            {
+                return Err(Error::repository("incomplete Task history"));
+            }
+            return Ok(authors);
+        };
+        let older = repo
+            .find_commit(previous)
+            .map_err(failure)?
+            .tree()
+            .map_err(failure)?;
+        let old_origins = task_origins(&older, name)?;
+        let new_origins = task_origins(&newer, name)?;
+        if old_origins
+            .iter()
+            .any(|(record, oid)| new_origins.get(record) != Some(oid))
+        {
+            return Err(Error::repository(
+                "Task copy origin changed in State history",
+            ));
+        }
+        let transitions = super::events::compare(
+            repo,
+            previous,
+            current,
+            &older,
+            &newer,
+            &[name.to_owned()],
+            None,
+        )
+        .map_err(failure)?;
+        let before = authored_task_at(repo, &older, repository, task_id, target, name)?;
+        let after = authored_task_at(repo, &newer, repository, task_id, target, name)?;
+        if created {
+            if before.is_some() || after.is_some() {
+                return Err(Error::repository("Task history is discontinuous"));
+            }
+        } else {
+            let Some((after_task, after_claim)) = after else {
+                return Err(Error::repository("Task history is incomplete"));
+            };
+            if let Some(claim) = &after_claim {
+                authors.actors.insert(claim.actor.clone());
+            }
+            if let Some((before_task, before_claim)) = &before {
+                if let Some(claim) = before_claim {
+                    authors.actors.insert(claim.actor.clone());
+                }
+                if before_task.records != after_task.records
+                    && before_claim.is_none()
+                    && after_claim.is_none()
+                {
+                    return Err(Error::repository(
+                        "Task Record update has no claim evidence",
+                    ));
+                }
+            } else if transitions
+                .iter()
+                .any(|entry| matches!(&entry.action, Action::Created))
+            {
+                created = true;
+            } else {
+                return Err(Error::repository("Task creation is not recorded"));
+            }
+            if transitions
+                .iter()
+                .any(|entry| matches!(&entry.action, Action::Finished))
+            {
+                if let Some((before_task, _)) = &before {
+                    let old = before_task.records.as_deref().unwrap_or_default();
+                    let new = after_task.records.as_deref().unwrap_or_default();
+                    if new.len() > old.len() && new.starts_with(old) {
+                        authors.git_reconciled = true;
+                    }
+                }
+                let protected =
+                    |head| crate::repo::is_ancestor(repo, head, current).map_err(failure);
+                let finish = save::verified_finished(repo, &newer, &protected, name)
+                    .ok_or_else(|| Error::repository("incomplete Finish evidence"))?;
+                let claim = before
+                    .as_ref()
+                    .and_then(|(_, claim)| claim.as_ref())
+                    .ok_or_else(|| Error::repository("Finish has no prior claim"))?;
+                if finish.actor != claim.actor || finish.generation != claim.generation {
+                    return Err(Error::repository("Finish does not match its claim"));
+                }
+                authors.actors.insert(finish.actor);
+            }
+        }
+        current = previous;
+    }
+}
+
+#[derive(Clone, Copy)]
+struct TaskIdentity<'a> {
+    repository: Id,
+    task: Id,
+    target: Id,
+    name: &'a str,
+}
+
+/// Find a copied Record's native Task and collect its holders as of the copy.
+/// Missing history and ambiguous ownership are never treated as independence.
+fn copied_authors(
+    repo: &gix::Repository,
+    owner: TaskIdentity<'_>,
+    tip: gix::ObjectId,
+    observed: gix::ObjectId,
+    record: Oid,
+    authors: &mut std::collections::BTreeSet<String>,
+) -> Result<()> {
+    use std::collections::BTreeMap;
+    let boundary = crate::repo::shallow_boundary(repo).map_err(failure)?;
+    let path = format!("origins/{}/{}.json", owner.name, record.hex());
+    let mut current = tip;
+    let cutoff = loop {
+        if boundary.contains(&current) {
+            return Err(Error::repository("incomplete State history for copy"));
+        }
+        let commit = repo.find_commit(current).map_err(failure)?;
+        let newer = commit.tree().map_err(failure)?;
+        let previous = commit
+            .parent_ids()
+            .next()
+            .map(|id| id.detach())
+            .ok_or_else(|| Error::repository("copy origin has no creation"))?;
+        let older = repo
+            .find_commit(previous)
+            .map_err(failure)?
+            .tree()
+            .map_err(failure)?;
+        if newer
+            .lookup_entry_by_path(path.as_str())
+            .map_err(failure)?
+            .is_none()
+        {
+            return Err(Error::repository("copy origin disappeared from State"));
+        }
+        if older
+            .lookup_entry_by_path(path.as_str())
+            .map_err(failure)?
+            .is_none()
+        {
+            let edge: serde_json::Value =
+                serde_json::from_slice(&blob(&newer, &path).map_err(failure)?).map_err(failure)?;
+            if edge["kind"] != "copied from" {
+                return Err(Error::repository("invalid copy origin"));
+            }
+            let source = edge["source"]
+                .as_str()
+                .ok_or_else(|| Error::repository("invalid copy source"))?;
+            let parsed = gix::ObjectId::from_hex(source.as_bytes()).map_err(failure)?;
+            repo.find_commit(parsed).map_err(failure)?;
+            if parsed.to_string() != source {
+                return Err(Error::repository("invalid copy source"));
+            }
+            let before = authored_task_at(
+                repo,
+                &older,
+                owner.repository,
+                owner.task,
+                owner.target,
+                owner.name,
+            )?
+            .ok_or_else(|| Error::repository("copy has no prior Task"))?;
+            let after = authored_task_at(
+                repo,
+                &newer,
+                owner.repository,
+                owner.task,
+                owner.target,
+                owner.name,
+            )?
+            .ok_or_else(|| Error::repository("copy has no Task"))?;
+            if before
+                .1
+                .as_ref()
+                .zip(after.1.as_ref())
+                .is_none_or(|(a, b)| a.actor != b.actor || a.generation != b.generation)
+                || before
+                    .0
+                    .records
+                    .as_ref()
+                    .is_some_and(|records| records.contains(&record))
+                || !after
+                    .0
+                    .records
+                    .as_ref()
+                    .is_some_and(|records| records.contains(&record))
+            {
+                return Err(Error::repository("copy is not bound to a claimed Task"));
+            }
+            break (previous, source.to_owned());
+        }
+        if blob(&newer, &path).map_err(failure)? != blob(&older, &path).map_err(failure)? {
+            return Err(Error::repository("copy origin changed in State"));
+        }
+        current = previous;
+    };
+    let (cutoff, source) = cutoff;
+    let mut candidates = BTreeMap::new();
+    let mut copied_candidates = std::collections::BTreeSet::new();
+    let mut current = observed;
+    let mut reached_cutoff = false;
+    let mut seen_before = std::collections::BTreeSet::new();
+    loop {
+        if boundary.contains(&current) {
+            return Err(Error::repository("incomplete State history for source"));
+        }
+        if current == cutoff {
+            reached_cutoff = true;
+        }
+        let commit = repo.find_commit(current).map_err(failure)?;
+        let tree = commit.tree().map_err(failure)?;
+        if registered(&tree).map_err(failure)?.repository != owner.repository {
+            return Err(Error::repository("repository identity changed"));
+        }
+        for file in tree.traverse().breadthfirst.files().map_err(failure)? {
+            if file.mode.is_tree() || !file.filepath.starts_with(b"tasks/") {
+                continue;
+            }
+            let path = std::str::from_utf8(&file.filepath).map_err(failure)?;
+            let data = repo.find_blob(file.oid).map_err(failure)?;
+            let document = Document::read(&data.data).map_err(failure)?;
+            let Entry::Task(task) = document.entry().map_err(failure)? else {
+                return Err(Error::repository("invalid source Task"));
+            };
+            let name = key(task.id);
+            if path != format!("tasks/{}/{name}.cbor", &name[..2]) {
+                return Err(Error::repository("invalid source Task identity"));
+            }
+            if task.id == owner.task {
+                continue;
+            }
+            if task
+                .records
+                .as_ref()
+                .is_some_and(|records| records.iter().any(|id| id.hex() == source))
+            {
+                if task_origins(&tree, &name)?
+                    .keys()
+                    .any(|id| id.hex() == source)
+                {
+                    copied_candidates.insert(name.clone());
+                }
+                if reached_cutoff {
+                    seen_before.insert(name.clone());
+                }
+                if candidates
+                    .insert(name, (task.id, task.target))
+                    .is_some_and(|old| old != (task.id, task.target))
+                {
+                    return Err(Error::repository("source Task identity changed"));
+                }
+            }
+        }
+        match commit.parent_ids().next() {
+            Some(parent) => current = parent.detach(),
+            None => break,
+        };
+    }
+    if !reached_cutoff {
+        return Err(Error::repository("copy State is not in current history"));
+    }
+    candidates.retain(|name, _| !copied_candidates.contains(name));
+    let (name, (task_id, target)) = match candidates.into_iter().collect::<Vec<_>>().as_slice() {
+        [] => return Err(Error::repository("source Task is not evidenced")),
+        [only] => only.clone(),
+        _ => return Err(Error::repository("copy source belongs to multiple Tasks")),
+    };
+    let cutoff_tree = repo
+        .find_commit(cutoff)
+        .map_err(failure)?
+        .tree()
+        .map_err(failure)?;
+    if !seen_before.contains(&name) {
+        let source_at_copy =
+            authored_task_at(repo, &cutoff_tree, owner.repository, task_id, target, &name)?
+                .ok_or_else(|| Error::repository("source Task did not exist at copy time"))?;
+        if source_at_copy.1.is_none() {
+            return Err(Error::repository("source Task had no Claim at copy time"));
+        }
+    }
+    // Chained copy origins need a separately established source; do not infer one.
+    let tree = repo
+        .find_commit(cutoff)
+        .map_err(failure)?
+        .tree()
+        .map_err(failure)?;
+    if !task_origins(&tree, &name)?.is_empty() {
+        return Err(Error::repository("copy source has unresolved origin"));
+    }
+    authors.extend(task_holders(repo, owner.repository, task_id, target, &name, cutoff)?.actors);
+    Ok(())
+}
+
+/// Derive Task holders and each proven Copy source from one pinned State.
+fn task_authors_at(
+    repo: &gix::Repository,
+    owner: TaskIdentity<'_>,
+    cutoff: gix::ObjectId,
+    observed: gix::ObjectId,
+) -> Result<Authorship> {
+    let mut authors = task_holders(
+        repo,
+        owner.repository,
+        owner.task,
+        owner.target,
+        owner.name,
+        cutoff,
+    )?;
+    let tree = repo
+        .find_commit(cutoff)
+        .map_err(failure)?
+        .tree()
+        .map_err(failure)?;
+    for record in task_origins(&tree, owner.name)?.keys() {
+        let path = format!("origins/{}/{}.json", owner.name, record.hex());
+        let label = blob(&tree, &path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .and_then(|edge| edge["source"].as_str().map(str::to_owned))
+            .unwrap_or_else(|| record.hex());
+        copied_authors(repo, owner, cutoff, observed, *record, &mut authors.actors)
+            .map_err(|error| Error::repository(format!("copy from {label}: {error}")))?;
+    }
+    Ok(authors)
+}
+
+/// Determine Task holders and copied-Record sources at the exact saved occurrence.
+fn recorded_authors(
+    repo: &gix::Repository,
+    saved: &Subject,
+    tip: gix::ObjectId,
+) -> Result<Authorship> {
+    use super::events::Action;
+    let boundary = crate::repo::shallow_boundary(repo).map_err(failure)?;
+    let mut current = tip;
+    loop {
+        if boundary.contains(&current) {
+            return Err(Error::repository("incomplete State history"));
+        }
+        let commit = repo.find_commit(current).map_err(failure)?;
+        let newer = commit.tree().map_err(failure)?;
+        if registered(&newer).map_err(failure)?.repository != saved.repository {
+            return Err(Error::repository("repository identity changed"));
+        }
+        let previous = commit
+            .parent_ids()
+            .next()
+            .map(|id| id.detach())
+            .ok_or_else(|| Error::repository("saved Revision has no State history"))?;
+        let older = repo
+            .find_commit(previous)
+            .map_err(failure)?
+            .tree()
+            .map_err(failure)?;
+        let changes = super::events::compare(
+            repo,
+            previous,
+            current,
+            &older,
+            &newer,
+            &[saved.task_name.clone()],
+            None,
+        )
+        .map_err(failure)?;
+        if changes
+            .iter()
+            .any(|entry| matches!(&entry.action, Action::Saved(number) if *number == saved.number))
+        {
+            let reference = format!("{}/{}", saved.task_name, saved.number);
+            let original = subject_at(repo, &reference, Some(current))?;
+            if original.revision != saved.revision || original.occurrence != saved.occurrence {
+                return Err(Error::repository("saved Revision changed in State history"));
+            }
+            let owner = TaskIdentity {
+                repository: saved.repository,
+                task: saved.task,
+                target: saved.manifest.target,
+                name: &saved.task_name,
+            };
+            return task_authors_at(repo, owner, current, tip);
+        }
+        current = previous;
+    }
+}
+
+fn reviewer_independence(
+    repo: &gix::Repository,
+    saved: &Subject,
+    state: gix::ObjectId,
+    actor: &str,
+) -> (Option<bool>, Option<String>, bool) {
+    match recorded_authors(repo, saved, state) {
+        Ok(authors) => (
+            Some(!authors.actors.contains(actor)),
+            None,
+            authors.git_reconciled,
+        ),
+        Err(error) => (None, Some(error.to_string()), false),
+    }
+}
+
+fn git_reconciled_notice() -> String {
+    "Git Records reconciled at Finish retain their Git authors; Task holders are responsible for integration".into()
+}
+
+fn independence_warning(
+    value: i64,
+    independent: Option<bool>,
+    reason: Option<&str>,
+) -> Option<String> {
+    match (value, independent) {
+        (_, None) => Some(format!("authorship history is incomplete; independence is unknown ({}); this vote is informational and cannot independently grant CLEAR", reason.unwrap_or("missing evidence"))),
+        (2, Some(false)) => Some("reviewer is not independent of this Task; this vote is informational and does not grant CLEAR".into()),
+        _ => None,
+    }
 }
 
 /// Append a vote with unknown independence until authorship can be established.
@@ -1426,7 +1977,7 @@ pub(crate) fn finish(
             let ReviewPayload::Vote {
                 value: saved_value,
                 reason: ref saved_reason,
-                independent,
+                independent: _,
             } = vote.payload
             else {
                 continue;
@@ -1466,16 +2017,24 @@ pub(crate) fn finish(
                 &key(start.task),
                 &key(generation),
             )? {
-                pending.push((vote, start, independent));
+                pending.push((vote, start));
             }
         }
         match pending.as_slice() {
-            [(vote, start, independent)] => {
+            [(vote, start)] => {
                 let reference = format!("{}/{}", key(start.task), start.number);
-                let saved = subject(repo, &reference)?;
+                let state = snapshot(repo)
+                    .map_err(failure)?
+                    .ok_or_else(|| Error::preflight("run stw init first"))?;
+                let saved = subject_at(repo, &reference, Some(state))?;
+                let (independent, reason, git_reconciled) =
+                    reviewer_independence(repo, &saved, state, actor);
                 let mut warnings = target_warnings(repo, &saved)?;
-                if let Some(warning) = independence_warning(value, *independent) {
-                    warnings.push(warning.into());
+                if git_reconciled {
+                    warnings.push(git_reconciled_notice());
+                }
+                if let Some(warning) = independence_warning(value, independent, reason.as_deref()) {
+                    warnings.push(warning);
                 }
                 if let Some(warning) = release_review_checkout(repo, start) {
                     warnings.push(warning);
@@ -1484,7 +2043,7 @@ pub(crate) fn finish(
                     id: key(vote.id),
                     revision: reference,
                     value,
-                    independent: *independent,
+                    independent,
                     warnings,
                 }));
             }
@@ -1530,7 +2089,10 @@ pub(crate) fn finish(
         pinned_session = Some(start.session);
         pinned_task = Some(task);
         let revision = format!("{}/{}", key(start.task), start.number);
-        let subject = subject(repo, &revision)?;
+        let state = snapshot(repo)
+            .map_err(failure)?
+            .ok_or_else(|| Error::preflight("run stw init first"))?;
+        let subject = subject_at(repo, &revision, Some(state))?;
         let ReviewPayload::Start { head, .. } = start.payload else {
             unreachable!()
         };
@@ -1569,9 +2131,15 @@ pub(crate) fn finish(
                 return Err(Error::preflight("an open blocking finding prevents CLEAR"));
             }
         }
-        let independent = None;
-        if let Some(warning) = independence_warning(value, independent) {
-            warnings.push(warning.into());
+        let (independent, independence_reason, git_reconciled) =
+            reviewer_independence(repo, &subject, state, actor);
+        if git_reconciled {
+            warnings.push(git_reconciled_notice());
+        }
+        if let Some(warning) =
+            independence_warning(value, independent, independence_reason.as_deref())
+        {
+            warnings.push(warning);
         }
         let event = ReviewEvent {
             id,
@@ -1586,7 +2154,7 @@ pub(crate) fn finish(
             payload: ReviewPayload::Vote {
                 value,
                 reason: reason.into(),
-                independent,
+                independent: None,
             },
         };
         if append_once(repo, old, rows.len() + 1, &event)? {
@@ -1915,11 +2483,16 @@ fn finished_address_evidence(
                 .as_ref()
                 .is_some_and(|records| records.contains(&record))
             {
-                matching.push((id.to_owned(), task.id, task.predecessor.clone()));
+                matching.push((
+                    id.to_owned(),
+                    task.id,
+                    task.predecessor.clone(),
+                    task.target,
+                ));
             }
         }
     }
-    let (name, task, predecessor) = match matching.as_slice() {
+    let (name, task, predecessor, target) = match matching.as_slice() {
         [entry] => entry.clone(),
         [] => return Err(Error::preflight("no finished Task contains that Record")),
         _ => {
@@ -1928,7 +2501,13 @@ fn finished_address_evidence(
             ))
         }
     };
-    save::read_finished(repo, &tree, state, &name, Some(actor))?;
+    save::read_finished(repo, &tree, state, &name, None)?;
+    let holders = task_holders(repo, registration.repository, task, target, &name, state)?;
+    if !holders.actors.contains(actor) {
+        return Err(Error::preflight(
+            "actor is not a recorded holder of the finished Task",
+        ));
+    }
     Ok(AddressEvidence {
         state,
         task,

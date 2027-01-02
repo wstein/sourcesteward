@@ -201,7 +201,7 @@ fn facts(
     })
 }
 
-fn compare(
+pub(super) fn compare(
     repo: &gix::Repository,
     previous: gix::ObjectId,
     state: gix::ObjectId,

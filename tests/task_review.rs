@@ -2545,6 +2545,115 @@ fn v03a_negative_two_is_preserved() {
     ));
 }
 
+fn mark_fixture_state_shallow(f: &Fixture) {
+    let tip = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    std::fs::write(f.root.join(".git/shallow"), format!("{tip}\n")).unwrap();
+}
+
+#[test]
+fn v01_complete_saved_history_proves_an_independent_clear() {
+    let (f, vote) = finish_fixture(&["--clear"]);
+    assert_eq!(vote["vote"], 2);
+    assert_eq!(vote["independent"], true, "{vote}");
+    assert_eq!(vote["clear"], true, "{vote}");
+    assert!(matches!(
+        f.event(2).payload,
+        stw::task_storage::ReviewPayload::Vote {
+            value: 2,
+            independent: None,
+            ..
+        }
+    ));
+}
+
+fn fixture_transfer_claim(f: &Fixture, actor: &str) {
+    let task = f.revision.split('/').next().unwrap();
+    let old = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let raw = f.git(&f.root, &["show", &format!("{old}:claims/{task}.json")]);
+    let mut claim: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    claim["actor"] = actor.into();
+    let file = f._dir.path().join("transfer-claim.json");
+    std::fs::write(&file, serde_json::to_vec(&claim).unwrap()).unwrap();
+    let blob = f.git(&f.root, &["hash-object", "-w", file.to_str().unwrap()]);
+    let index = f._dir.path().join("transfer-claim-index");
+    let indexed = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(&f.root)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    indexed(&["read-tree", &old]);
+    indexed(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{blob},claims/{task}.json"),
+    ]);
+    let tree = indexed(&["write-tree"]);
+    let next = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &old,
+            "-m",
+            "claim handoff fixture",
+        ],
+    );
+    f.git(&f.root, &["update-ref", "refs/stw/v2/state", &next, &old]);
+}
+
+fn v07_saved_after_handoff(author_work_on_second_revision: bool) {
+    let f = Fixture::saved();
+    let actor = if author_work_on_second_revision {
+        "author"
+    } else {
+        "successor"
+    };
+    reopen_review_task_as(&f, actor);
+    std::fs::write(f.author.join("README.md"), "next revision\n").unwrap();
+    f.run(&f.author, actor, &["commit", "-m", "next revision"]);
+    if author_work_on_second_revision {
+        fixture_transfer_claim(&f, "successor");
+    }
+    let finished: serde_json::Value = serde_json::from_str(&f.run(
+        &f.author,
+        "successor",
+        &["task", "finish", "--save", "--json"],
+    ))
+    .unwrap();
+    let next = finished["result"].as_str().unwrap();
+    assert_ne!(next, f.revision);
+    f.run(
+        &f.root,
+        "author",
+        &["review", "start", next, "--no-worktree"],
+    );
+    let vote: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "author",
+        &["review", "finish", "--clear", "-m", "own work", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(vote["independent"], false, "{vote}");
+    assert_eq!(vote["clear"], false, "{vote}");
+}
+
+#[test]
+fn v07_previous_holder_is_not_independent_after_handoff() {
+    v07_saved_after_handoff(true);
+}
+
+#[test]
+fn v07_prior_revision_holder_is_not_independent_after_handoff() {
+    v07_saved_after_handoff(false);
+}
+
 #[test]
 fn v07_author_vote_is_informative_not_independent_clear() {
     let f = Fixture::saved();
@@ -2557,6 +2666,39 @@ fn v07_author_vote_is_informative_not_independent_clear() {
         &f.root,
         "author",
         &["review", "finish", "--clear", "-m", "Own work", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(vote["vote"], 2);
+    assert_eq!(vote["independent"], false);
+    assert_eq!(vote["clear"], false);
+    assert!(
+        vote["warnings"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row
+                .as_str()
+                .is_some_and(|text| text.contains("reviewer")
+                    && text.contains("not independent")
+                    && text.contains("informational")))),
+        "{vote}"
+    );
+    assert!(matches!(
+        f.event(2).payload,
+        stw::task_storage::ReviewPayload::Vote {
+            value: 2,
+            independent: None,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn v01_incomplete_authorship_keeps_positive_vote_informational() {
+    let f = open_review_fixture();
+    mark_fixture_state_shallow(&f);
+    let vote: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--clear", "-m", "Reviewed", "--json"],
     ))
     .unwrap();
     assert_eq!(vote["vote"], 2);
@@ -2583,34 +2725,9 @@ fn v07_author_vote_is_informative_not_independent_clear() {
 }
 
 #[test]
-fn v01_incomplete_authorship_keeps_positive_vote_informational() {
-    let (f, vote) = finish_fixture(&["--clear"]);
-    assert_eq!(vote["vote"], 2);
-    assert!(vote["independent"].is_null());
-    assert_eq!(vote["clear"], false);
-    assert!(
-        vote["warnings"]
-            .as_array()
-            .is_some_and(|rows| rows.iter().any(|row| row
-                .as_str()
-                .is_some_and(|text| text.contains("authorship")
-                    && text.contains("unknown")
-                    && text.contains("informational")))),
-        "{vote}"
-    );
-    assert!(matches!(
-        f.event(2).payload,
-        stw::task_storage::ReviewPayload::Vote {
-            value: 2,
-            independent: None,
-            ..
-        }
-    ));
-}
-
-#[test]
 fn v01_text_explains_why_positive_vote_is_informational() {
     let f = open_review_fixture();
+    mark_fixture_state_shallow(&f);
     let output = f.stw(
         &f.root,
         "reviewer",
@@ -2641,6 +2758,7 @@ fn v01_retry_preserves_unknown_independence_and_its_explanation() {
         &["review", "start", &f.revision, "--json"],
     ))
     .unwrap();
+    mark_fixture_state_shallow(&f);
     let checkout = PathBuf::from(start["worktree"].as_str().unwrap());
     let admin = PathBuf::from(f.git(&checkout, &["rev-parse", "--absolute-git-dir"]));
     let binding = admin.join("stw-task-binding");
@@ -5538,8 +5656,22 @@ fn private_review_legacy_ref_is_preserved_without_migration() {
 // A fresh claim is reconstructed only inside this isolated fixture because Task
 // reopening does not yet have a CLI command.
 fn reopen_review_task(f: &Fixture) {
+    reopen_review_task_as(f, "author");
+}
+
+fn reopen_review_task_as(f: &Fixture, actor: &str) {
     let task = f.revision.split('/').next().unwrap();
     let current = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let claim = if actor == "author" {
+        f.claim.clone()
+    } else {
+        let raw = f.git(&f.root, &["cat-file", "blob", &f.claim]);
+        let mut claim: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        claim["actor"] = actor.into();
+        let path = f._dir.path().join("reopened-claim.json");
+        std::fs::write(&path, serde_json::to_vec(&claim).unwrap()).unwrap();
+        f.git(&f.root, &["hash-object", "-w", path.to_str().unwrap()])
+    };
     let index = f._dir.path().join("f04-index");
     let git_index = |args: &[&str]| {
         let output = Command::new("git")
@@ -5556,7 +5688,7 @@ fn reopen_review_task(f: &Fixture) {
         "update-index",
         "--add",
         "--cacheinfo",
-        &format!("100644,{},claims/{task}.json", f.claim),
+        &format!("100644,{claim},claims/{task}.json"),
     ]);
     let tree = git_index(&["write-tree"]);
     let reopened = f.git(
@@ -5647,6 +5779,28 @@ fn f04_finished_fix_without_worktree() -> (Fixture, String, String) {
     f.git(&f.root, &["worktree", "remove", f.author.to_str().unwrap()]);
     assert!(!f.author.exists(), "finished Task has no worktree");
     (f, finding, fix)
+}
+
+#[test]
+fn f05_previous_task_holder_can_address_finished_fix_without_worktree() {
+    let (f, finding, fix) = f04_active_fix();
+    fixture_transfer_claim(&f, "successor");
+    f.run(
+        &f.author,
+        "successor",
+        &["task", "finish", "--save", "--json"],
+    );
+    f.git(&f.root, &["worktree", "remove", f.author.to_str().unwrap()]);
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    f.run(
+        &f.root,
+        "author",
+        &["review", "address", &finding, "--commit", &fix, "--json"],
+    );
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+    assert!(
+        matches!(f.event(3).payload, stw::task_storage::ReviewPayload::Address { ref record, state: Some(ref bound), .. } if record.hex() == fix && bound.hex() == state)
+    );
 }
 
 #[test]
@@ -6004,13 +6158,15 @@ fn v07a_claim_transition_does_not_upgrade_an_earlier_vote() {
         &["review", "status", &f.revision, "--json"],
     ))
     .unwrap();
-    assert!(before["events"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["kind"] == "vote")
-        .unwrap()["independent"]
-        .is_null());
+    assert!(
+        before["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["kind"] == "vote")
+            .unwrap()["independent"]
+            == false
+    );
     let task = f.revision.split('/').next().unwrap();
     let old = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
     let raw = f.git(
@@ -6079,7 +6235,7 @@ fn v07a_claim_transition_does_not_upgrade_an_earlier_vote() {
         .unwrap();
     assert_eq!(actual["actor"], "author");
     assert_eq!(actual["value"], 2);
-    assert!(actual["independent"].is_null(), "{history}");
+    assert!(actual["independent"] == false, "{history}");
     assert_eq!(f.event(2), vote);
     assert_eq!(f.git(&f.root, &["rev-parse", &f.review_ref()]), review);
 }
@@ -6610,4 +6766,423 @@ fn private_review_comment_selects_the_only_readable_session_with_warning() {
     );
     let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["revision"], second);
+}
+
+#[test]
+fn v07_copy_source_task_holder_is_not_independent() {
+    let f = Fixture::saved();
+    let started: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "successor",
+        &["task", "create", "copy recipient", "--start", "--json"],
+    ))
+    .unwrap();
+    let task = started["id"].as_str().unwrap();
+    let worktree = PathBuf::from(started["worktree"].as_str().unwrap());
+    std::fs::write(worktree.join("recipient.txt"), "recipient work\n").unwrap();
+    f.run(&worktree, "successor", &["add", "--", "recipient.txt"]);
+    f.run(&worktree, "successor", &["commit", "-m", "recipient work"]);
+    f.run(&worktree, "successor", &["record", "copy", &f.head]);
+    let copied = f.git(&worktree, &["rev-parse", "HEAD"]);
+    assert_ne!(copied, f.head);
+    let source_author = f.git(&f.root, &["show", "-s", "--format=%an <%ae>", &f.head]);
+    assert_eq!(
+        f.git(&f.root, &["show", "-s", "--format=%an <%ae>", &copied]),
+        source_author
+    );
+    let edge = f.git(
+        &f.root,
+        &[
+            "show",
+            &format!("refs/stw/v2/state:origins/{task}/{copied}.json"),
+        ],
+    );
+    let edge: serde_json::Value = serde_json::from_str(&edge).unwrap();
+    assert_eq!(edge["source"], f.head);
+    let saved: serde_json::Value = serde_json::from_str(&f.run(
+        &worktree,
+        "successor",
+        &["task", "finish", "--save", "--json"],
+    ))
+    .unwrap();
+    let revision = saved["result"].as_str().unwrap();
+    for (actor, independent) in [("author", false), ("unrelated-reviewer", true)] {
+        f.run(
+            &f.root,
+            actor,
+            &["review", "start", revision, "--no-worktree"],
+        );
+        let vote: serde_json::Value = serde_json::from_str(&f.run(
+            &f.root,
+            actor,
+            &["review", "finish", "--clear", "-m", "reviewed", "--json"],
+        ))
+        .unwrap();
+        assert_eq!(vote["independent"], independent, "{vote}");
+        assert_eq!(vote["clear"], independent, "{vote}");
+    }
+}
+struct UnprovenCopy {
+    f: Fixture,
+    source_tree: PathBuf,
+    source_oid: String,
+    revision: String,
+    target_id: String,
+}
+
+fn unproven_copy() -> UnprovenCopy {
+    let f = Fixture::saved();
+    let source: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "source-holder",
+        &["task", "create", "source", "--start", "--json"],
+    ))
+    .unwrap();
+    let source_id = source["id"].as_str().unwrap();
+    let source_tree = PathBuf::from(source["worktree"].as_str().unwrap());
+    std::fs::write(source_tree.join("unregistered.txt"), "source work\n").unwrap();
+    f.git(&source_tree, &["add", "--", "unregistered.txt"]);
+    f.git(&source_tree, &["commit", "-m", "ordinary git"]);
+    let source_oid = f.git(&source_tree, &["rev-parse", "HEAD"]);
+    let task_path = format!(
+        "refs/stw/v2/state:tasks/{}/{source_id}.cbor",
+        &source_id[..2]
+    );
+    let raw = Command::new("git")
+        .current_dir(&f.root)
+        .args(["show", &task_path])
+        .output()
+        .unwrap();
+    assert!(raw.status.success(), "{raw:?}");
+    let document = stw::task_storage::Document::read(&raw.stdout).unwrap();
+    let stw::task_storage::Entry::Task(task) = document.entry().unwrap() else {
+        panic!("expected Task")
+    };
+    assert!(!task
+        .records
+        .as_ref()
+        .is_some_and(|records| records.iter().any(|record| record.hex() == source_oid)));
+    let target: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "target-holder",
+        &["task", "create", "target", "--start", "--json"],
+    ))
+    .unwrap();
+    let target_id = target["id"].as_str().unwrap().to_owned();
+    let target_tree = PathBuf::from(target["worktree"].as_str().unwrap());
+    std::fs::write(target_tree.join("target.txt"), "target work\n").unwrap();
+    f.run(&target_tree, "target-holder", &["add", "--", "target.txt"]);
+    f.run(
+        &target_tree,
+        "target-holder",
+        &["commit", "-m", "target work"],
+    );
+    f.run(
+        &target_tree,
+        "target-holder",
+        &["record", "copy", &source_oid],
+    );
+    let target_oid = f.git(&target_tree, &["rev-parse", "HEAD"]);
+    assert_ne!(target_oid, source_oid);
+    let edge = f.git(
+        &f.root,
+        &[
+            "show",
+            &format!("refs/stw/v2/state:origins/{target_id}/{target_oid}.json"),
+        ],
+    );
+    let edge: serde_json::Value = serde_json::from_str(&edge).unwrap();
+    assert_eq!(edge["source"], source_oid);
+    let saved: serde_json::Value = serde_json::from_str(&f.run(
+        &target_tree,
+        "target-holder",
+        &["task", "finish", "--save", "--json"],
+    ))
+    .unwrap();
+    UnprovenCopy {
+        f,
+        source_tree,
+        source_oid,
+        revision: saved["result"].as_str().unwrap().to_owned(),
+        target_id,
+    }
+}
+
+#[test]
+fn wdzz_unproven_copy_reports_source_oid() {
+    let UnprovenCopy {
+        f,
+        source_oid,
+        revision,
+        ..
+    } = unproven_copy();
+    f.run(
+        &f.root,
+        "source-holder",
+        &["review", "start", &revision, "--no-worktree"],
+    );
+    let vote: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "source-holder",
+        &["review", "finish", "--clear", "-m", "reviewed", "--json"],
+    ))
+    .unwrap();
+    assert!(vote["independent"].is_null(), "{vote}");
+    assert_eq!(vote["clear"], false, "{vote}");
+    assert!(vote["warnings"].to_string().contains("unknown"), "{vote}");
+    assert!(vote["warnings"].to_string().contains(&source_oid), "{vote}");
+}
+
+#[test]
+fn wdzz_later_source_rederives_existing_vote() {
+    let UnprovenCopy {
+        f,
+        source_tree,
+        source_oid,
+        revision,
+        target_id,
+    } = unproven_copy();
+    f.run(
+        &f.root,
+        "source-holder",
+        &["review", "start", &revision, "--no-worktree"],
+    );
+    let vote: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "source-holder",
+        &["review", "finish", "--clear", "-m", "reviewed", "--json"],
+    ))
+    .unwrap();
+    assert!(vote["independent"].is_null(), "{vote}");
+    assert_eq!(vote["clear"], false, "{vote}");
+    let review_ref = format!("refs/stw/v2/private-review/{target_id}");
+    let review_before = f.git(&f.root, &["rev-parse", &review_ref]);
+    f.run(
+        &source_tree,
+        "source-holder",
+        &["task", "finish", "--save", "--json"],
+    );
+    let history: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "observer",
+        &["review", "status", &revision, "--json"],
+    ))
+    .unwrap();
+    let event = history["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["kind"] == "vote" && event["actor"] == "source-holder")
+        .unwrap();
+    assert_eq!(event["independent"], false, "{history}");
+    assert_eq!(f.git(&f.root, &["rev-parse", &review_ref]), review_before);
+    assert!(vote["warnings"].to_string().contains(&source_oid), "{vote}");
+    f.run(
+        &f.root,
+        "independent",
+        &["review", "start", &revision, "--no-worktree"],
+    );
+    let clear: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "independent",
+        &["review", "finish", "--clear", "-m", "reviewed", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(clear["independent"], true, "{clear}");
+    assert_eq!(clear["clear"], true, "{clear}");
+}
+
+#[test]
+fn wdzz_ordinary_rebase_does_not_make_authorship_unknown() {
+    let f = Fixture::saved();
+    reopen_review_task(&f);
+    std::fs::write(f.root.join("stream.txt"), "stream work\n").unwrap();
+    f.git(&f.root, &["add", "--", "stream.txt"]);
+    f.git(&f.root, &["commit", "-m", "advance stream"]);
+    f.git(&f.author, &["rebase", "main"]);
+    let saved: serde_json::Value =
+        serde_json::from_str(&f.run(&f.author, "author", &["task", "finish", "--save", "--json"]))
+            .unwrap();
+    let revision = saved["result"].as_str().unwrap();
+    f.run(
+        &f.root,
+        "independent",
+        &["review", "start", revision, "--no-worktree"],
+    );
+    let vote: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "independent",
+        &["review", "finish", "--clear", "-m", "reviewed", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(vote["independent"], true, "{vote}");
+    assert_eq!(vote["clear"], true, "{vote}");
+    assert!(!vote["warnings"].to_string().contains("unknown"), "{vote}");
+}
+
+#[test]
+fn wdzz_later_copy_adopter_is_not_source_evidence() {
+    let f = Fixture::saved();
+    let create = |actor: &str, title: &str| -> (String, PathBuf) {
+        let value: serde_json::Value = serde_json::from_str(&f.run(
+            &f.root,
+            actor,
+            &["task", "create", title, "--start", "--json"],
+        ))
+        .unwrap();
+        (
+            value["id"].as_str().unwrap().to_owned(),
+            PathBuf::from(value["worktree"].as_str().unwrap()),
+        )
+    };
+    let (_, source_tree) = create("source-holder", "unrecorded source");
+    std::fs::write(source_tree.join("source.txt"), "source work\n").unwrap();
+    f.git(&source_tree, &["add", "--", "source.txt"]);
+    f.git(&source_tree, &["commit", "-m", "ordinary git"]);
+    let source = f.git(&source_tree, &["rev-parse", "HEAD"]);
+    let (_, target_tree) = create("target-holder", "copy target");
+    std::fs::write(target_tree.join("target.txt"), "target work\n").unwrap();
+    f.run(&target_tree, "target-holder", &["add", "--", "target.txt"]);
+    f.run(
+        &target_tree,
+        "target-holder",
+        &["commit", "-m", "target work"],
+    );
+    f.run(&target_tree, "target-holder", &["record", "copy", &source]);
+    assert_ne!(f.git(&target_tree, &["rev-parse", "HEAD"]), source);
+    let saved: serde_json::Value = serde_json::from_str(&f.run(
+        &target_tree,
+        "target-holder",
+        &["task", "finish", "--save", "--json"],
+    ))
+    .unwrap();
+    let revision = saved["result"].as_str().unwrap();
+    let (adopter_id, adopter_tree) = create("later-adopter", "later copy");
+    f.run(&adopter_tree, "later-adopter", &["record", "copy", &source]);
+    let copied = f.git(&adopter_tree, &["rev-parse", "HEAD"]);
+    let edge = f.git(
+        &f.root,
+        &[
+            "show",
+            &format!("refs/stw/v2/state:origins/{adopter_id}/{copied}.json"),
+        ],
+    );
+    let edge: serde_json::Value = serde_json::from_str(&edge).unwrap();
+    assert_eq!(edge["source"], source);
+    f.run(
+        &adopter_tree,
+        "later-adopter",
+        &["task", "finish", "--save", "--json"],
+    );
+    f.run(
+        &f.root,
+        "source-holder",
+        &["review", "start", revision, "--no-worktree"],
+    );
+    let vote: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "source-holder",
+        &["review", "finish", "--clear", "-m", "reviewed", "--json"],
+    ))
+    .unwrap();
+    assert!(vote["independent"].is_null(), "{vote}");
+    assert_eq!(vote["clear"], false, "{vote}");
+    assert!(vote["warnings"].to_string().contains(&source), "{vote}");
+}
+
+fn wdzz_copied_source_authors(amend: bool) {
+    let f = Fixture::saved();
+    let started: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "successor",
+        &["task", "create", "copy recipient", "--start", "--json"],
+    ))
+    .unwrap();
+    let task = started["id"].as_str().unwrap();
+    let worktree = PathBuf::from(started["worktree"].as_str().unwrap());
+    std::fs::write(worktree.join("recipient.txt"), "recipient work\n").unwrap();
+    f.run(&worktree, "successor", &["add", "--", "recipient.txt"]);
+    f.run(&worktree, "successor", &["commit", "-m", "recipient work"]);
+    f.run(&worktree, "successor", &["record", "copy", &f.head]);
+    let copied = f.git(&worktree, &["rev-parse", "HEAD"]);
+    assert_ne!(copied, f.head);
+    let source_author = f.git(&f.root, &["show", "-s", "--format=%an <%ae>", &f.head]);
+    assert_eq!(
+        f.git(&f.root, &["show", "-s", "--format=%an <%ae>", &copied]),
+        source_author
+    );
+    let edge = f.git(
+        &f.root,
+        &[
+            "show",
+            &format!("refs/stw/v2/state:origins/{task}/{copied}.json"),
+        ],
+    );
+    let edge: serde_json::Value = serde_json::from_str(&edge).unwrap();
+    assert_eq!(edge["source"], f.head);
+    if amend {
+        std::fs::write(worktree.join("README.md"), "amended copy\n").unwrap();
+        f.git(&worktree, &["add", "--", "README.md"]);
+        f.git(&worktree, &["commit", "--amend", "--no-edit"]);
+        assert_ne!(f.git(&worktree, &["rev-parse", "HEAD"]), copied);
+    }
+    let saved: serde_json::Value = serde_json::from_str(&f.run(
+        &worktree,
+        "successor",
+        &["task", "finish", "--save", "--json"],
+    ))
+    .unwrap();
+    let revision = saved["result"].as_str().unwrap();
+    for (actor, independent) in [("author", false), ("unrelated-reviewer", true)] {
+        f.run(
+            &f.root,
+            actor,
+            &["review", "start", revision, "--no-worktree"],
+        );
+        let vote: serde_json::Value = serde_json::from_str(&f.run(
+            &f.root,
+            actor,
+            &["review", "finish", "--clear", "-m", "reviewed", "--json"],
+        ))
+        .unwrap();
+        assert_eq!(vote["independent"], independent, "{vote}");
+        assert_eq!(vote["clear"], independent, "{vote}");
+    }
+}
+
+#[test]
+fn wdzz_amended_copy_retains_source_holders() {
+    wdzz_copied_source_authors(true);
+}
+#[test]
+fn v07_direct_git_record_keeps_author_and_allows_independent_review_with_notice() {
+    let f = Fixture::saved();
+    reopen_review_task(&f);
+    std::fs::write(f.author.join("README.md"), "direct Git work\n").unwrap();
+    f.git(&f.author, &["add", "--", "README.md"]);
+    f.git(&f.author, &["commit", "-m", "ordinary git"]);
+    let head = f.git(&f.author, &["rev-parse", "HEAD"]);
+    let git_author = f.git(&f.author, &["show", "-s", "--format=%an <%ae>", &head]);
+    let saved: serde_json::Value =
+        serde_json::from_str(&f.run(&f.author, "author", &["task", "finish", "--save", "--json"]))
+            .unwrap();
+    let revision = saved["result"].as_str().unwrap();
+    assert_eq!(
+        f.git(&f.root, &["show", "-s", "--format=%an <%ae>", &head]),
+        git_author
+    );
+    f.run(
+        &f.root,
+        "independent",
+        &["review", "start", revision, "--no-worktree"],
+    );
+    let vote: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "independent",
+        &["review", "finish", "--clear", "-m", "reviewed", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(vote["independent"], true, "{vote}");
+    assert_eq!(vote["clear"], true, "{vote}");
+    assert!(vote["warnings"].to_string().contains("Git"), "{vote}");
 }
