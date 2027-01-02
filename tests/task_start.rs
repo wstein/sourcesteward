@@ -15,8 +15,12 @@ impl Repo {
     }
     fn cmd(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_stw"));
+        // A place beside the repository must stay outside any checkout
+        // that happens to hold the temporary folder.
+        let above = std::fs::canonicalize(self.1.path().parent().unwrap()).unwrap();
         cmd.current_dir(self.0.as_path())
             .env("STW_ACTOR", "starter")
+            .env("GIT_CEILING_DIRECTORIES", above)
             .args(args);
         cmd
     }
