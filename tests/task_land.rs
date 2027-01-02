@@ -1757,6 +1757,14 @@ fn assert_shared_clear_case(actor: &str, withdrawn: bool, expected: bool, missin
         }),
         "{text:?}"
     );
+    let status = r.json_as("observer", &["review", "status", &revision, "--json"]);
+    let direct = serde_json::to_value(stw::task_storage::check_review(&repo, &revision)).unwrap();
+    assert_eq!(status["check"], direct, "{status}");
+    let text = r.as_actor("observer", &["review", "status", &revision]);
+    assert!(text.status.success(), "{text:?}");
+    let text = String::from_utf8_lossy(&text.stdout);
+    assert!(text.contains(&revision), "{text}");
+    assert!(text.contains(if expected { "Review requirements fulfilled" } else { "no CLEAR on" }), "{text}");
     let output = r.cmd(&r.0, &["task", "land", &done.id]);
     assert_eq!(output.status.success(), expected, "{output:?}");
     if expected {

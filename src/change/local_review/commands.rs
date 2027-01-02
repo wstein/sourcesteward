@@ -405,6 +405,23 @@ fn event_line(event: &serde_json::Value) -> String {
         .collect()
 }
 
+fn print_review_check(check: &crate::task_storage::ReviewCheck) {
+    if check.approved {
+        println!(
+            "Review requirements fulfilled for {}/{}",
+            check.task,
+            check.revision.expect("approved check has a Revision")
+        );
+    } else {
+        for missing in &check.missing {
+            println!(
+                "{}",
+                crate::task_storage::store::review::requirement_advice(check, missing)
+            );
+        }
+    }
+}
+
 impl Command {
     fn options(&self) -> &Options {
         match self {
@@ -492,21 +509,8 @@ impl Command {
                             "{}",
                             serde_json::to_string(&check).expect("review check is serializable")
                         );
-                    } else if check.approved {
-                        println!(
-                            "Review requirements fulfilled for {}/{}",
-                            check.task,
-                            check.revision.expect("approved check has a Revision")
-                        );
                     } else {
-                        for missing in &check.missing {
-                            println!(
-                                "{}",
-                                crate::task_storage::store::review::requirement_advice(
-                                    &check, missing
-                                )
-                            );
-                        }
+                        print_review_check(&check);
                     }
                     return if check.approved { 0 } else { 2 };
                 }
@@ -529,7 +533,10 @@ impl Command {
                         crate::task_storage::store::review::read_history(&repo, reference)
                     });
                     return match result {
-                        Ok(output) => {
+                        Ok(mut output) => {
+                            let check = crate::task_storage::store::check_review(&ctx.repo, reference);
+                            output["check"] = serde_json::to_value(&check)
+                                .expect("review check is serializable");
                             if options.json {
                                 println!("{output}");
                             } else {
@@ -542,6 +549,7 @@ impl Command {
                                         println!("{}", event_line(event));
                                     }
                                 }
+                                print_review_check(&check);
                             }
                             0
                         }
