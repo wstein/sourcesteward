@@ -1495,7 +1495,7 @@ pub(crate) fn read_history(repo: &gix::Repository, reference: &str) -> Result<se
                         Ok(authors) => (Some(authors), None),
                         Err(error) => (None, Some(error.to_string())),
                     });
-                // the vote of one who had taken the Task over by then
+                // Combine the stored answer with today's evidence; neither alone upgrades an unknown vote.
                 let current = authors
                     .as_ref()
                     .map(|authors| !authors.actors.contains(actor));
