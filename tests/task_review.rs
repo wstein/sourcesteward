@@ -7354,3 +7354,111 @@ fn v07_direct_git_record_keeps_author_and_allows_independent_review_with_notice(
     assert_eq!(vote["clear"], true, "{vote}");
     assert!(vote["warnings"].to_string().contains("Git"), "{vote}");
 }
+fn confirmed_finding(reviewer: &str) -> (Fixture, String, String, serde_json::Value) {
+    let f = Fixture::saved();
+    let start: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--json"],
+    ))
+    .unwrap();
+    assert!(start["worktree"].as_str().is_some(), "{start}");
+    let finding: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "comment", "--blocking", "Needs a fix", "--json"],
+    ))
+    .unwrap();
+    let id = finding["id"].as_str().unwrap().to_owned();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--changes", "-m", "Needs work"],
+    );
+    reopen_review_task(&f);
+    std::fs::write(f.author.join("README.md"), "fixed\n").unwrap();
+    f.run(&f.author, "author", &["commit", "-m", "fix finding"]);
+    f.run(
+        &f.author,
+        "author",
+        &["review", "address", &id, "--commit", "HEAD"],
+    );
+    let saved: serde_json::Value =
+        serde_json::from_str(&f.run(&f.author, "author", &["task", "finish", "--save", "--json"]))
+            .unwrap();
+    let next = saved["result"].as_str().unwrap().to_owned();
+    let delta: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        reviewer,
+        &["review", "start", &next, "--base", &f.revision, "--json"],
+    ))
+    .unwrap();
+    assert_eq!(delta["revision"], next);
+    let output = f.stw(&f.root, reviewer, &["review", "resolve", &id, "--json"]);
+    assert!(output.status.success(), "confirmation: {output:?}");
+    let confirmed = serde_json::from_slice(&output.stdout).unwrap();
+    (f, id, next, confirmed)
+}
+
+#[test]
+fn f07_original_finder_confirms_the_fix() {
+    let (f, _id, _next, _confirmed) = confirmed_finding("reviewer");
+    let clear: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--clear", "-m", "Fix checked", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(clear["clear"], true, "{clear}");
+    assert_eq!(
+        f.event(2).actor,
+        stw::task_storage::Actor::Declared("reviewer".into())
+    );
+    let confirmation = f.event(6);
+    assert_eq!(
+        confirmation.actor,
+        stw::task_storage::Actor::Declared("reviewer".into())
+    );
+    assert!(matches!(
+        confirmation.payload,
+        stw::task_storage::ReviewPayload::Confirmation { .. }
+    ));
+}
+
+#[test]
+fn f10_new_finding_preserves_the_prior_confirmation() {
+    let (f, id, next, confirmed) = confirmed_finding("reviewer-next");
+    let followup: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer-next",
+        &["review", "comment", "--blocking", "Still broken", "--json"],
+    ))
+    .unwrap();
+    let history: serde_json::Value =
+        serde_json::from_str(&f.run(&f.root, "observer", &["review", "status", &next, "--json"]))
+            .unwrap();
+    let events = history["events"].as_array().unwrap();
+    assert!(
+        events.iter().any(|e| e["kind"] == "confirmation"
+            && e["id"] == confirmed["id"]
+            && e["finding"] == id),
+        "{history}"
+    );
+    assert!(
+        events.iter().any(|e| e["kind"] == "finding"
+            && e["id"] == followup["id"]
+            && e["revision"] == next
+            && e["open"] == true),
+        "{history}"
+    );
+    let clear = f.stw(
+        &f.root,
+        "reviewer-next",
+        &["review", "finish", "--clear", "-m", "reviewed", "--json"],
+    );
+    assert_eq!(clear.status.code(), Some(2), "{clear:?}");
+    assert!(
+        String::from_utf8_lossy(&clear.stdout).contains("blocking"),
+        "{clear:?}"
+    );
+}
