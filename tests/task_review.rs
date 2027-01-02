@@ -8025,6 +8025,18 @@ fn a_refused_clear_names_the_finding_and_the_next_command() {
 }
 
 #[test]
+fn a_task_without_a_revision_number_is_told_which_to_name() {
+    let f = Fixture::saved();
+    let task = f.revision.split('/').next().unwrap();
+    for verb in ["start", "status"] {
+        let refused = f.stw(&f.root, "reviewer", &["review", verb, task]);
+        assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+        let error = String::from_utf8_lossy(&refused.stderr);
+        assert!(error.contains(&format!("use {task}/1")), "{error}");
+    }
+}
+
+#[test]
 fn a_recorded_copy_does_not_make_its_taker_a_contributor_of_the_source() {
     for no_commit in [false, true] {
         let f = Fixture::saved();

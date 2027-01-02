@@ -282,6 +282,18 @@ pub(crate) enum Command {
     },
 }
 
+/// A Task named without a saved Revision gets told which one to name.
+fn refuse_unnumbered(repo: &gix::Repository, reference: &str, json: bool) -> Option<u8> {
+    let message = crate::task_storage::store::review::needs_revision(repo, reference).ok()??;
+    let error = crate::error::Error::usage(message);
+    if json {
+        println!("{}", json!({"error":error.to_string()}));
+    } else {
+        eprintln!("{error}");
+    }
+    Some(error.exit_code())
+}
+
 impl Command {
     fn options(&self) -> &Options {
         match self {
@@ -355,6 +367,9 @@ impl Command {
         } = &self
         {
             if let Ok(ctx) = Ctx::open(&options.repo) {
+                if let Some(code) = refuse_unnumbered(&ctx.repo, reference, options.json) {
+                    return code;
+                }
                 let native = crate::task_storage::store::review::matches_task(&ctx.repo, reference);
                 if !matches!(&native, Ok(false)) {
                     let result = native.and_then(|_| {
@@ -702,6 +717,9 @@ impl Command {
         {
             let ctx = Ctx::open(&options.repo);
             if let Ok(ctx) = ctx {
+                if let Some(code) = refuse_unnumbered(&ctx.repo, reference, options.json) {
+                    return code;
+                }
                 let native = crate::task_storage::store::review::matches_task(&ctx.repo, reference);
                 if *no_worktree || !matches!(&native, Ok(false)) {
                     let result = native.and_then(|_| {

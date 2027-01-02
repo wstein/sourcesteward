@@ -69,6 +69,83 @@ pub(crate) fn matches_task(repo: &gix::Repository, reference: &str) -> Result<bo
     Ok(false)
 }
 
+/// What to say when a Task is named without one of its saved Revisions.
+pub(crate) fn needs_revision(repo: &gix::Repository, reference: &str) -> Result<Option<String>> {
+    if reference.contains('/') || !matches_task(repo, &format!("{reference}/1"))? {
+        return Ok(None);
+    }
+    let Some(state) = snapshot(repo).map_err(failure)? else {
+        return Ok(None);
+    };
+    let tree = repo
+        .find_commit(state)
+        .map_err(failure)?
+        .tree()
+        .map_err(failure)?;
+    let mut numbered = task_names(repo)?
+        .into_iter()
+        .chain(state_tasks(&tree)?)
+        .filter(|task| task.starts_with(reference))
+        .collect::<BTreeSet<_>>();
+    let Some(task) = numbered.pop_first() else {
+        return Ok(None);
+    };
+    if !numbered.is_empty() {
+        return Ok(None);
+    }
+    let mut latest = None;
+    let path = format!("revisions/{task}/numbers");
+    if let Some(numbers) = tree.lookup_entry_by_path(path.as_str()).map_err(failure)? {
+        let numbers = numbers
+            .object()
+            .map_err(failure)?
+            .try_into_tree()
+            .map_err(failure)?;
+        for entry in numbers.iter() {
+            let name = entry.map_err(failure)?.filename().to_string();
+            let number = name
+                .strip_suffix(".cbor")
+                .and_then(|n| n.parse::<u64>().ok());
+            latest = latest.max(number);
+        }
+    }
+    Ok(Some(match latest {
+        Some(number) => {
+            format!("a Task review needs a saved Revision; use {task}/{number}")
+        }
+        None => format!(
+            "a Task review needs a saved Revision and Task {task} has none; save one with stw task finish --save"
+        ),
+    }))
+}
+
+fn state_tasks(tree: &gix::Tree<'_>) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    let Some(tasks) = tree.lookup_entry_by_path("tasks").map_err(failure)? else {
+        return Ok(names);
+    };
+    let tasks = tasks
+        .object()
+        .map_err(failure)?
+        .try_into_tree()
+        .map_err(failure)?;
+    for shard in tasks.iter() {
+        let shard = shard
+            .map_err(failure)?
+            .object()
+            .map_err(failure)?
+            .try_into_tree()
+            .map_err(failure)?;
+        for entry in shard.iter() {
+            let name = entry.map_err(failure)?.filename().to_string();
+            if let Some(id) = name.strip_suffix(".cbor") {
+                names.push(id.to_owned());
+            }
+        }
+    }
+    Ok(names)
+}
+
 /// Pin one state tree and verify all links and Record parents before starting a review.
 pub(crate) fn subject(repo: &gix::Repository, reference: &str) -> Result<Subject> {
     subject_at(repo, reference, None)
