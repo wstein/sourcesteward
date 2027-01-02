@@ -503,6 +503,52 @@ impl Command {
             head: None,
             id,
             task,
+            resolved: false,
+            by_head: None,
+            by_change: None,
+            skipped: false,
+            withdrawn: false,
+            reopen: false,
+            note,
+        } = &self
+        {
+            let result = (|| -> crate::error::Result<_> {
+                if !note.is_empty() {
+                    return Err(crate::error::Error::preflight(
+                        "--note needs a resolution action",
+                    ));
+                }
+                let ctx = Ctx::open(&options.repo)
+                    .map_err(|error| crate::error::Error::preflight(error.message))?;
+                let repo = crate::repo::open_for_commit(&ctx.top)?;
+                let actor = crate::change::claim::claim_agent(options.agent.as_deref())?;
+                crate::task_storage::store::review::confirm(&repo, &actor, id, task.as_deref())
+            })();
+            return match result {
+                Ok(confirmation) => {
+                    let output = json!({"id":confirmation.id,"finding":confirmation.finding,"revision":confirmation.revision,"state":"confirmed"});
+                    if options.json {
+                        println!("{output}");
+                    } else {
+                        println!("Finding {} confirmed", confirmation.finding);
+                    }
+                    0
+                }
+                Err(error) => {
+                    if options.json {
+                        println!("{}", json!({"error":error.to_string()}));
+                    } else {
+                        eprintln!("{error}");
+                    }
+                    error.exit_code()
+                }
+            };
+        }
+        if let Self::Resolve {
+            options,
+            head: None,
+            id,
+            task,
             withdrawn: true,
             note,
             ..

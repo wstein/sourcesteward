@@ -5740,6 +5740,65 @@ fn f04_address_does_not_lock_state_or_add_a_state_parent() {
 }
 
 #[test]
+fn end_to_end_finding_fix_and_independent_clear() {
+    let f = Fixture::saved();
+    let start: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--json"],
+    ))
+    .unwrap();
+    assert!(start["worktree"].as_str().is_some(), "{start}");
+    let finding: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "comment", "--blocking", "Needs a fix", "--json"],
+    ))
+    .unwrap();
+    let id = finding["id"].as_str().unwrap();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--changes", "-m", "Needs work"],
+    );
+    reopen_review_task(&f);
+    std::fs::write(f.author.join("README.md"), "fixed\n").unwrap();
+    f.run(&f.author, "author", &["commit", "-m", "fix finding"]);
+    f.run(
+        &f.author,
+        "author",
+        &["review", "address", id, "--commit", "HEAD"],
+    );
+    let saved: serde_json::Value =
+        serde_json::from_str(&f.run(&f.author, "author", &["task", "finish", "--save", "--json"]))
+            .unwrap();
+    let next = saved["result"].as_str().unwrap();
+    let delta: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer-next",
+        &["review", "start", next, "--base", &f.revision, "--json"],
+    ))
+    .unwrap();
+    assert_eq!(delta["revision"], next);
+    let confirmation = f.stw(
+        &f.root,
+        "reviewer-next",
+        &["review", "resolve", id, "--json"],
+    );
+    assert!(
+        confirmation.status.success(),
+        "F07a confirmation: {confirmation:?}"
+    );
+    let clear: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer-next",
+        &["review", "finish", "--clear", "-m", "Fix checked", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(clear["clear"], true, "{clear}");
+}
+
+#[test]
 fn f04_address_records_owned_fix_without_saving_or_closing_finding() {
     let (f, finding, fix) = f04_active_fix();
     let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
@@ -5801,6 +5860,39 @@ fn f05_previous_task_holder_can_address_finished_fix_without_worktree() {
     assert!(
         matches!(f.event(3).payload, stw::task_storage::ReviewPayload::Address { ref record, state: Some(ref bound), .. } if record.hex() == fix && bound.hex() == state)
     );
+}
+
+#[test]
+fn f08_author_cannot_confirm_own_fix() {
+    let (f, finding, fix) = f04_active_fix();
+    f.run(
+        &f.author,
+        "author",
+        &["review", "address", &finding, "--commit", &fix],
+    );
+    let saved: serde_json::Value =
+        serde_json::from_str(&f.run(&f.author, "author", &["task", "finish", "--save", "--json"]))
+            .unwrap();
+    let revision = saved["result"].as_str().unwrap();
+    f.run(
+        &f.root,
+        "author",
+        &["review", "start", revision, "--no-worktree"],
+    );
+    let review = f.git(&f.root, &["rev-parse", &f.review_ref()]);
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let result = f.stw(
+        &f.root,
+        "author",
+        &["review", "resolve", &finding, "--json"],
+    );
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stdout).contains("independent"),
+        "{result:?}"
+    );
+    assert_eq!(f.git(&f.root, &["rev-parse", &f.review_ref()]), review);
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
 }
 
 #[test]
@@ -6822,6 +6914,82 @@ fn v07_copy_source_task_holder_is_not_independent() {
         assert_eq!(vote["clear"], independent, "{vote}");
     }
 }
+#[test]
+fn f08b_closed_session_cannot_confirm_a_fix() {
+    let (f, finding, fix) = f04_active_fix();
+    f.run(
+        &f.author,
+        "author",
+        &["review", "address", &finding, "--commit", &fix],
+    );
+    let saved: serde_json::Value =
+        serde_json::from_str(&f.run(&f.author, "author", &["task", "finish", "--save", "--json"]))
+            .unwrap();
+    let revision = saved["result"].as_str().unwrap();
+    f.run(
+        &f.root,
+        "reviewer-next",
+        &["review", "start", revision, "--no-worktree"],
+    );
+    f.run(
+        &f.root,
+        "reviewer-next",
+        &["review", "finish", "--changes", "-m", "needs work"],
+    );
+    let review = f.git(&f.root, &["rev-parse", &f.review_ref()]);
+    let result = f.stw(
+        &f.root,
+        "reviewer-next",
+        &["review", "resolve", &finding, "--json"],
+    );
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stdout).contains("session"),
+        "{result:?}"
+    );
+    assert_eq!(f.git(&f.root, &["rev-parse", &f.review_ref()]), review);
+}
+#[test]
+fn f08c_changed_fix_stays_open_and_names_the_new_address() {
+    let (f, finding, fix) = f04_active_fix();
+    f.run(
+        &f.author,
+        "author",
+        &["review", "address", &finding, "--commit", &fix],
+    );
+    std::fs::write(f.author.join("README.md"), "amended fix\n").unwrap();
+    f.git(&f.author, &["add", "--", "README.md"]);
+    f.git(&f.author, &["commit", "--amend", "--no-edit"]);
+    let next_fix = f.git(&f.author, &["rev-parse", "HEAD"]);
+    assert_ne!(next_fix, fix);
+    let saved: serde_json::Value =
+        serde_json::from_str(&f.run(&f.author, "author", &["task", "finish", "--save", "--json"]))
+            .unwrap();
+    let revision = saved["result"].as_str().unwrap();
+    f.run(
+        &f.root,
+        "reviewer-next",
+        &["review", "start", revision, "--no-worktree"],
+    );
+    let review = f.git(&f.root, &["rev-parse", &f.review_ref()]);
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let result = f.stw(
+        &f.root,
+        "reviewer-next",
+        &["review", "resolve", &finding, "--json"],
+    );
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let output = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        output.contains("review address")
+            && output.contains(&finding)
+            && output.contains(&next_fix),
+        "{result:?}"
+    );
+    assert_eq!(f.git(&f.root, &["rev-parse", &f.review_ref()]), review);
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+}
+
 struct UnprovenCopy {
     f: Fixture,
     source_tree: PathBuf,

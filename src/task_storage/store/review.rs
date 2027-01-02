@@ -954,6 +954,7 @@ fn history_with_state(
     }
     let mut sessions = std::collections::BTreeMap::new();
     let mut findings = std::collections::BTreeMap::new();
+    let mut addresses = std::collections::BTreeMap::new();
     let mut withdrawn = BTreeSet::new();
     let mut votes = std::collections::BTreeMap::new();
     let mut withdrawn_votes = BTreeSet::new();
@@ -1059,9 +1060,58 @@ fn history_with_state(
                 {
                     return Err(Error::repository("address does not match an open finding"));
                 }
+                addresses.insert(event.id, event);
             }
-            crate::task_storage::ReviewPayload::Confirmation { .. } => {
-                return Err(Error::repository("cannot verify finding confirmation"));
+            crate::task_storage::ReviewPayload::Confirmation {
+                finding,
+                address,
+                record,
+            } => {
+                let original: &&crate::task_storage::ReviewEvent = findings
+                    .get(finding)
+                    .ok_or_else(|| Error::repository("confirmation has no finding"))?;
+                let fix: &&crate::task_storage::ReviewEvent = addresses
+                    .get(address)
+                    .ok_or_else(|| Error::repository("confirmation has no address"))?;
+                let start: &&crate::task_storage::ReviewEvent = sessions
+                    .get(&event.session)
+                    .ok_or_else(|| Error::repository("confirmation has no review session"))?;
+                if finished.contains(&event.session)
+                    || withdrawn.contains(finding)
+                    || event.actor != start.actor
+                    || event.repository != start.repository
+                    || event.task != start.task
+                    || event.occurrence != start.occurrence
+                    || event.revision != start.revision
+                    || event.number != start.number
+                    || event.task != original.task
+                    || event.repository != original.repository
+                    || event.number <= original.number
+                    || !matches!(fix.payload, crate::task_storage::ReviewPayload::Address { finding: linked, record: fixed, .. } if linked == *finding && fixed == *record)
+                {
+                    return Err(Error::repository("cannot verify finding confirmation"));
+                }
+                let selected = subjects
+                    .get(&(event.task, event.number))
+                    .expect("subject was verified");
+                let actor = match &event.actor {
+                    Actor::Declared(actor) => actor,
+                    Actor::Unknown => {
+                        return Err(Error::repository("cannot verify finding confirmation"))
+                    }
+                };
+                let record_id =
+                    gix::ObjectId::from_hex(record.hex().as_bytes()).map_err(failure)?;
+                let head_id = gix::ObjectId::from_hex(selected.manifest.head.hex().as_bytes())
+                    .map_err(failure)?;
+                if !matches!(crate::repo::is_ancestor(repo, record_id, head_id), Ok(true))
+                    || !matches!(
+                        confirmation_proof(repo, selected, state, original, fix, actor),
+                        Ok(Some(true))
+                    )
+                {
+                    return Err(Error::repository("cannot verify finding confirmation"));
+                }
             }
         }
     }
@@ -1203,6 +1253,7 @@ pub(crate) fn read_history(repo: &gix::Repository, reference: &str) -> Result<se
         .ok_or_else(|| Error::preflight("run stw init first"))?;
     let selected = subject_at(repo, reference, Some(state))?;
     let (_, rows) = task_history(repo, &key(selected.task), Some(state))?;
+    let findings = open_findings(repo, &rows, &selected, state);
     let mut subjects = std::collections::BTreeMap::new();
     let mut author_cache = std::collections::BTreeMap::new();
     let mut events = Vec::new();
@@ -1249,7 +1300,13 @@ pub(crate) fn read_history(repo: &gix::Repository, reference: &str) -> Result<se
                     3 => "blocking",
                     _ => return Err(Error::repository("invalid finding classification")),
                 };
-                json!({"kind":"finding", "classification":classification, "text":text, "file":file, "line":line})
+                let open = (event.number <= selected.number)
+                    .then(|| findings.iter().any(|(finding, _)| finding.id == event.id));
+                let missing_fix = findings
+                    .iter()
+                    .find(|(finding, _)| finding.id == event.id)
+                    .map(|(_, missing)| *missing);
+                json!({"kind":"finding", "classification":classification, "text":text, "file":file, "line":line, "open":open, "fix_missing":missing_fix})
             }
             ReviewPayload::Reply { finding, text } => {
                 json!({"kind":"reply", "finding":key(*finding), "text":text})
@@ -1348,6 +1405,182 @@ pub(crate) struct Vote {
     pub(crate) value: i64,
     pub(crate) independent: Option<bool>,
     pub(crate) warnings: Vec<String>,
+}
+
+/// Verify that an Address's State is on the current first-parent State history.
+fn contains_state(
+    repo: &gix::Repository,
+    mut current: gix::ObjectId,
+    pinned: gix::ObjectId,
+) -> Result<bool> {
+    let boundary = crate::repo::shallow_boundary(repo).map_err(failure)?;
+    loop {
+        if current == pinned {
+            return Ok(true);
+        }
+        if boundary.contains(&current) {
+            return Err(Error::repository("incomplete State history"));
+        }
+        let commit = repo.find_commit(current).map_err(failure)?;
+        let Some(previous) = commit.parent_ids().next().map(|id| id.detach()) else {
+            return Ok(false);
+        };
+        current = previous;
+    }
+}
+
+/// Re-establish the fix Task and reviewer independence from the Address's pinned State.
+fn confirmation_proof(
+    repo: &gix::Repository,
+    selected: &Subject,
+    state: gix::ObjectId,
+    finding: &crate::task_storage::ReviewEvent,
+    address: &crate::task_storage::ReviewEvent,
+    actor: &str,
+) -> Result<Option<bool>> {
+    use crate::task_storage::ReviewPayload;
+    let ReviewPayload::Address {
+        finding: linked,
+        fix_task,
+        record,
+        state: Some(pinned),
+    } = address.payload
+    else {
+        return Err(Error::repository("Address has no Task State proof"));
+    };
+    if linked != finding.id {
+        return Err(Error::repository("Address does not match finding"));
+    }
+    let pinned = gix::ObjectId::from_hex(pinned.hex().as_bytes()).map_err(failure)?;
+    if !contains_state(repo, state, pinned)? {
+        return Err(Error::repository(
+            "Address State is not in this State history",
+        ));
+    }
+    let tree = repo
+        .find_commit(pinned)
+        .map_err(failure)?
+        .tree()
+        .map_err(failure)?;
+    let registration = registered(&tree).map_err(failure)?;
+    if registration.repository != finding.repository {
+        return Err(Error::repository("Address repository changed"));
+    }
+    let name = key(fix_task);
+    let data = blob(&tree, &format!("tasks/{}/{name}.cbor", &name[..2])).map_err(failure)?;
+    let doc = Document::read(&data).map_err(failure)?;
+    let Entry::Task(task) = doc.entry().map_err(failure)? else {
+        return Err(Error::repository("invalid fix Task"));
+    };
+    if task.id != fix_task
+        || !task
+            .records
+            .as_ref()
+            .is_some_and(|records| records.contains(&record))
+    {
+        return Err(Error::repository("fix Record is not evidenced by Task"));
+    }
+    if task.id != finding.task
+        && !task.predecessor.as_ref().is_some_and(|parent| {
+            parent.repository == finding.repository && parent.task == finding.task
+        })
+    {
+        return Err(Error::repository("fix Task is not a recorded successor"));
+    }
+    let mut authors = match recorded_authors(repo, selected, state) {
+        Ok(authors) => authors,
+        Err(_) => return Ok(None),
+    };
+    let fix_holders = match task_authors_at(
+        repo,
+        TaskIdentity {
+            repository: finding.repository,
+            task: task.id,
+            target: task.target,
+            name: &name,
+        },
+        pinned,
+        state,
+    ) {
+        Ok(holders) => holders,
+        Err(_) => return Ok(None),
+    };
+    let Actor::Declared(ref address_actor) = address.actor else {
+        return Err(Error::repository("Address has no declared actor"));
+    };
+    if !fix_holders.actors.contains(address_actor) {
+        return Err(Error::repository(
+            "Address actor is not evidenced by the fix Task",
+        ));
+    }
+    authors.actors.extend(fix_holders.actors);
+    Ok(Some(!authors.actors.contains(actor)))
+}
+
+/// Evaluate findings for one immutable occurrence. Only a proven independent confirmation closes one.
+fn open_findings<'a>(
+    repo: &gix::Repository,
+    rows: &'a [crate::task_storage::ReviewEvent],
+    selected: &Subject,
+    state: gix::ObjectId,
+) -> Vec<(&'a crate::task_storage::ReviewEvent, bool)> {
+    use crate::task_storage::ReviewPayload;
+    let contained = |record: Oid| {
+        gix::ObjectId::from_hex(record.hex().as_bytes())
+            .ok()
+            .zip(gix::ObjectId::from_hex(selected.manifest.head.hex().as_bytes()).ok())
+            .and_then(|(record, head)| crate::repo::is_ancestor(repo, record, head).ok())
+    };
+    let mut open = Vec::new();
+    for finding in rows.iter().filter(|row| {
+        row.repository == selected.repository
+            && row.task == selected.task
+            && row.number <= selected.number
+            && matches!(row.payload, ReviewPayload::Finding { .. })
+    }) {
+        if rows.iter().any(|row| matches!(row.payload, ReviewPayload::WithdrawFinding { finding: id, .. } if id == finding.id)) {
+            continue;
+        }
+        let latest = rows.iter().rev().find(|row| matches!(row.payload, ReviewPayload::Address { finding: id, .. } if id == finding.id));
+        let missing_fix = latest.is_some_and(|row| match row.payload {
+            ReviewPayload::Address { record, .. } => contained(record) == Some(false),
+            _ => false,
+        });
+        let mut closed = false;
+        for (index, row) in rows.iter().enumerate() {
+            if row.occurrence != selected.occurrence {
+                continue;
+            }
+            let ReviewPayload::Confirmation {
+                finding: id,
+                address: linked,
+                record,
+            } = row.payload
+            else {
+                continue;
+            };
+            if id != finding.id || contained(record) != Some(true) {
+                continue;
+            }
+            let Some(address) = rows[..index].iter().find(|address| address.id == linked) else {
+                continue;
+            };
+            let Actor::Declared(ref actor) = row.actor else {
+                continue;
+            };
+            if matches!(
+                confirmation_proof(repo, selected, state, finding, address, actor),
+                Ok(Some(true))
+            ) {
+                closed = true;
+                break;
+            }
+        }
+        if !closed {
+            open.push((finding, missing_fix));
+        }
+    }
+    open
 }
 
 fn blocks_clear(classifications: impl IntoIterator<Item = u64>) -> bool {
@@ -2107,27 +2340,27 @@ pub(crate) fn finish(
         }
         let mut warnings = target_warnings(repo, &subject)?;
         if value == 2 {
-            let withdrawn: std::collections::BTreeSet<_> = rows
-                .iter()
-                .filter_map(|row| match row.payload {
-                    ReviewPayload::WithdrawFinding { finding, .. } => Some(finding),
-                    _ => None,
-                })
-                .collect();
-            let classifications = rows.iter().filter_map(|row| {
-                if row.repository != start.repository
-                    || row.task != start.task
-                    || row.number > start.number
-                    || withdrawn.contains(&row.id)
-                {
-                    return None;
-                }
-                match row.payload {
-                    ReviewPayload::Finding { classification, .. } => Some(classification),
-                    _ => None,
-                }
+            let open = open_findings(repo, &rows, &subject, state);
+            let classifications = open.iter().filter_map(|(row, _)| match row.payload {
+                ReviewPayload::Finding { classification, .. } => Some(classification),
+                _ => None,
             });
             if blocks_clear(classifications) {
+                if let Some((finding, true)) = open.iter().find(|(row, missing)| {
+                    *missing
+                        && matches!(
+                            row.payload,
+                            ReviewPayload::Finding {
+                                classification: 3,
+                                ..
+                            }
+                        )
+                }) {
+                    return Err(Error::preflight(format!(
+                        "an open blocking finding has no fix in this Revision; inspect head {} and, if it is the fix, run stw review address {} --commit {}",
+                        subject.manifest.head.hex(), key(finding.id), subject.manifest.head.hex()
+                    )));
+                }
                 return Err(Error::preflight("an open blocking finding prevents CLEAR"));
             }
         }
@@ -2240,6 +2473,151 @@ pub(crate) fn withdraw_vote(
                 id: key(id),
                 finding: key(parent.id),
                 revision,
+            }));
+        }
+        Ok(None)
+    })
+}
+
+/// An independent reviewer confirms a named Address on a newer saved Revision.
+pub(crate) fn confirm(
+    repo: &gix::Repository,
+    actor: &str,
+    target: &str,
+    scope: Option<&str>,
+) -> Result<Reply> {
+    use crate::task_storage::{ReviewEvent, ReviewPayload};
+    if actor == "unknown" || !crate::change::claim::valid_agent(actor) {
+        return Err(Error::preflight("set STW_ACTOR to confirm a finding"));
+    }
+    if target.len() < 4
+        || !target
+            .bytes()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+    {
+        return Err(Error::preflight("expected a finding ID or unique prefix"));
+    }
+    let id = random_id().map_err(failure)?;
+    append(|| {
+        let state = snapshot(repo)
+            .map_err(failure)?
+            .ok_or_else(|| Error::preflight("run stw init first"))?;
+        let task = find_event_task(
+            repo,
+            target,
+            Some(state),
+            scope,
+            "no finding matches that ID",
+            |row| matches!(row.payload, ReviewPayload::Finding { .. }),
+        )?;
+        let (old, rows) = task_history(repo, &task, Some(state))?;
+        let found: Vec<_> = rows
+            .iter()
+            .filter(|row| {
+                matches!(row.payload, ReviewPayload::Finding { .. })
+                    && key(row.id).starts_with(target)
+            })
+            .collect();
+        let finding = match found.as_slice() {
+            [one] => *one,
+            [] => return Err(Error::preflight("no finding matches that ID")),
+            _ => return Err(Error::preflight("finding ID is ambiguous")),
+        };
+        if rows.iter().any(|row| matches!(row.payload, ReviewPayload::WithdrawFinding { finding: linked, .. } if linked == finding.id)) {
+            return Err(Error::preflight("finding is withdrawn"));
+        }
+        let selected_scope = scope
+            .filter(|value| value.contains('/'))
+            .map(|reference| subject_at(repo, reference, Some(state)))
+            .transpose()?;
+        let finished: std::collections::BTreeSet<_> = rows
+            .iter()
+            .filter_map(|row| {
+                matches!(row.payload, ReviewPayload::Vote { .. }).then_some(row.session)
+            })
+            .collect();
+        let sessions: Vec<_> = rows
+            .iter()
+            .filter(|row| {
+                matches!(row.payload, ReviewPayload::Start { .. })
+                    && row.task == finding.task
+                    && row.repository == finding.repository
+                    && row.number > finding.number
+                    && row.actor == Actor::Declared(actor.into())
+                    && !finished.contains(&row.session)
+                    && selected_scope.as_ref().is_none_or(|selected| {
+                        row.occurrence == selected.occurrence && row.revision == selected.revision
+                    })
+            })
+            .collect();
+        let start = match sessions.as_slice() {
+            [one] => *one,
+            [] => {
+                return Err(Error::preflight(
+                    "start an open review session on a newer Revision",
+                ))
+            }
+            _ => {
+                return Err(Error::preflight(
+                    "multiple review sessions match; select a Revision",
+                ))
+            }
+        };
+        let reference = format!("{}/{}", key(start.task), start.number);
+        let selected = subject_at(repo, &reference, Some(state))?;
+        if selected.occurrence != start.occurrence || selected.revision != start.revision {
+            return Err(Error::repository(
+                "review session no longer matches its saved Revision",
+            ));
+        }
+        let address = rows.iter().rev().find(|row| matches!(row.payload, ReviewPayload::Address { finding: linked, .. } if linked == finding.id))
+            .ok_or_else(|| Error::preflight("the finding has no addressed fix"))?;
+        let ReviewPayload::Address { record, .. } = address.payload else {
+            unreachable!()
+        };
+        let record_id = gix::ObjectId::from_hex(record.hex().as_bytes()).map_err(failure)?;
+        let head_id =
+            gix::ObjectId::from_hex(selected.manifest.head.hex().as_bytes()).map_err(failure)?;
+        if !crate::repo::is_ancestor(repo, record_id, head_id).map_err(failure)? {
+            return Err(Error::preflight(format!("the addressed fix is not in this Revision; inspect head {} and, if it is the fix, run stw review address {} --commit {}", selected.manifest.head.hex(), key(finding.id), selected.manifest.head.hex())));
+        }
+        match confirmation_proof(repo, &selected, state, finding, address, actor)? {
+            Some(true) => {}
+            Some(false) => {
+                return Err(Error::preflight(
+                    "an independent reviewer is required to confirm this fix",
+                ))
+            }
+            None => {
+                return Err(Error::preflight(
+                    "reviewer independence is unknown for this fix",
+                ))
+            }
+        }
+        if rows.iter().any(|row| row.occurrence == selected.occurrence && matches!(row.payload, ReviewPayload::Confirmation { finding: linked, address: applied, .. } if linked == finding.id && applied == address.id)) {
+            return Err(Error::preflight("this fix is already confirmed on the Revision"));
+        }
+        let event = ReviewEvent {
+            id,
+            session: start.session,
+            repository: start.repository,
+            task: start.task,
+            occurrence: start.occurrence,
+            revision: start.revision.clone(),
+            actor: start.actor.clone(),
+            recorded_at: gix::date::Time::now_local_or_utc().seconds,
+            number: start.number,
+            payload: ReviewPayload::Confirmation {
+                finding: finding.id,
+                address: address.id,
+                record,
+            },
+        };
+        if append_once(repo, old, rows.len() + 1, &event)? {
+            return Ok(Some(Reply {
+                id: key(id),
+                finding: key(finding.id),
+                revision: reference,
             }));
         }
         Ok(None)
