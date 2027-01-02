@@ -485,6 +485,7 @@ fn publish_change(
     }
 }
 
+pub(crate) mod abandon;
 pub(crate) mod commit;
 pub(crate) mod diff;
 pub(crate) mod events;

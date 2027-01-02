@@ -70,7 +70,21 @@ pub(crate) enum Action {
         #[arg(long)]
         json: bool,
     },
-    /// Open a finished Task again for rework, in the checkout it was finished in.
+    /// Give up a Task without losing any of it.
+    ///
+    /// Only whoever holds the Task can; a planned Task has no holder. Records, saved Revisions, findings, the
+    /// checkout and its uncommitted changes stay. `stw task reopen` takes the work up again. A landed Task stays as
+    /// it is.
+    Abandon {
+        id: String,
+        /// Why, shown by `stw task show`.
+        #[arg(long)]
+        reason: Option<String>,
+        /// Print a machine-readable result.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Open a finished or abandoned Task again for rework, in the checkout it had.
     ///
     /// Only the author can, or whoever took the Task over with `stw task take`, and only until every Record is on the Stream. Records, saved Revisions and
     /// the files of the checkout stay as they are. Finish the Task again when the rework is done; a saved Revision is
@@ -186,6 +200,9 @@ pub(crate) fn run(action: Action) -> Result<u8> {
             saved.map(|revision| json!({"revision":revision})),
         );
     }
+    if let Action::Abandon { id, reason, json } = &action {
+        return abandon(id, reason.as_deref(), *json);
+    }
     if let Action::Take { id, json } = &action {
         return take(id, *json);
     }
@@ -203,6 +220,7 @@ pub(crate) fn run(action: Action) -> Result<u8> {
         | Action::Finish { .. }
         | Action::Reopen { .. }
         | Action::Take { .. }
+        | Action::Abandon { .. }
         | Action::Link { .. }
         | Action::Links { .. }
         | Action::Set { .. } => {
@@ -253,6 +271,35 @@ pub(crate) fn run(action: Action) -> Result<u8> {
     )
 }
 
+fn abandon(id: &str, reason: Option<&str>, json: bool) -> Result<u8> {
+    let abandoned =
+        crate::change::native_task::abandon::abandon(&std::env::current_dir()?, id, reason);
+    if !json {
+        let done = abandoned?;
+        for note in &done.notes {
+            eprintln!("note: {note}");
+        }
+        let said = if done.already {
+            "already abandoned"
+        } else {
+            "abandoned"
+        };
+        println!("{said} {id}");
+        return Ok(0);
+    }
+    report(
+        "task abandon",
+        abandoned.map(|done| {
+            let outcome = if done.already {
+                "already-abandoned"
+            } else {
+                "abandoned"
+            };
+            json!({"outcome":outcome,"id":id,"was":done.was.name(),"head":done.head.map(|id| id.to_string()),"worktree":done.worktree,"notes":done.notes})
+        }),
+    )
+}
+
 fn take(id: &str, json: bool) -> Result<u8> {
     let taken = crate::change::native_task::take::take(&std::env::current_dir()?, id);
     if !json {
@@ -293,13 +340,16 @@ fn reopen(id: &str, dry_run: bool, json: bool) -> Result<u8> {
             eprintln!("note: {note}");
         }
         let said = done.outcome.replace('-', " ");
-        println!("{said} {id}  {}", done.worktree.display());
+        match &done.worktree {
+            Some(worktree) => println!("{said} {id}  {}", worktree.display()),
+            None => println!("{said} {id}"),
+        }
         return Ok(0);
     }
     report(
         "task reopen",
         reopened.map(|done| {
-            json!({"outcome":done.outcome,"id":id,"worktree":done.worktree,"head":done.head.to_string(),"notes":done.notes})
+            json!({"outcome":done.outcome,"id":id,"worktree":done.worktree,"head":done.head.map(|id| id.to_string()),"notes":done.notes})
         }),
     )
 }

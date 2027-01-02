@@ -1,0 +1,85 @@
+{
+  "$id": "https://wstein.github.io/sourcesteward/schema/cli/1/task-abandon.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "allOf": [
+    {
+      "else": {
+        "required": [
+          "blocker"
+        ]
+      },
+      "if": {
+        "properties": {
+          "outcome": {
+            "enum": [
+              "abandoned",
+              "already-abandoned"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "id",
+          "was",
+          "head",
+          "worktree",
+          "notes"
+        ]
+      }
+    }
+  ],
+  "properties": {
+    "blocker": {
+      "type": "string"
+    },
+    "command": {
+      "const": "task abandon"
+    },
+    "head": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "id": {
+      "type": "string"
+    },
+    "notes": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "outcome": {
+      "enum": [
+        "abandoned",
+        "already-abandoned",
+        "refused",
+        "failed"
+      ]
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "was": {
+      "enum": [
+        "planned",
+        "running",
+        "finished"
+      ]
+    },
+    "worktree": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "command",
+    "outcome"
+  ],
+  "type": "object"
+}

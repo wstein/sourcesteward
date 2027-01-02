@@ -1,4 +1,5 @@
 //! Finish the Task bound to this worktree without moving its Git HEAD.
+pub(crate) mod abandon;
 mod locks;
 pub(crate) mod reopen;
 pub(crate) mod take;
