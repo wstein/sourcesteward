@@ -815,7 +815,7 @@ fn entries(tree: &gix::Tree<'_>) -> StoreResult<Vec<(String, File)>> {
 }
 
 /// ID and file of every Task.
-fn files(tree: &gix::Tree<'_>) -> StoreResult<Vec<(String, File)>> {
+pub(super) fn files(tree: &gix::Tree<'_>) -> StoreResult<Vec<(String, File)>> {
     let Some(tasks) = tree.lookup_entry_by_path("tasks")? else {
         return Ok(vec![]);
     };

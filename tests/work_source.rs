@@ -219,3 +219,97 @@ fn an_unreadable_place_leaves_ids_and_refuses_only_new_links() {
     assert_ne!(git(&root, &["rev-parse", STATE]), tip);
     ws.refused(&code, &["wi", "list"], "another repository is there");
 }
+
+#[test]
+fn a_place_can_change_only_after_its_last_task_link_is_removed() {
+    for started in [false, true] {
+        let ws = Workspace::shared();
+        let code = ws.code();
+        repository(&ws.path("other"));
+        ws.run(&ws.path("other"), &["init"]);
+        let id = ws.run(&code, &["task", "create", "Work", "--wi", "WI-1"]);
+        if started {
+            ws.run(&code, &["task", "start", &id]);
+        }
+        let second = ws.run(&code, &["task", "create", "Other work", "--wi", "WI-1"]);
+        ws.refused(
+            &code,
+            &["wi", "source", "set", "../../../other"],
+            "Tasks link work items",
+        );
+        ws.run(&code, &["task", "link", "remove", &id, "--wi", "WI-1"]);
+        ws.refused(
+            &code,
+            &["wi", "source", "set", "../../../other"],
+            "Tasks link work items",
+        );
+        ws.run(&code, &["task", "link", "remove", &second, "--wi", "WI-1"]);
+        ws.run(&code, &["wi", "source", "set", "../../../other"]);
+        assert_eq!(
+            ws.json(&code, &["wi", "source"])["source"]["path"],
+            "../../../other"
+        );
+    }
+}
+
+/// Replace one private metadata file, keeping every other entry and its history.
+fn source_entry(dir: &Path, text: &str) {
+    let scratch = tempfile::tempdir().unwrap();
+    let entry = scratch.path().join("source.json");
+    std::fs::write(&entry, text).unwrap();
+    let blob = git(dir, &["hash-object", "-w", entry.to_str().unwrap()]);
+    let tip = git(dir, &["rev-parse", STATE]);
+    let index = scratch.path().join("index");
+    let with_index = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(dir)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    with_index(&["read-tree", &tip]);
+    with_index(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{blob},work-item-source.json"),
+    ]);
+    let tree = with_index(&["write-tree"]);
+    let commit = git(
+        dir,
+        &["commit-tree", &tree, "-p", &tip, "-m", "replace source"],
+    );
+    git(dir, &["update-ref", STATE, &commit, &tip]);
+}
+
+#[test]
+fn a_wrong_place_can_be_corrected_when_links_name_the_real_place() {
+    let ws = Workspace::shared();
+    let code = ws.code();
+    let original = ws.json(&code, &["wi", "source"])["source"].clone();
+    let id = ws.run(
+        &code,
+        &[
+            "task", "create", "Work", "--start", "--wi", "WI-1", "--json",
+        ],
+    );
+    assert!(id.contains("worktree"));
+    repository(&ws.path("other"));
+    ws.run(&ws.path("other"), &["init"]);
+    // Reproduce an entry written by a build that did not check planned links.
+    let spare = Workspace::new();
+    spare.run(
+        &spare.code(),
+        &["wi", "source", "set", ws.path("other").to_str().unwrap()],
+    );
+    let other = spare.json(&spare.code(), &["wi", "source"])["source"]["repository"].clone();
+    source_entry(
+        &code,
+        &json!({"schema_version":1,"repository":other,"path":"../../../other"}).to_string(),
+    );
+    ws.run(&code, &["wi", "source", "set", "../.."]);
+    assert_eq!(ws.json(&code, &["wi", "source"])["source"], original);
+}

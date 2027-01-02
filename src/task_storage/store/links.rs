@@ -53,12 +53,23 @@ fn gaps(item: &Item) -> impl Iterator<Item = String> + '_ {
         })
 }
 
-/// Whether any Task names a work item.
-pub(super) fn any(tree: &gix::Tree<'_>) -> Result<bool> {
-    Ok(tree
-        .lookup_entry_by_path("task-items")
-        .map_err(refusal)?
-        .is_some())
+/// Whether any Task names an item of this repository, including Tasks that have not started.
+pub(super) fn any(tree: &gix::Tree<'_>, repository: Id) -> Result<bool> {
+    for (id, _) in super::read::files(tree).map_err(refusal)? {
+        let raw = blob(tree, &task_path(&id)?).map_err(refusal)?;
+        let document = Document::read(&raw).map_err(refusal)?;
+        let Entry::Task(task) = document.entry().map_err(refusal)? else {
+            return Err(Error::preflight("expected a Task in the metadata"));
+        };
+        if task
+            .items
+            .iter()
+            .any(|item| item.scope == Scope::Repository(repository))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// For a start: what to remember of the linked items, and what they lack. Never a reason to refuse the start.

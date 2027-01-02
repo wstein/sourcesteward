@@ -173,7 +173,14 @@ pub(crate) fn set(path: &Path) -> Result<(Source, bool)> {
             if before.repository == source.repository && before.path == source.path {
                 return Ok((source, false));
             }
-            if before.repository != source.repository && super::links::any(&tree)? {
+            if before.repository != source.repository
+                && super::links::any(
+                    &tree,
+                    super::work_items::parse_id(&before.repository).ok_or_else(|| {
+                        Error::preflight("unreadable work item source repository ID")
+                    })?,
+                )?
+{
                 return Err(Error::preflight(
                     "Tasks link work items of the place entered now; it cannot be replaced",
                 ));
