@@ -752,11 +752,15 @@ fn resume(repo: &gix::Repository, id: &str, dry_run: bool) -> Result<Option<Outc
         return Ok(None);
     }
     let new = commit_id(&landing.new)?;
-    let on_stream = match crate::repo::resolve(repo, &landing.branch) {
-        Some(tip) => crate::repo::is_ancestor(repo, new, tip).map_err(refusal)?,
-        None => false,
-    };
-    if !on_stream {
+    // A Stream that cannot be read proves nothing: the record of the landing must stay.
+    let tip = crate::repo::resolve(repo, &landing.branch).ok_or_else(|| {
+        Error::preflight(format!(
+            "it is unknown whether {} has the Records of Task {id}: it cannot be read; restore the branch, then run \
+             stw task land {id} again",
+            landing.branch
+        ))
+    })?;
+    if !crate::repo::is_ancestor(repo, new, tip).map_err(refusal)? {
         return Ok(None);
     }
     let warnings = left_behind(repo, &landing)?;

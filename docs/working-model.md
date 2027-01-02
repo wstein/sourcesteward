@@ -171,7 +171,7 @@ has its Records, the Task is closed as landed. If the interruption left the chec
 Stream on the old files, they are not overwritten; the output names them and the Git command that
 takes the landed ones. If moving the Stream fails, `stw` reads it again: only a Stream that
 does not have the Records counts as not landed; otherwise the landing stays open and the next
-call settles it. While a landing is open, `stw task start`, `save`, `finish` and `reopen`
+call settles it. While the Stream cannot be read, landing refuses and keeps the landing open. While a landing is open, `stw task start`, `save`, `finish` and `reopen`
 refuse the Task.
 
 **Task review is planned.** An independent reviewer will check the exact saved Revision. Topics

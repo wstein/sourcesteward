@@ -841,3 +841,23 @@ fn a_task_with_an_open_landing_is_not_reopened() {
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(stderr.contains("a landing of Task"), "{refused:?}");
 }
+
+#[test]
+fn a_stream_that_cannot_be_read_keeps_the_open_landing() {
+    let r = Repo::new();
+    let done = r.done("one");
+    killed_at(&r, &done.id, "land-review-held");
+    let base = r.main();
+    r.git(&["checkout", "--detach"]);
+    r.git(&["update-ref", "-d", "refs/heads/main"]);
+    let record = format!("refs/stw/v2/state:landing/{}.json", done.id);
+    for result in [r.preview(&done.id), r.land(&done.id, &Options::default())] {
+        let message = refusal(result);
+        assert!(message.contains("it is unknown whether"), "{message}");
+        r.git(&["cat-file", "-e", &record]);
+    }
+    r.git(&["update-ref", "refs/heads/main", &base]);
+    r.git(&["checkout", "main"]);
+    land_reviewed(&r, &done.id).unwrap();
+    assert_eq!(r.main(), done.head);
+}
