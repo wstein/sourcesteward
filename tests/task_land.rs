@@ -1913,11 +1913,11 @@ fn a_recorded_unknown_objection_keeps_blocking_after_authorship_is_known() {
 #[test]
 fn a_proven_clear_needs_independence_to_remain_proven_today() {
     let r = Repo::new();
+    let boundary = r.state();
     let done = r.done("proof today");
     let revision = format!("{}/1", done.id);
     r.vote("reviewer", &revision, "+2");
-    let state = r.state();
-    std::fs::write(r.0.join(".git/shallow"), format!("{state}\n")).unwrap();
+    std::fs::write(r.0.join(".git/shallow"), format!("{boundary}\n")).unwrap();
     let repo = stw::repo::open(&r.0).unwrap();
     let data = serde_json::to_value(stw::task_storage::check_review(&repo, &revision)).unwrap();
     assert_eq!(data["approved"], false, "{data}");

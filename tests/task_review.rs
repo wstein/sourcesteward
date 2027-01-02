@@ -6253,7 +6253,7 @@ fn v07a_claim_transition_does_not_upgrade_an_earlier_vote() {
         vote.payload,
         stw::task_storage::ReviewPayload::Vote {
             value: 2,
-            independent: None,
+            independent: Some(false),
             ..
         }
     ));
