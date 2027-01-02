@@ -105,13 +105,13 @@ fn differing_ids(
     new: &gix::Tree<'_>,
 ) -> StoreResult<BTreeSet<String>> {
     let mut ids: BTreeSet<_> = walk::changed(repo, old, new)?.into_iter().collect();
-    for dir in ["claims", "finished", "revisions"] {
+    for dir in ["claims", "finished", "holders", "revisions"] {
         let folder = |tree: &gix::Tree<'_>| tree.find_entry(dir).map(|entry| entry.object_id());
         if folder(old) != folder(new) {
             for (file, _, _) in walk::differing(repo, folder(old), folder(new))? {
-                let id = if dir == "claims" {
+                let id = if dir == "claims" || dir == "holders" {
                     file.strip_suffix(".json")
-                        .ok_or("unexpected file in claims")?
+                        .ok_or("unexpected file in claims or holders")?
                 } else {
                     &file
                 };
@@ -129,6 +129,8 @@ pub(crate) struct Facts {
     pub started: bool,
     holder: Option<String>,
     finished_by: Option<String>,
+    /// Who took the Task over, if anyone did.
+    taken_by: Option<String>,
     pub finished: bool,
     pub revision: Option<u64>,
     pub landed: bool,
@@ -136,7 +138,9 @@ pub(crate) struct Facts {
 
 impl Facts {
     pub(crate) fn belongs_to(&self, agent: &str) -> bool {
-        self.holder.as_deref() == Some(agent) || self.finished_by.as_deref() == Some(agent)
+        [&self.holder, &self.finished_by, &self.taken_by]
+            .iter()
+            .any(|who| who.as_deref() == Some(agent))
     }
 }
 
@@ -187,6 +191,9 @@ fn facts(
         title: task.title.clone(),
         started: task.base.is_some(),
         finished_by,
+        taken_by: super::take::holders_of(tree, id)
+            .map_err(|e| e.to_string())?
+            .map(|holders| holders.holder),
         holder,
         finished,
         revision,
@@ -222,13 +229,25 @@ fn compare(
         if agent.is_some_and(|who| !before.belongs_to(who) && !after.belongs_to(who)) {
             continue;
         }
+        // A finished Task has no claim: a take changes only who may reopen it.
+        let retaken =
+            before.holder == after.holder && before.exists && before.taken_by != after.taken_by;
+        let (from, to) = if retaken {
+            let from = before
+                .taken_by
+                .clone()
+                .or_else(|| before.finished_by.clone());
+            (from, after.taken_by.clone())
+        } else {
+            (before.holder.clone(), after.holder.clone())
+        };
         let mut emit = |action| {
             result.push(Transition {
                 task: id.clone(),
                 title: after.title.clone(),
                 action,
-                before: before.holder.clone(),
-                holder: after.holder.clone(),
+                before: from.clone(),
+                holder: to.clone(),
             })
         };
         if !before.exists {
@@ -243,7 +262,7 @@ fn compare(
         if !before.finished && after.finished {
             emit(Action::Finished);
         }
-        if before.holder != after.holder {
+        if before.holder != after.holder || retaken {
             emit(Action::HolderChanged);
         }
         if let Some(number) = after
