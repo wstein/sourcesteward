@@ -392,6 +392,67 @@ impl Scene {
         );
     }
 
+    /// Change what the last Record of the Task holds, with `stw` or with Git alone.
+    fn amend(&mut self, task: usize, random: &mut Random) {
+        let (tree, holder) = self.tree(task);
+        let head = self.git(&tree, &["rev-parse", "HEAD"]);
+        let Some(last) = self.tasks[task]
+            .history
+            .last()
+            .filter(|record| record.oid == head)
+            .cloned()
+        else {
+            return;
+        };
+        if !last.file.starts_with("line ") && !tree.join(&last.file).exists() {
+            return;
+        }
+        self.files += 1;
+        let text = format!("{holder} amended {}", self.files);
+        let path = if last.file.starts_with("line ") {
+            self.set_line(&tree, &last.file, &text);
+            "shared".to_owned()
+        } else {
+            std::fs::write(tree.join(&last.file), text + "\n").unwrap();
+            last.file.clone()
+        };
+        let how = ["stw", "git", "fixup"][random.below(3)];
+        self.story
+            .push(format!("{holder}@{task} amend {} {how}", last.file));
+        self.run(&tree, holder, &["add", "--", &path]);
+        match how {
+            "stw" => {
+                self.run(&tree, holder, &["amend"]);
+            }
+            "git" => {
+                self.git(&tree, &["commit", "--amend", "--no-edit", "-qa"]);
+            }
+            _ => {
+                self.git(&tree, &["commit", "-qa", "--fixup=HEAD"]);
+                self.git(
+                    &tree,
+                    &[
+                        "-c",
+                        "sequence.editor=true",
+                        "rebase",
+                        "-q",
+                        "-i",
+                        "--autosquash",
+                        "HEAD~2",
+                    ],
+                );
+            }
+        }
+        let oid = self.git(&tree, &["rev-parse", "HEAD"]);
+        let record = self.made(task, oid, last.file.clone(), Some(&last));
+        self.tasks[task].history.pop();
+        self.hold(task, record);
+        if how != "stw" {
+            // `stw` takes a Git commit over with the next command that writes the Task
+            self.write(task);
+        }
+    }
+
     /// `record copy --no-commit`, an edit, and a commit.
     fn apply(&mut self, task: usize, random: &mut Random) {
         let Some((from, source)) = self.source(task, random) else {
@@ -577,7 +638,7 @@ fn a_contributor_is_never_reported_independent() {
         let mut scene = Scene::new();
         for _ in 0..STEPS {
             let task = random.below(PEOPLE.len());
-            match random.below(16) {
+            match random.below(20) {
                 0 => scene.write(task),
                 1..=2 => scene.write_any_line(task, &mut random),
                 3 => scene.relay(task, &mut random),
@@ -587,6 +648,13 @@ fn a_contributor_is_never_reported_independent() {
                 10..=11 => scene.apply(task, &mut random),
                 12 => scene.remove(task, &mut random),
                 13 => scene.foreign(task, &mut random),
+                14 => scene.amend(task, &mut random),
+                // a copy that is changed and then taken on by another Task
+                15..=17 => {
+                    scene.take(task, &mut random, false);
+                    scene.amend(task, &mut random);
+                    scene.follow_from((task + 1 + random.below(2)) % PEOPLE.len(), task);
+                }
                 _ => scene.hand_over(task, &mut random),
             }
         }
