@@ -44,6 +44,11 @@ for a reviewer who had taken the Task over by then, and otherwise leaves the
 field out: `finish` and `status` derive independence from the Task history each
 time they read, and an absent field is never read as independent. A later take
 changes neither an earlier vote nor an earlier confirmation. A vote
+may also store an optional array of confirmed foreign source OIDs at key 4.
+An absent key means no confirmation; an empty list is omitted when writing.
+Each source is bound to this vote's actor, reason and saved occurrence.
+The field extends the vote payload without changing older event bytes.
+A vote
 withdrawal (6) stores the original vote ID at key 1 and its reason at key 2;
 it never rewrites the original vote. An address (7) stores the finding ID at
 key 1, the Task that made the fix at key 2, the fix Record at key 3 and the Task
@@ -92,6 +97,18 @@ another Task, or a `cherry picked from commit` line. A change that was altered
 outside a Task on the way and carries no such line is not traced; the vote then carries the
 notice about Git Records. Unclear origin is unknown, never independent: such a
 +2 is informational, not CLEAR, and finish gives the reason in text and JSON.
+
+For a copied commit that never belonged to any Task, an independent reviewer
+can explicitly confirm its foreign origin when approving:
+`stw review finish --clear --confirm-foreign-origin COMMIT -m REASON`.
+Repeat `--confirm-foreign-origin` for every foreign source named in the warning.
+The vote's reason explains the reviewer's check of those sources. Only positive
+votes (+1 or +2) can carry this declaration. `review status TASK/N` shows the
+confirmed OIDs, reviewer and reason in text and JSON. Other votes and later
+occurrences do not inherit it. Sources not used by this occurrence, known Task
+sources, duplicate sources, Task contributors and incomplete State evidence
+are refused. This declaration confirms provenance, not correctness, and does
+not replace the review of the changes.
 
 After a vote is recorded, `review finish` releases the matching local review
 binding and leaves the checkout and all its files in place. The output names
