@@ -179,8 +179,8 @@ pub(super) fn run(
     let _ = crate::tidy_apply::ensure_worktrees_excluded(&ctx.repo);
     let apply = WorktreeOp::ApplyStash { oid };
     if edits::linked_unverified(&id) {
-        // A sync or undo pin was captured using checkout conversion. Use the
-        // new recovery checkout's conversion rather than forcing LF.
+        // Sync pins use checkout conversion. Use the recovery checkout's
+        // conversion rather than forcing LF for linked pins.
         git_runner::shared().run_sync_pin(&path, apply)
     } else {
         git_runner::shared().run(&path, Op::Worktree(apply))
