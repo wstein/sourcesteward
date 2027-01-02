@@ -103,8 +103,11 @@ is deleted.
   `HEAD` of the checkout are kept reachable, also when the checkout is removed. Uncommitted changes exist only
   in the checkout.
 - `stw task reopen ID` takes the work up again: a started Task is in work, a planned one is planned. Only
-  whoever abandoned it can.
-- `stw task show ID` names who abandoned it and why. A landed Task stays as it is.
+  whoever abandoned it can reopen a started Task; any named caller can reopen a planned one.
+- `stw task show ID` names who abandoned it and why, its retained checkout while present, and its kept `HEAD`.
+  The advice of `task reopen` names that head when the checkout needs to be added again. Local `status` in the
+  retained checkout names the abandoned Task and `task reopen`. A landed Task stays as it is.
+- A repeated `abandon --reason TEXT` keeps the earlier reason and says so; reopen first to change the reason.
 - `--json` returns schema version 1: [task-abandon.json](../schema/cli/1/task-abandon.json).
 
 ### List and inspect Tasks
@@ -136,6 +139,9 @@ The state is the same phase used in Status and Monitor. `finished-on-stream` mea
 on the Stream, including verified copies; it speaks of commits, not of content, so a merge that keeps only one side
 or a later revert leaves the state as it is. It does not claim that a landing was recorded. `landed` and
 `abandoned` require the corresponding stored lifecycle state.
+
+`task show --json` also gives `abandoned`: `by` names who abandoned it, `reason` is their reason or `null`.
+The field is `null` while the Task is not abandoned.
 
 ### Work items
 

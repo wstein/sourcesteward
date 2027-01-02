@@ -4,6 +4,8 @@
 
 The terms of `stw`, with links to further details where available. A term marked **planned** is not built yet.
 
+- **abandon**: gives a Task up and keeps its work: `stw task abandon`.
+  See [Abandon a Task](working-model.md#abandon-a-task).
 - **base**: the commit a Change starts from; the commits of the Change are those above it.
   See [Author and check a Change](worktrees-and-handoff.md#author-and-check-a-change).
 - **Change**: the unit of work, instead of a branch: an id, a base, a saved head and a status, with a detached
@@ -33,7 +35,7 @@ The terms of `stw`, with links to further details where available. A term marked
 - **postponed**: an open Change that rests, with a reason, until that state is ended.
   See [Work item and topic of a Change](worktrees-and-handoff.md#work-item-and-topic-of-a-change).
 - **Record**: the immutable result of committing. A Record is stored as a native Git commit and identified by its Git OID.
-- **reopen**: gives a finished Task that has not landed its claim again, for rework: `stw task reopen`.
+- **reopen**: takes up an abandoned Task, or gives a finished Task that has not landed its claim again, for rework: `stw task reopen`.
 - **review request**: the open entry that asks for a review of a saved head. `stw review start` writes it, with or
   without a named reviewer. See [Review](working-model.md#review).
 - **Revision**: a saved, immutable state of a Task in a repository registered with `stw init`.
