@@ -757,6 +757,9 @@ impl Command {
                                     "Review {} started for {}",
                                     started.session, started.revision
                                 );
+                                if let Some(worktree) = &started.worktree {
+                                    println!("Review checkout: {worktree}");
+                                }
                             }
                             0
                         }
