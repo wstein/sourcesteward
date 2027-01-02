@@ -1165,6 +1165,8 @@ fn history_with_state(
                 finding,
                 address,
                 record,
+                foreign_origins,
+                reason,
             } => {
                 let original: &&crate::task_storage::ReviewEvent = findings
                     .get(finding)
@@ -1175,7 +1177,11 @@ fn history_with_state(
                 let start: &&crate::task_storage::ReviewEvent = sessions
                     .get(&event.session)
                     .ok_or_else(|| Error::repository("confirmation has no review session"))?;
-                if finished.contains(&event.session)
+                if foreign_origins.is_empty() != reason.is_none()
+                    || reason
+                        .as_ref()
+                        .is_some_and(|text| text.trim().is_empty() || text.chars().count() > 2000)
+                    || finished.contains(&event.session)
                     || withdrawn.contains(finding)
                     || event.actor != start.actor
                     || event.repository != start.repository
@@ -1205,7 +1211,15 @@ fn history_with_state(
                     .map_err(failure)?;
                 if !matches!(crate::repo::is_ancestor(repo, record_id, head_id), Ok(true))
                     || !matches!(
-                        confirmation_proof(repo, selected, state, original, fix, actor),
+                        confirmation_proof(
+                            repo,
+                            selected,
+                            state,
+                            original,
+                            fix,
+                            actor,
+                            foreign_origins
+                        ),
                         Ok(Some(true))
                     )
                 {
@@ -1507,8 +1521,14 @@ pub(crate) fn read_history(repo: &gix::Repository, reference: &str) -> Result<se
                 finding,
                 address,
                 record,
+                foreign_origins,
+                reason,
             } => {
-                json!({"kind":"confirmation", "finding":key(*finding), "address":key(*address), "record":record.hex()})
+                let origins: Vec<_> = foreign_origins
+                    .iter()
+                    .map(|source| json!({"source":source.hex(), "reason":reason}))
+                    .collect();
+                json!({"kind":"confirmation", "finding":key(*finding), "address":key(*address), "record":record.hex(), "foreign_origins":origins})
             }
         };
         let mut row = payload.as_object().expect("payload is an object").clone();
@@ -1581,6 +1601,7 @@ fn confirmation_proof(
     finding: &crate::task_storage::ReviewEvent,
     address: &crate::task_storage::ReviewEvent,
     actor: &str,
+    confirmed: &[Oid],
 ) -> Result<Option<bool>> {
     use crate::task_storage::ReviewPayload;
     let ReviewPayload::Address {
@@ -1635,7 +1656,7 @@ fn confirmation_proof(
     {
         return Err(Error::repository("fix Task is not a recorded successor"));
     }
-    let mut authors = match recorded_authors(repo, selected, state) {
+    let mut authors = match recorded_sources(repo, selected, state) {
         Ok(authors) => authors,
         Err(_) => return Ok(None),
     };
@@ -1650,8 +1671,7 @@ fn confirmation_proof(
         pinned,
         state,
     ) {
-        Ok(holders) if holders.foreign_origins.is_empty() => holders,
-        Ok(_) => return Ok(None),
+        Ok(holders) => holders,
         Err(_) => return Ok(None),
     };
     let Actor::Declared(ref address_actor) = address.actor else {
@@ -1663,6 +1683,8 @@ fn confirmation_proof(
         ));
     }
     authors.actors.extend(fix_holders.actors);
+    authors.foreign_origins.extend(fix_holders.foreign_origins);
+    let authors = confirmed_sources(authors, confirmed)?;
     Ok(Some(!authors.actors.contains(actor)))
 }
 
@@ -1704,6 +1726,8 @@ fn open_findings<'a>(
                 finding: id,
                 address: linked,
                 record,
+                ref foreign_origins,
+                ..
             } = row.payload
             else {
                 continue;
@@ -1718,7 +1742,15 @@ fn open_findings<'a>(
                 continue;
             };
             if matches!(
-                confirmation_proof(repo, selected, state, finding, address, actor),
+                confirmation_proof(
+                    repo,
+                    selected,
+                    state,
+                    finding,
+                    address,
+                    actor,
+                    foreign_origins
+                ),
                 Ok(Some(true))
             ) {
                 closed = true;
@@ -2779,6 +2811,13 @@ fn vote_authors(
     confirmed: &[Oid],
 ) -> Result<Authorship> {
     let authors = recorded_sources(repo, saved, tip)?;
+    confirmed_sources(authors, confirmed)
+}
+
+fn confirmed_sources(authors: Authorship, confirmed: &[Oid]) -> Result<Authorship> {
+    if confirmed.iter().collect::<BTreeSet<_>>().len() != confirmed.len() {
+        return Err(Error::preflight("confirm each foreign origin only once"));
+    }
     let confirmed: BTreeSet<_> = confirmed.iter().copied().collect();
     if !confirmed.is_subset(&authors.foreign_origins) {
         return Err(Error::preflight(
@@ -2991,6 +3030,24 @@ pub(crate) fn is_task_finding(
     )
 }
 
+fn foreign_origin_ids(repo: &gix::Repository, confirmed: &[String]) -> Result<Vec<Oid>> {
+    let foreign_origins: Vec<Oid> = confirmed
+        .iter()
+        .map(|name| {
+            let id = repo
+                .rev_parse_single(name.as_str())
+                .map_err(failure)?
+                .detach();
+            repo.find_commit(id).map_err(failure)?;
+            record_id(id)
+        })
+        .collect::<Result<_>>()?;
+    if foreign_origins.iter().collect::<BTreeSet<_>>().len() != foreign_origins.len() {
+        return Err(Error::preflight("confirm each foreign origin only once"));
+    }
+    Ok(foreign_origins)
+}
+
 /// Append a vote with unknown independence until authorship can be established.
 pub(crate) fn finish(
     repo: &gix::Repository,
@@ -3013,20 +3070,7 @@ pub(crate) fn finish(
     if !confirmed.is_empty() && value <= 0 {
         return Err(Error::preflight("foreign origins require a positive vote"));
     }
-    let foreign_origins: Vec<Oid> = confirmed
-        .iter()
-        .map(|name| {
-            let id = repo
-                .rev_parse_single(name.as_str())
-                .map_err(failure)?
-                .detach();
-            repo.find_commit(id).map_err(failure)?;
-            record_id(id)
-        })
-        .collect::<Result<_>>()?;
-    if foreign_origins.iter().collect::<BTreeSet<_>>().len() != foreign_origins.len() {
-        return Err(Error::preflight("confirm each foreign origin only once"));
-    }
+    let foreign_origins = foreign_origin_ids(repo, confirmed)?;
     let id = random_id().map_err(failure)?;
     let mut pinned_session = None;
     let mut pinned_task: Option<String> = None;
@@ -3366,11 +3410,19 @@ pub(crate) fn confirm(
     actor: &str,
     target: &str,
     scope: Option<&str>,
+    confirmed: &[String],
+    reason: &str,
 ) -> Result<Reply> {
     use crate::task_storage::{ReviewEvent, ReviewPayload};
     if actor == "unknown" || !crate::change::claim::valid_agent(actor) {
         return Err(Error::preflight("set STW_ACTOR to confirm a finding"));
     }
+    if !confirmed.is_empty() && (reason.trim().is_empty() || reason.chars().count() > 2000) {
+        return Err(Error::preflight(
+            "explain the foreign origin confirmation with --note (1 to 2000 characters)",
+        ));
+    }
+    let foreign_origins = foreign_origin_ids(repo, confirmed)?;
     if target.len() < 4
         || !target
             .bytes()
@@ -3471,7 +3523,15 @@ pub(crate) fn confirm(
                 "an independent reviewer is required to confirm this fix",
             ));
         }
-        match confirmation_proof(repo, &selected, state, finding, address, actor)? {
+        match confirmation_proof(
+            repo,
+            &selected,
+            state,
+            finding,
+            address,
+            actor,
+            &foreign_origins,
+        )? {
             Some(true) => {}
             Some(false) => {
                 return Err(Error::preflight(
@@ -3501,6 +3561,8 @@ pub(crate) fn confirm(
                 finding: finding.id,
                 address: address.id,
                 record,
+                foreign_origins: foreign_origins.clone(),
+                reason: (!foreign_origins.is_empty()).then(|| reason.to_owned()),
             },
         };
         if append_once(repo, old, rows.len() + 1, &event)? {

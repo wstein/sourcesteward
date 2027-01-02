@@ -230,9 +230,56 @@ fn confirmation_has_an_independent_profile_one_vector() {
     assert!(
         matches!(&entry, Entry::ReviewEvent(event) if event.payload == ReviewPayload::Confirmation {
             finding: Id([7; 13]), address: Id([8; 13]), record: Oid::Sha1([9; 20]),
+        foreign_origins: Vec::new(), reason: None,
         })
     );
     assert_eq!(entry.bytes().unwrap(), bytes);
+    let mut extended = entry.clone();
+    let Entry::ReviewEvent(event) = &mut extended else {
+        unreachable!()
+    };
+    let ReviewPayload::Confirmation {
+        foreign_origins,
+        reason,
+        ..
+    } = &mut event.payload
+    else {
+        unreachable!()
+    };
+    foreign_origins.push(Oid::Sha1([10; 20]));
+    *reason = Some("Checked source and fix".into());
+    let encoded = extended.bytes().unwrap();
+    let Document::Known(decoded) = Document::read(&encoded).unwrap() else {
+        panic!("expected known extended confirmation")
+    };
+    assert_eq!(decoded, extended);
+    for bad in [
+        None,
+        Some(String::new()),
+        Some(" ".into()),
+        Some("x".repeat(2001)),
+    ] {
+        let mut invalid = extended.clone();
+        let Entry::ReviewEvent(event) = &mut invalid else {
+            unreachable!()
+        };
+        let ReviewPayload::Confirmation { reason, .. } = &mut event.payload else {
+            unreachable!()
+        };
+        *reason = bad;
+        assert!(invalid.bytes().is_err());
+    }
+    let Entry::ReviewEvent(event) = &mut extended else {
+        unreachable!()
+    };
+    let ReviewPayload::Confirmation {
+        foreign_origins, ..
+    } = &mut event.payload
+    else {
+        unreachable!()
+    };
+    foreign_origins.push(Oid::Sha1([10; 20]));
+    assert!(extended.bytes().is_err());
 }
 
 #[test]

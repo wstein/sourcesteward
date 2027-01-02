@@ -1621,6 +1621,9 @@ Options:
       --task <TASK>
           Search only this Task or saved Task Revision
 
+      --confirm-foreign-origin <COMMIT>
+          Confirm each foreign source when independently confirming a Task fix; explain with --note
+
       --resolved
           Mark the finding resolved; needs --by-head
 
@@ -1640,7 +1643,7 @@ Options:
           Open a closed finding again
 
       --note <NOTE>
-          Reason for the disposition (at most 2000 characters)
+          Reason for the disposition or foreign source confirmation (at most 2000 characters)
 
           [default: ""]
 

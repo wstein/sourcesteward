@@ -200,6 +200,9 @@ pub(crate) enum Command {
         /// Search only this Task or saved Task Revision
         #[arg(long, conflicts_with = "head")]
         task: Option<String>,
+        /// Confirm each foreign source when independently confirming a Task fix; explain with --note
+        #[arg(long, value_name = "COMMIT", conflicts_with_all = ["head", "resolved", "by_head", "by_change", "skipped", "withdrawn", "reopen"])]
+        confirm_foreign_origin: Vec<String>,
         /// ID of the finding
         id: String,
         /// Mark the finding resolved; needs --by-head
@@ -222,7 +225,7 @@ pub(crate) enum Command {
         /// Open a closed finding again
         #[arg(long)]
         reopen: bool,
-        /// Reason for the disposition (at most 2000 characters)
+        /// Reason for the disposition or foreign source confirmation (at most 2000 characters)
         #[arg(long, default_value = "")]
         note: String,
     },
@@ -373,7 +376,27 @@ fn event_line(event: &serde_json::Value) -> String {
             text("finding"),
             text("record")
         ),
-        "confirmation" => format!("finding {} confirmed by {actor}", text("finding")),
+        "confirmation" => {
+            let origins = event["foreign_origins"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|origin| {
+                    format!(
+                        "{}: {}",
+                        origin["source"].as_str().unwrap_or("?"),
+                        origin["reason"].as_str().unwrap_or("?")
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let suffix = if origins.is_empty() {
+                String::new()
+            } else {
+                format!("; foreign origin confirmed: {origins}")
+            };
+            format!("finding {} confirmed by {actor}{suffix}", text("finding"))
+        }
         _ => format!("{kind} {id} by {actor}"),
     };
     // review texts are data: no line breaks or terminal controls
@@ -608,6 +631,7 @@ impl Command {
             head: None,
             id,
             task,
+            confirm_foreign_origin,
             resolved: false,
             by_head: None,
             by_change: None,
@@ -618,7 +642,7 @@ impl Command {
         } = &self
         {
             let result = (|| -> crate::error::Result<_> {
-                if !note.is_empty() {
+                if !note.is_empty() && confirm_foreign_origin.is_empty() {
                     return Err(crate::error::Error::preflight(
                         "--note needs a resolution action",
                     ));
@@ -627,7 +651,14 @@ impl Command {
                     .map_err(|error| crate::error::Error::preflight(error.message))?;
                 let repo = crate::repo::open_for_commit(&ctx.top)?;
                 let actor = crate::change::claim::claim_agent(options.agent.as_deref())?;
-                crate::task_storage::store::review::confirm(&repo, &actor, id, task.as_deref())
+                crate::task_storage::store::review::confirm(
+                    &repo,
+                    &actor,
+                    id,
+                    task.as_deref(),
+                    confirm_foreign_origin,
+                    note,
+                )
             })();
             return match result {
                 Ok(confirmation) => {

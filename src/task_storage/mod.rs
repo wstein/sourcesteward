@@ -429,6 +429,8 @@ pub enum ReviewPayload {
         finding: Id,
         address: Id,
         record: Oid,
+        foreign_origins: Vec<Oid>,
+        reason: Option<String>,
     },
 }
 
@@ -503,11 +505,17 @@ impl Wire for ReviewPayload {
                 finding,
                 address,
                 record,
+                foreign_origins,
+                reason,
             } => {
                 8u64.add(&mut fields, 0);
                 finding.add(&mut fields, 1);
                 address.add(&mut fields, 2);
                 record.add(&mut fields, 3);
+                if !foreign_origins.is_empty() {
+                    foreign_origins.add(&mut fields, 4);
+                    reason.add(&mut fields, 5);
+                }
             }
         }
         Value::Map(fields)
@@ -556,6 +564,8 @@ impl Wire for ReviewPayload {
                 finding: Wire::field(&mut fields, 1)?,
                 address: Wire::field(&mut fields, 2)?,
                 record: Wire::field(&mut fields, 3)?,
+                foreign_origins: Option::<Vec<Oid>>::field(&mut fields, 4)?.unwrap_or_default(),
+                reason: Wire::field(&mut fields, 5)?,
             },
             _ => return Err("unsupported review event kind"),
         };
@@ -796,6 +806,19 @@ impl Entry {
                             != foreign_origins.len() =>
                     {
                         return Err("invalid review vote")
+                    }
+                    ReviewPayload::Confirmation {
+                        foreign_origins,
+                        reason,
+                        ..
+                    } if foreign_origins.is_empty() != reason.is_none()
+                        || reason.as_ref().is_some_and(|text| {
+                            text.trim().is_empty() || text.chars().count() > 2000
+                        })
+                        || foreign_origins.iter().collect::<BTreeSet<_>>().len()
+                            != foreign_origins.len() =>
+                    {
+                        return Err("invalid foreign origin confirmation")
                     }
                     _ => {}
                 }

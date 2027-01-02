@@ -53,7 +53,9 @@ withdrawal (6) stores the original vote ID at key 1 and its reason at key 2;
 it never rewrites the original vote. An address (7) stores the finding ID at
 key 1, the Task that made the fix at key 2, the fix Record at key 3 and the Task
 State that proves it at key 4. A confirmation (8) stores the finding ID at key 1,
-the address event ID at key 2 and the fix Record at key 3.
+the address event ID at key 2 and the fix Record at key 3. It may also store
+foreign source OIDs at key 4 and the reviewer's reason at key 5. Both are absent
+for older confirmations; a nonempty source list requires a nonempty reason.
 
 An event references the immutable saved Occurrence and RevisionRef; it does not
 copy the Manifest. A reader must verify those links before using an event. A
@@ -109,6 +111,16 @@ occurrences do not inherit it. Sources not used by this occurrence, known Task
 sources, duplicate sources, Task contributors and incomplete State evidence
 are refused. This declaration confirms provenance, not correctness, and does
 not replace the review of the changes.
+
+A blocking finding on such a Task can be confirmed after its addressed fix
+is saved in a newer Revision:
+`stw review resolve FINDING --confirm-foreign-origin COMMIT --note REASON`.
+Repeat the option for every foreign source. The confirming reviewer must be
+independent of both the reviewed Task and the evidenced fix Task; contributors
+and takers cannot confirm. `review status` shows the sources and reason on this
+confirmation. The declaration proves only this reviewer's independence for
+this confirmation and Revision. A subsequent `review finish` needs its own
+explicit sources and reason; a vote never confirms a finding.
 
 After a vote is recorded, `review finish` releases the matching local review
 binding and leaves the checkout and all its files in place. The output names

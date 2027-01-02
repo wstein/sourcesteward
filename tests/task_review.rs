@@ -1647,6 +1647,8 @@ fn confirmation_without_a_proven_binding_cannot_close_a_finding() {
         finding,
         address: address.id,
         record,
+        foreign_origins: Vec::new(),
+        reason: None,
     };
     append_synthetic_review_event(&f, event);
     let before = f.git(&f.root, &["rev-parse", &f.review_ref()]);
@@ -1713,6 +1715,8 @@ fn assert_unverified_confirmation_is_refused(case: &str) {
         finding,
         address: address.id,
         record,
+        foreign_origins: Vec::new(),
+        reason: None,
     };
     append_synthetic_review_event(&f, confirmation);
     let before = f.git(&f.root, &["rev-parse", &f.review_ref()]);
@@ -8217,6 +8221,8 @@ fn a_confirmation_on_a_state_outside_the_history_is_refused() {
         finding,
         address: address.id,
         record,
+        foreign_origins: Vec::new(),
+        reason: None,
     };
     append_synthetic_review_event(&f, address);
     append_synthetic_review_event(&f, confirmation);
@@ -9163,6 +9169,7 @@ fn foreign_origin_confirmation_is_explicit_stored_and_shown() {
     // Another reviewer's later vote does not inherit this declaration.
     let later = clear_by(&f, "another", &revision);
     assert_eq!(later["independent"], serde_json::Value::Null, "{later}");
+
 }
 
 #[test]
@@ -9356,4 +9363,300 @@ fn foreign_origin_confirmation_terminates_for_equal_foreign_sources() {
     assert!(out.status.success(), "{out:?}");
     let vote: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(vote["clear"], true, "{vote}");
+}
+
+fn foreign_origin_addressed_fix() -> (Fixture, String, String, String, PathBuf) {
+    let (f, source, first) = foreign_origin_fixture();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &first, "--no-worktree"],
+    );
+    let finding: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "comment",
+            "--blocking",
+            "Correct the imported content",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    let finding = finding["id"].as_str().unwrap().to_owned();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--changes", "-m", "Fix required"],
+    );
+    let id = first.split('/').next().unwrap();
+    f.run(&f.root, "integrator", &["task", "reopen", id]);
+    let shown: serde_json::Value =
+        serde_json::from_str(&f.run(&f.root, "integrator", &["task", "show", id, "--json"]))
+            .unwrap();
+    let tree = PathBuf::from(shown["task"]["worktree"].as_str().unwrap());
+    std::fs::write(tree.join("foreign.txt"), "corrected foreign content\n").unwrap();
+    f.run(
+        &tree,
+        "integrator",
+        &["commit", "-m", "Correct imported content"],
+    );
+    f.run(
+        &tree,
+        "integrator",
+        &["review", "address", &finding, "--commit", "HEAD"],
+    );
+    let next = saved_by(&f, "integrator", &tree);
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &next, "--no-worktree"],
+    );
+    (f, source, next, finding, tree)
+}
+
+#[test]
+fn a_foreign_origin_fix_can_be_explicitly_resolved_before_finishing() {
+    let (f, source, next, finding, tree) = foreign_origin_addressed_fix();
+    let before = f.git(
+        &f.root,
+        &[
+            "rev-parse",
+            &format!(
+                "refs/stw/v2/private-review/{}",
+                next.split('/').next().unwrap()
+            ),
+        ],
+    );
+    let refused = f.stw(
+        &f.root,
+        "reviewer",
+        &["review", "resolve", &finding, "--json"],
+    );
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stdout).contains("confirm-foreign-origin"),
+        "{refused:?}"
+    );
+    assert_eq!(
+        f.git(
+            &f.root,
+            &[
+                "rev-parse",
+                &format!(
+                    "refs/stw/v2/private-review/{}",
+                    next.split('/').next().unwrap()
+                )
+            ]
+        ),
+        before
+    );
+    let resolved = f.run(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "resolve",
+            &finding,
+            "--confirm-foreign-origin",
+            &source,
+            "--note",
+            "Checked upstream authors and the addressed fix",
+            "--json",
+        ],
+    );
+    assert!(resolved.contains("confirmed"), "{resolved}");
+    let history: serde_json::Value =
+        serde_json::from_str(&f.run(&f.root, "reader", &["review", "status", &next, "--json"]))
+            .unwrap();
+    let event = history["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["kind"] == "confirmation")
+        .unwrap();
+    assert_eq!(event["actor"], "reviewer");
+    assert_eq!(event["revision"], next);
+    assert_eq!(event["foreign_origins"][0]["source"], source);
+    assert_eq!(
+        event["foreign_origins"][0]["reason"],
+        "Checked upstream authors and the addressed fix"
+    );
+    let text = f.run(&f.root, "reader", &["review", "status", &next]);
+    assert!(
+        text.contains(&source) && text.contains("Checked upstream authors and the addressed fix"),
+        "{text}"
+    );
+    let vote = f.run(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "finish",
+            "--clear",
+            "--confirm-foreign-origin",
+            &source,
+            "-m",
+            "Source and changes checked",
+            "--json",
+        ],
+    );
+    let vote: serde_json::Value = serde_json::from_str(&vote).unwrap();
+    assert_eq!(vote["independent"], true, "{vote}");
+    assert_eq!(vote["clear"], true, "{vote}");
+    f.run(
+        &f.root,
+        "integrator",
+        &["task", "reopen", next.split('/').next().unwrap()],
+    );
+    std::fs::write(tree.join("foreign.txt"), "a later revision\n").unwrap();
+    f.run(&tree, "integrator", &["commit", "-m", "Later revision"]);
+    let later = saved_by(&f, "integrator", &tree);
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &later, "--no-worktree"],
+    );
+    let refused = f.stw(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "finish",
+            "--clear",
+            "--confirm-foreign-origin",
+            &source,
+            "-m",
+            "Checked later source",
+            "--json",
+        ],
+    );
+    assert!(
+        !refused.status.success(),
+        "a confirmation belongs to one Revision: {refused:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&refused.stdout).contains("blocking"),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn foreign_origin_resolve_requires_its_own_complete_reasoned_declaration() {
+    let (f, source, next, finding, tree) = foreign_origin_addressed_fix();
+    let task = next.split('/').next().unwrap();
+    let review_ref = format!("refs/stw/v2/private-review/{task}");
+    let before = f.git(&f.root, &["rev-parse", &review_ref]);
+    let wrong = f.git(&tree, &["rev-parse", "HEAD"]);
+    for tail in [
+        vec!["--confirm-foreign-origin", source.as_str()],
+        vec![
+            "--confirm-foreign-origin",
+            wrong.as_str(),
+            "--note",
+            "Checked",
+        ],
+        vec![
+            "--confirm-foreign-origin",
+            source.as_str(),
+            "--confirm-foreign-origin",
+            source.as_str(),
+            "--note",
+            "Checked",
+        ],
+    ] {
+        let mut args = vec!["review", "resolve", finding.as_str(), "--json"];
+        args.extend(tail);
+        let refused = f.stw(&f.root, "reviewer", &args);
+        assert!(!refused.status.success(), "{args:?}: {refused:?}");
+        assert_eq!(f.git(&f.root, &["rev-parse", &review_ref]), before);
+    }
+    let vote = f.stw(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "finish",
+            "--clear",
+            "--confirm-foreign-origin",
+            &source,
+            "-m",
+            "Source checked",
+            "--json",
+        ],
+    );
+    assert!(
+        !vote.status.success(),
+        "a vote must not confirm the finding: {vote:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&vote.stdout).contains("blocking"),
+        "{vote:?}"
+    );
+    f.run(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "resolve",
+            &finding,
+            "--confirm-foreign-origin",
+            &source,
+            "--note",
+            "Checked",
+        ],
+    );
+    let vote: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "finish",
+            "--clear",
+            "-m",
+            "Changes checked",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert!(
+        vote["independent"].is_null(),
+        "resolve provenance must not transfer to a vote: {vote}"
+    );
+    assert_eq!(vote["clear"], false, "{vote}");
+}
+
+#[test]
+fn foreign_origin_resolve_still_excludes_contributors_and_takers() {
+    for actor in ["integrator", "taker"] {
+        let (f, source, next, finding, _) = foreign_origin_addressed_fix();
+        if actor == "taker" {
+            f.run(
+                &f.root,
+                actor,
+                &["task", "take", next.split('/').next().unwrap()],
+            );
+        }
+        f.run(&f.root, actor, &["review", "start", &next, "--no-worktree"]);
+        let refused = f.stw(
+            &f.root,
+            actor,
+            &[
+                "review",
+                "resolve",
+                &finding,
+                "--confirm-foreign-origin",
+                &source,
+                "--note",
+                "Checked",
+                "--json",
+            ],
+        );
+        assert!(!refused.status.success(), "{actor}: {refused:?}");
+        assert!(
+            String::from_utf8_lossy(&refused.stdout).contains("independent"),
+            "{refused:?}"
+        );
+    }
 }
