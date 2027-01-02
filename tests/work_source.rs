@@ -402,3 +402,38 @@ fn a_source_switch_during_task_creation_keeps_every_successful_link_readable() {
         ws.run(&code, &["wi", "source", "set", "../.."]);
     }
 }
+
+#[test]
+fn removing_a_link_when_the_place_is_missing_names_and_uses_the_item_id() {
+    let ws = Workspace::new();
+    let root = ws.path("ws");
+    let code = ws.path("standalone");
+    repository(&code);
+    ws.run(&code, &["init"]);
+    ws.run(&root, &["wi", "create", "Keep this item"]);
+    ws.run(&code, &["wi", "source", "set", "../ws"]);
+    let task = ws.run(&code, &["task", "create", "Work", "--wi", "WI-1"]);
+    let item = ws.json(&code, &["task", "links", &task])["work_items"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    std::fs::rename(root.join(".git"), root.join(".git-unavailable")).unwrap();
+    let before = git(&code, &["for-each-ref", STATE]);
+    let refused = ws.call(&code, &["task", "link", "remove", &task, "--wi", "WI-1"]);
+    assert!(!refused.status.success(), "{refused:?}");
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains(&format!("stw task links {task}")), "{said}");
+    assert!(
+        said.contains(&format!("stw task link remove {task} --wi ITEM_ID")),
+        "{said}"
+    );
+    assert_eq!(git(&code, &["for-each-ref", STATE]), before);
+    let shown = ws.json(&code, &["task", "links", &task]);
+    assert_eq!(shown["work_items"][0]["id"], item);
+    let removed = ws.json(&code, &["task", "link", "remove", &task, "--wi", &item]);
+    assert_eq!(removed["outcome"], "unlinked");
+    assert_eq!(
+        ws.json(&code, &["task", "links", &task])["work_items"],
+        json!([])
+    );
+}

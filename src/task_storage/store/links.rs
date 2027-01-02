@@ -363,9 +363,15 @@ pub(crate) fn edit(id: &str, change: &Edit) -> Result<Edited> {
             Edit::Unlink(target) => {
                 let (item, name) = match target {
                     Target::Number(number) => {
-                        let place = work_items::kept(repo.clone())?;
-                        let items = work_items::tree_at(&place.repo, place.tip)?;
-                        (item_id(&items, *number)?, domain::reference(*number))
+                        let resolve = || -> Result<Id> {
+                            let place = work_items::kept(repo.clone())?;
+                            let items = work_items::tree_at(&place.repo, place.tip)?;
+                            item_id(&items, *number)
+                        };
+                        let item = resolve().map_err(|why| Error::preflight(format!(
+                            "{why}; read the linked item IDs with stw task links {id}; then remove the intended link by ID: stw task link remove {id} --wi ITEM_ID"
+                        )))?;
+                        (item, domain::reference(*number))
                     }
                     Target::Id(text) => (
                         work_items::parse_id(text)

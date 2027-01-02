@@ -195,8 +195,10 @@ The entry is private metadata of the repository that makes it. It holds the ID o
 it, so it also works where the folders are mounted elsewhere. `stw wi` and the Task links then use that place, and
 the code repository stores IDs and version numbers, never a title or a description. A repository with work items of
 its own cannot name another place. While the place cannot be read, Tasks show the item IDs as `unknown` and keep
-working; only new links are refused. `wi show` lists the Tasks of the repository it is run in. An older development
-build ignores the entry and does not see the items of the place.
+working. New links are refused. To remove an existing link of an open Task, read its item ID with `stw task links ID`,
+then run `stw task link remove ID --wi ITEM_ID`. A work item number needs the readable place to resolve it to an ID.
+`wi show` lists the Tasks of the repository it is run in. An older development build ignores the entry and does not
+see the items of the place.
 
 ### Land a Task
 
