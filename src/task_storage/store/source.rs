@@ -22,7 +22,14 @@ fn entry(tree: &gix::Tree<'_>) -> StoreResult<Option<Source>> {
     if tree.lookup_entry_by_path(SOURCE)?.is_none() {
         return Ok(None);
     }
-    let source: Source = serde_json::from_slice(&blob(tree, SOURCE)?)?;
+    let raw: serde_json::Value = serde_json::from_slice(&blob(tree, SOURCE)?)?;
+    if raw["schema_version"]
+        .as_u64()
+        .is_some_and(|version| version > 1)
+    {
+        return Err("newer format of the work item source; read it with a newer stw".into());
+    }
+    let source: Source = serde_json::from_value(raw)?;
     if source.schema_version != 1 {
         return Err("newer format of the work item source; read it with a newer stw".into());
     }
@@ -98,7 +105,11 @@ pub(super) fn place(
         .map_err(refusal)?
         .tree()
         .map_err(refusal)?;
-    let Some(source) = entry(&tree).map_err(refusal)? else {
+    let source = match entry(&tree) {
+        Ok(source) => source,
+        Err(why) => return Ok(Err(format!("work item source cannot be read: {why}"))),
+    };
+    let Some(source) = source else {
         let repository = registered(&tree).map_err(refusal)?.repository;
         return Ok(Ok(Place {
             repo: own.clone(),

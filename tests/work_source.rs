@@ -313,3 +313,28 @@ fn a_wrong_place_can_be_corrected_when_links_name_the_real_place() {
     ws.run(&code, &["wi", "source", "set", "../.."]);
     assert_eq!(ws.json(&code, &["wi", "source"])["source"], original);
 }
+
+#[test]
+fn a_newer_source_format_keeps_linked_tasks_working() {
+    let ws = Workspace::shared();
+    let code = ws.code();
+    let id = ws.run(&code, &["task", "create", "Work", "--wi", "WI-1"]);
+    source_entry(&code, r#"{"schema_version":2,"place":"elsewhere"}"#);
+    ws.refused(&code, &["wi", "list"], "newer format");
+    ws.refused(
+        &code,
+        &["task", "link", "add", &id, "--wi", "WI-1"],
+        "newer format",
+    );
+    let linked = ws.json(&code, &["task", "links", &id]);
+    assert_eq!(linked["work_items"][0]["title"], Value::Null);
+    let output = ws.call(&code, &["task", "start", &id]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("newer format"));
+    assert_eq!(
+        ws.json(&code, &["task", "show", &id])["task"]["work_items"][0]["title"],
+        Value::Null
+    );
+    ws.run(&code, &["status"]);
+}
+
