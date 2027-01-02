@@ -2586,6 +2586,9 @@ fn work_items_are_read_only_and_link_to_the_served_tasks() {
     let root = repository(&temp, "backlog");
     let code = repository(&temp, "code");
     let hidden = repository(&temp, "hidden");
+    let unreadable = repository(&temp, "unreadable");
+    stw(&unreadable, &["init"]);
+    git(&unreadable, &["update-ref", "refs/stw/v2/state", "HEAD"]);
     for dir in [&root, &code, &hidden] {
         stw(dir, &["init"]);
     }
@@ -2608,11 +2611,12 @@ fn work_items_are_read_only_and_link_to_the_served_tasks() {
     }
     let task = stw(&code, &["task", "create", "Implement", "--wi", "WI-1"]);
     stw(&hidden, &["task", "create", "Not served", "--wi", "WI-1"]);
+    stw(&code, &["task", "create", "Unlinked task"]);
     let before = git(&root, &["for-each-ref"]);
     let code_refs = git(&code, &["for-each-ref"]);
     let code_index = std::fs::read(code.join(".git/index")).unwrap();
     let index = std::fs::read(root.join(".git/index")).unwrap();
-    let server = Server::start(&[&code]);
+    let server = Server::start(&[&code, &unreadable]);
     let view = server.overview();
     let key = view["repositories"][0]["key"].as_str().unwrap();
     let get = |path: &str| {
@@ -2643,11 +2647,13 @@ fn work_items_are_read_only_and_link_to_the_served_tasks() {
     assert_eq!(list["items"][0]["priority"], "P1");
     assert_eq!(list["items"][1]["state"], "closed");
     let page = get(&format!("{base}/1"));
+    assert!(page["tasks_problem"].is_string(), "{page}");
     assert_eq!(page["item"]["description"], "## Why\nA description\n");
     assert_eq!(page["tasks"].as_array().unwrap().len(), 1);
     assert_eq!(page["tasks"][0]["task"], task);
     assert_eq!(page["tasks"][0]["repository"], key);
     assert!(!page.to_string().contains("Not served"));
+    assert!(!page.to_string().contains("Unlinked task"));
     let links = get(&format!("{base}/tasks/{task}"));
     assert_eq!(links["items"][0]["number"], 1);
     assert_eq!(links["items"][0]["title"], "Keep text");
