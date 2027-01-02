@@ -408,6 +408,8 @@ pub(crate) struct Details {
     pub revisions: Option<Vec<String>>,
     /// Everyone who has held the Task, the one who may work on it now last. Unknown when the record is unreadable.
     pub contributors: Option<Vec<String>>,
+    /// Who abandoned the Task and why, while it is abandoned.
+    pub abandoned: Option<serde_json::Value>,
 }
 
 pub(crate) fn details(view: &Overview, selected: Option<&str>) -> HashMap<String, Details> {
@@ -448,6 +450,9 @@ pub(crate) fn details(view: &Overview, selected: Option<&str>) -> HashMap<String
         };
         // Items are read for the one Task that is shown; a list does not name them.
         let items = selected.map(|_| super::links::linked(place.as_ref(), &tree, &row.id, &task));
+        let abandonment = super::abandon::abandonment_of(&tree, &row.id)
+            .ok()
+            .flatten();
         found.insert(
             row.id.clone(),
             Details {
@@ -456,9 +461,15 @@ pub(crate) fn details(view: &Overview, selected: Option<&str>) -> HashMap<String
                 contributors: super::take::contributors(
                     &tree,
                     &row.id,
-                    row.holder.as_ref().or(row.finished_by.as_ref()),
+                    row.holder
+                        .as_ref()
+                        .or(row.finished_by.as_ref())
+                        .or(abandonment.as_ref().map(|record| &record.actor)),
                 )
                 .ok(),
+                abandoned: abandonment
+                    .as_ref()
+                    .map(|record| serde_json::json!({"by": record.actor, "reason": record.reason})),
             },
         );
     }

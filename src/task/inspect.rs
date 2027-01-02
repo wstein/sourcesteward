@@ -90,6 +90,7 @@ fn document(id: Option<&str>) -> Result<Value> {
                 .map(|path| path.to_string_lossy().into_owned()));
             item["work_items"] = json!(extra.map(|d| &d.items));
             item["revisions"] = json!(extra.and_then(|d| d.revisions.as_ref()));
+            item["abandoned"] = json!(extra.and_then(|d| d.abandoned.as_ref()));
             item["contributors"] = json!(extra.and_then(|d| d.contributors.as_ref()));
             // Review state belongs to the separate Task-review work and is not inferred here.
             item["review"] = Value::Null;
@@ -166,6 +167,16 @@ fn text(doc: &Value) -> String {
                     let _ = writeln!(out, "{label}: unknown");
                 }
             }
+        }
+        if let Some(by) = task["abandoned"]["by"].as_str() {
+            let reason = task["abandoned"]["reason"].as_str();
+            let reason = reason.map(|text| format!(": {}", escape_for_text(text)));
+            let _ = writeln!(
+                out,
+                "Abandoned: by {}{}",
+                escape_for_text(by),
+                reason.unwrap_or_default()
+            );
         }
         out.push_str("Review: not read\n");
     }
