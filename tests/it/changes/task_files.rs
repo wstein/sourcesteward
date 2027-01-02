@@ -1076,6 +1076,15 @@ fn j9wb_plain_cherry_pick_already_in_stream_is_dropped_after_rebase() {
 
 #[test]
 fn j9wb_same_patch_from_outside_stream_does_not_prove_a_copy() {
+    check_copy_origin(false);
+}
+
+#[test]
+fn j9wb_different_patch_on_stream_does_not_prove_a_copy() {
+    check_copy_origin(true);
+}
+
+fn check_copy_origin(different_patch: bool) {
     use std::io::Write;
     use std::process::Stdio;
     let (mut r, source, task, main) = copy_source("add");
@@ -1092,9 +1101,21 @@ fn j9wb_same_patch_from_outside_stream_does_not_prove_a_copy() {
         "same patch elsewhere",
     ]);
     assert_ne!(outside, source);
+    let origin = if different_patch {
+        let worktree = r.0.clone();
+        r.0 = main.clone();
+        r.file("unrelated", "different patch");
+        r.git(&["add", "unrelated"]);
+        r.git(&["commit", "-m", "different source"]);
+        let id = r.git(&["rev-parse", "HEAD"]);
+        r.0 = worktree;
+        id
+    } else {
+        outside
+    };
     let old = r.git(&["rev-parse", "refs/stw/v2/state"]);
     let bytes =
-        serde_json::to_vec(&serde_json::json!({"kind":"copied from", "source":outside})).unwrap();
+        serde_json::to_vec(&serde_json::json!({"kind":"copied from", "source":origin})).unwrap();
     let mut child = Command::new("git")
         .current_dir(&r.0)
         .args(["hash-object", "-w", "--stdin"])
