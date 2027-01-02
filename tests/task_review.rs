@@ -7669,3 +7669,133 @@ fn f09b_reopened_finding_can_be_confirmed_again() {
     .unwrap();
     assert_eq!(vote["clear"], true, "{vote}");
 }
+
+/// A started Task of `actor`, with its ID and checkout.
+fn started_by(f: &Fixture, actor: &str) -> (String, PathBuf) {
+    let value: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        actor,
+        &["task", "create", actor, "--start", "--json"],
+    ))
+    .unwrap();
+    let tree = PathBuf::from(value["worktree"].as_str().unwrap());
+    // Own work first, so that a copied Record gets a commit of its own.
+    let file = format!("{actor}-base.txt");
+    std::fs::write(tree.join(&file), actor).unwrap();
+    f.run(&tree, actor, &["add", "--", &file]);
+    f.run(&tree, actor, &["commit", "-m", "base"]);
+    (value["id"].as_str().unwrap().to_owned(), tree)
+}
+
+fn saved_by(f: &Fixture, actor: &str, tree: &Path) -> String {
+    let saved: serde_json::Value =
+        serde_json::from_str(&f.run(tree, actor, &["task", "finish", "--save", "--json"])).unwrap();
+    saved["result"].as_str().unwrap().to_owned()
+}
+
+fn clear_by(f: &Fixture, actor: &str, revision: &str) -> serde_json::Value {
+    f.run(
+        &f.root,
+        actor,
+        &["review", "start", revision, "--no-worktree"],
+    );
+    serde_json::from_str(&f.run(
+        &f.root,
+        actor,
+        &["review", "finish", "--clear", "-m", "reviewed", "--json"],
+    ))
+    .unwrap()
+}
+
+fn assert_contributor(f: &Fixture, actor: &str, revision: &str) -> serde_json::Value {
+    let vote = clear_by(f, actor, revision);
+    assert_eq!(vote["independent"], false, "{actor}: {vote}");
+    assert_eq!(vote["clear"], false, "{actor}: {vote}");
+    vote
+}
+
+fn assert_outsider(f: &Fixture, revision: &str) -> serde_json::Value {
+    let vote = clear_by(f, "outsider", revision);
+    assert_eq!(vote["independent"], true, "{vote}");
+    assert_eq!(vote["clear"], true, "{vote}");
+    vote
+}
+
+/// The chain of copies is followed, and other copies in a source Task do not hide it.
+#[test]
+fn a_copy_of_a_copy_counts_both_holders() {
+    let f = Fixture::saved();
+    let (_, second) = started_by(&f, "second");
+    f.run(&second, "second", &["record", "copy", &f.head]);
+    let first_copy = f.git(&second, &["rev-parse", "HEAD"]);
+    let (_, third) = started_by(&f, "third");
+    f.run(&third, "third", &["record", "copy", &first_copy]);
+    let revision = saved_by(&f, "third", &third);
+    assert_contributor(&f, "author", &revision);
+    assert_contributor(&f, "second", &revision);
+    assert_outsider(&f, &revision);
+}
+
+#[test]
+fn an_unrelated_copy_in_a_source_task_leaves_others_independent() {
+    let f = Fixture::saved();
+    let (_, second) = started_by(&f, "second");
+    std::fs::write(second.join("own.txt"), "own\n").unwrap();
+    f.run(&second, "second", &["add", "--", "own.txt"]);
+    f.run(&second, "second", &["commit", "-m", "own"]);
+    let own = f.git(&second, &["rev-parse", "HEAD"]);
+    f.run(&second, "second", &["record", "copy", &f.head]);
+    let (_, third) = started_by(&f, "third");
+    f.run(&third, "third", &["record", "copy", &own]);
+    let revision = saved_by(&f, "third", &third);
+    assert_contributor(&f, "second", &revision);
+    let vote = clear_by(&f, "author", &revision);
+    assert_eq!(vote["independent"], true, "{vote}");
+    assert_outsider(&f, &revision);
+}
+
+#[test]
+fn a_copy_of_a_commit_no_task_had_names_its_own_cause() {
+    let f = Fixture::saved();
+    let tree = f.git(&f.root, &["rev-parse", "HEAD^{tree}"]);
+    let blob = {
+        let file = f._dir.path().join("foreign.txt");
+        std::fs::write(&file, "foreign\n").unwrap();
+        f.git(&f.root, &["hash-object", "-w", file.to_str().unwrap()])
+    };
+    let index = f._dir.path().join("foreign-index");
+    let indexed = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&f.root)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    indexed(&["read-tree", &tree]);
+    indexed(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{blob},foreign.txt"),
+    ]);
+    let tree = indexed(&["write-tree"]);
+    let parent = f.git(&f.root, &["rev-parse", "HEAD"]);
+    let foreign = f.git(
+        &f.root,
+        &["commit-tree", &tree, "-p", &parent, "-m", "foreign"],
+    );
+    let (_, second) = started_by(&f, "second");
+    f.run(&second, "second", &["record", "copy", &foreign]);
+    let revision = saved_by(&f, "second", &second);
+    let vote = clear_by(&f, "outsider", &revision);
+    assert_eq!(vote["independent"], serde_json::Value::Null, "{vote}");
+    assert!(
+        vote["warnings"]
+            .to_string()
+            .contains("was never a Record of another Task"),
+        "{vote}"
+    );
+}

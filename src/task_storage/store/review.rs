@@ -1,6 +1,8 @@
 //! Private review subjects are resolved only from an immutable saved occurrence.
 use super::*;
 use crate::task_storage::{Actor, Manifest, Number, Occurrence, Oid, RevisionRef, Task};
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 pub(crate) struct Subject {
     pub(crate) repository: Id,
@@ -1724,12 +1726,13 @@ fn task_origins(
     Ok(origins)
 }
 
-/// Read all holders and Finish actors from the first-parent State history.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Authorship {
-    actors: std::collections::BTreeSet<String>,
+    actors: BTreeSet<String>,
     git_reconciled: bool,
 }
+
+/// Read all holders and Finish actors from the first-parent State history.
 
 fn task_holders(
     repo: &gix::Repository,
@@ -1853,232 +1856,370 @@ struct TaskIdentity<'a> {
     name: &'a str,
 }
 
-/// Find a copied Record's native Task and collect its holders as of the copy.
-/// Missing history and ambiguous ownership are never treated as independence.
-fn copied_authors(
-    repo: &gix::Repository,
-    owner: TaskIdentity<'_>,
-    tip: gix::ObjectId,
-    observed: gix::ObjectId,
-    record: Oid,
-    authors: &mut std::collections::BTreeSet<String>,
-) -> Result<()> {
-    use std::collections::BTreeMap;
-    let boundary = crate::repo::shallow_boundary(repo).map_err(failure)?;
-    let path = format!("origins/{}/{}.json", owner.name, record.hex());
-    let mut current = tip;
-    let cutoff = loop {
-        if boundary.contains(&current) {
-            return Err(Error::repository("incomplete State history for copy"));
-        }
-        let commit = repo.find_commit(current).map_err(failure)?;
-        let newer = commit.tree().map_err(failure)?;
-        let previous = commit
-            .parent_ids()
-            .next()
-            .map(|id| id.detach())
-            .ok_or_else(|| Error::repository("copy origin has no creation"))?;
-        let older = repo
-            .find_commit(previous)
-            .map_err(failure)?
-            .tree()
-            .map_err(failure)?;
-        if newer
-            .lookup_entry_by_path(path.as_str())
-            .map_err(failure)?
-            .is_none()
-        {
-            return Err(Error::repository("copy origin disappeared from State"));
-        }
-        if older
-            .lookup_entry_by_path(path.as_str())
-            .map_err(failure)?
-            .is_none()
-        {
-            let edge: serde_json::Value =
-                serde_json::from_slice(&blob(&newer, &path).map_err(failure)?).map_err(failure)?;
-            if edge["kind"] != "copied from" {
-                return Err(Error::repository("invalid copy origin"));
-            }
-            let source = edge["source"]
-                .as_str()
-                .ok_or_else(|| Error::repository("invalid copy source"))?;
-            let parsed = gix::ObjectId::from_hex(source.as_bytes()).map_err(failure)?;
-            repo.find_commit(parsed).map_err(failure)?;
-            if parsed.to_string() != source {
-                return Err(Error::repository("invalid copy source"));
-            }
-            let before = authored_task_at(
-                repo,
-                &older,
-                owner.repository,
-                owner.task,
-                owner.target,
-                owner.name,
-            )?
-            .ok_or_else(|| Error::repository("copy has no prior Task"))?;
-            let after = authored_task_at(
-                repo,
-                &newer,
-                owner.repository,
-                owner.task,
-                owner.target,
-                owner.name,
-            )?
-            .ok_or_else(|| Error::repository("copy has no Task"))?;
-            if before
-                .1
-                .as_ref()
-                .zip(after.1.as_ref())
-                .is_none_or(|(a, b)| a.actor != b.actor || a.generation != b.generation)
-                || before
-                    .0
-                    .records
-                    .as_ref()
-                    .is_some_and(|records| records.contains(&record))
-                || !after
-                    .0
-                    .records
-                    .as_ref()
-                    .is_some_and(|records| records.contains(&record))
-            {
-                return Err(Error::repository("copy is not bound to a claimed Task"));
-            }
-            break (previous, source.to_owned());
-        }
-        if blob(&newer, &path).map_err(failure)? != blob(&older, &path).map_err(failure)? {
-            return Err(Error::repository("copy origin changed in State"));
-        }
-        current = previous;
-    };
-    let (cutoff, source) = cutoff;
-    let mut candidates = BTreeMap::new();
-    let mut copied_candidates = std::collections::BTreeSet::new();
-    let mut current = observed;
-    let mut reached_cutoff = false;
-    let mut seen_before = std::collections::BTreeSet::new();
-    loop {
-        if boundary.contains(&current) {
-            return Err(Error::repository("incomplete State history for source"));
-        }
-        if current == cutoff {
-            reached_cutoff = true;
-        }
-        let commit = repo.find_commit(current).map_err(failure)?;
-        let tree = commit.tree().map_err(failure)?;
-        if registered(&tree).map_err(failure)?.repository != owner.repository {
-            return Err(Error::repository("repository identity changed"));
-        }
-        for file in tree.traverse().breadthfirst.files().map_err(failure)? {
-            if file.mode.is_tree() || !file.filepath.starts_with(b"tasks/") {
-                continue;
-            }
-            let path = std::str::from_utf8(&file.filepath).map_err(failure)?;
-            let data = repo.find_blob(file.oid).map_err(failure)?;
-            let document = Document::read(&data.data).map_err(failure)?;
-            let Entry::Task(task) = document.entry().map_err(failure)? else {
-                return Err(Error::repository("invalid source Task"));
-            };
-            let name = key(task.id);
-            if path != format!("tasks/{}/{name}.cbor", &name[..2]) {
-                return Err(Error::repository("invalid source Task identity"));
-            }
-            if task.id == owner.task {
-                continue;
-            }
-            if task
-                .records
-                .as_ref()
-                .is_some_and(|records| records.iter().any(|id| id.hex() == source))
-            {
-                if task_origins(&tree, &name)?
-                    .keys()
-                    .any(|id| id.hex() == source)
-                {
-                    copied_candidates.insert(name.clone());
-                }
-                if reached_cutoff {
-                    seen_before.insert(name.clone());
-                }
-                if candidates
-                    .insert(name, (task.id, task.target))
-                    .is_some_and(|old| old != (task.id, task.target))
-                {
-                    return Err(Error::repository("source Task identity changed"));
-                }
-            }
-        }
-        match commit.parent_ids().next() {
-            Some(parent) => current = parent.detach(),
-            None => break,
-        };
-    }
-    if !reached_cutoff {
-        return Err(Error::repository("copy State is not in current history"));
-    }
-    candidates.retain(|name, _| !copied_candidates.contains(name));
-    let (name, (task_id, target)) = match candidates.into_iter().collect::<Vec<_>>().as_slice() {
-        [] => return Err(Error::repository("source Task is not evidenced")),
-        [only] => only.clone(),
-        _ => return Err(Error::repository("copy source belongs to multiple Tasks")),
-    };
-    let cutoff_tree = repo
-        .find_commit(cutoff)
-        .map_err(failure)?
-        .tree()
-        .map_err(failure)?;
-    if !seen_before.contains(&name) {
-        let source_at_copy =
-            authored_task_at(repo, &cutoff_tree, owner.repository, task_id, target, &name)?
-                .ok_or_else(|| Error::repository("source Task did not exist at copy time"))?;
-        if source_at_copy.1.is_none() {
-            return Err(Error::repository("source Task had no Claim at copy time"));
-        }
-    }
-    // Chained copy origins need a separately established source; do not infer one.
-    let tree = repo
-        .find_commit(cutoff)
-        .map_err(failure)?
-        .tree()
-        .map_err(failure)?;
-    if !task_origins(&tree, &name)?.is_empty() {
-        return Err(Error::repository("copy source has unresolved origin"));
-    }
-    authors.extend(task_holders(repo, owner.repository, task_id, target, &name, cutoff)?.actors);
-    Ok(())
+/// One pass over the State history up to one tip: where each Record and
+/// copy origin first appears.
+struct Index {
+    /// Oldest first.
+    states: Vec<gix::ObjectId>,
+    tasks: BTreeMap<String, (Id, Id)>,
+    /// Record to the Tasks that held it, with the first State that did.
+    records: BTreeMap<Oid, BTreeMap<String, usize>>,
+    origins: BTreeMap<(String, Oid), usize>,
 }
 
-/// Derive Task holders and each proven Copy source from one pinned State.
+impl Index {
+    fn read(repo: &gix::Repository, repository: Id, tip: gix::ObjectId) -> Result<Self> {
+        let boundary = crate::repo::shallow_boundary(repo).map_err(failure)?;
+        let mut states = vec![tip];
+        let mut current = tip;
+        loop {
+            if boundary.contains(&current) {
+                return Err(Error::repository("incomplete State history for source"));
+            }
+            let commit = repo.find_commit(current).map_err(failure)?;
+            let Some(parent) = commit.parent_ids().next() else {
+                break;
+            };
+            current = parent.detach();
+            states.push(current);
+        }
+        states.reverse();
+        let mut index = Self {
+            states,
+            tasks: BTreeMap::new(),
+            records: BTreeMap::new(),
+            origins: BTreeMap::new(),
+        };
+        // an entry that an older State had is not read again
+        let mut seen = BTreeSet::new();
+        for position in 0..index.states.len() {
+            let commit = repo.find_commit(index.states[position]).map_err(failure)?;
+            let tree = commit.tree().map_err(failure)?;
+            // the first State of a repository is not registered yet
+            if position > 0 && registered(&tree).map_err(failure)?.repository != repository {
+                return Err(Error::repository("repository identity changed"));
+            }
+            for (folder, path, id) in changed_files(repo, &tree, &mut seen)? {
+                let (name, file) = path.split_once('/').unwrap_or(("", &path));
+                if folder == "tasks" {
+                    let data = repo.find_blob(id).map_err(failure)?;
+                    let document = Document::read(&data.data).map_err(failure)?;
+                    let Entry::Task(task) = document.entry().map_err(failure)? else {
+                        return Err(Error::repository("invalid source Task"));
+                    };
+                    let own = key(task.id);
+                    if path != format!("{}/{own}.cbor", &own[..2]) {
+                        return Err(Error::repository("invalid source Task identity"));
+                    }
+                    let identity = (task.id, task.target);
+                    if index
+                        .tasks
+                        .insert(own.clone(), identity)
+                        .is_some_and(|old| old != identity)
+                    {
+                        return Err(Error::repository("source Task identity changed"));
+                    }
+                    for record in task.records.iter().flatten() {
+                        index
+                            .records
+                            .entry(*record)
+                            .or_default()
+                            .entry(own.clone())
+                            .or_insert(position);
+                    }
+                    continue;
+                }
+                let object = file
+                    .strip_suffix(".json")
+                    .and_then(|hex| gix::ObjectId::from_hex(hex.as_bytes()).ok())
+                    .ok_or_else(|| Error::repository("invalid copy origin name"))?;
+                index
+                    .origins
+                    .entry((name.to_owned(), record_id(object)?))
+                    .or_insert(position);
+            }
+        }
+        Ok(index)
+    }
+
+    fn position(&self, state: gix::ObjectId) -> Result<usize> {
+        self.states
+            .iter()
+            .position(|id| *id == state)
+            .ok_or_else(|| Error::repository("copy State is not in current history"))
+    }
+}
+
+fn record_id(object: gix::ObjectId) -> Result<Oid> {
+    Ok(match object.as_slice().len() {
+        20 => Oid::Sha1(object.as_slice().try_into().map_err(failure)?),
+        _ => Oid::Sha256(object.as_slice().try_into().map_err(failure)?),
+    })
+}
+
+fn object_id(record: Oid) -> Result<gix::ObjectId> {
+    gix::ObjectId::from_hex(record.hex().as_bytes()).map_err(failure)
+}
+
+/// The files of `tasks` and `origins` that no older State had, as
+/// (folder, path below it, blob).
+fn changed_files(
+    repo: &gix::Repository,
+    tree: &gix::Tree<'_>,
+    seen: &mut BTreeSet<(String, gix::ObjectId)>,
+) -> Result<Vec<(&'static str, String, gix::ObjectId)>> {
+    let mut files = Vec::new();
+    for folder in ["tasks", "origins"] {
+        let Some(root) = tree.lookup_entry_by_path(folder).map_err(failure)? else {
+            continue;
+        };
+        let mut open = vec![(String::new(), root.object_id())];
+        while let Some((prefix, id)) = open.pop() {
+            if !seen.insert((format!("{folder}/{prefix}"), id)) {
+                continue;
+            }
+            let tree = repo.find_tree(id).map_err(failure)?;
+            for entry in tree.iter() {
+                let entry = entry.map_err(failure)?;
+                let path = format!("{prefix}{}", entry.filename());
+                let id = entry.oid().to_owned();
+                if entry.mode().kind() == EntryKind::Tree {
+                    open.push((format!("{path}/"), id));
+                } else if entry.mode().kind() != EntryKind::Blob {
+                    return Err(Error::repository("invalid Task State entry"));
+                } else if seen.insert((format!("{folder}/{path}"), id)) {
+                    files.push((folder, path, id));
+                }
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// Who contributed to the Records of Tasks, read from one pinned State history.
+struct Sources<'a> {
+    repo: &'a gix::Repository,
+    repository: Id,
+    index: Rc<Index>,
+    observed: gix::ObjectId,
+    seen: BTreeSet<(String, Oid)>,
+    found: Authorship,
+}
+
+impl Sources<'_> {
+    fn identity<'n>(&self, name: &'n str) -> Result<TaskIdentity<'n>> {
+        let (task, target) = *self
+            .index
+            .tasks
+            .get(name)
+            .ok_or_else(|| Error::repository("source Task is not evidenced"))?;
+        Ok(TaskIdentity {
+            repository: self.repository,
+            task,
+            target,
+            name,
+        })
+    }
+
+    fn task_at(
+        &self,
+        name: &str,
+        at: usize,
+    ) -> Result<Option<(Task, Option<super::start::Claim>)>> {
+        let owner = self.identity(name)?;
+        let commit = self
+            .repo
+            .find_commit(self.index.states[at])
+            .map_err(failure)?;
+        let tree = commit.tree().map_err(failure)?;
+        authored_task_at(
+            self.repo,
+            &tree,
+            owner.repository,
+            owner.task,
+            owner.target,
+            name,
+        )
+    }
+
+    fn task_holders_at(&self, name: &str, at: usize) -> Result<Authorship> {
+        let owner = self.identity(name)?;
+        task_holders(
+            self.repo,
+            owner.repository,
+            owner.task,
+            owner.target,
+            name,
+            self.index.states[at],
+        )
+    }
+
+    fn holders(&mut self, name: &str, at: usize) -> Result<()> {
+        let holders = self.task_holders_at(name, at)?;
+        self.found.actors.extend(holders.actors);
+        self.found.git_reconciled |= holders.git_reconciled;
+        Ok(())
+    }
+
+    /// Everything that went into the Task `name` up to State `at`: its holders,
+    /// and the contributors of what its Records were taken from.
+    fn task(&mut self, name: &str, at: usize) -> Result<()> {
+        self.holders(name, at)?;
+        let records: Vec<Oid> = self
+            .index
+            .records
+            .iter()
+            .filter(|(_, tasks)| tasks.get(name).is_some_and(|first| *first <= at))
+            .map(|(record, _)| *record)
+            .collect();
+        for record in records {
+            self.taken_from(name, record, at)?;
+        }
+        Ok(())
+    }
+
+    /// What the Record `record` of the Task `name` was taken from.
+    fn taken_from(&mut self, name: &str, record: Oid, at: usize) -> Result<()> {
+        if !self.seen.insert((name.to_owned(), record)) {
+            return Ok(());
+        }
+        if let Some(&position) = self.index.origins.get(&(name.to_owned(), record)) {
+            let source = self
+                .origin(name, record, position)
+                .map_err(|error| Error::repository(format!("copy {}: {error}", record.hex())))?;
+            return self
+                .source(name, record_id(source)?, position, at)
+                .map_err(|error| Error::repository(format!("copy from {source}: {error}")));
+        }
+        Ok(())
+    }
+
+    /// The source of a recorded copy, with the proof that the Claim of its Task
+    /// made the copy.
+    fn origin(&self, name: &str, record: Oid, position: usize) -> Result<gix::ObjectId> {
+        let path = format!("origins/{name}/{}.json", record.hex());
+        let read = |state: gix::ObjectId| -> Result<Vec<u8>> {
+            let commit = self.repo.find_commit(state).map_err(failure)?;
+            let tree = commit.tree().map_err(failure)?;
+            blob(&tree, &path).map_err(failure)
+        };
+        let bytes = read(self.index.states[position])?;
+        if read(self.observed).ok().as_ref() != Some(&bytes) {
+            return Err(Error::repository("copy origin changed in State"));
+        }
+        let edge: serde_json::Value = serde_json::from_slice(&bytes).map_err(failure)?;
+        if edge["kind"] != "copied from" {
+            return Err(Error::repository("invalid copy origin"));
+        }
+        let source = edge["source"]
+            .as_str()
+            .ok_or_else(|| Error::repository("invalid copy source"))?;
+        let parsed = gix::ObjectId::from_hex(source.as_bytes()).map_err(failure)?;
+        self.repo.find_commit(parsed).map_err(failure)?;
+        if parsed.to_string() != source {
+            return Err(Error::repository("invalid copy source"));
+        }
+        let before = match position.checked_sub(1) {
+            Some(older) => self.task_at(name, older)?,
+            None => None,
+        }
+        .ok_or_else(|| Error::repository("copy has no prior Task"))?;
+        let after = self
+            .task_at(name, position)?
+            .ok_or_else(|| Error::repository("copy has no Task"))?;
+        let has = |task: &Task| {
+            task.records
+                .as_ref()
+                .is_some_and(|records| records.contains(&record))
+        };
+        if before
+            .1
+            .as_ref()
+            .zip(after.1.as_ref())
+            .is_none_or(|(a, b)| a.actor != b.actor || a.generation != b.generation)
+            || has(&before.0)
+            || !has(&after.0)
+        {
+            return Err(Error::repository("copy is not bound to a claimed Task"));
+        }
+        Ok(parsed)
+    }
+
+    /// The contributors of `source`, which Task `into` took over in State `position`.
+    fn source(&mut self, into: &str, source: Oid, position: usize, at: usize) -> Result<()> {
+        let held: Vec<(String, usize)> = self
+            .index
+            .records
+            .get(&source)
+            .into_iter()
+            .flatten()
+            .filter(|(name, _)| *name != into)
+            .map(|(name, first)| (name.clone(), *first))
+            .collect();
+        if held.is_empty() {
+            // Its own cause, apart from every other unknown origin.
+            return Err(Error::repository(
+                "the copied commit was never a Record of another Task, so who wrote it cannot be checked",
+            ));
+        }
+        let mut originals = Vec::new();
+        let mut copies = Vec::new();
+        for (name, first) in held {
+            // a Task that registered it later counts only if it was claimed then
+            if first > position
+                && self
+                    .task_at(&name, position)?
+                    .is_none_or(|(_, claim)| claim.is_none())
+            {
+                continue;
+            }
+            if self.index.origins.contains_key(&(name.clone(), source)) {
+                copies.push(name);
+            } else {
+                originals.push(name);
+            }
+        }
+        // a copy of a copy is followed along its recorded origins
+        let found = if originals.is_empty() {
+            copies
+        } else {
+            originals
+        };
+        let [name] = found.as_slice() else {
+            return Err(Error::repository(if found.is_empty() {
+                "source Task had no Claim at copy time"
+            } else {
+                "copy source belongs to multiple Tasks"
+            }));
+        };
+        self.holders(name, position)?;
+        self.taken_from(name, source, at)
+    }
+}
+
+/// Derive Task holders and the contributors of what it took over from one pinned State.
 fn task_authors_at(
     repo: &gix::Repository,
     owner: TaskIdentity<'_>,
     cutoff: gix::ObjectId,
     observed: gix::ObjectId,
 ) -> Result<Authorship> {
-    let mut authors = task_holders(
+    let index = Rc::new(Index::read(repo, owner.repository, observed)?);
+    let at = index.position(cutoff)?;
+    let mut sources = Sources {
         repo,
-        owner.repository,
-        owner.task,
-        owner.target,
-        owner.name,
-        cutoff,
-    )?;
-    let tree = repo
-        .find_commit(cutoff)
-        .map_err(failure)?
-        .tree()
-        .map_err(failure)?;
-    for record in task_origins(&tree, owner.name)?.keys() {
-        let path = format!("origins/{}/{}.json", owner.name, record.hex());
-        let label = blob(&tree, &path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-            .and_then(|edge| edge["source"].as_str().map(str::to_owned))
-            .unwrap_or_else(|| record.hex());
-        copied_authors(repo, owner, cutoff, observed, *record, &mut authors.actors)
-            .map_err(|error| Error::repository(format!("copy from {label}: {error}")))?;
+        repository: owner.repository,
+        index,
+        observed,
+        seen: BTreeSet::new(),
+        found: Authorship::default(),
+    };
+    let identity = sources.identity(owner.name)?;
+    if identity.task != owner.task || identity.target != owner.target {
+        return Err(Error::repository("Task identity changed"));
     }
-    Ok(authors)
+    sources.task(owner.name, at)?;
+    Ok(sources.found)
 }
 
 /// Determine Task holders and copied-Record sources at the exact saved occurrence.
