@@ -61,6 +61,12 @@ pub(crate) fn abandon(cwd: &Path, id: &str, reason: Option<&str>) -> Result<Aban
         ));
     }
     let found = store::publish_abandon(&ctx.repo, id, &actor, reason, checked_out)?;
+    if found.already && reason.is_some() {
+        notes.push(
+            "the earlier reason stays; reopen the Task before abandoning it with another reason"
+                .to_owned(),
+        );
+    }
     if !found.already {
         notes.push(format!("take it up again with stw task reopen {id}"));
     }

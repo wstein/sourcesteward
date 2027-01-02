@@ -504,3 +504,24 @@ fn an_abandoned_checkout_is_named_in_show_and_in_its_local_status() {
         "{status}"
     );
 }
+
+#[test]
+fn repeating_abandon_with_a_reason_says_that_the_earlier_reason_stays() {
+    let repo = Repo::new();
+    let task = repo.start();
+    repo.ok(&["task", "abandon", &task.id, "--reason", "first"]);
+    let before = repo.state();
+    let output = repo.out(&["task", "abandon", &task.id, "--reason", "second"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        text(&output.stderr).contains("earlier reason stays"),
+        "{output:?}"
+    );
+    let done = contract(&repo.ok(&["task", "abandon", &task.id, "--reason", "second", "--json"]));
+    assert!(
+        done["notes"].to_string().contains("earlier reason stays"),
+        "{done}"
+    );
+    assert_eq!(shown(&repo, &task.id)["abandoned"]["reason"], "first");
+    assert_eq!(repo.state(), before);
+}
