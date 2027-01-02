@@ -1369,8 +1369,15 @@ fn publish_event(
         .transaction()
         .prepare([edit], lock, lock)
         .map_err(|error| {
+            let common = repo.common_dir();
+            let common = common.canonicalize().unwrap_or_else(|_| common.to_owned());
+            let lock = common.join(format!("{refname}.lock"));
+            if !lock.exists() {
+                return failure(error);
+            }
             Error::repository(format!(
-                "the private review history is locked; retry, and if no writer is running remove {refname}.lock: {error}"
+                "the private review history is locked; retry, and if no writer is running remove {}",
+                lock.display()
             ))
         })?
         .commit(committer)
