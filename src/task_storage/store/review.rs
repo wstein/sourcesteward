@@ -747,6 +747,7 @@ fn find_session_task(
         let before = task_snapshot(repo)?;
         let mut tasks = Vec::new();
         let mut unreadable = Vec::new();
+        let mut cause = None;
         for (task, tip) in &before {
             let result = if tip.is_some() {
                 task_history_at(repo, task, *tip, None)
@@ -755,7 +756,8 @@ fn find_session_task(
             };
             let rows = match result {
                 Ok(rows) => rows,
-                Err(_) => {
+                Err(error) => {
+                    cause = Some(error);
                     unreadable.push(task.clone());
                     continue;
                 }
@@ -798,6 +800,10 @@ fn find_session_task(
         }
         if !unreadable.is_empty() {
             let tasks_unreadable = unreadable.join(", ");
+            if let (1, Some(error)) = (before.len(), cause) {
+                // nothing else could be meant, so say why it cannot be read
+                return Err(error);
+            }
             if allow_unreadable && tasks.len() == 1 {
                 eprintln!("warning: unreadable Task review histories: {tasks_unreadable}");
             } else {
