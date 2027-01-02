@@ -177,17 +177,19 @@ impl Core {
         baseline: bool,
         out: &mut dyn Output,
     ) -> Result<(Core, OpenReport), WatchError> {
-        ensure_state_dir(dir)?;
-        let lock = lock::acquire(dir)?;
-        Core::start(dir, baseline, lock, out)
+        Self::open_checked(dir, baseline, out, |_| Ok(()))
     }
 
-    fn start(
+    /// Check the state under its lock, including journalled transitions
+    /// absent from the last checkpoint, before acknowledging any output.
+    fn open_checked(
         dir: &Path,
         baseline: bool,
-        lock: DirLock,
         out: &mut dyn Output,
+        check: impl FnOnce(&State) -> Result<(), WatchError>,
     ) -> Result<(Core, OpenReport), WatchError> {
+        ensure_state_dir(dir)?;
+        let lock = lock::acquire(dir)?;
         let journal = Journal::open(dir)?;
         let tail = journal.tail();
         let mut report = OpenReport {
@@ -219,13 +221,14 @@ impl Core {
             state = State::new();
             lost = true;
         }
-        out.started();
         let events = journal.after(state.applied_seq)?;
         for ev in &events {
             state.apply(ev); // the replay: counters and observed effects, idempotent
         }
         report.replayed = events.len() as u64;
         state.applied_seq = tail;
+        check(&state)?;
+        out.started();
         let mut core = Core {
             dir: dir.to_path_buf(),
             state,

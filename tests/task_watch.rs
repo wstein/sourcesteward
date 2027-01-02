@@ -59,6 +59,104 @@ impl Repo {
     }
 }
 
+fn interrupted_task_poll(
+    repo: &Repo,
+    workspace: bool,
+    mode: &str,
+) -> (std::path::PathBuf, Command) {
+    let dir = repo.1.path().join(format!("pipe-{workspace}-{mode}"));
+    let mut watch = repo.cmd(&["watch", "--tasks", mode, "--state-dir"]);
+    watch.arg(&dir);
+    if workspace {
+        watch.arg("--workspace");
+    }
+    (dir, watch)
+}
+
+fn fail_task_output(watch: &mut Command) {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let out = watch
+        .stdout(std::process::Stdio::from(writer))
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+}
+
+#[test]
+fn task_watch_replays_an_unconfirmed_first_inbox_after_a_closed_pipe() {
+    let repo = Repo::new();
+    for workspace in [true, false] {
+        for mode in ["--json", "--human"] {
+            let agent = format!("reader{}{}", workspace, &mode[2..]);
+            repo.run(&["message", "send", "--to", &agent, "-m", "first inbox"]);
+            let (dir, mut first) = interrupted_task_poll(&repo, workspace, mode);
+            fail_task_output(first.args(["--for", &agent, "--once"]));
+            let journal = std::fs::read_to_string(dir.join("journal.jsonl")).unwrap();
+            assert!(journal.contains("first inbox"), "{journal}");
+            let (_, mut retry) = interrupted_task_poll(&repo, workspace, mode);
+            let result = retry
+                .args([
+                    "--for",
+                    &agent,
+                    "--until-event",
+                    "message-posted",
+                    "--timeout",
+                    "1s",
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success()
+                    && String::from_utf8_lossy(&result.stdout).contains("first inbox"),
+                "{workspace} {mode} {result:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn task_watch_rejects_another_reader_before_printing_pending_events() {
+    let repo = Repo::new();
+    let task = repo.run(&["task", "create", "alternate selection"]);
+    for workspace in [false, true] {
+        for mode in ["--json", "--human"] {
+            let agent = format!("owner{}{}", workspace, &mode[2..]);
+            let (dir, mut initial) = interrupted_task_poll(&repo, workspace, mode);
+            assert!(initial
+                .args(["--for", &agent, "--once"])
+                .output()
+                .unwrap()
+                .status
+                .success());
+            repo.run(&["message", "send", "--to", &agent, "-m", "private pending"]);
+            let (_, mut broken) = interrupted_task_poll(&repo, workspace, mode);
+            fail_task_output(broken.args(["--for", &agent, "--once"]));
+            let before = std::fs::read(dir.join("state.json")).unwrap();
+            for selection in [
+                &["--for", "different"][..],
+                &["--for", &agent, "--task", &task][..],
+            ] {
+                let (_, mut wrong) = interrupted_task_poll(&repo, workspace, mode);
+                let refused = wrong.args(selection).arg("--once").output().unwrap();
+                assert!(
+                    !refused.status.success()
+                        && !String::from_utf8_lossy(&refused.stdout).contains("private pending"),
+                    "{workspace} {mode} {refused:?}"
+                );
+                assert_eq!(before, std::fs::read(dir.join("state.json")).unwrap());
+            }
+            let (_, mut original) = interrupted_task_poll(&repo, workspace, mode);
+            let delivered = original.args(["--for", &agent, "--once"]).output().unwrap();
+            assert!(
+                delivered.status.success()
+                    && String::from_utf8_lossy(&delivered.stdout).contains("private pending"),
+                "{delivered:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn task_watch_reports_new_messages_once_and_waits_for_a_task_message() {
     let repo = Repo::new();
@@ -85,4 +183,382 @@ fn task_watch_reports_new_messages_once_and_waits_for_a_task_message() {
         "2s",
     ]);
     assert_eq!(wake[0]["details"]["detail"]["text"], "wake");
+}
+
+#[test]
+fn task_watch_for_keeps_own_finish_and_addressed_messages_only() {
+    let repo = Repo::new();
+    let send = |to: &str, body: &str| repo.run(&["message", "send", "--to", to, "-m", body]);
+    send("starter", "waiting");
+    send("unrelated", "other");
+    let first = repo.watch_tasks(&["--once", "--for", "starter"]);
+    assert_eq!(first.len(), 2, "{first:?}");
+    assert_eq!(first[1]["details"]["detail"]["text"], "waiting");
+    let own = repo.run(&["task", "create", "own"]);
+    let info: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &own, "--json"])).unwrap();
+    let cwd = std::path::Path::new(info["worktree"].as_str().unwrap());
+    repo.git(&[
+        "-C",
+        cwd.to_str().unwrap(),
+        "commit",
+        "--allow-empty",
+        "-m",
+        "own work",
+    ]);
+    assert!(repo
+        .cmd(&["task", "finish"])
+        .current_dir(cwd)
+        .output()
+        .unwrap()
+        .status
+        .success());
+    repo.run(&["task", "save", &own]);
+    let other = repo.run(&["task", "create", "different"]);
+    assert!(repo
+        .cmd(&["task", "start", &other])
+        .env("STW_ACTOR", "unrelated")
+        .output()
+        .unwrap()
+        .status
+        .success());
+    send("unrelated", "ignore");
+    send("starter", "now");
+    let events = repo.watch_tasks(&["--once", "--for", "starter"]);
+    let mut kinds = Vec::new();
+    for event in &events {
+        if event["kind"] == "message-posted" {
+            assert_eq!(event["details"]["detail"]["text"], "now");
+        } else {
+            assert_eq!(event["details"]["task"], own, "{event}");
+        }
+        kinds.push(event["kind"].as_str().unwrap());
+    }
+    assert_eq!(
+        kinds,
+        [
+            "task-started",
+            "task-holder-changed",
+            "task-finished",
+            "task-holder-changed",
+            "task-saved",
+            "message-posted"
+        ]
+    );
+    assert!(repo.watch_tasks(&["--once", "--for", "starter"]).is_empty());
+    assert!(!repo
+        .cmd(&[
+            "watch",
+            "--tasks",
+            "--once",
+            "--for",
+            "unrelated",
+            "--state-dir"
+        ])
+        .arg(repo.1.path().join("task-cursor"))
+        .output()
+        .unwrap()
+        .status
+        .success());
+}
+
+fn task_workspace(repo: &Repo) -> std::path::PathBuf {
+    repo.git(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "./",
+        "module",
+    ]);
+    repo.git(&["commit", "-m", "workspace"]);
+    repo.git(&["-C", "module", "config", "user.name", "Example"]);
+    repo.git(&[
+        "-C",
+        "module",
+        "config",
+        "user.email",
+        "example@example.test",
+    ]);
+    repo.0.join("module")
+}
+
+fn register_module(repo: &Repo) {
+    repo.git(&[
+        "-C",
+        "module",
+        "fetch",
+        "origin",
+        "refs/stw/v2/state:refs/stw/v2/state",
+    ]);
+}
+
+#[test]
+fn task_watch_workspace_keeps_each_repository_cursor_through_a_read_error() {
+    let repo = Repo::new();
+    let sub = task_workspace(&repo);
+    let in_sub = |args: &[&str]| {
+        let out = repo.cmd(args).current_dir(&sub).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let watch = || repo.watch_tasks(&["--workspace", "--once"]);
+    let first = watch();
+    assert_eq!(first.len(), 2, "{first:?}");
+    assert!(
+        first
+            .iter()
+            .any(|e| e["kind"] == "watch-error" && e["repo"] == "module"),
+        "{first:?}"
+    );
+    assert!(
+        first
+            .iter()
+            .any(|e| e["kind"] == "task-snapshot" && e["repo"] == "repo"),
+        "{first:?}"
+    );
+    let root_task = repo.run(&["task", "create", "root before repair"]);
+    let next = watch();
+    assert!(
+        next.iter()
+            .any(|e| e["repo"] == "repo" && e["details"]["task"] == root_task),
+        "{next:?}"
+    );
+    register_module(&repo);
+    assert!(watch()
+        .iter()
+        .any(|e| e["kind"] == "task-snapshot" && e["repo"] == "module"));
+    let sub_task = in_sub(&["task", "create", "child"]);
+    let module_git = sub.join(".git");
+    let parked = sub.join("broken");
+    std::fs::rename(&module_git, &parked).unwrap();
+    std::fs::write(&module_git, "gitdir: missing\n").unwrap();
+    repo.run(&[
+        "message",
+        "send",
+        "--to",
+        "other",
+        "-m",
+        "root still active",
+    ]);
+    let broken = watch();
+    assert!(
+        broken
+            .iter()
+            .any(|e| e["kind"] == "watch-error" && e["repo"] == "module"),
+        "{broken:?}"
+    );
+    assert!(
+        broken
+            .iter()
+            .any(|e| e["kind"] == "message-posted" && e["repo"] == "repo"),
+        "{broken:?}"
+    );
+    std::fs::rename(&parked, &module_git).unwrap();
+    let later = watch();
+    assert!(
+        later
+            .iter()
+            .any(|e| e["repo"] == "module" && e["details"]["task"] == sub_task),
+        "{later:?}"
+    );
+    assert!(later.iter().all(|e| e["repo"] == "module"), "{later:?}");
+    assert!(watch().is_empty());
+    std::fs::remove_file(repo.1.path().join("task-cursor/state.json")).unwrap();
+    assert!(watch().is_empty());
+}
+
+#[test]
+fn task_watch_human_names_the_task_and_the_message_participants() {
+    let repo = Repo::new();
+    let watch = || {
+        let out = repo
+            .cmd(&["watch", "--tasks", "--once", "--human", "--state-dir"])
+            .arg(repo.1.path().join("human"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    watch();
+    let id = repo.run(&["task", "create", "blue lantern"]);
+    repo.run(&[
+        "message",
+        "send",
+        "--to",
+        "reader",
+        "--task",
+        &id,
+        "-m",
+        "line one\nline two",
+    ]);
+    let text = watch();
+    let task = text
+        .lines()
+        .find(|line| line.contains("task-created"))
+        .unwrap();
+    assert!(
+        task.contains(&id) && task.contains("blue lantern"),
+        "{text}"
+    );
+    let msg = text
+        .lines()
+        .find(|line| line.contains("message-posted"))
+        .unwrap();
+    for field in ["starter", "reader", "line one", "line two", &id] {
+        assert!(msg.contains(field), "{text}");
+    }
+    assert_eq!(text.lines().count(), 2, "{text}");
+}
+
+#[test]
+fn task_watch_waits_for_existing_and_live_messages_and_resumes_after_a_stop() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    let repo = Repo::new();
+    for mode in ["--human", "--json"] {
+        let watch = |agent: &str| {
+            let mut command = repo.cmd(&["watch", "--tasks", mode, "--for", agent, "--state-dir"]);
+            command.arg(repo.1.path().join(format!("{agent}{mode}")));
+            command
+        };
+        let send =
+            |agent: &str, body: &str| repo.run(&["message", "send", "--to", agent, "-m", body]);
+        let wait = ["--until-event", "message-posted", "--timeout", "10s"];
+        let early = format!("early{}", &mode[2..]);
+        send(&early, "before-wait");
+        let before = watch(&early).args(wait).output().unwrap();
+        assert!(
+            before.status.success()
+                && String::from_utf8_lossy(&before.stdout).contains("before-wait"),
+            "{before:?}"
+        );
+
+        let agent = format!("live{}", &mode[2..]);
+        let mut child = watch(&agent)
+            .args(wait)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Seeing the first snapshot proves that the initial inbox scan has returned.
+        let mut first = String::new();
+        BufReader::new(child.stdout.as_mut().unwrap())
+            .read_line(&mut first)
+            .unwrap();
+        assert!(first.contains("task-snapshot"), "{first}");
+        send(&agent, "during-wait");
+        let during = child.wait_with_output().unwrap();
+        assert!(
+            during.status.success()
+                && String::from_utf8_lossy(&during.stdout).contains("during-wait"),
+            "{during:?}"
+        );
+
+        // Stop after the first visible delivery. It may be replayed, but the
+        // next pending messages must arrive even when the process was killed.
+        let mut stream = watch(&agent)
+            .args(["--stream", "--max-idle", "15s"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        send(&agent, "stop-here");
+        let mut line = String::new();
+        BufReader::new(stream.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert!(line.contains("stop-here"), "{line}");
+        stream.kill().unwrap();
+        stream.wait().unwrap();
+        for body in ["after-stop-a", "after-stop-b"] {
+            send(&agent, body);
+        }
+        let restart = watch(&agent).arg("--once").output().unwrap();
+        assert!(restart.status.success(), "{restart:?}");
+        let lines = String::from_utf8(restart.stdout).unwrap();
+        for body in ["after-stop-a", "after-stop-b"] {
+            assert!(lines.contains(body), "{lines}");
+        }
+    }
+}
+
+#[test]
+fn task_watch_workspace_delivers_the_whole_batch_to_one_reader() {
+    let repo = Repo::new();
+    let module = task_workspace(&repo);
+    register_module(&repo);
+    for mode in ["--json", "--human"] {
+        let agent = format!("reader{}", &mode[2..]);
+        let read = || {
+            let out = repo
+                .cmd(&[
+                    "watch",
+                    "--tasks",
+                    "--workspace",
+                    "--once",
+                    mode,
+                    "--for",
+                    &agent,
+                    "--state-dir",
+                ])
+                .arg(repo.1.path().join(&agent))
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let first = read();
+        assert_eq!(
+            first
+                .lines()
+                .filter(|line| line.contains("task-snapshot"))
+                .count(),
+            2,
+            "{first}"
+        );
+        let mut expected = Vec::new();
+        for (dir, name) in [(&repo.0, "repo"), (&module, "module")] {
+            let item = repo
+                .cmd(&["task", "create", name, "--start", "--json"])
+                .current_dir(dir)
+                .env("STW_ACTOR", &agent)
+                .output()
+                .unwrap();
+            assert!(item.status.success(), "{item:?}");
+            let task: serde_json::Value = serde_json::from_slice(&item.stdout).unwrap();
+            let id = task["id"].as_str().unwrap();
+            expected.push((name, "task-started", id.to_owned()));
+            for n in 1..=2 {
+                let body = format!("body-{name}-{n}");
+                let sent = repo
+                    .cmd(&["message", "send", "--to", &agent, "--task", id, "-m", &body])
+                    .current_dir(dir)
+                    .output()
+                    .unwrap();
+                assert!(sent.status.success(), "{sent:?}");
+                expected.push((name, "message-posted", body));
+            }
+        }
+        let lines = read();
+        for (name, kind, key) in expected {
+            assert!(
+                lines.lines().any(|line| {
+                    if mode == "--human" {
+                        return line.split_whitespace().nth(1) == Some(name)
+                            && line.contains(kind)
+                            && line.contains(&key);
+                    }
+                    let row: serde_json::Value = serde_json::from_str(line).unwrap();
+                    let event = &row["data"];
+                    event["repo"] == name
+                        && event["kind"] == kind
+                        && (event["details"]["task"] == key
+                            || event["details"]["detail"]["text"] == key)
+                }),
+                "{name} {kind} {key}: {lines}"
+            );
+        }
+        assert!(read().is_empty());
+    }
 }

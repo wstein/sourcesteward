@@ -456,21 +456,11 @@ pub(super) fn task_cycle(
 /// One cycle: observe, compare with the cursors, apply and return the events to print.
 fn cycle(core: &mut Core, config: &Config, now: i64) -> Result<Vec<Event>, String> {
     if config.tasks {
-        if core.state.changes_baselined {
-            return Err(
-                "this state directory already watches Changes; use a different --state-dir".into(),
-            );
-        }
         return task_cycle(
             &mut core.state.task_cursor,
             &mut core.state.messages,
             config,
             now,
-        );
-    }
-    if core.state.task_cursor.is_some() {
-        return Err(
-            "this state directory already watches Tasks; use a different --state-dir".into(),
         );
     }
     let known_open: BTreeSet<String> = core
@@ -1028,6 +1018,39 @@ fn entry_event(
     )
 }
 
+// A pending line belongs to the selection at the time it was appended.
+// Check the recovered cursors before Core can print or acknowledge it.
+fn check_selection(state: &State, config: &Config) -> Result<(), WatchError> {
+    let mismatch = |reason: &str| {
+        WatchError::Io(format!(
+            "this state directory {reason}; use a different --state-dir"
+        ))
+    };
+    if config.tasks && state.changes_baselined {
+        return Err(mismatch("already watches Changes"));
+    }
+    if (!config.tasks || config.workspace) && state.task_cursor.is_some() {
+        return Err(mismatch("already watches a single Task repository"));
+    }
+    if !config.workspace && !state.task_repos.is_empty() {
+        return Err(mismatch("already watches a workspace"));
+    }
+    if state
+        .task_cursor
+        .iter()
+        .chain(
+            state
+                .task_repos
+                .values()
+                .filter_map(|progress| progress.cursor.as_ref()),
+        )
+        .any(|cursor| cursor.selection != config.only || cursor.agent != config.agent)
+    {
+        return Err(mismatch("belongs to another Task selection"));
+    }
+    Ok(())
+}
+
 /// The run of `--changes`: `--once` is one cycle, `--stream` repeats until a signal or `--max-idle`, `--until-event` until
 /// an entry is met (exit 0) or `--timeout` passes (exit 4). The lock of the state directory is held for the whole run.
 pub fn run(
@@ -1037,7 +1060,12 @@ pub fn run(
     out: &mut dyn Output,
     pace: &mut dyn Pace,
 ) -> Result<u8, WatchError> {
-    let (mut core, report) = Core::open(dir, limits.baseline, out)?;
+    let (mut core, report) = Core::open_checked(dir, limits.baseline, out, |state| {
+        if limits.baseline && state.applied_seq == state.printed_seq {
+            return Ok(());
+        }
+        check_selection(state, config)
+    })?;
     if core.baseline {
         // Unlike a poll of current values, the Task journal records the
         // exact cursor, including how far an interrupted commit got.
@@ -1087,11 +1115,6 @@ pub fn run(
                     workspace_met = met;
                     events
                 },
-            )
-        } else if !core.state.task_repos.is_empty() {
-            Err(
-                "this state directory already watches a workspace; use a different --state-dir"
-                    .into(),
             )
         } else {
             cycle(&mut core, config, now)

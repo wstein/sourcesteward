@@ -149,11 +149,6 @@ pub(super) fn cycle(
     now: i64,
 ) -> Result<Vec<Event>, String> {
     let previous = saved.as_ref();
-    if previous
-        .is_some_and(|cursor| cursor.selection != config.only || cursor.agent != config.agent)
-    {
-        return Err("this state directory belongs to another Task selection".into());
-    }
     let seen = previous.map(|cursor| (cursor.state.as_str(), cursor.offset));
     let history = history(&config.repo, seen, &config.only, config.agent.as_deref())
         .map_err(|e| e.to_string())?;

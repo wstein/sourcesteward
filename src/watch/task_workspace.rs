@@ -57,24 +57,10 @@ pub(super) fn cycle(
     now: i64,
     until: &[Until],
 ) -> Result<(Vec<Event>, bool), String> {
-    if state.changes_baselined || state.task_cursor.is_some() {
-        return Err(
-            "this state directory already watches a single repository; use a different --state-dir"
-                .into(),
-        );
-    }
     let repos = crate::repo::list_repos_checked(&config.repo).map_err(|e| e.to_string())?;
     let time = format_utc(now);
     let mut events = Vec::new();
     let mut met = false;
-    if state
-        .task_repos
-        .values()
-        .filter_map(|p| p.cursor.as_ref())
-        .any(|cursor| cursor.selection != config.only || cursor.agent != config.agent)
-    {
-        return Err("this state directory belongs to another Task selection".into());
-    }
     for repo in repos {
         let name = repo.name;
         let local = Config {
