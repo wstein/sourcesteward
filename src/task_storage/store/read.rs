@@ -7,7 +7,7 @@ use crate::task::checkout;
 use crate::task::domain::{self, Life};
 use crate::task::work;
 use crate::task_storage::{Lifecycle, Task as Stored};
-use std::collections::{BTreeMap, BinaryHeap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
@@ -439,27 +439,15 @@ pub(crate) fn details(view: &Overview, selected: Option<&str>) -> HashMap<String
         {
             continue;
         }
-        let Some(shard) = row.id.get(..2) else {
+        let Some(task) = task_of(&tree, &row.id) else {
             continue;
         };
-        let path = format!("tasks/{shard}/{}.cbor", row.id);
-        let Some(raw) = blob(&tree, &path).ok() else {
-            continue;
-        };
-        let Ok(document) = Document::read(&raw) else {
-            continue;
-        };
-        let Ok(Entry::Task(task)) = document.entry() else {
-            continue;
-        };
-        if key(task.id) != row.id {
-            continue;
-        }
-        let items = super::links::linked(&tree, &row.id, task);
+        // Items are read for the one Task that is shown; a list does not name them.
+        let items = selected.map(|_| super::links::linked(&tree, &row.id, &task));
         found.insert(
             row.id.clone(),
             Details {
-                items,
+                items: items.unwrap_or_default(),
                 revisions: revision_names(&tree, &row.id, task.id),
                 contributors: super::take::contributors(
                     &tree,
@@ -471,6 +459,39 @@ pub(crate) fn details(view: &Overview, selected: Option<&str>) -> HashMap<String
         );
     }
     found
+}
+
+/// The Task of this ID as its file holds it.
+fn task_of(tree: &gix::Tree<'_>, id: &str) -> Option<crate::task_storage::Task> {
+    let raw = blob(tree, &format!("tasks/{}/{id}.cbor", id.get(..2)?)).ok()?;
+    let document = Document::read(&raw).ok()?;
+    let Ok(Entry::Task(task)) = document.entry() else {
+        return None;
+    };
+    (key(task.id) == id).then(|| task.clone())
+}
+
+/// The IDs of the Tasks that link the item with this ID. The items are not read.
+pub(crate) fn linking(view: &Overview, item: &str) -> Result<BTreeSet<String>> {
+    let repo = crate::repo::open(&view.root)?;
+    let tree = repo
+        .find_commit(view.state_tip)
+        .map_err(refusal)?
+        .tree()
+        .map_err(refusal)?;
+    let own =
+        crate::task_storage::Scope::Repository(registered(&tree).map_err(refusal)?.repository);
+    Ok(view
+        .tasks
+        .iter()
+        .filter(|row| {
+            task_of(&tree, &row.id).is_some_and(|task| {
+                let mut items = task.items.iter();
+                items.any(|linked| linked.scope == own && key(linked.item) == item)
+            })
+        })
+        .map(|row| row.id.clone())
+        .collect())
 }
 
 /// Check the numbered occurrences and manifests before naming them.

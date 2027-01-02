@@ -254,15 +254,11 @@ fn tasks(id: &str) -> Result<Vec<Value>> {
     let Some(view) = read::tasks(&cwd)? else {
         return Ok(Vec::new());
     };
-    let details = read::details(&view, None);
+    let linking = read::linking(&view, id)?;
     Ok(view
         .tasks
         .iter()
-        .filter(|task| {
-            details
-                .get(&task.id)
-                .is_some_and(|details| details.items.iter().any(|item| item.id == id))
-        })
+        .filter(|task| linking.contains(&task.id))
         .map(|task| {
             let state = match task.state {
                 read::State::Created => "planned",

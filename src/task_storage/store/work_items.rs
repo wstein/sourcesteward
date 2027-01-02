@@ -6,6 +6,7 @@
 use super::*;
 use crate::work_item::domain::{self, Kind, Priority, State};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 const NUMBERS: &str = "work-item-numbers";
 
@@ -142,13 +143,29 @@ fn current(tree: &gix::Tree<'_>, number: u32) -> Result<Item> {
     version(tree, number, &id, last)
 }
 
+/// The number of each ID. Each number file is read once, so that finding many items costs no more than finding one.
+pub(super) fn index(tree: &gix::Tree<'_>) -> HashMap<String, u32> {
+    let read = || -> StoreResult<HashMap<String, u32>> {
+        let mut found = HashMap::new();
+        let Some(folder) = tree.lookup_entry_by_path(NUMBERS)? else {
+            return Ok(found);
+        };
+        for entry in folder.object()?.try_into_tree()?.iter() {
+            let entry = entry?;
+            let Ok(number) = entry.filename().to_string().parse() else {
+                return Ok(HashMap::new());
+            };
+            let id = entry.object()?.data.clone();
+            found.insert(String::from_utf8_lossy(&id).into_owned(), number);
+        }
+        Ok(found)
+    };
+    read().unwrap_or_default()
+}
+
 /// The current version of the item with this ID, where it can be read.
-pub(super) fn by_id(tree: &gix::Tree<'_>, id: &str) -> Option<Item> {
-    let number = numbers(tree)
-        .ok()?
-        .into_iter()
-        .find(|number| id_of(tree, *number).is_ok_and(|found| found == id))?;
-    current(tree, number).ok()
+pub(super) fn by_id(tree: &gix::Tree<'_>, index: &HashMap<String, u32>, id: &str) -> Option<Item> {
+    current(tree, *index.get(id)?).ok()
 }
 
 /// An earlier version of `item`, where it can be read.

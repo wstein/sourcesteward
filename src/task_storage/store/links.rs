@@ -64,8 +64,10 @@ pub(super) fn at_start(
     let repository = registered(tree).map_err(refusal)?.repository;
     let mut read = read_versions(tree, id).map_err(refusal)?;
     let mut warnings = Vec::new();
+    let index = work_items::index(tree);
     for linked in &task.items {
-        let found = local(repository, linked).and_then(|item| work_items::by_id(tree, &item));
+        let found =
+            local(repository, linked).and_then(|item| work_items::by_id(tree, &index, &item));
         match found {
             Some(item) => {
                 warnings.extend(gaps(&item));
@@ -102,6 +104,7 @@ pub(super) fn linked(tree: &gix::Tree<'_>, id: &str, task: &Task) -> Vec<Linked>
     let repository = registered(tree).ok().map(|state| state.repository);
     let read = read_versions(tree, id).ok();
     let open = task.lifecycle == Lifecycle::Open;
+    let index = work_items::index(tree);
     task.items
         .iter()
         .map(|linked| {
@@ -112,7 +115,7 @@ pub(super) fn linked(tree: &gix::Tree<'_>, id: &str, task: &Task) -> Vec<Linked>
             let item_id = key(linked.item);
             let current = repository
                 .and_then(|repository| local(repository, linked))
-                .and_then(|item| work_items::by_id(tree, &item));
+                .and_then(|item| work_items::by_id(tree, &index, &item));
             let read_version = read.as_ref().and_then(|r| r.items.get(&item_id).copied());
             let changed = current.as_ref().filter(|_| open).and_then(|current| {
                 let old = work_items::at(tree, current, read_version?)?;
@@ -271,12 +274,14 @@ pub(crate) fn edit(id: &str, change: &Edit) -> Result<Edited> {
                 }
                 if started {
                     // Linking again says: the current version is the one the Task now works on.
-                    let current = work_items::by_id(&tree, &key(item)).ok_or_else(|| {
-                        Error::preflight(format!(
-                            "unreadable work item {}",
-                            domain::reference(*number)
-                        ))
-                    })?;
+                    let index = work_items::index(&tree);
+                    let current =
+                        work_items::by_id(&tree, &index, &key(item)).ok_or_else(|| {
+                            Error::preflight(format!(
+                                "unreadable work item {}",
+                                domain::reference(*number)
+                            ))
+                        })?;
                     let mut read = read_versions(&tree, id).map_err(refusal)?;
                     let before = read.items.insert(key(item), current.fields.version);
                     if known && before == Some(current.fields.version) {
