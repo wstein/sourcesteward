@@ -102,9 +102,11 @@ pub(super) fn run(a: WatchArgs, json: bool) -> Result<u8> {
     };
     let cwd = std::env::current_dir()?;
     let cwd = if a.workspace {
-        crate::repo::default_root(&cwd)
-            .or_else(|| crate::repo::top_level(&cwd))
-            .ok_or_else(|| Error::usage("no workspace root for --tasks"))?
+        let current = crate::repo::discover::discover(&cwd)
+            .ok_or_else(|| Error::usage("no current Git repository"))?;
+        let main = crate::repo::worktrees::main_work_tree(&current)
+            .ok_or_else(|| Error::usage("no main checkout for --workspace"))?;
+        crate::repo::topmost_superproject(&main)
     } else {
         cwd
     };

@@ -355,14 +355,14 @@ fn task_watch_workspace_keeps_each_repository_cursor_through_a_read_error() {
     assert!(
         first
             .iter()
-            .any(|e| e["kind"] == "task-snapshot" && e["repo"] == "repo"),
+            .any(|e| e["kind"] == "task-snapshot" && e["repo"] == "."),
         "{first:?}"
     );
     let root_task = repo.run(&["task", "create", "root before repair"]);
     let next = watch();
     assert!(
         next.iter()
-            .any(|e| e["repo"] == "repo" && e["details"]["task"] == root_task),
+            .any(|e| e["repo"] == "." && e["details"]["task"] == root_task),
         "{next:?}"
     );
     register_module(&repo, "module");
@@ -392,7 +392,7 @@ fn task_watch_workspace_keeps_each_repository_cursor_through_a_read_error() {
     assert!(
         broken
             .iter()
-            .any(|e| e["kind"] == "message-posted" && e["repo"] == "repo"),
+            .any(|e| e["kind"] == "message-posted" && e["repo"] == "."),
         "{broken:?}"
     );
     std::fs::rename(&parked, &module_git).unwrap();
@@ -559,7 +559,7 @@ fn task_watch_workspace_delivers_the_whole_batch_to_one_reader() {
             "{first}"
         );
         let mut expected = Vec::new();
-        for (dir, name) in [(&repo.0, "repo"), (&module, "module")] {
+        for (dir, name) in [(&repo.0, "."), (&module, "module")] {
             let item = repo
                 .cmd(&["task", "create", name, "--start", "--json"])
                 .current_dir(dir)
@@ -602,4 +602,131 @@ fn task_watch_workspace_delivers_the_whole_batch_to_one_reader() {
         }
         assert!(read().is_empty());
     }
+}
+
+#[test]
+fn task_watch_workspace_from_task_checkout_resumes_the_main_cursor() {
+    let repo = Repo::new();
+    let sub = task_module(&repo, "./", "module");
+    register_module(&repo, "module");
+    let id = repo.run(&["task", "create", "linked"]);
+    let info: serde_json::Value =
+        serde_json::from_str(&repo.run(&["task", "start", &id, "--json"])).unwrap();
+    let watch = |path: &std::path::Path, args: &[&str]| {
+        let out = repo
+            .cmd(&["watch", "--tasks", "--workspace", "--json"])
+            .current_dir(path)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert_eq!(watch(&repo.0, &["--once"]).lines().count(), 2);
+    assert!(repo
+        .cmd(&["message", "send", "--to", "reader", "-m", "module news"])
+        .current_dir(sub)
+        .output()
+        .unwrap()
+        .status
+        .success());
+    let events = watch(
+        std::path::Path::new(info["worktree"].as_str().unwrap()),
+        &["--until-event", "message-posted", "--timeout", "1s"],
+    );
+    assert_eq!(events.lines().count(), 1, "{events}");
+    assert!(events.contains("module news"));
+    assert!(watch(&repo.0, &["--once"]).is_empty());
+}
+
+#[test]
+fn task_watch_workspace_reports_removed_and_empty_modules() {
+    let repo = Repo::new();
+    let sub = task_module(&repo, "./", "module");
+    register_module(&repo, "module");
+    let watch = || repo.watch_tasks(&["--workspace", "--once"]);
+    assert_eq!(watch().len(), 2);
+    let away = repo.1.path().join("away");
+    for empty in [false, true] {
+        std::fs::rename(&sub, &away).unwrap();
+        if empty {
+            std::fs::create_dir(&sub).unwrap();
+        }
+        let missing = watch();
+        assert_eq!(missing.len(), 1, "{missing:?}");
+        assert_eq!(missing[0]["kind"], "watch-error");
+        assert_eq!(missing[0]["repo"], "module");
+        assert!(watch().is_empty());
+        if empty {
+            std::fs::remove_dir(&sub).unwrap();
+        }
+        std::fs::rename(&away, &sub).unwrap();
+        assert_eq!(watch()[0]["kind"], "watch-recovered");
+    }
+}
+
+#[test]
+fn task_watch_workspace_only_reports_changed_errors_until_recovery() {
+    let repo = Repo::new();
+    let sub = task_module(&repo, "./", "module");
+    let watch = || repo.watch_tasks(&["--workspace", "--once"]);
+    assert_eq!(watch().len(), 2);
+    assert!(watch().is_empty());
+    let mut child = repo
+        .cmd(&[
+            "watch",
+            "--tasks",
+            "--workspace",
+            "--stream",
+            "--max-idle",
+            "2s",
+            "--state-dir",
+        ])
+        .arg(repo.1.path().join("task-cursor"))
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    while child.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() > limit {
+            child.kill().unwrap();
+            panic!("repeated errors reset idle");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(child.wait_with_output().unwrap().stdout.is_empty());
+    std::fs::rename(&sub, repo.1.path().join("away")).unwrap();
+    assert_eq!(watch()[0]["kind"], "watch-error");
+    assert!(watch().is_empty());
+}
+
+#[test]
+fn task_watch_workspace_keeps_legacy_namesake_positions() {
+    let repo = Repo::new();
+    let source = Repo::new();
+    let sub = task_module(&repo, source.0.to_str().unwrap(), "repo");
+    register_module(&repo, "repo");
+    let watch = || repo.watch_tasks(&["--workspace", "--once"]);
+    assert_eq!(watch().len(), 2);
+    let path = repo.1.path().join("task-cursor/state.json");
+    let mut state: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let cursors = state["task_repos"].as_object_mut().unwrap();
+    let root = cursors.remove(".").unwrap();
+    let child = cursors.remove("repo").unwrap();
+    cursors.insert("repo".into(), root);
+    cursors.insert("./repo".into(), child);
+    std::fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+    for dir in [&repo.0, &sub] {
+        let out = repo
+            .cmd(&["message", "send", "--to", "reader", "-m", "after upgrade"])
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    let events = watch();
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert!(events.iter().all(|e| e["kind"] == "message-posted"));
+    assert!(watch().is_empty());
 }

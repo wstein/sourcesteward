@@ -92,6 +92,13 @@ impl State {
             }
             Details::Change(details) => return self.apply_change(details),
             Details::ReposChanged(_) => return self.apply_repos(ev),
+            Details::WatchError(error) if error.code == "task-read" => {
+                if let Some(repo) = &ev.repo {
+                    self.task_repos.entry(repo.clone()).or_default().error =
+                        Some(error.message.clone());
+                }
+                return self.apply_health(ev);
+            }
             Details::WatchError(_) | Details::WatchRecovered(_) | Details::WatchStalled(_) => {
                 return self.apply_health(ev)
             }

@@ -15,6 +15,8 @@ use std::collections::BTreeSet;
 pub(super) struct Progress {
     pub cursor: Option<Cursor>,
     pub messages: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 impl Progress {
@@ -61,28 +63,51 @@ pub(super) fn cycle(
     let time = format_utc(now);
     let mut events = Vec::new();
     let mut met = false;
-    // Discovery uses the basename for the root and root-relative paths
-    // for modules. Only a direct namesake can collide. Preserve the existing
-    // root key even if that module is added after the initial snapshot.
-    let root = repos
-        .first()
-        .map(|repo| repo.name.clone())
-        .unwrap_or_default();
+    // Before the root was ".", its basename was the key and a module
+    // of that name was escaped with "./". Keep both journal positions.
+    if !state.task_repos.contains_key(".") {
+        if let Some(root) = repos.first() {
+            for (old, new) in [
+                (root.name.clone(), ".".to_owned()),
+                (format!("./{}", root.name), root.name.clone()),
+            ] {
+                if let Some(progress) = state.task_repos.remove(&old) {
+                    state.task_repos.insert(new.clone(), progress);
+                }
+                if let Some(health) = state.health.remove(&old) {
+                    state.health.insert(new, health);
+                }
+            }
+        }
+    }
+    let mut missing = state.task_repos.keys().cloned().collect::<BTreeSet<_>>();
+    let mut polls = Vec::new();
     for repo in repos {
-        let name = if repo.path != config.repo && repo.name == root {
-            format!("./{}", repo.name)
+        let name = if repo.path == config.repo {
+            ".".to_owned()
         } else {
             repo.name
         };
-        let local = Config {
-            repo: repo.path,
-            workspace: false,
-            ..config.clone()
-        };
+        missing.remove(&name);
+        polls.push((name, Some(repo.path)));
+    }
+    polls.extend(missing.into_iter().map(|name| (name, None)));
+    for (name, checkout) in polls {
         let progress = state.task_repos.entry(name.clone()).or_default();
         let mut next = progress.clone();
+        let last_error = next.error.take();
         let health = state.health.get(&name).cloned().unwrap_or_default();
-        let result = read(&mut next, &local, now, until);
+        let result = match checkout {
+            Some(repo) => {
+                let local = Config {
+                    repo,
+                    workspace: false,
+                    ..config.clone()
+                };
+                read(&mut next, &local, now, until)
+            }
+            None => Err(format!("repository {name} is missing from the workspace")),
+        };
         let mut emit = |kind, key: &str, details| {
             let event = Event::new(
                 event_id(Some(&name), None, kind, key),
@@ -96,6 +121,10 @@ pub(super) fn cycle(
         };
         match result {
             Err(error) => {
+                let message = super::changes::clean(&error);
+                if health.error_open && last_error.as_ref() == Some(&message) {
+                    continue;
+                }
                 let code = "task-read";
                 let episode = health.episode.saturating_add(1);
                 let failures = health.failures.saturating_add(1);
@@ -105,7 +134,7 @@ pub(super) fn cycle(
                     Details::WatchError(WatchError {
                         repo: Some(name.clone()),
                         code: code.into(),
-                        message: super::changes::clean(&error),
+                        message,
                         failures,
                         retry_in_seconds: 0,
                     }),
