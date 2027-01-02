@@ -493,9 +493,27 @@ fn a_conflict_while_the_stash_is_put_back_is_an_autostash_conflict() {
         &["for-each-ref", "--format=%(refname)", "refs/stw/autostash"],
     );
     assert!(pin.starts_with("refs/stw/autostash/"), "{r}");
-    assert!(r["reason"].as_str().unwrap().contains(pin.trim()), "{r}");
+    // `edits restore` refuses on the new head: only the recovery command is named, and the pin once.
+    let reason = r["reason"].as_str().unwrap();
+    let recover = format!("stw change recover sync {}", pin.trim());
+    assert!(reason.contains(&recover), "{r}");
+    assert_eq!(reason.matches(pin.trim()).count(), 1, "{r}");
+    assert!(!reason.contains("edits restore"), "{r}");
+    assert_eq!(
+        edits(&d, &["restore", pin.trim()], 2)["error"]["code"],
+        "edits-conflict"
+    );
     assert!(d.w.git(&d.ws, &["stash", "list"]).is_empty());
     assert!(d.w.git(&d.ws, &["status", "--porcelain"]).is_empty());
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .fixture_env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", &d.w.home)
+        .current_dir(&d.ws)
+        .args(recover.split(' ').skip(1))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
     assert_eq!(
         d.w.git(&d.ws, &["show", &format!("{}:shared.txt", pin.trim())])
             .trim(),

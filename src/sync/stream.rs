@@ -270,7 +270,7 @@ impl Report {
             Ok(false) => update(root, pin, preview),
         };
         self.line(label, result);
-        match crate::change::edits::sync_pin_advice(root) {
+        match crate::change::edits::sync_pin_advice(root, "") {
             Ok(advice) => {
                 for line in advice {
                     println!("  {}", escape_untrusted(&line, usize::MAX).0);

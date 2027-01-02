@@ -215,7 +215,8 @@ pub fn sync_repo(r: &RepoRef, gh: Option<&Client>, o: &Opts) -> SyncRec {
         rec.reason = "cannot read repository state".into();
         rec.err = Some(e.to_string());
     }
-    let advice = match crate::change::edits::sync_pin_advice(&r.path) {
+    let said = format!("{} {}", rec.reason, rec.err.as_deref().unwrap_or_default());
+    let advice = match crate::change::edits::sync_pin_advice(&r.path, &said) {
         Ok(lines) => lines.join("; "),
         Err(_) => "could not inspect Preserved Edits; run stw edits list".into(),
     };

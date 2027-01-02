@@ -248,11 +248,11 @@ pub fn apply(r: &RepoRef, facts: &HeadFacts, autostash: bool, run: &RunId) -> Ou
         }
     };
     if let Some(pin) = pin {
-        let hint = pin.hint();
+        let (hint, conflict) = (pin.hint(), pin.conflict_hint());
         if !destination.is_some_and(|id| pin.resume(&branch, id)) {
             if o.result == "rebased" {
                 o.result = "autostash-conflict";
-                o.reason = hint;
+                o.reason = conflict;
             } else if let Some(err) = &mut o.err {
                 *err = format!("{}; {hint}", err.trim_end_matches("; nothing was changed"));
             } else {

@@ -678,6 +678,14 @@ impl SyncPin<'_> {
         )
     }
 
+    /// For edits that conflict with the new head, where `edits restore` refuses.
+    pub(crate) fn conflict_hint(&self) -> String {
+        format!(
+            "local edits conflict with the new head and are kept. Run {}",
+            super::edits::recover_hint(&self.ctx.top, &self.backup.name)
+        )
+    }
+
     pub(crate) fn resume(mut self, branch: &str, head: ObjectId) -> bool {
         // Sync still catches signals here. ApplyStash runs in its own process group.
         if !crate::status::head_facts(&self.ctx.repo)

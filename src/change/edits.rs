@@ -34,15 +34,24 @@ enum Action {
 
 /// Run the suggested command from the superproject root even for a submodule pin.
 pub(crate) fn restore_hint(path: &Path, name: &str, preview: bool) -> String {
-    let unverified = owner(name).filter(|id| linked_unverified(id));
-    let mut command = if let Some(id) = unverified {
-        format!("stw change recover {id} {name}")
-    } else {
-        format!("stw edits restore {name}")
-    };
-    if preview && unverified.is_none() {
+    if owner(name).is_some_and(linked_unverified) {
+        return recover_hint(path, name);
+    }
+    let mut command = format!("stw edits restore {name}");
+    if preview {
         command.push_str(" --dry-run");
     }
+    from_here(path, command)
+}
+
+/// The command that puts the saved edits into a recovery worktree of their own: it also works where they conflict.
+pub(crate) fn recover_hint(path: &Path, name: &str) -> String {
+    let id = owner(name).unwrap_or("sync");
+    from_here(path, format!("stw change recover {id} {name}"))
+}
+
+/// `command` for the repository at `path`, as typed in the current directory.
+fn from_here(path: &Path, command: String) -> String {
     let cwd = std::env::current_dir().unwrap_or_default();
     if crate::repo::top_level(&cwd).as_deref() == Some(path) {
         return command;
@@ -219,10 +228,12 @@ pub(crate) fn sync_pins(dir: &Path) -> std::result::Result<Vec<String>, String> 
         .collect())
 }
 
-pub(crate) fn sync_pin_advice(dir: &Path) -> std::result::Result<Vec<String>, String> {
+/// Advice for the pins that `said` does not name already.
+pub(crate) fn sync_pin_advice(dir: &Path, said: &str) -> std::result::Result<Vec<String>, String> {
     let pins = sync_pins(dir)?;
     Ok(pins
         .into_iter()
+        .filter(|pin| !said.contains(pin.as_str()))
         .map(|pin| {
             if let Some(id) = owner(&pin).filter(|id| linked_unverified(id)) {
                 format!("Preserved Edits at {pin}; origin unverified; run stw edits list, then stw change recover {id} {pin}")
