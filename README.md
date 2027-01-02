@@ -39,8 +39,8 @@ Holtwerk and Steenwerk are internal development codenames, not product versions.
 | Status | Workflow |
 | --- | --- |
 | Legacy, not recommended · Holtwerk | v0.5.0–v0.7.0 are retained for historical reference. The last of these used Changes and patch sets. |
-| In development on `main` · Steenwerk | Register a Stream, pull updates, create and start a Task, commit changes, finish and save a Revision, and inspect Tasks in the browser. |
-| Planned | Review a Revision and land the Task, alone or with others in a Topic. |
+| In development on `main` · Steenwerk | Register a Stream, pull updates, create and start a Task, commit changes, finish and save a Revision, review the saved Revision, land the reviewed Task, and inspect Tasks in the browser. |
+| Planned | Land Tasks together in a Topic. |
 
 [Quick Start](#quick-start) · [Installation](#installation) · [Examples](docs/examples.md)
 
@@ -127,7 +127,7 @@ stw review start "$REV"                               # on main
 stw review finish --clear -m "Tested empty input"     # on main
 
 # Coordinator
-stw land "$TASK"                                      # planned
+stw land "$TASK"                                      # on main
 ```
 
 Here `REV` is the saved Revision reference and `TASK` is the Task ID.
@@ -184,7 +184,7 @@ The [examples](docs/examples.md) use `stw` as shorthand for the path to this exe
 
 | Guide | Covers |
 | --- | --- |
-| [The stw working model](docs/working-model.md) | Tasks on `main` (`stw task land` refuses every Task until it uses their reviews) and the earlier Change workflow |
+| [The stw working model](docs/working-model.md) | Tasks on `main`, reviewed Task landing, and the earlier Change workflow |
 | [Compare work](docs/diff.md) | Task, Revision, Record and worktree comparisons with Git-compatible patches |
 | [Glossary](docs/glossary.md) | The terms of `stw`, one or two sentences each |
 | [Worktrees and handoff](docs/worktrees-and-handoff.md) | Absorb, restack conflicts, rebase proof, checkpoints, and committing selected changes |
