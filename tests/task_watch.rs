@@ -158,6 +158,53 @@ fn task_watch_rejects_another_reader_before_printing_pending_events() {
 }
 
 #[test]
+fn task_watch_distinguishes_a_module_named_like_the_workspace_root() {
+    let repo = Repo::new();
+    let source = Repo::new();
+    let sub = task_module(&repo, source.0.to_str().unwrap(), "repo");
+    register_module(&repo, "repo");
+    let watch = || repo.watch_tasks(&["--workspace", "--for", "reader", "--once"]);
+    let first = watch();
+    assert_eq!(first.len(), 2, "{first:?}");
+    assert!(
+        first.iter().all(|e| e["kind"] == "task-snapshot"),
+        "{first:?}"
+    );
+    assert_ne!(first[0]["repo"], first[1]["repo"]);
+    assert_ne!(first[0]["id"], first[1]["id"]);
+    let admin = sub.join(".git");
+    let saved = sub.join("unavailable");
+    std::fs::rename(&admin, &saved).unwrap();
+    std::fs::write(&admin, "gitdir: missing\n").unwrap();
+    let errors = watch();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0]["repo"], first[1]["repo"]);
+    assert_eq!(errors[0]["kind"], "watch-error");
+    std::fs::rename(&saved, &admin).unwrap();
+    let recovery = watch();
+    assert_eq!(recovery.len(), 1, "{recovery:?}");
+    assert_eq!(recovery[0]["repo"], first[1]["repo"]);
+    assert_eq!(recovery[0]["kind"], "watch-recovered");
+    for (path, text) in [(&repo.0, "root body"), (&sub, "child body")] {
+        let out = repo
+            .cmd(&["message", "send", "--to", "reader", "-m", text])
+            .current_dir(path)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    let events = watch();
+    assert_eq!(events.len(), 2, "{events:?}");
+    for (i, text) in ["root body", "child body"].iter().enumerate() {
+        assert_eq!(events[i]["repo"], first[i]["repo"]);
+        assert_eq!(events[i]["details"]["detail"]["text"], *text);
+    }
+    assert!(watch().is_empty());
+    std::fs::remove_file(repo.1.path().join("task-cursor/state.json")).unwrap();
+    assert!(watch().is_empty());
+}
+
+#[test]
 fn task_watch_reports_new_messages_once_and_waits_for_a_task_message() {
     let repo = Repo::new();
     let task = repo.run(&["task", "create", "delivery"]);
@@ -262,31 +309,25 @@ fn task_watch_for_keeps_own_finish_and_addressed_messages_only() {
         .success());
 }
 
-fn task_workspace(repo: &Repo) -> std::path::PathBuf {
+fn task_module(repo: &Repo, source: &str, name: &str) -> std::path::PathBuf {
     repo.git(&[
         "-c",
         "protocol.file.allow=always",
         "submodule",
         "add",
-        "./",
-        "module",
+        source,
+        name,
     ]);
     repo.git(&["commit", "-m", "workspace"]);
-    repo.git(&["-C", "module", "config", "user.name", "Example"]);
-    repo.git(&[
-        "-C",
-        "module",
-        "config",
-        "user.email",
-        "example@example.test",
-    ]);
-    repo.0.join("module")
+    repo.git(&["-C", name, "config", "user.name", "Example"]);
+    repo.git(&["-C", name, "config", "user.email", "example@example.test"]);
+    repo.0.join(name)
 }
 
-fn register_module(repo: &Repo) {
+fn register_module(repo: &Repo, name: &str) {
     repo.git(&[
         "-C",
-        "module",
+        name,
         "fetch",
         "origin",
         "refs/stw/v2/state:refs/stw/v2/state",
@@ -296,7 +337,7 @@ fn register_module(repo: &Repo) {
 #[test]
 fn task_watch_workspace_keeps_each_repository_cursor_through_a_read_error() {
     let repo = Repo::new();
-    let sub = task_workspace(&repo);
+    let sub = task_module(&repo, "./", "module");
     let in_sub = |args: &[&str]| {
         let out = repo.cmd(args).current_dir(&sub).output().unwrap();
         assert!(out.status.success(), "{out:?}");
@@ -324,7 +365,7 @@ fn task_watch_workspace_keeps_each_repository_cursor_through_a_read_error() {
             .any(|e| e["repo"] == "repo" && e["details"]["task"] == root_task),
         "{next:?}"
     );
-    register_module(&repo);
+    register_module(&repo, "module");
     assert!(watch()
         .iter()
         .any(|e| e["kind"] == "task-snapshot" && e["repo"] == "module"));
@@ -486,8 +527,8 @@ fn task_watch_waits_for_existing_and_live_messages_and_resumes_after_a_stop() {
 #[test]
 fn task_watch_workspace_delivers_the_whole_batch_to_one_reader() {
     let repo = Repo::new();
-    let module = task_workspace(&repo);
-    register_module(&repo);
+    let module = task_module(&repo, "./", "module");
+    register_module(&repo, "module");
     for mode in ["--json", "--human"] {
         let agent = format!("reader{}", &mode[2..]);
         let read = || {

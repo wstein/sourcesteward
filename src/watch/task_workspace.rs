@@ -61,8 +61,19 @@ pub(super) fn cycle(
     let time = format_utc(now);
     let mut events = Vec::new();
     let mut met = false;
+    // Discovery uses the basename for the root and root-relative paths
+    // for modules. Only a direct namesake can collide. Preserve the existing
+    // root key even if that module is added after the initial snapshot.
+    let root = repos
+        .first()
+        .map(|repo| repo.name.clone())
+        .unwrap_or_default();
     for repo in repos {
-        let name = repo.name;
+        let name = if repo.path != config.repo && repo.name == root {
+            format!("./{}", repo.name)
+        } else {
+            repo.name
+        };
         let local = Config {
             repo: repo.path,
             workspace: false,
