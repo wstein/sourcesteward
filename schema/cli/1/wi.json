@@ -111,6 +111,39 @@
         "current_version": {
           "type": "integer",
           "minimum": 1
+        },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "planned",
+                  "active",
+                  "finished",
+                  "landed",
+                  "abandoned",
+                  "unreadable"
+                ]
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "title"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
@@ -124,7 +157,8 @@
         "actor",
         "at",
         "description",
-        "current_version"
+        "current_version",
+        "tasks"
       ],
       "additionalProperties": false
     },

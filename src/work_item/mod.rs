@@ -1,6 +1,7 @@
 //! `stw wi`: the work items of a repository.
 pub(crate) mod domain;
 use crate::error::{Error, Result};
+use crate::task_storage::store::read;
 use crate::task_storage::store::work_items::{self as store, Change, Item, New};
 use domain::{Kind, Priority, State};
 use serde_json::{json, Value};
@@ -223,7 +224,21 @@ fn show(number: u32, wanted: Option<u64>) -> Result<Done> {
             let _ = writeln!(text, "{}", shown(line));
         }
     }
+    let tasks = tasks(&item.fields.id)?;
+    if !tasks.is_empty() {
+        text.push_str("\nTasks:\n");
+        for task in &tasks {
+            let _ = writeln!(
+                text,
+                "  {}  {}  {}",
+                task["id"].as_str().unwrap_or_default(),
+                task["state"].as_str().unwrap_or_default(),
+                shown(task["title"].as_str().unwrap_or("?"))
+            );
+        }
+    }
     let mut value = fields(&item);
+    value["tasks"] = json!(tasks);
     value["description"] = json!(item.description);
     value["current_version"] = json!(current);
     Ok(Done {
@@ -231,6 +246,35 @@ fn show(number: u32, wanted: Option<u64>) -> Result<Done> {
         json: json!({"outcome":"shown", "writes":[], "work_item":value}),
         text,
     })
+}
+
+/// The Tasks of this repository that link the item with this ID.
+fn tasks(id: &str) -> Result<Vec<Value>> {
+    let cwd = std::env::current_dir()?;
+    let Some(view) = read::tasks(&cwd)? else {
+        return Ok(Vec::new());
+    };
+    let details = read::details(&view, None);
+    Ok(view
+        .tasks
+        .iter()
+        .filter(|task| {
+            details
+                .get(&task.id)
+                .is_some_and(|details| details.items.iter().any(|item| item.id == id))
+        })
+        .map(|task| {
+            let state = match task.state {
+                read::State::Created => "planned",
+                read::State::Active | read::State::Elsewhere => "active",
+                read::State::Finished => "finished",
+                read::State::Landed => "landed",
+                read::State::Abandoned => "abandoned",
+                read::State::Unknown => "unreadable",
+            };
+            json!({"id":task.id, "state":state, "title":task.title})
+        })
+        .collect())
 }
 
 fn list(all: bool) -> Result<Done> {
