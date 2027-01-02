@@ -7721,6 +7721,69 @@ fn assert_outsider(f: &Fixture, revision: &str) -> serde_json::Value {
     vote
 }
 
+/// A Task of `second` that takes the fixture Record over with plain Git.
+fn taken_with_git(how: &str) {
+    let f = Fixture::saved();
+    let (_, tree) = started_by(&f, "second");
+    match how {
+        "pick" => {
+            f.git(&tree, &["cherry-pick", &f.head]);
+        }
+        "pick-then-changed" => {
+            f.git(&tree, &["cherry-pick", "-x", &f.head]);
+            std::fs::write(tree.join("README.md"), "after, changed\n").unwrap();
+            f.git(&tree, &["commit", "--amend", "--no-edit", "-a"]);
+        }
+        "am" => {
+            let patch = f.git(&f.root, &["format-patch", "-1", "--stdout", &f.head]);
+            let file = f._dir.path().join("record.patch");
+            std::fs::write(&file, patch + "\n").unwrap();
+            f.git(&tree, &["am", file.to_str().unwrap()]);
+        }
+        _ => unreachable!(),
+    }
+    let revision = saved_by(&f, "second", &tree);
+    assert_contributor(&f, "author", &revision);
+    assert_outsider(&f, &revision);
+    // a later copy keeps the notice about Git Records
+    let (_, third) = started_by(&f, "third");
+    let head = f.git(&tree, &["rev-parse", "HEAD"]);
+    f.run(&third, "third", &["record", "copy", &head]);
+    let copied = saved_by(&f, "third", &third);
+    let vote = assert_contributor(&f, "author", &copied);
+    assert!(
+        vote["warnings"].to_string().contains("Git Records"),
+        "{vote}"
+    );
+}
+
+#[test]
+fn a_cherry_picked_record_counts_its_holders() {
+    taken_with_git("pick");
+}
+
+#[test]
+fn a_named_cherry_pick_counts_its_holders_after_a_change() {
+    taken_with_git("pick-then-changed");
+}
+
+#[test]
+fn an_applied_patch_counts_the_holders_of_the_record() {
+    taken_with_git("am");
+}
+
+#[test]
+fn own_git_work_stays_independent_of_other_tasks() {
+    let f = Fixture::saved();
+    let (_, tree) = started_by(&f, "second");
+    std::fs::write(tree.join("own.txt"), "own\n").unwrap();
+    f.git(&tree, &["add", "--", "own.txt"]);
+    f.git(&tree, &["commit", "-m", "own work"]);
+    let revision = saved_by(&f, "second", &tree);
+    let vote = clear_by(&f, "author", &revision);
+    assert_eq!(vote["independent"], true, "{vote}");
+}
+
 /// The chain of copies is followed, and other copies in a source Task do not hide it.
 #[test]
 fn a_copy_of_a_copy_counts_both_holders() {
@@ -7752,6 +7815,66 @@ fn an_unrelated_copy_in_a_source_task_leaves_others_independent() {
     let vote = clear_by(&f, "author", &revision);
     assert_eq!(vote["independent"], true, "{vote}");
     assert_outsider(&f, &revision);
+}
+
+fn git_commit_file(f: &Fixture, tree: &Path, file: &str, text: &str, message: &str) {
+    std::fs::write(tree.join(file), text).unwrap();
+    f.git(tree, &["add", "--", file]);
+    f.git(tree, &["commit", "-m", message]);
+}
+
+/// The writer is registered only after the Task that took the change over.
+#[test]
+fn a_record_registered_later_counts_its_holders_when_read() {
+    let f = Fixture::saved();
+    let (_, writer) = started_by(&f, "writer");
+    let (_, second) = started_by(&f, "second");
+    git_commit_file(&f, &writer, "shared.txt", "shared\n", "the change");
+    let written = f.git(&writer, &["rev-parse", "HEAD"]);
+    f.git(&second, &["cherry-pick", &written]);
+    let revision = saved_by(&f, "second", &second);
+    let vote = clear_by(&f, "writer", &revision);
+    assert_eq!(vote["independent"], true, "{vote}");
+    saved_by(&f, "writer", &writer);
+    let vote = assert_contributor(&f, "writer", &revision);
+    let warnings = vote["warnings"].to_string();
+    assert!(
+        warnings.contains("repeats Record") && warnings.contains("of Task"),
+        "{vote}"
+    );
+    assert_outsider(&f, &revision);
+}
+
+#[test]
+fn every_named_source_of_a_combined_record_counts() {
+    let f = Fixture::saved();
+    let (_, helper) = started_by(&f, "helper");
+    git_commit_file(&f, &helper, "helped.txt", "helped\n", "helped");
+    let helped = f.git(&helper, &["rev-parse", "HEAD"]);
+    saved_by(&f, "helper", &helper);
+    let (_, second) = started_by(&f, "second");
+    let message = format!(
+        "combined\n\n(cherry picked from commit {})\n    (cherry picked from commit {helped})",
+        f.head
+    );
+    git_commit_file(&f, &second, "combined.txt", "both\n", &message);
+    let revision = saved_by(&f, "second", &second);
+    assert_contributor(&f, "author", &revision);
+    assert_contributor(&f, "helper", &revision);
+    assert_outsider(&f, &revision);
+}
+
+#[test]
+fn empty_records_do_not_match_each_other() {
+    let f = Fixture::saved();
+    let (_, writer) = started_by(&f, "writer");
+    f.git(&writer, &["commit", "--allow-empty", "-m", "empty"]);
+    saved_by(&f, "writer", &writer);
+    let (_, second) = started_by(&f, "second");
+    f.git(&second, &["commit", "--allow-empty", "-m", "also empty"]);
+    let revision = saved_by(&f, "second", &second);
+    let vote = clear_by(&f, "writer", &revision);
+    assert_eq!(vote["independent"], true, "{vote}");
 }
 
 #[test]

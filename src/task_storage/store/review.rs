@@ -1,6 +1,7 @@
 //! Private review subjects are resolved only from an immutable saved occurrence.
 use super::*;
 use crate::task_storage::{Actor, Manifest, Number, Occurrence, Oid, RevisionRef, Task};
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -1730,6 +1731,16 @@ fn task_origins(
 struct Authorship {
     actors: BTreeSet<String>,
     git_reconciled: bool,
+    matched: Vec<Match>,
+}
+
+/// A Record that repeats one of another Task, and who counts because of it.
+#[derive(Clone)]
+struct Match {
+    record: String,
+    other: String,
+    task: String,
+    actors: BTreeSet<String>,
 }
 
 /// Read all holders and Finish actors from the first-parent State history.
@@ -1859,6 +1870,8 @@ struct TaskIdentity<'a> {
 /// One pass over the State history up to one tip: where each Record and
 /// copy origin first appears.
 struct Index {
+    /// Patch ID to the Records that have it; read on the first comparison.
+    patches: OnceCell<BTreeMap<gix::ObjectId, Vec<Oid>>>,
     /// Oldest first.
     states: Vec<gix::ObjectId>,
     tasks: BTreeMap<String, (Id, Id)>,
@@ -1885,6 +1898,7 @@ impl Index {
         }
         states.reverse();
         let mut index = Self {
+            patches: OnceCell::new(),
             states,
             tasks: BTreeMap::new(),
             records: BTreeMap::new(),
@@ -2091,7 +2105,7 @@ impl Sources<'_> {
                 .source(name, record_id(source)?, position, at)
                 .map_err(|error| Error::repository(format!("copy from {source}: {error}")));
         }
-        Ok(())
+        self.matching(name, record)
     }
 
     /// The source of a recorded copy, with the proof that the Claim of its Task
@@ -2195,6 +2209,82 @@ impl Sources<'_> {
         self.holders(name, position)?;
         self.taken_from(name, source, at)
     }
+
+    /// A Record without a recorded origin that repeats a Record of another Task
+    /// counts that Task's holders as contributors, whichever Task had it first.
+    /// A `cherry picked from` line counts the holders of the named commit.
+    fn matching(&mut self, name: &str, record: Oid) -> Result<()> {
+        let index = self.index.clone();
+        if index.patches.get().is_none() {
+            let mut patches: BTreeMap<gix::ObjectId, Vec<Oid>> = BTreeMap::new();
+            for known in index.records.keys() {
+                if let Some(patch) = patch_of(self.repo, *known)? {
+                    patches.entry(patch).or_default().push(*known);
+                }
+            }
+            let _ = index.patches.set(patches);
+        }
+        let patch = patch_of(self.repo, record)?;
+        let mut same: Vec<(Oid, bool)> = patch
+            .and_then(|patch| index.patches.get()?.get(&patch))
+            .into_iter()
+            .flatten()
+            .map(|other| (*other, false))
+            .collect();
+        let commit = self.repo.find_commit(object_id(record)?).map_err(failure)?;
+        let message = commit.message_raw().map_err(failure)?.to_string();
+        for line in message.lines() {
+            let named = line
+                .trim()
+                .strip_prefix("(cherry picked from commit ")
+                .and_then(|rest| rest.strip_suffix(')'))
+                .and_then(|hex| gix::ObjectId::from_hex(hex.as_bytes()).ok());
+            if let Some(named) = named {
+                same.push((record_id(named)?, true));
+            }
+        }
+        for (other, named) in same {
+            let holding: Vec<String> = index
+                .records
+                .get(&other)
+                .into_iter()
+                .flatten()
+                .map(|(task, _)| task.clone())
+                .filter(|task| task != name)
+                .collect();
+            for task in holding {
+                // a Task that provably took the change over did not write it
+                if !named && self.took_over(&task, other, patch)? {
+                    continue;
+                }
+                let now = index.states.len() - 1;
+                let holders = self.task_holders_at(&task, now)?;
+                self.found.matched.push(Match {
+                    record: record.hex(),
+                    other: other.hex(),
+                    task: task.clone(),
+                    actors: holders.actors.clone(),
+                });
+                self.found.actors.extend(holders.actors);
+                self.found.git_reconciled |= holders.git_reconciled;
+                self.taken_from(&task, other, now)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn took_over(&self, task: &str, record: Oid, patch: Option<gix::ObjectId>) -> Result<bool> {
+        if self.index.origins.contains_key(&(task.to_owned(), record)) {
+            return Ok(true);
+        }
+        Ok(false)
+    }
+}
+
+fn patch_of(repo: &gix::Repository, record: Oid) -> Result<Option<gix::ObjectId>> {
+    crate::patch_id::commit_patch_id(repo, object_id(record)?).map_err(|error| {
+        Error::repository(format!("cannot compare Record {}: {error}", record.hex()))
+    })
 }
 
 /// Derive Task holders and the contributors of what it took over from one pinned State.
@@ -2286,14 +2376,28 @@ fn reviewer_independence(
     saved: &Subject,
     state: gix::ObjectId,
     actor: &str,
-) -> (Option<bool>, Option<String>, bool) {
+) -> (Option<bool>, Option<String>, Vec<String>) {
     match recorded_authors(repo, saved, state) {
-        Ok(authors) => (
-            Some(!authors.actors.contains(actor)),
-            None,
-            authors.git_reconciled,
-        ),
-        Err(error) => (None, Some(error.to_string()), false),
+        Ok(authors) => {
+            let mut notes = Vec::new();
+            if authors.git_reconciled {
+                notes.push(git_reconciled_notice());
+            }
+            notes.extend(
+                authors
+                    .matched
+                    .iter()
+                    .filter(|found| found.actors.contains(actor))
+                    .map(|found| {
+                        format!(
+                            "Record {} repeats Record {} of Task {}, so its holders count as contributors",
+                            found.record, found.other, found.task
+                        )
+                    }),
+            );
+            (Some(!authors.actors.contains(actor)), None, notes)
+        }
+        Err(error) => (None, Some(error.to_string()), Vec::new()),
     }
 }
 
@@ -2410,12 +2514,10 @@ pub(crate) fn finish(
                     .map_err(failure)?
                     .ok_or_else(|| Error::preflight("run stw init first"))?;
                 let saved = subject_at(repo, &reference, Some(state))?;
-                let (independent, reason, git_reconciled) =
+                let (independent, reason, notes) =
                     reviewer_independence(repo, &saved, state, actor);
                 let mut warnings = target_warnings(repo, &saved)?;
-                if git_reconciled {
-                    warnings.push(git_reconciled_notice());
-                }
+                warnings.extend(notes);
                 if let Some(warning) = independence_warning(value, independent, reason.as_deref()) {
                     warnings.push(warning);
                 }
@@ -2514,11 +2616,9 @@ pub(crate) fn finish(
                 return Err(Error::preflight("an open blocking finding prevents CLEAR"));
             }
         }
-        let (independent, independence_reason, git_reconciled) =
+        let (independent, independence_reason, notes) =
             reviewer_independence(repo, &subject, state, actor);
-        if git_reconciled {
-            warnings.push(git_reconciled_notice());
-        }
+        warnings.extend(notes);
         if let Some(warning) =
             independence_warning(value, independent, independence_reason.as_deref())
         {
