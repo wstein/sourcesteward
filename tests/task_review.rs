@@ -3416,7 +3416,7 @@ fn v10a_failed_vote_append_keeps_the_review_checkout() {
     assert!(
         report["error"]
             .as_str()
-            .is_some_and(|error| error.contains("Could not prepare reference edit")
+            .is_some_and(|error| error.contains("review history is locked")
                 && error.contains(&f.review_ref())),
         "{report}"
     );

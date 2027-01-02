@@ -1321,16 +1321,50 @@ fn append_with_limit(
     let expected = old.map_or(PreviousValue::MustNotExist, |id| {
         PreviousValue::MustExistAndMatch(id.into())
     });
-    match repo.reference(
-        refname.as_str(),
-        commit.id,
-        expected,
-        "Record private review event",
-    ) {
-        Ok(_) => Ok(true),
+    match publish_event(repo, &refname, commit.id, expected) {
+        Ok(()) => Ok(true),
         Err(_) if task_tip(repo, &task)? != old => Ok(false),
-        Err(error) => Err(failure(error)),
+        Err(error) => Err(error),
     }
+}
+
+/// How long to wait for another writer of the same review history.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Move the history ref, waiting for another writer to release its lock.
+fn publish_event(
+    repo: &gix::Repository,
+    refname: &str,
+    new: gix::ObjectId,
+    expected: PreviousValue,
+) -> Result<()> {
+    use gix::refs::transaction::{Change, LogChange, RefEdit, RefLog};
+    let edit = RefEdit {
+        name: refname.try_into().map_err(failure)?,
+        deref: false,
+        change: Change::Update {
+            log: LogChange {
+                mode: RefLog::AndReference,
+                force_create_reflog: false,
+                message: "Record private review event".into(),
+            },
+            expected,
+            new: gix::refs::Target::Object(new),
+        },
+    };
+    let lock = gix::lock::acquire::Fail::AfterDurationWithBackoff(LOCK_WAIT);
+    let committer = repo.committer().transpose().map_err(failure)?;
+    repo.refs
+        .transaction()
+        .prepare([edit], lock, lock)
+        .map_err(|error| {
+            Error::repository(format!(
+                "the private review history is locked; retry, and if no writer is running remove {refname}.lock: {error}"
+            ))
+        })?
+        .commit(committer)
+        .map_err(failure)?;
+    Ok(())
 }
 
 /// Read the Task's private history only after verifying every referenced saved subject.
