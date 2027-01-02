@@ -737,6 +737,37 @@ fn a_finish_killed_after_its_publication_is_cleared_by_the_reopen() {
 }
 
 #[test]
+#[cfg(debug_assertions)]
+fn a_save_holds_the_task_until_it_is_done() {
+    let repo = Repo::new();
+    let task = repo.start();
+    task.record("one");
+    task.ok(&["task", "finish"]);
+    let gate = repo.temp.path().join("gate");
+    std::fs::create_dir(&gate).unwrap();
+    let save = stw(&repo.main, "author", &["task", "save", &task.id])
+        .env("STW_TEST_SAVE_GATE", &gate)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !gate.join(format!("{}.ready", task.id)).exists() {
+        assert!(std::time::Instant::now() < until);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    repo.refused(
+        &["task", "reopen", &task.id],
+        "another stw command is changing",
+    );
+    std::fs::write(gate.join("release"), "").unwrap();
+    let out = save.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    repo.ok(&["task", "reopen", &task.id]);
+    task.record("two");
+}
+
+#[test]
 fn the_named_checkout_folder_is_the_one_of_a_start_in_a_submodule_too() {
     let outer = Repo::new();
     let source = outer.temp.path().join("source");

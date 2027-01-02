@@ -148,6 +148,22 @@ pub(crate) fn test_gate(variable: &str, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Hold the lock of one Task, which every command that writes an active or finished Task takes. Waits a while:
+/// the commands that finish or save are quick.
+pub(crate) fn lock_task(cwd: &Path, id: &str) -> Result<impl Sized> {
+    let ctx = Ctx::open(cwd).map_err(|e| Error::preflight(e.message))?;
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        match ctx.lock(id) {
+            Ok(lock) => return Ok(lock),
+            Err(refused) if std::time::Instant::now() >= until => {
+                return Err(Error::preflight(refused.message))
+            }
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
+    }
+}
+
 /// Clear only a finished Task's verified stale local locks, if its checkout is present here.
 pub(crate) fn recover_finished(repo: &gix::Repository, id: &str, generation: &str) -> Result<()> {
     let Some(top) = crate::task::checkout::local(repo, id, generation) else {

@@ -426,6 +426,8 @@ pub(crate) fn save(id: &str) -> Result<String> {
         return Err(Error::preflight("set STW_ACTOR to save a Task"));
     }
     let repo = open()?;
+    // A reopen binds the checkout again: this save, which removes the binding of the finish, must not cross it.
+    let _lock = crate::change::native_task::lock_task(&std::env::current_dir()?, id)?;
     let mut original: Option<(Vec<u8>, Vec<u8>, Vec<u8>)> = None;
     for attempt in 0..32 {
         let old = snapshot(&repo)
