@@ -1745,9 +1745,10 @@ fn assert_shared_clear_case(actor: &str, withdrawn: bool, expected: bool, missin
         assert_eq!(cli, data, "{out:?}");
         assert_eq!(out.status.success(), expected, "{out:?}");
     }
-    let text = r.as_actor("observer", &["review", "check", &revision]);
+    let text = r.as_actor("observer", &["review", "check", &done.id]);
     assert_eq!(text.status.success(), expected, "{text:?}");
     let rendered = String::from_utf8_lossy(&text.stdout);
+    assert!(rendered.contains(&revision), "{text:?}");
     assert!(
         rendered.contains(if expected {
             "Review requirements fulfilled"

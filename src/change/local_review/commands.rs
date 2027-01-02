@@ -493,7 +493,11 @@ impl Command {
                             serde_json::to_string(&check).expect("review check is serializable")
                         );
                     } else if check.approved {
-                        println!("Review requirements fulfilled for {reference}");
+                        println!(
+                            "Review requirements fulfilled for {}/{}",
+                            check.task,
+                            check.revision.expect("approved check has a Revision")
+                        );
                     } else {
                         for missing in &check.missing {
                             println!(
