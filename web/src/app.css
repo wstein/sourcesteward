@@ -284,7 +284,23 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 .record-graph.rail { position: absolute; top: 0; left: var(--time); overflow: visible; background: none; pointer-events: none; }
 .rail-hit { fill: transparent; pointer-events: auto; cursor: pointer; }
 .rail [data-of] path, .rail path[data-of] { transition: opacity .1s; }
-.rail [data-dim] { opacity: .18; }
+.rail [data-dim] { opacity: .5; }
+/* From a sign to its row: round dots, unlike the dashes of a base that is not shown. */
+.record-graph.rail path.rail-guide { fill: none; stroke-width: 1.5; stroke-dasharray: 0 4; stroke-linecap: round; }
+.record-graph.rail path.rail-guide[data-lit] { stroke-width: 2.5; }
+.side-change[data-series][data-lit] { --row-bg: color-mix(in srgb, var(--series-color) 16%, var(--card)); }
+/* In the lists a Task ID is text in the colour of its Task, dark enough to read on every tint; no chip. */
+:is(.log, .records, .side-item) .change-id[data-series] {
+  border: 0; background: none; padding-inline: 0; text-align: start; font-weight: 700;
+  color: color-mix(in srgb, var(--series-color) 65%, var(--ink));
+}
+.change-id[data-series][data-abandoned] { text-decoration: line-through; }
+@media (forced-colors: active) {
+  /* Ahead of the rule of the series colour, which comes later in this sheet. */
+  .log-rows .log-row::before { forced-color-adjust: none; background: CanvasText; }
+  .log-row[data-lit], .side-change[data-lit] { outline: 2px solid Highlight; outline-offset: -2px; }
+  :is(.log, .records, .side-item) .change-id[data-series] { color: CanvasText; }
+}
 .record-graph.rail path.rail-line[data-lit] { stroke-width: 2.5; }
 .record-graph.rail path.rail-open, .record-legend path.rail-open { stroke-dasharray: 2 3; }
 .record-legend path.rail-open { fill: none; stroke: var(--muted); stroke-width: 1.5; }
@@ -308,13 +324,18 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 /* The time stands before the lined and tinted part of a row. */
 .log-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: 1.9rem; white-space: nowrap; background: linear-gradient(var(--line), var(--line)) right bottom / calc(100% - var(--col-time)) 1px no-repeat, linear-gradient(to right, transparent var(--col-time), var(--series-rest) 0); }
 .log-row:hover, .log-row:focus-within { background: linear-gradient(var(--line), var(--line)) right bottom / calc(100% - var(--col-time)) 1px no-repeat, linear-gradient(to right, transparent var(--col-time), var(--series-hover) 0); }
+/* Where the tint of a row begins stands a bar in the colour of its Task. The stressed row is tinted from its time on. */
+.log-row { position: relative; }
+.log-row::before { content: ""; position: absolute; inset-block: 0 1px; inset-inline-start: var(--col-time); width: 3px; background: var(--series-color); }
+.log-row[data-lit] { background: linear-gradient(var(--line), var(--line)) right bottom / calc(100% - var(--col-time)) 1px no-repeat, var(--series-selected); }
 .log-row > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .log-time { color: var(--muted); font-size: .8rem; }
 .log-row > :not(.log-time) { padding-inline-start: .35rem; }
 .log-head { display: flex; align-items: center; gap: .5rem; }
 .log-record { display: flex; align-items: center; flex: none; min-width: 7ch; padding: 0; font: .82rem ui-monospace, monospace; color: var(--muted); }
 .log-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); text-decoration: none; font-weight: 500; }
-.log-title:hover { text-decoration: underline; }
+/* The title alone is underlined, not the space before it. */
+.log-title:hover .title-text { text-decoration: underline; }
 .log-record a.record-id { color: var(--muted); text-decoration: underline; }
 .log[data-tight] .log-repo { max-width: 4.5rem; }
 .log-repo { color: var(--muted); max-width: 6rem; overflow: hidden; text-overflow: ellipsis; }
@@ -369,6 +390,12 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
   .log[data-two][data-several] .log-grid { --lines: 0px; }
   .log[data-two][data-several] .log-lines { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
+/* The IDs stand 6 px clear of the bar of 3 px, on a phone 4 px; the Task ID below begins where the Record ID does.
+   The headings stay. */
+.log .log-body .log-rows .log-row > :is(.log-head, .log-record), .log[data-two] .log-body .log-rows .log-row > .log-task { padding-inline-start: var(--id-gap, 9px); }
+/* Where the title takes a line of its own under the IDs, it begins where they do. */
+.log[data-two] .log-body[data-give~="7"] .log-rows .log-row > .log-second { padding-inline-start: var(--id-gap, 9px); }
+@container log (max-width: 30rem) { .log[data-two] .log-rows .log-row { --id-gap: 7px; } }
 /* Where nothing hovers, the copy signs stand beside the IDs: the changed lines leave a little earlier. */
 @media (hover: none) { @container log (max-width: 34rem) {
   .log[data-two][data-several] .log-grid { --lines: 0px; }

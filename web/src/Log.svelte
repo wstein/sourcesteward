@@ -5,9 +5,10 @@
     import Copy from "./Copy.svelte";
     import { focus } from "./focus.svelte.ts";
     import { folds } from "./folds.svelte.ts";
+    import { marks } from "./lit.svelte.ts";
     import { rail, railSize } from "./graph.ts";
     import { limits, stated, titleAlone } from "./layout.ts";
-    import { byKeyboard, clock, day, dayTime, ended, log, LOGGED, NO_FILTER, onDemand, placedAt, railRow, recordHint, stressed, withEnds, type Filter, type Group } from "./log.ts";
+    import { byKeyboard, clock, day, dayTime, ended, log, LOGGED, NO_FILTER, onDemand, placedAt, railRow, recordHint, stressed, listedRow, withEnds, type Filter, type Group } from "./log.ts";
     import { counted, countWhenSeen } from "./counts.svelte.ts";
     import { number, numbers, partial, people, rowKey, series, type Entry } from "./model.ts";
     import { address, format, formatRecords, records } from "./route.ts";
@@ -95,7 +96,19 @@
         kind === "open" ? plan.under.includes(null) : drawn.some(row => kind === "tip" ? row.node === "task" && row.tip : row.node === kind)));
     // The line that is stressed.
     let focused = $state<string | null>(null), hovered = $state<string | null>(null), picked = $state<string | null>(null);
-    const lit = $derived(stressed(hovered, focused, picked));
+    // The pointer on an entry of Active Work stresses its row as well.
+    const lit = $derived(stressed(hovered, focused, picked)
+        ?? listedRow(listed, marks.side));
+    // Active Work stresses the entry of the stressed row.
+    $effect(() => {
+        marks.row = listedRow(listed, lit);
+        return () => { marks.row = null; };
+    });
+    // Where nothing hovers, a tap on a row, beside its links and buttons, stresses it and a second one lets go.
+    function tap(event: MouseEvent, key: string) {
+        if (!touch || (event.target as Element).closest("a, button, [tabindex]")) return;
+        picked = picked === key ? null : key;
+    }
     const hidden = $derived(groups.filter(open).reduce((sum, group) => sum + group.entries.length, 0)
         - shown.reduce((sum, part) => sum + part.lines.length, 0));
 </script>
@@ -125,7 +138,8 @@
                         {const proof = $derived(state.label + (task.copied ? ", as copies with other IDs" : ""))}
                         {const marked = $derived(focus.has(task.id))}
                         {#if heading}<li class="log-day">{heading}</li>{/if}
-                        <li class="log-row" onpointerenter={event => { if (event.pointerType === "mouse") hovered = rowKey(entry); }} onpointerleave={() => { hovered = null; }}
+                        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (by keyboard the focus in the row stresses it) -->
+                        <li class="log-row" data-lit={lit === rowKey(entry) ? "" : undefined} onclick={event => tap(event, rowKey(entry))} onpointerenter={event => { if (event.pointerType === "mouse") hovered = rowKey(entry); }} onpointerleave={() => { hovered = null; }}
                             onfocusin={event => { focused = byKeyboard(event.target) ? rowKey(entry) : null; }} onfocusout={() => { focused = null; }} data-series style:--series-hue={colour.hue} style:--series-lightness="{colour.lightness}%" {@attach countWhenSeen(over && !work ? { key, source: address({ repo: entry.repo.key, task: task.id }) + "/numbers" } : null)}>
                             {#snippet ident()}
                                 <span class="log-record">

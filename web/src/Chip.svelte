@@ -8,7 +8,7 @@
     const colour = $derived(series(id));
 </script>
 
-<Copy value={id} label="Copy the Task ID" chip>
+{#if abandoned}<span class="sr-only">abandoned</span>{/if}<Copy value={id} label="Copy the Task ID" chip>
     <svelte:element this={href ? "a" : "span"} class="change-id" data-series data-abandoned={abandoned || undefined} data-closed={abandoned || undefined}
         style:--series-hue={colour.hue} style:--series-lightness="{colour.lightness}%" {href} {title}>{short.slice(0, -1)}<span class="chip-last">{short.slice(-1)}</span></svelte:element>
 </Copy>

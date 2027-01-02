@@ -1,7 +1,7 @@
 <!-- The railroad beside the list of Tasks, drawn over the room the list leaves for it. It measures where the rows are,
      so a line runs on through the headings of groups and days. Rows say all of it in words: it is not read out. -->
 <script lang="ts">
-    import { rail, tracks, type RailRow, type RailSize } from "./graph.ts";
+    import { guide, rail, tracks, type RailRow, type RailSize } from "./graph.ts";
     import { series } from "./model.ts";
     import Sign from "./Sign.svelte";
 
@@ -46,12 +46,20 @@
         const lightness = thin && plan.col[index] % 2 ? colour.lightness * .62 : colour.lightness;
         return "--series-hue:" + colour.hue + ";--series-lightness:" + lightness + "%";
     }
+    // A dotted guide from each sign to the colour bar at the start of its row; none where the sign is at the edge.
+    const guides = $derived(drawn ? rows.flatMap((row, index) => {
+        const d = row.node === "none" ? null : guide(drawn.x(plan.col[index]), size.width + 4, places[index].y);
+        return d === null ? [] : [{ key: row.key, index, d }];
+    }) : []);
     // The stressed line is drawn over the others.
     const ordered = $derived(drawn ? [...drawn.found].sort((a, b) => Number(a.of === picked) - Number(b.of === picked)) : []);
 </script>
 
 <svg class="record-graph rail" width={size.width} {height} aria-hidden="true" {@attach measure}>
     {#if drawn}
+        {#each guides as guide (guide.key)}
+            <path d={guide.d} class="rail-guide" data-series style={hue(guide.index)} data-lit={guide.key === lit ? "" : undefined} />
+        {/each}
         {#each ordered as track (track.kind + track.d + track.of)}
             <path d={track.d} class="rail-{track.kind} {track.kind === "head" ? "record-arrow" : ""}"
                 data-series={track.of === undefined ? undefined : ""} style={track.of === undefined ? undefined : hue(track.of)}

@@ -137,6 +137,9 @@ function stacked(entries: Entry[]): Entry[] {
 /** The row whose line is stressed: the one under the pointer, else the one the keyboard is in, else the tapped one. */
 export const stressed = (hovered: string | null, focused: string | null, picked: string | null) => hovered ?? focused ?? picked;
 
+/** The key, where the list holds its row: what the list and Active Work tell each other. */
+export const listedRow = (listed: Entry[], key: string | null) => listed.some(entry => rowKey(entry) === key) ? key : null;
+
 /** Whether a focus came from the keyboard. A click leaves the focus on its button, which says nothing of a row. */
 export const byKeyboard = (target: EventTarget | null) => !!(target as Element | null)?.matches(":focus-visible");
 

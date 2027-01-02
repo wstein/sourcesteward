@@ -261,3 +261,7 @@ export function tracks(rows: readonly RailRow[], plan: Rail, places: readonly { 
     }
     return { x, found };
 }
+
+/** The guide from a sign at `x` to the bar of its row at `end`, at the height `y`; none where the sign is at the edge. */
+export const guide = (x: number, end: number, y: number): string | null =>
+    end - x - 6 < 6 ? null : "M" + (x + 6) + " " + y + "H" + end;
