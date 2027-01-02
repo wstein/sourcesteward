@@ -36,7 +36,6 @@ pub(crate) fn review_location(
         .ok()
 }
 
-/// A damaged binding is still pending; it must not permit a second vote.
 /// Review worktrees of `task` that no recorded session names.
 pub(crate) fn unrecorded_reviews(
     repo: &gix::Repository,
@@ -62,6 +61,7 @@ pub(crate) fn unrecorded_reviews(
     Ok(found)
 }
 
+/// A damaged binding is still pending; it must not permit a second vote.
 pub(crate) fn review_binding_pending(
     repo: &gix::Repository,
     task: &str,
