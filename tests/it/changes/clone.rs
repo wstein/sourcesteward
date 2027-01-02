@@ -161,6 +161,15 @@ fn a_refused_address_is_not_printed() {
 }
 
 #[test]
+fn a_local_path_with_a_colon_keeps_its_name() {
+    let (keep, bare, _one) = remote();
+    std::fs::rename(&bare, keep.path().join("a:b?c=d")).unwrap();
+    let (code, out, err) = clone(keep.path(), &["a:b?c=d"]);
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(keep.path().join("b?c=d/a").is_file(), "{out}");
+}
+
+#[test]
 fn a_value_that_is_no_remote_name_is_not_printed() {
     let (_keep, _bare, one) = remote();
     let value = "https://user:zzz@host/r.git?key=zzz";
