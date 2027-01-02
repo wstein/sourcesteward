@@ -169,6 +169,22 @@ fn begun(tree: &gix::Tree<'_>, id: &str) -> Result<Option<Landing>> {
     Ok(Some(landing))
 }
 
+/// A Task whose landing was begun and not concluded must not change: every command that changes a Task calls this
+/// with the tree it writes on.
+pub(crate) fn require_no_open_landing(tree: &gix::Tree<'_>, id: &str) -> Result<()> {
+    let path = landing_path(id);
+    let found = tree
+        .lookup_entry_by_path(path.as_str())
+        .map_err(refusal)?
+        .is_some();
+    if found && stored_task(tree, id)?.lifecycle == Lifecycle::Open {
+        return Err(Error::preflight(format!(
+            "a landing of Task {id} is open; run stw task land {id} first"
+        )));
+    }
+    Ok(())
+}
+
 /// Remove the record of a landing that did not move the Stream.
 fn drop_plan(repo: &gix::Repository, id: &str) -> Result<()> {
     edit_state(repo, &format!("Drop landing of Task {id}"), |tree| {

@@ -451,6 +451,28 @@ fn a_killed_landing_releases_the_review_lock_it_left() {
 }
 
 #[test]
+fn an_open_landing_keeps_the_task_as_it_is() {
+    let r = Repo::new();
+    let done = r.done("one");
+    killed_at(&r, &done.id, "land-review-held");
+    for command in ["save", "start"] {
+        let out = r.cmd(&r.0, &["task", command, &done.id]);
+        let message = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(!out.status.success(), "{command}");
+        assert!(
+            message.contains("a landing of Task"),
+            "{command}: {message}"
+        );
+    }
+    // Landing again settles it; a refusal then leaves the Task free.
+    let deny = |_: &Request| -> Result<Approval, String> { Err("withdrawn".into()) };
+    let refused = land_with(&r.0, "lander", &done.id, &Options::default(), &deny);
+    assert!(refusal(refused).contains("withdrawn"));
+    r.run(&r.0, &["task", "save", &done.id]);
+    land_reviewed(&r, &done.id).unwrap();
+}
+
+#[test]
 fn a_missing_identity_is_named_before_anything_runs() {
     let r = Repo::new();
     let done = r.done("one");

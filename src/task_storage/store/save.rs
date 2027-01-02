@@ -438,6 +438,7 @@ pub(crate) fn save(id: &str) -> Result<String> {
             .map_err(refusal)?
             .tree()
             .map_err(refusal)?;
+        super::land::require_no_open_landing(&tree, id)?;
         let evidence = read_finished(&repo, &tree, old, id, None)?;
         let task = &evidence.task;
         let finish = &evidence.finish;

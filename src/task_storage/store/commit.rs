@@ -1161,6 +1161,7 @@ impl Active {
         for attempt in 0..32 {
             let current = self.latest(repo, top)?;
             let tree = repo.find_commit(current)?.tree()?;
+            super::land::require_no_open_landing(&tree, &self.id)?;
             if no_change && !super::save::unchanged(&tree, &self.id, &self.task)? {
                 return Err(Error::preflight("saved revision changed while finishing"));
             }

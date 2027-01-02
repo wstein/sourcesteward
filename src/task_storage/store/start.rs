@@ -88,6 +88,7 @@ fn read<'a>(
         state,
         mut task,
     } = task_snapshot(repo, id, path)?;
+    super::land::require_no_open_landing(&tree, id)?;
     let claimed = tree.lookup_entry_by_path(claim).map_err(refusal)?.is_some();
     let streams = state.streams.iter().map(|s| (s.id, s)).collect::<Vec<_>>();
     let stream = match domain::start(
