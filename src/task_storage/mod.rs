@@ -412,6 +412,8 @@ pub enum ReviewPayload {
         value: i64,
         reason: String,
         independent: Option<bool>,
+        /// Explicit foreign sources confirmed by this voter, with the vote's reason.
+        foreign_origins: Vec<Oid>,
     },
     WithdrawVote {
         vote: Id,
@@ -470,11 +472,15 @@ impl Wire for ReviewPayload {
                 value,
                 reason,
                 independent,
+                foreign_origins,
             } => {
                 5u64.add(&mut fields, 0);
                 value.add(&mut fields, 1);
                 reason.add(&mut fields, 2);
                 independent.add(&mut fields, 3);
+                if !foreign_origins.is_empty() {
+                    foreign_origins.add(&mut fields, 4);
+                }
             }
             Self::WithdrawVote { vote, reason } => {
                 6u64.add(&mut fields, 0);
@@ -534,6 +540,7 @@ impl Wire for ReviewPayload {
                 value: Wire::field(&mut fields, 1)?,
                 reason: Wire::field(&mut fields, 2)?,
                 independent: Wire::field(&mut fields, 3)?,
+                foreign_origins: Option::<Vec<Oid>>::field(&mut fields, 4)?.unwrap_or_default(),
             },
             6 => Self::WithdrawVote {
                 vote: Wire::field(&mut fields, 1)?,
@@ -776,10 +783,17 @@ impl Entry {
                     {
                         return Err("invalid withdrawal reason")
                     }
-                    ReviewPayload::Vote { value, reason, .. }
-                        if !(-2..=2).contains(value)
-                            || reason.trim().is_empty()
-                            || reason.chars().count() > 2000 =>
+                    ReviewPayload::Vote {
+                        value,
+                        reason,
+                        foreign_origins,
+                        ..
+                    } if !(-2..=2).contains(value)
+                        || reason.trim().is_empty()
+                        || reason.chars().count() > 2000
+                        || (!foreign_origins.is_empty() && *value <= 0)
+                        || foreign_origins.iter().collect::<BTreeSet<_>>().len()
+                            != foreign_origins.len() =>
                     {
                         return Err("invalid review vote")
                     }

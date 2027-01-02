@@ -146,6 +146,7 @@ fn vote_has_an_independent_profile_one_vector() {
         value: -1,
         reason: "noted".into(),
         independent: Some(false),
+        foreign_origins: Vec::new(),
     };
     let entry = Entry::ReviewEvent(event);
     let bytes = entry.bytes().unwrap();
@@ -250,4 +251,46 @@ fn address_can_name_a_pinned_state_in_profile_one() {
         })
     );
     assert_eq!(entry.bytes().unwrap(), bytes);
+}
+
+#[test]
+fn foreign_origin_vote_extends_the_payload_and_round_trips() {
+    let mut event = start();
+    event.id = Id([8; 13]);
+    event.payload = ReviewPayload::Vote {
+        value: 2,
+        reason: "upstream inspected".into(),
+        independent: None,
+        foreign_origins: vec![Oid::Sha1([9; 20]), Oid::Sha256([10; 32])],
+    };
+    let entry = Entry::ReviewEvent(event);
+    let bytes = entry.bytes().unwrap();
+    assert_eq!(Document::read(&bytes).unwrap(), Document::Known(entry));
+    // Payload key 4 is an array of typed OIDs, not a string or Boolean waiver.
+    let suffix: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    assert!(
+        suffix.contains("0482a2000101540909090909090909090909090909090909090909a200020158200a0a"),
+        "{suffix}"
+    );
+}
+
+#[test]
+fn foreign_origin_vote_rejects_nonpositive_or_duplicate_declarations() {
+    for value in [-2, -1, 0, 1, 2] {
+        let mut event = start();
+        event.payload = ReviewPayload::Vote {
+            value,
+            reason: "checked".into(),
+            independent: None,
+            foreign_origins: vec![Oid::Sha1([9; 20])],
+        };
+        assert_eq!(Entry::ReviewEvent(event.clone()).bytes().is_ok(), value > 0);
+        if let ReviewPayload::Vote {
+            foreign_origins, ..
+        } = &mut event.payload
+        {
+            foreign_origins.push(Oid::Sha1([9; 20]));
+        }
+        assert!(Entry::ReviewEvent(event).bytes().is_err());
+    }
 }
