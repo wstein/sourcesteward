@@ -2773,7 +2773,23 @@ pub(crate) fn finish(
                         subject.manifest.head.hex(), key(finding.id), subject.manifest.head.hex()
                     )));
                 }
-                return Err(Error::preflight("an open blocking finding prevents CLEAR"));
+                let blocking: Vec<String> = open
+                    .iter()
+                    .filter(|(row, _)| {
+                        matches!(
+                            row.payload,
+                            ReviewPayload::Finding {
+                                classification: 3,
+                                ..
+                            }
+                        )
+                    })
+                    .map(|(row, _)| key(row.id))
+                    .collect();
+                return Err(Error::preflight(format!(
+                    "an open blocking finding prevents CLEAR: {}; when its fix is in this Revision run stw review resolve ID in this session, otherwise the author records it with stw review address ID --commit RECORD",
+                    blocking.join(", ")
+                )));
             }
         }
         let (independent, independence_reason, notes) =

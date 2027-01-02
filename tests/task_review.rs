@@ -8010,6 +8010,21 @@ fn a_clear_names_the_standing_objection_of_another_reviewer() {
 }
 
 #[test]
+fn a_refused_clear_names_the_finding_and_the_next_command() {
+    let (f, finding) = finding_fixture(Some("--blocking"));
+    let refused = f.stw(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--clear", "-m", "reviewed"],
+    );
+    assert!(!refused.status.success(), "{refused:?}");
+    let error = String::from_utf8_lossy(&refused.stderr);
+    assert!(error.contains(finding["id"].as_str().unwrap()), "{error}");
+    assert!(error.contains("stw review resolve ID"), "{error}");
+    assert!(error.contains("stw review address ID"), "{error}");
+}
+
+#[test]
 fn a_recorded_copy_does_not_make_its_taker_a_contributor_of_the_source() {
     for no_commit in [false, true] {
         let f = Fixture::saved();
