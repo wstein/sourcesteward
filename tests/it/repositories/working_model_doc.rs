@@ -274,18 +274,27 @@ fn documentation_binds_a_finding_confirmation_to_one_revision() {
 
 #[test]
 fn the_readme_describes_reviewed_task_landing_as_available() {
-    let text = fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("README.md")).unwrap();
+    let text =
+        fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("README.md")).unwrap();
     assert!(!text.contains("refuses every Task"));
-    let landing = text.lines().find(|line| line.starts_with("stw land ")).unwrap();
+    let landing = text
+        .lines()
+        .find(|line| line.starts_with("stw land "))
+        .unwrap();
     assert!(landing.contains("# on main"), "{landing}");
-    let planned = text.lines().find(|line| line.starts_with("| Planned |")).unwrap();
+    let planned = text
+        .lines()
+        .find(|line| line.starts_with("| Planned |"))
+        .unwrap();
     assert!(!planned.contains("Review a Revision"), "{planned}");
     assert!(planned.contains("Topic"), "{planned}");
 }
 
 #[test]
 fn development_describes_reviewed_task_landing_as_available() {
-    let text = fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/development.md")).unwrap();
+    let text =
+        fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/development.md"))
+            .unwrap();
     let intro = text.split("See the [command reference]").next().unwrap();
     assert!(!intro.contains("planned review"));
     assert!(!intro.contains("refuses every"));

@@ -534,9 +534,10 @@ impl Command {
                     });
                     return match result {
                         Ok(mut output) => {
-                            let check = crate::task_storage::store::check_review(&ctx.repo, reference);
-                            output["check"] = serde_json::to_value(&check)
-                                .expect("review check is serializable");
+                            let check =
+                                crate::task_storage::store::check_review(&ctx.repo, reference);
+                            output["check"] =
+                                serde_json::to_value(&check).expect("review check is serializable");
                             if options.json {
                                 println!("{output}");
                             } else {
