@@ -233,7 +233,7 @@ pub(crate) fn sync_pin_advice(dir: &Path) -> std::result::Result<Vec<String>, St
         .collect())
 }
 
-fn destination(ctx: &Ctx, owner: &str) -> Result<(PathBuf, PathBuf, ObjectId)> {
+fn destination(ctx: &Ctx, owner: &str, name: &str) -> Result<(PathBuf, PathBuf, ObjectId)> {
     let missing = || {
         Refusal::new(
             "worktree-missing",
@@ -241,6 +241,13 @@ fn destination(ctx: &Ctx, owner: &str) -> Result<(PathBuf, PathBuf, ObjectId)> {
             "git worktree list",
         )
     };
+    if linked_unverified(owner) {
+        return Err(Refusal::new(
+            "worktree-missing",
+            "cannot verify the original linked worktree; the saved edits remain unchanged",
+            format!("stw change recover {owner} {name}"),
+        ));
+    }
     if !standalone(owner) {
         let change = ctx.load(owner)?;
         resolve::require_closed(ctx, &change)?;
@@ -252,22 +259,7 @@ fn destination(ctx: &Ctx, owner: &str) -> Result<(PathBuf, PathBuf, ObjectId)> {
         };
         return Ok((path, admin, change.head));
     }
-    let (path, admin) = if let Some((_, key)) = owner.split_once('-') {
-        // Enumerate registrations from the main checkout: a scan rooted at a
-        // linked checkout can omit that very checkout.
-        let main = crate::repo::open(&ctx.main)?;
-        let linked = crate::repo::worktrees::scan(&main)?
-            .linked
-            .into_iter()
-            .find(|w| linked_key(&w.id) == key)
-            .ok_or_else(missing)?;
-        if ctx.admin_dir(&linked.dir).as_ref() != Some(&linked.git_dir) {
-            return Err(missing());
-        }
-        (linked.dir, linked.git_dir)
-    } else {
-        (ctx.main.clone(), ctx.common.clone())
-    };
+    let (path, admin) = (ctx.main.clone(), ctx.common.clone());
     let head = ctx.head_of(&admin)?.0.ok_or_else(missing)?;
     Ok((path, admin, head))
 }
@@ -302,14 +294,7 @@ fn apply(ctx: &Ctx, name: &str, dry: bool) -> Result<Report> {
     }
     let _repo = ctx.repo_lock()?;
     let oid = ctx.reference(name)?.ok_or_else(missing)?;
-    if linked_unverified(id) {
-        return Err(Refusal::new(
-            "worktree-missing",
-            "cannot verify the original linked worktree; the saved edits remain unchanged",
-            format!("stw change recover {id} {name}"),
-        ));
-    }
-    let (ws, admin, head) = destination(ctx, id)?;
+    let (ws, admin, head) = destination(ctx, id, name)?;
     let mut report = Report::new(if dry { "preview" } else { "done" });
     report.field("ref", json!(name));
     report.field("oid", json!(oid.to_string()));
