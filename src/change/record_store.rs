@@ -124,10 +124,17 @@ fn commit(ctx: &Ctx, ask: Ask) -> Result<Report> {
         .is_some()
     {
         let cid = native::binding(&ctx.repo).map_err(|error| {
-            if ask.amend {
+            use crate::task_storage::store::{reopen, save};
+            if let Some(id) = reopen::unbound(&ctx.repo) {
                 task_error(format!(
-                    "{error}; a finished Task will be editable after task reopen is available"
+                    "Task {id} was reopened but this checkout is not bound yet; run stw task reopen {id} again"
                 ))
+            } else if let Some(id) = save::finished_checkout(&ctx.repo) {
+                task_error(format!(
+                    "Task {id} is finished; run stw task reopen {id} to work on it again"
+                ))
+            } else if ask.amend {
+                task_error(format!("{error}; for a finished Task run stw task reopen ID"))
             } else {
                 task_error(error)
             }

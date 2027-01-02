@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 pub(super) fn applies() -> bool {
-    if crate::record::git::in_task() || finished_here().is_some() {
+    if crate::record::git::in_task() || finished_here().is_some() || unbound_here().is_some() {
         return true;
     }
     let Ok(cwd) = std::env::current_dir() else {
@@ -22,6 +22,11 @@ pub(super) fn applies() -> bool {
 fn finished_here() -> Option<String> {
     let repo = repo::discover::discover(&std::env::current_dir().ok()?)?;
     store::save::finished_checkout(&repo)
+}
+
+fn unbound_here() -> Option<String> {
+    let repo = repo::discover::discover(&std::env::current_dir().ok()?)?;
+    store::reopen::unbound(&repo)
 }
 
 fn state(task: &read::Task, work: Option<crate::task::work::Work>) -> &'static str {
@@ -112,6 +117,9 @@ pub(in crate::cli) fn describe(
         data["task"] = json!(null);
     } else if long || current.is_none() {
         println!("Repository {}", view.repository);
+        if let Some(id) = unbound_here() {
+            println!("Task {id} was reopened but this checkout is not bound yet; run stw task reopen {id} again");
+        }
         let own = finished_here();
         let mut finished = 0;
         for t in &view.tasks {
