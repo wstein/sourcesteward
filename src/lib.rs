@@ -21,6 +21,7 @@ pub(crate) mod commit_write;
 pub(crate) mod conflict_report;
 pub mod conflicts;
 pub mod dev;
+mod diff;
 pub mod error;
 pub mod git_runner;
 pub mod github;

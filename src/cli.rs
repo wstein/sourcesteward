@@ -153,6 +153,9 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Compare Records, Revisions, a Task or its changing worktree (read-only)
+    #[command(after_help = EXIT_CODES)]
+    Diff(crate::diff::Args),
     /// Changes the index: track new files, their contents are read at commit
     #[command(after_help = EXIT_CODES)]
     Add(files_cmd::FileArgs),
@@ -349,6 +352,7 @@ pub fn main() -> ExitCode {
 /// review carry-over (found 2.40.1)`). A fixed string per command; no argument text.
 fn git_command_label(command: &Command) -> &'static str {
     match command {
+        Command::Diff(_) => "diff",
         Command::Status(a) if a.fetch => "status --fetch",
         Command::Status(_) => "status",
         Command::Repo(repo_cmd::Action::Attach(_)) => "repo attach",
@@ -437,6 +441,7 @@ fn run(command: Command) -> Result<u8> {
     git_runner::shared().set_command(git_command_label(&command));
     let failed = |any: bool| if any { exit::FAILED } else { exit::OK };
     match command {
+        Command::Diff(args) => crate::diff::run(args),
         Command::Status(a) => run_status(a),
         Command::ReadyCheck(a) => run_ready_check(a),
         Command::Add(args) => files_cmd::add(args),

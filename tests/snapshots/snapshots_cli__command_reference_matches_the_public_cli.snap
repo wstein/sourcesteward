@@ -19,6 +19,7 @@ Commands:
   tidy         Branch cleanup: `plan` shows it, `apply` carries it out, `restore` undoes it
   sync         Fast-forward every repository to its upstream (--plan or --dry-run only shows what it would do)
   pull         Fast-forward the current Stream from its remote, leaving Task checkouts alone
+  diff         Compare Records, Revisions, a Task or its changing worktree (read-only)
   add          Changes the index: track new files, their contents are read at commit
   forget       Changes the index: stop tracking files and keep them
   remove       Changes the worktree and index: delete tracked files whose contents a commit holds [alias: rm]
@@ -573,6 +574,44 @@ Options:
 
       --dry-run
           Inspect the remote tips without changing refs, the index or files
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Exit codes:
+  0  everything asked for worked
+  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
+     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
+     entry not restored, or `sync restore` left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)
+
+--json prints one JSON object with "schema_version" (see README.md).
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw diff`
+
+```text
+Compare Records, Revisions, a Task or its changing worktree (read-only)
+
+Usage: stw diff [OPTIONS]
+
+Options:
+      --task <TASK>
+          Compare a Task's base with its current recorded stand
+
+      --worktree
+          Compare with the Task's changing worktree instead
+
+      --revisions <TASK/N> <TASK/M>
+          Compare two saved Revisions, named TASK/NUMBER
+
+      --records <FROM> <TO>
+          Compare two Record OIDs or unique OID prefixes
+
+      --patch
+          Print a Git-applicable patch, without other output on stdout
 
   -h, --help
           Print help (see a summary with '-h')
