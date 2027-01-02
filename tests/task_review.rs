@@ -5789,6 +5789,14 @@ fn end_to_end_finding_fix_and_independent_clear() {
         confirmation.status.success(),
         "F07a confirmation: {confirmation:?}"
     );
+    assert_eq!(
+        f.event(2).actor,
+        stw::task_storage::Actor::Declared("reviewer".into())
+    );
+    assert_eq!(
+        f.event(6).actor,
+        stw::task_storage::Actor::Declared("reviewer-next".into())
+    );
     let clear: serde_json::Value = serde_json::from_str(&f.run(
         &f.root,
         "reviewer-next",
