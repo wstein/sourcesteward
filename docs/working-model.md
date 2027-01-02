@@ -109,7 +109,9 @@ array and the repository ID. List has `tasks`; show has `task`. Each row has `id
 not say that a current worktree matches it. Records are ordered oldest first. Show also has `base`,
 `head`, `worktree`, `work_items` and `revisions`; each work-item reference gives `scope` (`repository`
 or `workspace`), `scope_id`, `id`, its number and title, the version the Task read and the current one, and whether
-its text `changed`, with `null` for what is unknown. Revisions are named `TASK-ID/NUMBER`. The `review` field is
+its text `changed`, with `null` for what is unknown. The version read and `changed` are also `null` for a planned Task,
+which has read nothing yet, and `changed` is `null` for a landed or abandoned Task, whose versions are still given.
+Revisions are named `TASK-ID/NUMBER`. The `review` field is
 `null` because these commands do not read review data. Other unreadable or unavailable values are `null`;
 for a readable Task, a `null` holder or base also means that none is present. An empty list is known to be empty. A refusal has `outcome` `refused` or `failed`, `blocker`, and no
 Task data. The contracts are [task-list.json](../schema/cli/1/task-list.json) and

@@ -117,6 +117,7 @@ pub(crate) enum Action {
     Set {
         /// The full Task ID.
         id: String,
+        /// The new title.
         #[arg(long)]
         title: String,
         /// Print a machine-readable result.

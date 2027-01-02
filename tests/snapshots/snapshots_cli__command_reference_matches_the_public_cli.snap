@@ -3097,7 +3097,7 @@ Arguments:
 
 Options:
       --title <TITLE>
-
+          The new title
 
       --json
           Print a machine-readable result
