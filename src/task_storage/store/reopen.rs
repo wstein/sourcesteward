@@ -36,11 +36,10 @@ pub(crate) enum Found {
     Finished(Finished),
     /// A Task that was abandoned before it was started: it is planned again.
     Planned,
-    /// The caller already holds the Task. `reopened`: it was finished before.
+    /// The caller already holds the Task.
     Open {
         generation: String,
         head: gix::ObjectId,
-        reopened: bool,
     },
 }
 
@@ -97,14 +96,6 @@ pub(super) fn claim_of(tree: &gix::Tree<'_>, id: &str) -> Result<Option<Claim>> 
     Ok(Some(claim))
 }
 
-/// Whether the Task was ever finished: the events stay when the Task is reopened.
-fn was_finished(tree: &gix::Tree<'_>, id: &str) -> Result<bool> {
-    Ok(tree
-        .lookup_entry_by_path(format!("finished/{id}/events").as_str())
-        .map_err(refusal)?
-        .is_some())
-}
-
 /// Read only: what `reopen` would do for `actor`, or why not.
 pub(crate) fn look(repo: &gix::Repository, id: &str, actor: &str) -> Result<Found> {
     let View { old, tree, task } = view(repo, id)?;
@@ -138,7 +129,6 @@ pub(crate) fn look(repo: &gix::Repository, id: &str, actor: &str) -> Result<Foun
         return Ok(Found::Open {
             generation: claim.generation,
             head,
-            reopened: was_finished(&tree, id)?,
         });
     }
     let evidence = super::save::read_finished(repo, &tree, old, id, None)?;
@@ -373,5 +363,5 @@ pub(crate) fn unbound(repo: &gix::Repository) -> Option<String> {
     }
     let tree = repo.find_commit(snapshot(repo).ok()??).ok()?.tree().ok()?;
     let claim = claim_of(&tree, id).ok()??;
-    (claim.generation == generation && was_finished(&tree, id).ok()?).then(|| id.to_owned())
+    (claim.generation == generation).then(|| id.to_owned())
 }

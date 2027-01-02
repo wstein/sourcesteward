@@ -365,3 +365,26 @@ fn the_watcher_tells_that_a_task_was_abandoned_and_taken_up_again() {
     repo.ok(&["task", "reopen", &task.id]);
     assert_eq!(kinds(), ["task-reopened", "task-holder-changed"]);
 }
+
+#[test]
+fn a_running_abandonment_reopen_completes_an_interrupted_binding() {
+    let repo = Repo::new();
+    let task = repo.start();
+    task.record("one");
+    let head = task.head();
+    repo.ok(&["task", "abandon", &task.id]);
+    git(&repo.main, &["worktree", "remove", task.worktree.to_str().unwrap()]);
+    git(&repo.main, &["worktree", "add", "--detach", task.worktree.to_str().unwrap(), &head]);
+    let admin = PathBuf::from(git(&task.worktree, &["rev-parse", "--absolute-git-dir"]));
+    let killed = stw(&repo.main, "author", &["task", "reopen", &task.id])
+        .env("STW_UNDO_KILL_AT", "after-task-reopen").output().unwrap();
+    assert!(!killed.status.success(), "{killed:?}");
+    assert!(!admin.join("stw-task-binding").exists());
+    let before = repo.state();
+    repo.ok(&["task", "reopen", &task.id, "--dry-run"]);
+    assert_eq!(repo.state(), before);
+    assert!(!admin.join("stw-task-binding").exists());
+    repo.ok(&["task", "reopen", &task.id]);
+    assert!(admin.join("stw-task-binding").is_file(), "reopen must complete its binding");
+    task.record("two");
+}

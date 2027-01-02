@@ -145,8 +145,8 @@ pub(crate) fn reopen(cwd: &Path, id: &str, dry_run: bool) -> Result<Reopened> {
     };
     match found {
         store::Found::Planned => unreachable!("handled above"),
-        store::Found::Open { reopened, .. } => {
-            if is_bound || !reopened {
+        store::Found::Open { .. } => {
+            if is_bound {
                 report.outcome = "already-open";
             } else if !dry_run {
                 // A reopen stopped between the State and the binding: complete it.
