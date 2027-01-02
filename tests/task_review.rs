@@ -8539,3 +8539,221 @@ fn what_a_taker_applied_is_no_part_of_the_original() {
     let vote = clear_by(&f, "dora", &revision);
     assert_eq!(vote["independent"], true, "{vote}");
 }
+
+/// What `changed_after_a_copy` does in cleo's Task.
+/// Returns the Record to take when it is not the one cleo ends with.
+fn change_the_copy(f: &Fixture, cleo: &Path, change: &str) -> Option<String> {
+    let edit = |text: &str| {
+        std::fs::write(cleo.join("ada.txt"), format!("{text}\n")).unwrap();
+        f.run(cleo, "cleo", &["add", "--", "ada.txt"]);
+    };
+    let rebase = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(cleo)
+            .env("GIT_SEQUENCE_EDITOR", "true")
+            .env("GIT_EDITOR", "true")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+    };
+    match change {
+        "amend" => {
+            for round in ["once", "twice"] {
+                edit(round);
+                f.run(cleo, "cleo", &["amend"]);
+            }
+        }
+        "git" => {
+            for round in ["once", "twice"] {
+                edit(round);
+                f.git(cleo, &["commit", "--amend", "--no-edit", "-qa"]);
+            }
+        }
+        "fixup" | "squash" => {
+            edit("more");
+            f.git(
+                cleo,
+                &["commit", "-qa", &format!("--{change}=HEAD"), "--no-edit"],
+            );
+            rebase(&["rebase", "-q", "-i", "--autosquash", "HEAD~2"]);
+        }
+        "melt" => {
+            f.git(cleo, &["reset", "-q", "--soft", "HEAD~2"]);
+            f.git(cleo, &["commit", "-qam", "both"]);
+        }
+        "undone" => {
+            edit("more");
+            f.run(cleo, "cleo", &["amend"]);
+            let amended = f.git(cleo, &["rev-parse", "HEAD"]);
+            f.run(cleo, "cleo", &["undo"]);
+            f.git(cleo, &["reset", "-q", "--hard"]);
+            return Some(amended);
+        }
+        _ => unreachable!(),
+    }
+    None
+}
+
+/// ada writes, cleo copies it into the own Task and changes it there, and ben takes cleo's
+/// new Record. ada stays a contributor of ben's Task.
+fn changed_after_a_copy(change: &str, take: &str) {
+    let f = Fixture::saved();
+    let (_, ada) = started_by(&f, "ada");
+    std::fs::write(ada.join("ada.txt"), "ada\n").unwrap();
+    f.run(&ada, "ada", &["add", "--", "ada.txt"]);
+    f.run(&ada, "ada", &["commit", "-m", "ada"]);
+    let written = f.git(&ada, &["rev-parse", "HEAD"]);
+    saved_by(&f, "ada", &ada);
+    let (_, cleo) = started_by(&f, "cleo");
+    f.git(&cleo, &["status", "--porcelain"]);
+    f.run(&cleo, "cleo", &["record", "copy", &written]);
+    let undone = change_the_copy(&f, &cleo, change);
+    let changed = undone.unwrap_or_else(|| f.git(&cleo, &["rev-parse", "HEAD"]));
+    saved_by(&f, "cleo", &cleo);
+    let (_, ben) = started_by(&f, "ben");
+    f.git(&ben, &["status", "--porcelain"]);
+    match take {
+        "copy" => {
+            f.run(&ben, "ben", &["record", "copy", &changed]);
+        }
+        "apply" => {
+            f.run(&ben, "ben", &["record", "copy", &changed, "--no-commit"]);
+            f.run(&ben, "ben", &["commit", "-m", "applied"]);
+        }
+        "pick" => {
+            f.git(&ben, &["cherry-pick", &changed]);
+        }
+        "pick -x" => {
+            f.git(&ben, &["cherry-pick", "-x", &changed]);
+        }
+        _ => unreachable!(),
+    }
+    let revision = saved_by(&f, "ben", &ben);
+    assert_contributor(&f, "ada", &revision);
+    assert_contributor(&f, "cleo", &revision);
+    assert_outsider(&f, &revision);
+}
+
+#[test]
+fn an_amended_copy_keeps_its_first_author() {
+    for take in ["copy", "apply", "pick", "pick -x"] {
+        changed_after_a_copy("amend", take);
+    }
+}
+
+#[test]
+fn a_copy_amended_with_git_keeps_its_first_author() {
+    for take in ["copy", "pick"] {
+        changed_after_a_copy("git", take);
+    }
+}
+
+#[test]
+fn a_copy_rewritten_by_a_rebase_keeps_its_first_author() {
+    for (change, take) in [
+        ("fixup", "copy"),
+        ("fixup", "pick"),
+        ("squash", "pick"),
+        ("melt", "copy"),
+    ] {
+        changed_after_a_copy(change, take);
+    }
+}
+
+#[test]
+fn an_amended_copy_that_was_undone_keeps_its_first_author() {
+    for take in ["copy", "pick"] {
+        changed_after_a_copy("undone", take);
+    }
+}
+
+#[test]
+fn a_new_message_for_a_copy_adds_nobody_to_the_original() {
+    let f = Fixture::saved();
+    let (_, ada) = started_by(&f, "ada");
+    std::fs::write(ada.join("ada.txt"), "ada\n").unwrap();
+    f.run(&ada, "ada", &["add", "--", "ada.txt"]);
+    f.run(&ada, "ada", &["commit", "-m", "ada"]);
+    let written = f.git(&ada, &["rev-parse", "HEAD"]);
+    let revision = saved_by(&f, "ada", &ada);
+    let (_, cleo) = started_by(&f, "cleo");
+    f.git(&cleo, &["status", "--porcelain"]);
+    f.run(&cleo, "cleo", &["record", "copy", &written]);
+    f.run(&cleo, "cleo", &["reword", "-m", "another message"]);
+    saved_by(&f, "cleo", &cleo);
+    let vote = clear_by(&f, "cleo", &revision);
+    assert_eq!(vote["independent"], true, "{vote}");
+}
+
+/// A rebase of a whole Task replaces every Record at once. Whoever takes one of them gets
+/// who had a part in that one, not in the others.
+#[test]
+fn a_rebased_task_passes_on_only_what_the_taken_record_holds() {
+    let f = Fixture::saved();
+    let (_, dora) = started_by(&f, "dora");
+    std::fs::write(dora.join("dora.txt"), "dora\n").unwrap();
+    f.run(&dora, "dora", &["add", "--", "dora.txt"]);
+    f.run(&dora, "dora", &["commit", "-m", "dora"]);
+    let foreign = f.git(&dora, &["rev-parse", "HEAD"]);
+    saved_by(&f, "dora", &dora);
+    let (_, ada) = started_by(&f, "ada");
+    std::fs::write(ada.join("ada.txt"), "ada\n").unwrap();
+    f.run(&ada, "ada", &["add", "--", "ada.txt"]);
+    f.run(&ada, "ada", &["commit", "-m", "ada"]);
+    f.git(&ada, &["status", "--porcelain"]);
+    f.run(&ada, "ada", &["record", "copy", &foreign]);
+    // both Records of ada get a new object ID with the same change
+    let rebased = Command::new("git")
+        .current_dir(&ada)
+        .args(["rebase", "-q", "--force-rebase", "HEAD~2", "--exec", "true"])
+        .env("GIT_COMMITTER_DATE", "2030-01-01T00:00:00Z")
+        .output()
+        .unwrap();
+    assert!(rebased.status.success(), "{rebased:?}");
+    let first = f.git(&ada, &["rev-parse", "HEAD~1"]);
+    saved_by(&f, "ada", &ada);
+    let (_, ben) = started_by(&f, "ben");
+    f.git(&ben, &["status", "--porcelain"]);
+    f.run(&ben, "ben", &["record", "copy", &first]);
+    let revision = saved_by(&f, "ben", &ben);
+    assert_contributor(&f, "ada", &revision);
+    let vote = clear_by(&f, "dora", &revision);
+    assert_eq!(vote["independent"], true, "{vote}");
+}
+
+/// cleo puts an own neighbouring change before the copy, which gives the copy another
+/// change ID. ben, who made the same neighbouring change, takes the rewritten Record.
+#[test]
+fn a_copy_rebased_into_another_context_keeps_its_first_author() {
+    let f = Fixture::saved();
+    let lines = with_shared_lines(&f);
+    let (_, ada) = started_by(&f, "ada");
+    change_line(&ada, &lines, 4, "ada");
+    f.run(&ada, "ada", &["commit", "-m", "ada"]);
+    let written = f.git(&ada, &["rev-parse", "HEAD"]);
+    saved_by(&f, "ada", &ada);
+    let (_, cleo) = started_by(&f, "cleo");
+    f.git(&cleo, &["status", "--porcelain"]);
+    f.run(&cleo, "cleo", &["record", "copy", &written]);
+    let mut both = lines.clone();
+    both[4] = "ada\n".into();
+    change_line(&cleo, &both, 2, "cleo");
+    f.run(&cleo, "cleo", &["commit", "-m", "cleo"]);
+    let reordered = Command::new("git")
+        .current_dir(&cleo)
+        .env("GIT_SEQUENCE_EDITOR", "sed -i '1{h;d};2{G}'")
+        .args(["rebase", "-q", "-i", "HEAD~2"])
+        .output()
+        .unwrap();
+    assert!(reordered.status.success(), "{reordered:?}");
+    let changed = f.git(&cleo, &["rev-parse", "HEAD"]);
+    saved_by(&f, "cleo", &cleo);
+    let (_, ben) = started_by(&f, "ben");
+    change_line(&ben, &lines, 2, "cleo");
+    f.git(&ben, &["commit", "-qam", "ben"]);
+    f.git(&ben, &["cherry-pick", &changed]);
+    let revision = saved_by(&f, "ben", &ben);
+    assert_contributor(&f, "ada", &revision);
+    assert_outsider(&f, &revision);
+}

@@ -2330,7 +2330,57 @@ impl Sources<'_> {
                 .source(name, record_id(source)?, position, at)
                 .map_err(|error| Error::repository(format!("copy from {source}: {error}")));
         }
+        // a Record that replaced others holds what they held
+        for replaced in self.replaced_by(name, record)? {
+            self.taken_from(name, replaced, at)?;
+        }
         self.matching(name, record)
+    }
+
+    /// The Records that left the Task `name` with the write that brought `record`
+    /// in: an amendment, a new message, a rebase or a squash. One with the same
+    /// change stands for it alone. Otherwise each may be part of it that no other
+    /// Record of that write repeats.
+    fn replaced_by(&self, name: &str, record: Oid) -> Result<Vec<Oid>> {
+        let Some(first) = self.first_held(name, record) else {
+            return Ok(Vec::new());
+        };
+        let records = |at: usize| -> Result<Vec<Oid>> {
+            Ok(self
+                .task_at(name, at)?
+                .and_then(|(task, _)| task.records)
+                .unwrap_or_default())
+        };
+        let Some(before) = first.checked_sub(1) else {
+            return Ok(Vec::new());
+        };
+        let (before, after) = (records(before)?, records(first)?);
+        let gone: Vec<Oid> = before
+            .iter()
+            .copied()
+            .filter(|old| !after.contains(old))
+            .collect();
+        if gone.is_empty() {
+            return Ok(gone);
+        }
+        let mut repeated = BTreeSet::new();
+        for new in after.iter().filter(|new| !before.contains(new)) {
+            if *new != record {
+                repeated.insert(patch_of(self.repo, *new)?);
+            }
+        }
+        let patch = patch_of(self.repo, record)?;
+        let mut parts = Vec::new();
+        for old in gone {
+            let held = patch_of(self.repo, old)?;
+            if held == patch {
+                return Ok(vec![old]);
+            }
+            if !repeated.contains(&held) {
+                parts.push(old);
+            }
+        }
+        Ok(parts)
     }
 
     /// The source of a recorded copy, with the proof that the Claim of its Task
@@ -2546,6 +2596,14 @@ impl Sources<'_> {
         for (source, position) in self.applied_before(task, first) {
             if patch_of(self.repo, record_id(source)?)? == patch {
                 links.push((source, position));
+            }
+        }
+        // a new message or base leaves the change, and with it where it came from
+        if links.is_empty() {
+            for replaced in self.replaced_by(task, record)? {
+                if patch_of(self.repo, replaced)? == patch {
+                    return self.took_from(task, replaced, patch);
+                }
             }
         }
         Ok(links)
