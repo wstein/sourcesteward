@@ -9169,7 +9169,26 @@ fn foreign_origin_confirmation_is_explicit_stored_and_shown() {
     // Another reviewer's later vote does not inherit this declaration.
     let later = clear_by(&f, "another", &revision);
     assert_eq!(later["independent"], serde_json::Value::Null, "{later}");
-
+    let status: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reader",
+        &["review", "status", &revision, "--json"],
+    ))
+    .unwrap();
+    let later = status["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["kind"] == "vote" && row["actor"] == "another")
+        .unwrap();
+    assert!(later["independent"].is_null(), "{status}");
+    assert_eq!(later["foreign_origins"], serde_json::json!([]));
+    let text = f.run(&f.root, "reader", &["review", "status", &revision]);
+    assert!(
+        text.lines()
+            .any(|line| line.contains("by another") && line.contains("independence unknown")),
+        "{text}"
+    );
 }
 
 #[test]
