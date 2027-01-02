@@ -143,9 +143,39 @@ except at a terminal. With `--json`, the contract is [wi.json](../schema/cli/1/w
 The metadata of two clones is not merged: both can give out the same number. Until it is, write work items in one
 clone.
 
-**Task review and landing are planned.** An independent reviewer will check the exact
-saved Revision. The coordinator will land a Task in its Stream, alone or with other Tasks
-in a Topic. The [target workflow](https://github.com/wstein/sourcesteward#quick-start) marks each planned command.
+### Land a Task
+
+`stw task land ID` (short: `stw land ID`) takes the full Task ID and moves the Stream to the
+Records of the saved Revision, by fast-forward only. The commits on the Stream are the ones that
+were saved and reviewed. Set `STW_ACTOR`; the name is stored with the landing in the local
+metadata. **It refuses every Task for now:** a landing needs an effective approval of the saved
+Revision by an independent reviewer, and this version records no review of a Task Revision.
+
+A landing also needs all of these, and a configured Git `user.name` and `user.email`.
+`--dry-run` asks for the same and writes nothing; it runs no check.
+
+- The Task is finished and saved, and the saved Revision is its finished state.
+- The tip of the Stream is the base of the Task. Otherwise the base is out of date.
+- The repository has no remote. Landing on a remote is not available yet, and `stw` does not
+  land only locally beside one.
+- The Stream is checked out in at most one worktree, its folder is there, and no local work or
+  unfinished Git operation is in the way. No worktree is in a rebase or bisect of the Stream.
+
+`--check CMD` names a command that must pass on the commit to be landed; repeat it for more.
+Each runs with `/bin/sh -c` in a temporary checkout of that commit, and must leave it unchanged,
+ignored files aside. Stream, Revision and approval are checked again afterwards. Without
+`--check` the output says that no check was run.
+
+A landing that was interrupted is settled by landing the same Task again: if the Stream already
+has its Records, the Task is closed as landed. If the interruption left the checkout of the
+Stream on the old files, they are not overwritten; the output names them and the Git command that
+takes the landed ones. If moving the Stream fails, `stw` reads it again: only a Stream that
+does not have the Records counts as not landed; otherwise the landing stays open and the next
+call settles it. While a landing is open, `stw task start`, `save`, `finish` and `reopen`
+refuse the Task.
+
+**Task review is planned.** An independent reviewer will check the exact saved Revision. Topics
+that land several Tasks together are planned too. The [target workflow](https://github.com/wstein/sourcesteward#quick-start) marks each planned command.
 
 ## The path of a Change
 

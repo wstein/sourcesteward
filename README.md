@@ -184,7 +184,7 @@ The [examples](docs/examples.md) use `stw` as shorthand for the path to this exe
 
 | Guide | Covers |
 | --- | --- |
-| [The stw working model](docs/working-model.md) | Tasks on `main` (Task review and landing are planned) and the earlier Change workflow |
+| [The stw working model](docs/working-model.md) | Tasks on `main` (Task review is planned, so `stw task land` refuses every Task for now) and the earlier Change workflow |
 | [Compare work](docs/diff.md) | Task, Revision, Record and worktree comparisons with Git-compatible patches |
 | [Glossary](docs/glossary.md) | The terms of `stw`, one or two sentences each |
 | [Worktrees and handoff](docs/worktrees-and-handoff.md) | Absorb, restack conflicts, rebase proof, checkpoints, and committing selected changes |
