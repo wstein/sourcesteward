@@ -33,6 +33,7 @@ The terms of `stw`, with links to further details where available. A term marked
 - **postponed**: an open Change that rests, with a reason, until that state is ended.
   See [Work item and topic of a Change](worktrees-and-handoff.md#work-item-and-topic-of-a-change).
 - **Record**: the immutable result of committing. A Record is stored as a native Git commit and identified by its Git OID.
+- **reopen**: gives a finished Task that has not landed its claim again, for rework: `stw task reopen`.
 - **review request**: the open entry that asks for a review of a saved head. `stw review start` writes it, with or
   without a named reviewer. See [Review](working-model.md#review).
 - **Revision**: a saved, immutable state of a Task in a repository registered with `stw init`.
@@ -52,7 +53,6 @@ The terms of `stw`, with links to further details where available. A term marked
 - **Task**: the Records that belong together as one unit of work with a target Stream in a repository registered
   with `stw init`. A Record made with plain Git in the Task worktree is assigned to the Task only when `stw`
   takes it over, for example on the next successful `stw commit`.
-- **reopen**: gives a finished Task that has not landed its claim again, for rework: `stw task reopen`.
 - **Topic**: **planned** in repositories registered with `stw init` as an ordered group of Tasks that can be integrated
   together. For Changes, a topic is an optional [slug](worktrees-and-handoff.md#work-item-and-topic-of-a-change)
   such as `claim-port` that a Change can share with other Changes on the same subject, even across stacks.
