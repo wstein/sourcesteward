@@ -72,10 +72,11 @@ pub enum Kind {
     TaskLanded,
     TaskHolderChanged,
     TaskReopened,
+    TaskAbandoned,
 }
 
 impl Kind {
-    pub const TASKS: [Kind; 8] = [
+    pub const TASKS: [Kind; 9] = [
         Kind::TaskSnapshot,
         Kind::TaskCreated,
         Kind::TaskStarted,
@@ -84,6 +85,7 @@ impl Kind {
         Kind::TaskLanded,
         Kind::TaskHolderChanged,
         Kind::TaskReopened,
+        Kind::TaskAbandoned,
     ];
 
     /// The kinds of `stw watch --changes`. They are not in `ALL`, which is the GitHub set of schema v1.
@@ -193,6 +195,7 @@ impl Kind {
             Kind::TaskFinished => "task-finished",
             Kind::TaskSaved => "task-saved",
             Kind::TaskReopened => "task-reopened",
+            Kind::TaskAbandoned => "task-abandoned",
             Kind::TaskLanded => "task-landed",
             Kind::TaskHolderChanged => "task-holder-changed",
         }

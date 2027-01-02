@@ -70,7 +70,10 @@ pub(super) fn already_met(
         };
         if matches!(
             kind,
-            Kind::TaskHolderChanged | Kind::TaskReopened | Kind::MessagePosted
+            Kind::TaskHolderChanged
+                | Kind::TaskReopened
+                | Kind::TaskAbandoned
+                | Kind::MessagePosted
         ) {
             continue;
         }
@@ -113,6 +116,7 @@ fn event(now: i64, cursor: Cursor, transition: Option<Transition>) -> Event {
                 Action::Started => (Kind::TaskStarted, None),
                 Action::Finished => (Kind::TaskFinished, None),
                 Action::Reopened => (Kind::TaskReopened, None),
+                Action::Abandoned => (Kind::TaskAbandoned, None),
                 Action::Saved(number) => (Kind::TaskSaved, Some(number)),
                 Action::Landed => (Kind::TaskLanded, None),
                 Action::HolderChanged => (Kind::TaskHolderChanged, None),

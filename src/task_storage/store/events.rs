@@ -10,6 +10,7 @@ pub(crate) enum Action {
     Started,
     HolderChanged,
     Finished,
+    Abandoned,
     Reopened,
     Saved(u64),
     Landed,
@@ -105,13 +106,13 @@ fn differing_ids(
     new: &gix::Tree<'_>,
 ) -> StoreResult<BTreeSet<String>> {
     let mut ids: BTreeSet<_> = walk::changed(repo, old, new)?.into_iter().collect();
-    for dir in ["claims", "finished", "holders", "revisions"] {
+    for dir in ["abandoned", "claims", "finished", "holders", "revisions"] {
         let folder = |tree: &gix::Tree<'_>| tree.find_entry(dir).map(|entry| entry.object_id());
         if folder(old) != folder(new) {
             for (file, _, _) in walk::differing(repo, folder(old), folder(new))? {
-                let id = if dir == "claims" || dir == "holders" {
+                let id = if dir != "finished" && dir != "revisions" {
                     file.strip_suffix(".json")
-                        .ok_or("unexpected file in claims or holders")?
+                        .ok_or("unexpected file in the State")?
                 } else {
                     &file
                 };
@@ -131,6 +132,7 @@ pub(crate) struct Facts {
     finished_by: Option<String>,
     /// Who took the Task over, if anyone did.
     taken_by: Option<String>,
+    abandoned_by: Option<String>,
     pub finished: bool,
     pub revision: Option<u64>,
     pub landed: bool,
@@ -138,9 +140,14 @@ pub(crate) struct Facts {
 
 impl Facts {
     pub(crate) fn belongs_to(&self, agent: &str) -> bool {
-        [&self.holder, &self.finished_by, &self.taken_by]
-            .iter()
-            .any(|who| who.as_deref() == Some(agent))
+        [
+            &self.holder,
+            &self.finished_by,
+            &self.taken_by,
+            &self.abandoned_by,
+        ]
+        .iter()
+        .any(|who| who.as_deref() == Some(agent))
     }
 }
 
@@ -191,6 +198,9 @@ fn facts(
         title: task.title.clone(),
         started: task.base.is_some(),
         finished_by,
+        abandoned_by: super::abandon::abandonment_of(tree, id)
+            .map_err(|e| e.to_string())?
+            .map(|record| record.actor),
         taken_by: super::take::holders_of(tree, id)
             .map_err(|e| e.to_string())?
             .map(|holders| holders.holder),
@@ -254,7 +264,11 @@ pub(super) fn compare(
             emit(Action::Created);
         }
         // A claim on a Task that was finished takes it up again; it is not started a second time.
-        if before.finished && after.holder.is_some() {
+        if before.abandoned_by.is_none() && after.abandoned_by.is_some() {
+            emit(Action::Abandoned);
+        }
+        let revived = before.abandoned_by.is_some() && after.abandoned_by.is_none();
+        if revived || (before.finished && after.holder.is_some()) {
             emit(Action::Reopened);
         } else if before.holder.is_none() && after.holder.is_some() {
             emit(Action::Started);
