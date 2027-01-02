@@ -101,7 +101,7 @@ Runner rules (`src/git_runner.rs`):
   A result counts only when git's standard output was read to its end: after git exited, stw waits for it within the time limit and otherwise fails with `incomplete-output` (also when reading fails). Exception: a successful fetch, clone or branch push, whose standard output stw does not read, returns after 300 ms although a transport helper still holds the pipe; a failed one and the push of the data store do not. An open or cut standard error is no error: it is message text next to the exit status.
 - `git --version` is read once
   per run; the minimum per command is in "Git versions" below. A spawn that fails with ETXTBSY is retried.
-- Errors are typed (`GitError`) and redacted: URL user info, GitHub token shapes, `Authorization:` values and the values of
+- Errors are typed (`GitError`) and redacted: URL user info, the values of URL parameters and URL fragments, GitHub token shapes, `Authorization:` values and the values of
   `GH_TOKEN`/`GITHUB_TOKEN` never reach output.
 - Not done: Windows (executable lookup, path form), push.
 
