@@ -8,6 +8,7 @@ mod shown;
 mod snapshot;
 mod task_page;
 mod waits;
+mod work_items;
 
 use crate::error::{Error, Result};
 use std::path::PathBuf;

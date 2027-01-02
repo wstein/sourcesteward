@@ -1,0 +1,183 @@
+{
+  "$defs": {
+    "TaskState": {
+      "anyOf": [
+        {
+          "examples": [
+            "not-started",
+            "in-work",
+            "planned",
+            "elsewhere",
+            "finished",
+            "landed",
+            "abandoned",
+            "unreadable"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Every Record is on the Stream and the Task is not finished.",
+          "examples": [
+            "on-stream"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "No Record, and the checkout is not read yet or cannot be read.",
+          "examples": [
+            "unread"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The checkout holds Records not assigned to the Task.",
+          "examples": [
+            "unsaved"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Finished with every Record on the Stream: done, though no landing is recorded.",
+          "examples": [
+            "finished-on-stream"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Finished, but the Stream could not be read far enough to classify its Records.",
+          "examples": [
+            "finished-stream-unknown"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "WebItemTask": {
+      "properties": {
+        "repository": {
+          "type": "string"
+        },
+        "repository_name": {
+          "type": "string"
+        },
+        "short": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/TaskState"
+        },
+        "task": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "repository",
+        "repository_name",
+        "short",
+        "state",
+        "task",
+        "title"
+      ],
+      "type": "object"
+    },
+    "WebWorkItem": {
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "number": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "priority": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problem": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "description",
+        "id",
+        "number",
+        "priority",
+        "problem",
+        "state",
+        "title"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/api/1/work-item.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "api": {
+      "type": "string"
+    },
+    "item": {
+      "$ref": "#/$defs/WebWorkItem"
+    },
+    "source": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "tasks": {
+      "description": "Only Tasks of the repositories served by this process.",
+      "items": {
+        "$ref": "#/$defs/WebItemTask"
+      },
+      "type": "array"
+    },
+    "tasks_problem": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "api",
+    "item",
+    "source",
+    "tasks",
+    "tasks_problem"
+  ],
+  "title": "WebWorkItemPage",
+  "type": "object"
+}

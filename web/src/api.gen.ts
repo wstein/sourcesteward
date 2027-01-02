@@ -65,6 +65,14 @@ export interface WebHistoryEntry {
   time: number;
   tool: AgentTool | null;
 }
+export interface WebItemTask {
+  repository: string;
+  repository_name: string;
+  short: string;
+  state: TaskState;
+  task: string;
+  title: string | null;
+}
 export interface WebLabel {
   kind: LabelKind;
   name: string;
@@ -124,6 +132,7 @@ export interface WebRepository {
   registered: boolean;
   tasks: WebTask[];
   upstream: string | null;
+  work_item_source: string | null;
 }
 export interface WebSubject {
   id: string;
@@ -157,6 +166,12 @@ export interface WebTask {
   work: WebWork | null;
   worktree: string | null;
 }
+export interface WebTaskItem {
+  changed: boolean | null;
+  id: string;
+  number: number | null;
+  title: string | null;
+}
 export interface WebTreeEntry {
   odd: boolean;
   path: string;
@@ -175,6 +190,15 @@ export interface WebWork {
   removed: number | null;
   unassigned: number | null;
   unsaved: number | null;
+}
+export interface WebWorkItem {
+  description: string | null;
+  id: string | null;
+  number: number;
+  priority: string | null;
+  problem: string | null;
+  state: string | null;
+  title: string | null;
 }
 export interface Overview {
   api: string;
@@ -197,6 +221,23 @@ export interface WebTaskPage {
   sync: WebSync | null;
   task: WebTask;
   unassigned: WebCommit[] | null;
+}
+export interface WebWorkItems {
+  api: string;
+  items: WebWorkItem[] | null;
+  problem: string | null;
+  source: string | null;
+}
+export interface WebWorkItemPage {
+  api: string;
+  item: WebWorkItem;
+  source: string | null;
+  tasks: WebItemTask[];
+  tasks_problem: string | null;
+}
+export interface WebTaskItems {
+  api: string;
+  items: WebTaskItem[];
 }
 export interface WebCommitPage {
   files: WebFiles | null;

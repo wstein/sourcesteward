@@ -12,13 +12,12 @@ use stw_model::web::{
     WebWork,
 };
 
-const UNAVAILABLE: [Unavailable; 8] = [
+const UNAVAILABLE: [Unavailable; 7] = [
     Unavailable::Votes,
     Unavailable::Findings,
     Unavailable::ReviewStates,
     Unavailable::NeedsOwner,
     Unavailable::Postponed,
-    Unavailable::WorkItem,
     Unavailable::StaleClaim,
     Unavailable::Author,
 ];
@@ -121,6 +120,9 @@ pub(super) fn repository(root: &PathBuf, name: String, numbers: &Numbers) -> Web
         name,
         id: key,
         registered: false,
+        work_item_source: crate::task_storage::store::work_items::location(root)
+            .ok()
+            .map(|place| stand_in(&place.directory)),
         branch: None,
         files: None,
         upstream: None,
@@ -175,7 +177,7 @@ fn unread(out: &mut WebRepository, root: &Path, what: &str, why: crate::error::E
 }
 
 /// The same for the same folder, and tells nothing about it.
-fn stand_in(root: &Path) -> String {
+pub(super) fn stand_in(root: &Path) -> String {
     let hex = crate::sha256::hex(root.as_os_str().as_encoded_bytes());
     format!("local-{}", &hex[..16])
 }

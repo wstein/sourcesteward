@@ -389,3 +389,47 @@ pub(crate) fn history(number: u32) -> Result<Vec<Item>> {
         .map(|n| version(&tree, number, &last.fields.id, n))
         .collect()
 }
+
+/// One read-only snapshot of a repository's fixed place, without changing the process directory.
+pub(crate) fn in_repository(
+    dir: &std::path::Path,
+) -> Result<(String, gix::ObjectId, Vec<(u32, Result<Item>)>)> {
+    let repo = crate::repo::open_isolated(dir).map_err(refusal)?;
+    let place = kept(repo)?;
+    let tree = tree_at(&place.repo, place.tip)?;
+    let items = numbers(&tree)?
+        .into_iter()
+        .map(|number| (number, current(&tree, number)))
+        .collect();
+    Ok((key(place.repository), place.tip, items))
+}
+
+/// A fixed place, with its clone-local directory kept inside the server.
+pub(crate) struct Location {
+    pub tip: gix::ObjectId,
+    pub directory: std::path::PathBuf,
+}
+
+/// The identity and state of the fixed place, without reading its contents.
+pub(crate) fn location(dir: &std::path::Path) -> Result<Location> {
+    let repo = crate::repo::open_isolated(dir).map_err(refusal)?;
+    let place = kept(repo)?;
+    Ok(Location {
+        tip: place.tip,
+        directory: place.repo.common_dir().canonicalize()?,
+    })
+}
+
+/// One current item of a fixed place. An absent number differs from an unreadable item.
+pub(crate) fn one_in_repository(
+    dir: &std::path::Path,
+    number: u32,
+) -> Result<Option<(String, Result<Item>)>> {
+    let repo = crate::repo::open_isolated(dir).map_err(refusal)?;
+    let place = kept(repo)?;
+    let tree = tree_at(&place.repo, place.tip)?;
+    if !numbers(&tree)?.contains(&number) {
+        return Ok(None);
+    }
+    Ok(Some((key(place.repository), current(&tree, number))))
+}

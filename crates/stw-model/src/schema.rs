@@ -153,6 +153,15 @@ pub fn status(closed: bool) -> Value {
 pub fn web_overview(closed: bool) -> Value {
     generate::<web::Overview>(closed)
 }
+pub fn web_work_items(closed: bool) -> Value {
+    generate::<web::WebWorkItems>(closed)
+}
+pub fn web_work_item(closed: bool) -> Value {
+    generate::<web::WebWorkItemPage>(closed)
+}
+pub fn web_task_items(closed: bool) -> Value {
+    generate::<web::WebTaskItems>(closed)
+}
 pub fn web_task(closed: bool) -> Value {
     generate::<web::WebTaskPage>(closed)
 }
@@ -278,6 +287,9 @@ pub fn files() -> Vec<(&'static str, Value)> {
         ("cli/5/status.json", status(false)),
         ("api/1/overview.json", web_overview(false)),
         ("api/1/task.json", web_task(false)),
+        ("api/1/work-items.json", web_work_items(false)),
+        ("api/1/work-item.json", web_work_item(false)),
+        ("api/1/task-items.json", web_task_items(false)),
         ("api/1/commit.json", web_commit(false)),
         ("api/1/diff.json", web_diff(false)),
         ("api/1/ends.json", web_ends(false)),

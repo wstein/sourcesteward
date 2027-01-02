@@ -403,3 +403,13 @@ fn unchanged() -> Edited {
         warnings: Vec::new(),
     }
 }
+
+/// Links of one Task for a read-only server; its repository is explicit.
+pub(crate) fn in_repository(dir: &std::path::Path, id: &str) -> Result<Vec<Linked>> {
+    let repo = crate::repo::open_isolated(dir).map_err(refusal)?;
+    let tip = work_items::registered_tip(&repo)?;
+    let tree = work_items::tree_at(&repo, tip)?;
+    let task = task_snapshot(&repo, id, &task_path(id)?)?.task;
+    let place = source::place(&repo, tip)?.ok();
+    Ok(linked(place.as_ref(), &tree, id, &task))
+}

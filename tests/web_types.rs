@@ -88,6 +88,9 @@ fn the_types_are_current() {
     let answers = [
         ("Overview", stw_model::schema::web_overview(true)),
         ("WebTaskPage", stw_model::schema::web_task(true)),
+        ("WebWorkItems", stw_model::schema::web_work_items(true)),
+        ("WebWorkItemPage", stw_model::schema::web_work_item(true)),
+        ("WebTaskItems", stw_model::schema::web_task_items(true)),
         ("WebCommitPage", stw_model::schema::web_commit(true)),
         ("WebDiff", stw_model::schema::web_diff(true)),
         ("WebEnds", stw_model::schema::web_ends(true)),

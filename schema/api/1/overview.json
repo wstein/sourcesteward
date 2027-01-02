@@ -241,6 +241,13 @@
             "string",
             "null"
           ]
+        },
+        "work_item_source": {
+          "description": "Opaque key of the readable fixed place of Work Items; two clones differ. No path is sent.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -256,7 +263,8 @@
         "push",
         "registered",
         "tasks",
-        "upstream"
+        "upstream",
+        "work_item_source"
       ],
       "type": "object"
     },

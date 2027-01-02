@@ -430,6 +430,10 @@ fn two_clones_of_one_repository_are_told_apart() {
         .into();
     let server = Server::start(&[&clones[0], &clones[1], &origin]);
     let found = server.overview();
+    assert_ne!(
+        found["repositories"][0]["work_item_source"],
+        found["repositories"][1]["work_item_source"]
+    );
     let repos = found["repositories"].as_array().unwrap();
     for repo in repos {
         assert_eq!(repo["id"], repos[0]["id"]);
@@ -2574,4 +2578,164 @@ fn an_edit_to_one_renamed_file_leaves_the_other_renames_on_the_task_page() {
     for name in ["new/f1", "new/f2", "new/f3"] {
         assert_eq!(file_of(files, name).1["status"], "renamed", "{files}");
     }
+}
+
+#[test]
+fn work_items_are_read_only_and_link_to_the_served_tasks() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = repository(&temp, "backlog");
+    let code = repository(&temp, "code");
+    let hidden = repository(&temp, "hidden");
+    for dir in [&root, &code, &hidden] {
+        stw(dir, &["init"]);
+    }
+    stw(
+        &root,
+        &[
+            "wi",
+            "create",
+            "Keep text",
+            "--priority",
+            "P1",
+            "--description",
+            "## Why\nA description\n",
+        ],
+    );
+    stw(&root, &["wi", "create", "Finished"]);
+    stw(&root, &["wi", "close", "WI-2"]);
+    for dir in [&code, &hidden] {
+        stw(dir, &["wi", "source", "set", root.to_str().unwrap()]);
+    }
+    let task = stw(&code, &["task", "create", "Implement", "--wi", "WI-1"]);
+    stw(&hidden, &["task", "create", "Not served", "--wi", "WI-1"]);
+    let before = git(&root, &["for-each-ref"]);
+    let code_refs = git(&code, &["for-each-ref"]);
+    let code_index = std::fs::read(code.join(".git/index")).unwrap();
+    let index = std::fs::read(root.join(".git/index")).unwrap();
+    let server = Server::start(&[&code]);
+    let view = server.overview();
+    let key = view["repositories"][0]["key"].as_str().unwrap();
+    let get = |path: &str| {
+        let (status, _, body) = server.ask("GET", path, &[server.host()]);
+        assert_eq!(status, 200, "{path}: {body}");
+        let value = serde_json::from_str::<serde_json::Value>(&body).unwrap();
+        let contract = if path.contains("/tasks/") {
+            stw_model::schema::web_task_items(true)
+        } else if path.rsplit('/').next().unwrap().parse::<u32>().is_ok() {
+            stw_model::schema::web_work_item(true)
+        } else {
+            stw_model::schema::web_work_items(true)
+        };
+        let validator = jsonschema::validator_for(&contract).unwrap();
+        let errors: Vec<_> = validator
+            .iter_errors(&value)
+            .map(|error| error.to_string())
+            .collect();
+        assert!(errors.is_empty(), "{path}: {errors:?}");
+        value
+    };
+    let base = format!("/api/v1/work-items/{key}");
+    let list = get(&base);
+    assert_eq!(list["api"], "v1");
+    assert_eq!(list["problem"], serde_json::Value::Null);
+    assert_eq!(list["items"].as_array().unwrap().len(), 2);
+    assert_eq!(list["items"][0]["title"], "Keep text");
+    assert_eq!(list["items"][0]["priority"], "P1");
+    assert_eq!(list["items"][1]["state"], "closed");
+    let page = get(&format!("{base}/1"));
+    assert_eq!(page["item"]["description"], "## Why\nA description\n");
+    assert_eq!(page["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(page["tasks"][0]["task"], task);
+    assert_eq!(page["tasks"][0]["repository"], key);
+    assert!(!page.to_string().contains("Not served"));
+    let links = get(&format!("{base}/tasks/{task}"));
+    assert_eq!(links["items"][0]["number"], 1);
+    assert_eq!(links["items"][0]["title"], "Keep text");
+    for path in [
+        format!("{base}/999"),
+        "/api/v1/work-items/not-served".into(),
+    ] {
+        assert_eq!(server.ask("GET", &path, &[server.host()]).0, 404);
+    }
+    assert_eq!(server.ask("POST", &base, &[server.host()]).0, 405);
+    assert_eq!(git(&root, &["for-each-ref"]), before);
+    assert_eq!(git(&code, &["for-each-ref"]), code_refs);
+    assert_eq!(std::fs::read(code.join(".git/index")).unwrap(), code_index);
+    assert_eq!(std::fs::read(root.join(".git/index")).unwrap(), index);
+    let shared = Server::start(&[&root, &code]).overview();
+    assert_eq!(
+        shared["repositories"][0]["work_item_source"],
+        shared["repositories"][1]["work_item_source"]
+    );
+    let broken_id = list["items"][1]["id"].as_str().unwrap();
+    put(
+        &root,
+        temp.path(),
+        &format!("work-items/{broken_id}/2.json"),
+        br#"{"schema_version":9}"#,
+    );
+    let broken = get(&base);
+    assert_eq!(broken["items"].as_array().unwrap().len(), 2);
+    assert_eq!(broken["items"][1]["number"], 2);
+    assert!(broken["items"][1]["problem"].is_string());
+    assert_eq!(broken["items"][1]["title"], serde_json::Value::Null);
+    let broken_page = get(&format!("{base}/2"));
+    assert!(broken_page["tasks_problem"].is_string());
+
+    git(&root, &["update-ref", "-d", "refs/stw/v2/state"]);
+    let lost = get(&base);
+    assert!(lost["problem"].is_string());
+    assert_eq!(lost["items"], serde_json::Value::Null);
+    let links = get(&format!("{base}/tasks/{task}"));
+    assert_eq!(links["items"][0]["title"], serde_json::Value::Null);
+    assert!(!lost.to_string().contains(root.to_str().unwrap()));
+}
+
+#[test]
+fn external_work_item_changes_reach_the_event_stream() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = repository(&temp, "backlog");
+    let code = repository(&temp, "code");
+    for dir in [&root, &code] {
+        stw(dir, &["init"]);
+    }
+    stw(&root, &["wi", "create", "Before"]);
+    stw(&code, &["wi", "source", "set", root.to_str().unwrap()]);
+    let server = Server::start(&[&code]);
+    let request = format!("GET /api/v1/events HTTP/1.1\r\n{}\r\n\r\n", server.host());
+    let stream = server.open(&request);
+    let socket = stream.try_clone().unwrap();
+    let mut lines = BufReader::new(stream).lines();
+    let mut event = || {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            socket
+                .set_read_timeout(Some(
+                    end.checked_duration_since(Instant::now())
+                        .expect("no change event within 20 s"),
+                ))
+                .unwrap();
+            match lines.next() {
+                Some(Ok(line)) if line == "data: {}" => return,
+                Some(Ok(_)) => {}
+                other => panic!("no change event: {other:?}"),
+            }
+        }
+    };
+    event();
+    event();
+    // Only the external place changes; the served checkout and its Task metadata stay the same.
+    stw(&root, &["wi", "set", "WI-1", "--title", "After"]);
+    event();
+    let key = server.overview()["repositories"][0]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (status, _, body) = server.ask(
+        "GET",
+        &format!("/api/v1/work-items/{key}"),
+        &[server.host()],
+    );
+    assert_eq!(status, 200);
+    assert!(body.contains("After"), "{body}");
 }

@@ -1218,3 +1218,27 @@ pub(crate) mod copy_observation_tests {
         }
     }
 }
+
+/// The Task IDs by (place ID, item ID), reading each Task once.
+pub(crate) fn item_links(view: &Overview) -> Result<BTreeMap<(String, String), Vec<String>>> {
+    let repo = crate::repo::open(&view.root)?;
+    let tree = repo
+        .find_commit(view.state_tip)
+        .map_err(refusal)?
+        .tree()
+        .map_err(refusal)?;
+    let mut links: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+    for row in &view.tasks {
+        let task =
+            task_of(&tree, &row.id).ok_or_else(|| Error::preflight("cannot read Task links"))?;
+        for item in task.items {
+            if let crate::task_storage::Scope::Repository(place) = item.scope {
+                links
+                    .entry((key(place), key(item.item)))
+                    .or_default()
+                    .push(row.id.clone());
+            }
+        }
+    }
+    Ok(links)
+}

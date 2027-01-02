@@ -6,6 +6,7 @@ use super::records::{self, Records};
 use super::shown;
 use super::snapshot;
 use super::task_page;
+use super::work_items;
 use crate::error::{Error, Result};
 use axum::extract::{Path, RawQuery, Request, State};
 use axum::http::{header, HeaderValue, Method, StatusCode};
@@ -84,6 +85,9 @@ pub(super) fn serve(port: u16, roots: Vec<PathBuf>) -> Result<u8> {
         let router = page
             .route("/api/v1/overview", get(overview))
             .route("/api/v1/ends", get(ends))
+            .route("/api/v1/work-items/{repo}", get(item_list))
+            .route("/api/v1/work-items/{repo}/{number}", get(item_page))
+            .route("/api/v1/work-items/{repo}/tasks/{task}", get(task_items))
             .route("/api/v1/events", get(events))
             .route("/api/v1/tasks/{repo}/{task}", get(task))
             .route("/api/v1/tasks/{repo}/{task}/numbers", get(numbers))
@@ -189,6 +193,28 @@ where
         Ok(None) => StatusCode::NOT_FOUND.into_response(),
         _ => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
+}
+
+async fn item_list(State(app): State<Arc<App>>, Path(repo): Path<String>) -> Response {
+    answer(app, move |app| work_items::list(&app.roots, &repo)).await
+}
+async fn item_page(
+    State(app): State<Arc<App>>,
+    Path((repo, number)): Path<(String, u32)>,
+) -> Response {
+    answer(app, move |app| {
+        work_items::page(&app.roots, &app.numbers, &repo, number)
+    })
+    .await
+}
+async fn task_items(
+    State(app): State<Arc<App>>,
+    Path((repo, task)): Path<(String, String)>,
+) -> Response {
+    answer(app, move |app| {
+        work_items::task_items(&app.roots, &repo, &task)
+    })
+    .await
 }
 
 async fn record_log(
@@ -350,7 +376,10 @@ async fn poll(app: Arc<App>) {
     loop {
         if app.changed.receiver_count() > 0 {
             let roots = app.clone();
-            let tips = tokio::task::spawn_blocking(move || records::tips(&roots.roots)).await;
+            let tips = tokio::task::spawn_blocking(move || {
+                (records::tips(&roots.roots), work_items::tips(&roots.roots))
+            })
+            .await;
             let now = Some((read(&app).await, tips.ok()));
             if now != last {
                 last = now;

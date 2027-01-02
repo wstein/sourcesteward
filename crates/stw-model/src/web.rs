@@ -137,6 +137,8 @@ record!(WebRepository {
     id:String,
     /// Whether `stw init` has registered it.
     registered:bool,
+    /// Opaque key of the readable fixed place of Work Items; two clones differ. No path is sent.
+    work_item_source:Option<String>,
     branch:Option<String>,
     /// Paths with uncommitted changes, untracked included.
     files:Option<u64>,
@@ -524,3 +526,24 @@ pub enum FileChange {
     Renamed,
     Copied,
 }
+
+record!(WebWorkItem {
+    number:u32,
+    id:Option<String>, title:Option<String>, state:Option<String>, priority:Option<String>,
+    description:Option<String>, problem:Option<String>
+});
+record!(WebWorkItems {
+    api:String, source:Option<String>, items:Option<Vec<WebWorkItem>>, problem:Option<String>
+});
+record!(WebItemTask {
+    repository:String, repository_name:String, task:String, short:String, title:Option<String>, state:TaskState
+});
+record!(WebWorkItemPage {
+    api:String, source:Option<String>, item:WebWorkItem,
+    /// Only Tasks of the repositories served by this process.
+    tasks:Vec<WebItemTask>, tasks_problem:Option<String>
+});
+record!(WebTaskItem {
+    id:String, number:Option<u32>, title:Option<String>, changed:Option<bool>
+});
+record!(WebTaskItems { api:String, items:Vec<WebTaskItem> });
