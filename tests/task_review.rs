@@ -8993,3 +8993,71 @@ fn two_fixups_at_once_do_not_share_their_origins() {
     let vote = clear_by(&f, "ada", &revision);
     assert_eq!(vote["independent"], true, "{vote}");
 }
+
+#[test]
+fn an_objection_of_one_who_had_taken_the_task_over_does_not_stand() {
+    let f = Fixture::saved();
+    let id = f.revision.split('/').next().unwrap().to_owned();
+    let object = |actor: &str| {
+        f.run(
+            &f.root,
+            actor,
+            &["review", "start", &f.revision, "--no-worktree"],
+        );
+        f.run(
+            &f.root,
+            actor,
+            &["review", "finish", "--vote=-2", "-m", "no"],
+        );
+    };
+    object("early");
+    f.run(&f.root, "late", &["task", "take", &id]);
+    object("late");
+    let warnings = assert_outsider(&f, &f.revision)["warnings"].to_string();
+    assert!(warnings.contains("early still holds vote -2"), "{warnings}");
+    assert!(!warnings.contains("late still holds"), "{warnings}");
+}
+
+/// A rebase amends the copy of ada and leaves the change of the other Records, among them a
+/// copy of dora, as it was.
+#[test]
+fn an_unchanged_record_is_no_part_of_a_changed_one() {
+    let f = Fixture::saved();
+    let write = |actor: &str| {
+        let (_, tree) = started_by(&f, actor);
+        let file = format!("{actor}.txt");
+        std::fs::write(tree.join(&file), "text\n").unwrap();
+        f.run(&tree, actor, &["add", "--", &file]);
+        f.run(&tree, actor, &["commit", "-m", actor]);
+        let written = f.git(&tree, &["rev-parse", "HEAD"]);
+        saved_by(&f, actor, &tree);
+        written
+    };
+    let (ada, dora) = (write("ada"), write("dora"));
+    let (_, cleo) = started_by(&f, "cleo");
+    f.git(&cleo, &["status", "--porcelain"]);
+    f.run(&cleo, "cleo", &["record", "copy", &ada]);
+    f.git(&cleo, &["status", "--porcelain"]);
+    f.run(&cleo, "cleo", &["record", "copy", &dora]);
+    let rebased = Command::new("git")
+        .current_dir(&cleo)
+        .env("GIT_COMMITTER_DATE", "2030-01-01T00:00:00Z")
+        // the changed Record then shares no file with any earlier one
+        .env(
+            "GIT_SEQUENCE_EDITOR",
+            "sed -i '1a exec git mv ada.txt moved.txt \\&\\& git commit -q --amend --no-edit'",
+        )
+        .args(["rebase", "-q", "--force-rebase", "-i", "HEAD~2"])
+        .output()
+        .unwrap();
+    assert!(rebased.status.success(), "{rebased:?}");
+    let changed = f.git(&cleo, &["rev-parse", "HEAD~1"]);
+    saved_by(&f, "cleo", &cleo);
+    let (_, ben) = started_by(&f, "ben");
+    f.git(&ben, &["status", "--porcelain"]);
+    f.run(&ben, "ben", &["record", "copy", &changed]);
+    let revision = saved_by(&f, "ben", &ben);
+    assert_contributor(&f, "ada", &revision);
+    let vote = clear_by(&f, "dora", &revision);
+    assert_eq!(vote["independent"], true, "{vote}");
+}
