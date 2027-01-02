@@ -20,6 +20,8 @@ pub(crate) struct Finished {
     base: String,
     actor: String,
     evidence: (Vec<u8>, Vec<u8>, Vec<u8>),
+    /// The Task was abandoned: it is open again with this.
+    pub abandoned: bool,
 }
 
 /// The Records on the Stream: those it holds themselves, which no command rewrites any more, and those it holds
@@ -32,6 +34,8 @@ pub(crate) struct OnStream {
 
 pub(crate) enum Found {
     Finished(Finished),
+    /// A Task that was abandoned before it was started: it is planned again.
+    Planned,
     /// The caller already holds the Task. `reopened`: it was finished before.
     Open {
         generation: String,
@@ -111,11 +115,7 @@ pub(crate) fn look(repo: &gix::Repository, id: &str, actor: &str) -> Result<Foun
                 "Task {id} has landed; plan the rework as a new Task with stw task create"
             )))
         }
-        Lifecycle::Abandoned => {
-            return Err(Error::preflight(format!(
-                "Task {id} is abandoned; plan a new Task with stw task create"
-            )))
-        }
+        Lifecycle::Abandoned => return look_abandoned(repo, &tree, &task, id, actor),
     }
     // Before the Records are looked at: after an interrupted landing the Stream may have them already.
     super::land::require_no_open_landing(&tree, id)?;
@@ -172,6 +172,63 @@ pub(crate) fn look(repo: &gix::Repository, id: &str, actor: &str) -> Result<Foun
         base: base.hex(),
         actor: actor.to_owned(),
         evidence: evidence.original,
+        abandoned: false,
+    }))
+}
+
+/// An abandoned Task comes back with the claim it had: for whoever abandoned it.
+fn look_abandoned(
+    repo: &gix::Repository,
+    tree: &gix::Tree<'_>,
+    task: &crate::task_storage::Task,
+    id: &str,
+    actor: &str,
+) -> Result<Found> {
+    let record = super::abandon::abandonment_of(tree, id)?.ok_or_else(|| {
+        Error::preflight(format!(
+            "Task {id} is abandoned; plan a new Task with stw task create"
+        ))
+    })?;
+    let holder = super::take::holders_of(tree, id)?.map(|holders| holders.holder);
+    let allowed = match (&holder, record.was) {
+        (Some(holder), super::abandon::Was::Finished) => holder,
+        _ => &record.actor,
+    };
+    if allowed != actor {
+        return Err(Error::preflight(format!(
+            "Task {id} was abandoned by {}; only the author can reopen it",
+            record.actor
+        )));
+    }
+    let (Some(base), Some(records), Some(generation)) =
+        (task.base, task.records.as_ref(), record.generation.clone())
+    else {
+        return Ok(Found::Planned);
+    };
+    let object = |oid: &crate::task_storage::Oid| {
+        gix::ObjectId::from_hex(oid.hex().as_bytes()).map_err(refusal)
+    };
+    let records = records.iter().map(object).collect::<Result<Vec<_>>>()?;
+    let base_id = object(&base)?;
+    let head = records.last().copied().unwrap_or(base_id);
+    let on_stream = on_the_stream(repo, tree, task, base_id, &records)?;
+    if !records.is_empty() && on_stream.held.len() + on_stream.copied.len() == records.len() {
+        return Err(Error::preflight(format!(
+            "every Record of Task {id} is already on the Stream; plan the rework as a new Task with stw task create"
+        )));
+    }
+    Ok(Found::Finished(Finished {
+        generation,
+        head,
+        on_stream,
+        base: base.hex(),
+        actor: actor.to_owned(),
+        evidence: (
+            serde_json::to_vec(&record).map_err(failure)?,
+            Vec::new(),
+            Vec::new(),
+        ),
+        abandoned: true,
     }))
 }
 
@@ -243,6 +300,34 @@ fn on_the_stream(
     Ok(found)
 }
 
+/// The Task as it is open again, and without the record that it was abandoned.
+fn revive(id: &str, mut task: crate::task_storage::Task) -> Result<[(String, Option<Vec<u8>>); 2]> {
+    task.lifecycle = Lifecycle::Open;
+    Ok([
+        (
+            format!("tasks/{}/{id}.cbor", &id[..2]),
+            Some(Entry::Task(task).bytes().map_err(refusal)?),
+        ),
+        (super::abandon::path(id), None),
+    ])
+}
+
+/// One State transition: a planned Task that was abandoned is planned again.
+pub(crate) fn publish_replan(repo: &gix::Repository, id: &str, actor: &str) -> Result<()> {
+    for attempt in 0..32 {
+        let Found::Planned = look(repo, id, actor)? else {
+            return Err(Error::preflight("Task changed while reopening"));
+        };
+        let View { old, tree, task } = view(repo, id)?;
+        let message = format!("Reopen Task {id}");
+        if super::publish_change(repo, old, &tree, &revive(id, task)?, &[], &message)? {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2 + attempt));
+    }
+    Err(contention(repo))
+}
+
 /// One State transition: the claim comes back and the pointer to the current finish goes. The events stay.
 pub(crate) fn publish_reopen(repo: &gix::Repository, id: &str, finished: &Finished) -> Result<()> {
     let claim = serde_json::to_vec(&Claim {
@@ -253,8 +338,6 @@ pub(crate) fn publish_reopen(repo: &gix::Repository, id: &str, finished: &Finish
         started_at: gix::date::Time::now_local_or_utc().seconds,
     })
     .map_err(failure)?;
-    let (name, email) = crate::replay::configured_user(repo)
-        .ok_or_else(|| Error::preflight("configure Git user.name and user.email"))?;
     for attempt in 0..32 {
         // Check again on the State that is replaced: anything may have happened to the Task.
         let Found::Finished(now) = look(repo, id, &finished.actor)? else {
@@ -263,45 +346,18 @@ pub(crate) fn publish_reopen(repo: &gix::Repository, id: &str, finished: &Finish
         if now.evidence != finished.evidence {
             return Err(Error::preflight("Task changed while reopening"));
         }
-        let View { old, tree, .. } = view(repo, id)?;
+        let View { old, tree, task } = view(repo, id)?;
         super::land::require_no_open_landing(&tree, id)?;
-        let signature = gix::actor::Signature {
-            name: name.clone(),
-            email: email.clone(),
-            time: gix::date::Time::now_local_or_utc(),
-        };
-        let mut time = Default::default();
-        let author = signature.to_ref(&mut time);
-        let mut edit = tree.edit().map_err(failure)?;
-        edit.upsert(
-            format!("claims/{id}.json").as_str(),
-            EntryKind::Blob,
-            repo.write_blob(&claim).map_err(failure)?,
-        )
-        .map_err(failure)?;
-        edit.remove(format!("finished/{id}/current.json").as_str())
-            .map_err(failure)?;
+        let mut writes = vec![
+            (format!("claims/{id}.json"), Some(claim.clone())),
+            (format!("finished/{id}/current.json"), None),
+        ];
+        if finished.abandoned {
+            writes.extend(revive(id, task)?);
+        }
         let message = format!("Reopen Task {id}");
-        let updated = repo
-            .new_commit_as(
-                author,
-                author,
-                &message,
-                edit.write().map_err(failure)?,
-                [old],
-            )
-            .map_err(failure)?;
-        match repo.reference(
-            STATE,
-            updated.id,
-            PreviousValue::MustExistAndMatch(old.into()),
-            message.as_str(),
-        ) {
-            Ok(_) => return Ok(()),
-            Err(_)
-                if snapshot(repo).map_err(failure)? != Some(old)
-                    || repo.common_dir().join(format!("{STATE}.lock")).exists() => {}
-            Err(error) => return Err(failure(error)),
+        if super::publish_change(repo, old, &tree, &writes, &[], &message)? {
+            return Ok(());
         }
         std::thread::sleep(std::time::Duration::from_millis(2 + attempt));
     }

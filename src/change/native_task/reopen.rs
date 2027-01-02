@@ -9,8 +9,9 @@ use std::path::{Path, PathBuf};
 const BINDING: &str = "stw-task-binding";
 
 pub(crate) struct Reopened {
-    pub worktree: PathBuf,
-    pub head: gix::ObjectId,
+    /// Both are absent for a Task that was not started.
+    pub worktree: Option<PathBuf>,
+    pub head: Option<gix::ObjectId>,
     /// `reopened`, `already-open` or `would-reopen`.
     pub outcome: &'static str,
     pub notes: Vec<String>,
@@ -100,11 +101,23 @@ pub(crate) fn reopen(cwd: &Path, id: &str, dry_run: bool) -> Result<Reopened> {
         .transpose()
         .map_err(|e| Error::preflight(e.message))?;
     let found = store::look(&ctx.repo, id, &actor)?;
+    if let store::Found::Planned = found {
+        if !dry_run {
+            store::publish_replan(&ctx.repo, id, &actor)?;
+        }
+        return Ok(Reopened {
+            worktree: None,
+            head: None,
+            outcome: if dry_run { "would-reopen" } else { "reopened" },
+            notes: vec![format!("it is planned again; run stw task start {id}")],
+        });
+    }
     let (generation, head) = match &found {
         store::Found::Finished(finished) => (finished.generation.clone(), finished.head),
         store::Found::Open {
             generation, head, ..
         } => (generation.clone(), *head),
+        store::Found::Planned => unreachable!("handled above"),
     };
     let name = format!("{id}-{generation}");
     let Some(worktree) = checkout(&ctx.repo, &name) else {
@@ -114,6 +127,7 @@ pub(crate) fn reopen(cwd: &Path, id: &str, dry_run: bool) -> Result<Reopened> {
             store::Found::Finished(_) => format!(
                 "the checkout of Task {id} is not in this clone; in the main checkout run git worktree prune, then git worktree add --detach {folder} {head}, and retry stw task reopen {id}"
             ),
+            store::Found::Planned => unreachable!("handled above"),
             store::Found::Open { .. } => format!(
                 "Task {id} is yours, but its checkout is not in this clone: started elsewhere or interrupted"
             ),
@@ -125,11 +139,12 @@ pub(crate) fn reopen(cwd: &Path, id: &str, dry_run: bool) -> Result<Reopened> {
     let is_bound = bound(&admin, &binding)?;
     let mut report = Reopened {
         notes: notes(&linked, head),
-        worktree,
-        head,
+        worktree: Some(worktree),
+        head: Some(head),
         outcome: if dry_run { "would-reopen" } else { "reopened" },
     };
     match found {
+        store::Found::Planned => unreachable!("handled above"),
         store::Found::Open { reopened, .. } => {
             if is_bound || !reopened {
                 report.outcome = "already-open";
