@@ -501,7 +501,8 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         | Op::PushFastForward { .. }
         | Op::DeleteRemoteBranch { .. }
         | Op::DeleteBranchCas { .. }
-        | Op::PublishBranch { .. } => (),
+        | Op::PublishBranch { .. }
+        | Op::LandPush { .. } => (),
     };
     for (op, floor) in ops {
         listed(&op);

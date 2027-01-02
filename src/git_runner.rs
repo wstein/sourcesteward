@@ -478,6 +478,17 @@ pub enum Op {
     OriginRefs,
     /// Check for a native metadata tip before creating a new repository identity.
     RemoteState(RemoteName),
+    /// `git push --atomic --force-with-lease=<branch>:<expected> <remote> <new>:<branch>` (`stw task land`). The lease
+    /// only compares and swaps: the caller proves before that `new` descends from `expected`. No tags, no
+    /// submodules, no signing, no hook.
+    LandPush {
+        remote: RemoteName,
+        branch: BranchRef,
+        new: Hex40,
+        expected: Hex40,
+        /// Only ask the remote whether it would take the push; nothing is sent.
+        dry_run: bool,
+    },
     /// Read one advertised branch without fetching or writing a ref.
     StreamTip {
         remote: RemoteName,
@@ -993,6 +1004,7 @@ impl Op {
             | Op::RemoteState(_)
             | Op::StreamTip { .. }
             | Op::StreamObject { .. }
+            | Op::LandPush { .. }
             | Op::OriginRefs
             | Op::DataPush { .. }
             | Op::Clone { .. }
@@ -1031,6 +1043,7 @@ impl Op {
                 | Op::FetchPullHead { .. }
                 | Op::DataFetch { .. }
                 | Op::StreamObject { .. }
+                | Op::LandPush { .. }
                 | Op::Clone { .. }
                 | Op::PublishBranch { .. }
                 | Op::PushFastForward { .. }
@@ -1180,6 +1193,35 @@ impl Op {
                 remote,
                 push: false,
             } => v(&["remote", "get-url", "--all", remote.as_str()]),
+            Op::LandPush {
+                remote,
+                branch,
+                new,
+                expected,
+                dry_run,
+            } => {
+                let mut a = v(&[
+                    "push",
+                    "--porcelain",
+                    "--atomic",
+                    "--no-follow-tags",
+                    "--no-recurse-submodules",
+                    "--no-signed",
+                    "--receive-pack=git-receive-pack",
+                ]);
+                if *dry_run {
+                    a.push("--dry-run".to_string());
+                }
+                a.push(format!(
+                    "--force-with-lease={}:{}",
+                    branch.as_str(),
+                    expected.as_str()
+                ));
+                a.push("--".to_string());
+                a.push(remote.as_str().to_string());
+                a.push(format!("{}:{}", new.as_str(), branch.as_str()));
+                a
+            }
             Op::StreamTip { remote, branch } => v(&[
                 "ls-remote",
                 "--refs",
@@ -1573,6 +1615,7 @@ impl Op {
             | Op::RemoteState(_)
             | Op::StreamTip { .. }
             | Op::StreamObject { .. }
+            | Op::LandPush { .. }
             | Op::OriginRefs
             | Op::DataPush { .. } => "file:ssh:git:http:https",
             // ssh and local only: a `url.<base>.insteadOf` of the user's config cannot turn the remote into http(s)
@@ -2606,6 +2649,7 @@ impl Runner {
             | Op::RemoteState(_)
             | Op::StreamTip { .. }
             | Op::StreamObject { .. }
+            | Op::LandPush { .. }
             | Op::OriginRefs
             | Op::DataPush { .. }
             | Op::PushFastForward { .. }
@@ -2664,6 +2708,7 @@ impl Runner {
             op,
             Op::Worktree(WorktreeOp::RefreshIndex { .. })
                 | Op::PublishBranch { .. }
+                | Op::LandPush { .. }
                 | Op::PushFastForward { .. }
                 | Op::DeleteRemoteBranch { .. }
         ) && !status.success()
@@ -3035,6 +3080,7 @@ fn refuse_local_command_config(repo: &Path, op: &Op) -> std::result::Result<(), 
             | Op::RemoteState(_)
             | Op::StreamTip { .. }
             | Op::StreamObject { .. }
+            | Op::LandPush { .. }
             | Op::OriginRefs
             | Op::DataPush { .. }
             | Op::PushFastForward { .. }
