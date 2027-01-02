@@ -169,6 +169,27 @@ fn task_watch_repeats_unconfirmed_task_steps_without_a_state_file() {
 }
 
 #[test]
+fn task_watch_repeats_news_again_when_the_repeat_itself_is_interrupted() {
+    let repo = Repo::new();
+    for workspace in [false, true] {
+        let agent = format!("twice{workspace}");
+        repo.run(&["message", "send", "--to", &agent, "-m", "twice unheard"]);
+        let (dir, mut first) = interrupted_task_poll(&repo, workspace, "--json");
+        fail_task_output(first.args(["--for", &agent, "--once"]));
+        std::fs::remove_file(dir.join("state.json")).unwrap();
+        let (_, mut repeat) = interrupted_task_poll(&repo, workspace, "--json");
+        fail_task_output(repeat.args(["--for", &agent, "--once"]));
+        let (_, mut last) = interrupted_task_poll(&repo, workspace, "--json");
+        let last = last.args(["--for", &agent, "--once"]).output().unwrap();
+        assert!(
+            last.status.success()
+                && String::from_utf8_lossy(&last.stdout).contains("twice unheard"),
+            "{workspace}: {last:?}"
+        );
+    }
+}
+
+#[test]
 fn task_watch_rejects_another_reader_before_printing_pending_events() {
     let repo = Repo::new();
     let task = repo.run(&["task", "create", "alternate selection"]);
