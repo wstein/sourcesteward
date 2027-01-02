@@ -192,7 +192,7 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Compare Records, Revisions, a Task or its changing worktree (read-only)
+    /// Show what differs between the worktree, Records, Revisions or a Task, for reading or as a patch (read-only)
     #[command(after_help = EXIT_CODES)]
     Diff(crate::diff::Args),
     /// Changes the index: track new files, their contents are read at commit

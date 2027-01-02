@@ -22,7 +22,7 @@ pub(crate) struct Args {
     /// Compare two Record OIDs or unique OID prefixes.
     #[arg(long, num_args = 2, value_names = ["FROM", "TO"], conflicts_with_all = ["task", "revisions"], action = clap::ArgAction::Set)]
     records: Vec<String>,
-    /// Print a Git-applicable patch, without other output on stdout.
+    /// Print an exact patch for git apply: no heading, full binary contents, and an error instead of a partial patch.
     #[arg(long)]
     patch: bool,
 }
