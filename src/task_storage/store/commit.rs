@@ -1024,6 +1024,7 @@ fn produces(message: &[u8]) -> bool {
             || message.starts_with(b"commit (")
             || replay_step(message).is_some_and(|step| {
                 !step.starts_with(b"start):")
+                    && !step.starts_with(b"reset):")
                     && !step.starts_with(b"finish):")
                     && !step.starts_with(b"abort):")
             })
@@ -1454,5 +1455,44 @@ impl Active {
             std::thread::sleep(std::time::Duration::from_millis(2 + attempt));
         }
         Err(contention(repo))
+    }
+}
+
+#[cfg(test)]
+mod classification_tests {
+    use super::produces;
+
+    #[test]
+    fn replay_positioning_does_not_create_local_work() {
+        for message in [
+            b"rebase (start): checkout main".as_slice(),
+            b"rebase (reset): moving to an existing commit",
+            b"rebase (finish): returning to main",
+            b"rebase (abort): returning to main",
+            b"pull --rebase origin main (start): checkout tip",
+            b"pull --rebase origin main (finish): returning to main",
+        ] {
+            assert!(
+                !produces(message),
+                "positioning is not new work: {}",
+                String::from_utf8_lossy(message)
+            );
+        }
+        for message in [
+            b"rebase (pick): a change".as_slice(),
+            b"rebase (continue): a change",
+            b"rebase (reword): a change",
+            b"rebase (squash): a change",
+            b"rebase (fixup): a change",
+            b"pull --rebase origin main (pick): a change",
+            b"commit: a change",
+            b"am: a change",
+        ] {
+            assert!(
+                produces(message),
+                "recorded work stays recognized: {}",
+                String::from_utf8_lossy(message)
+            );
+        }
     }
 }
