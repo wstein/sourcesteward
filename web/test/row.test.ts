@@ -69,6 +69,11 @@ test("the IDs stand clear of the bar, and the title alone is underlined", () => 
     assert.equal(read("Subject.svelte").match(/<span class="title-text">/g)?.length, 2);
 });
 
+test("a Record row of two lines with scopes keeps its graph on whole pixels", () => {
+    // The drawing is 46 px high and stands in the middle: 2 px above and below it stay whole at whole pixel ratios.
+    assert.ok(read("app.css").includes("\n.records[data-two][data-scopes] .record-row { height: auto; min-height: 50px; }\n"));
+});
+
 // Two repositories that hold the same Task ID.
 const twins = ["a", "b"].map(key => ({ repo: { key }, task: { id: "T1" } }) as unknown as Entry);
 
