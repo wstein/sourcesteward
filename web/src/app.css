@@ -746,45 +746,72 @@ a.layout-button { color: inherit; text-decoration: none; }
 .log-head, .records:not([data-two]) .record-head, .past:not([data-two]) .record-head { container: beside / inline-size; }
 .log-second, .records[data-two] .record-head, .past[data-two] .record-head { container: alone / inline-size; }
 @container beside (max-width: 44rem) {
-  :is(.log-head, .record-head) .kind-column::before, :is(.log-head, .record-head) .kind-column::after { max-width: 16ch; }
+  .past .record-head .kind-column::before, .past .record-head .kind-column::after { max-width: 16ch; }
 }
 @container beside (max-width: 32rem) {
-  :is(.log-head, .record-head) .kind-column::before, :is(.log-head, .record-head) .kind-column::after { max-width: 12ch; }
+  .past .record-head .kind-column::before, .past .record-head .kind-column::after { max-width: 12ch; }
 }
 @container beside (max-width: 26rem) {
-  :is(.log-head, .record-head) .kind-short { display: none; }
-  :is(.log-head, .record-head) .kind-column::before { content: var(--types) / ""; }
-  :is(.log-head, .record-head) .kind-column::after { content: var(--types-bold) / ""; }
-  :is(.log-head, .record-head) .kind-scope { display: none; }
+  .past .record-head .kind-short { display: none; }
+  .past .record-head .kind-column::before { content: var(--types) / ""; }
+  .past .record-head .kind-column::after { content: var(--types-bold) / ""; }
+  .past .record-head .kind-scope { display: none; }
 }
 @container beside (max-width: 19rem) {
-  :is(.log-head, .record-head) .kind-column { width: 1px; margin-inline-end: -1px; opacity: 0; }
+  .past .record-head .kind-column { width: 1px; margin-inline-end: -1px; opacity: 0; }
 }
 @container alone (max-width: 38rem) {
-  :is(.log-second, .record-two) .kind-column::before, :is(.log-second, .record-two) .kind-column::after { max-width: 16ch; }
+  .past .record-two .kind-column::before, .past .record-two .kind-column::after { max-width: 16ch; }
 }
 @container alone (max-width: 30rem) {
-  :is(.log-second, .record-two) .kind-column::before, :is(.log-second, .record-two) .kind-column::after { max-width: 12ch; }
+  .past .record-two .kind-column::before, .past .record-two .kind-column::after { max-width: 12ch; }
 }
 @container alone (max-width: 22rem) {
-  :is(.log-second, .record-two) .kind-short { display: none; }
-  :is(.log-second, .record-two) .kind-column::before { content: var(--types) / ""; }
-  :is(.log-second, .record-two) .kind-column::after { content: var(--types-bold) / ""; }
-  :is(.log-second, .record-two) .kind-scope { display: none; }
+  .past .record-two .kind-short { display: none; }
+  .past .record-two .kind-column::before { content: var(--types) / ""; }
+  .past .record-two .kind-column::after { content: var(--types-bold) / ""; }
+  .past .record-two .kind-scope { display: none; }
 }
 @container alone (max-width: 13rem) {
-  :is(.log-second, .record-two) .kind-column { width: 1px; margin-inline-end: -1px; opacity: 0; }
+  .past .record-two .kind-column { width: 1px; margin-inline-end: -1px; opacity: 0; }
 }
-/* On a phone a title that can be read is worth more than a column of prefixes: the type, without its scope, stands right
-   before it. */
-@container alone (max-width: 22rem) {
-  .log .log-second .kind-column { display: inline; width: auto; margin: 0; opacity: 1; overflow: visible; }
-  .log .log-second .kind-column::before, .log .log-second .kind-column::after, .log .log-second .kind-short, .log .log-second .kind-scope { display: none; }
-  .log .log-second .kind-column > .kind { display: inline; width: auto; min-width: 0; height: auto; white-space: nowrap; overflow: visible; }
-  /* The whole prefix stays the text that is read and copied; what is drawn takes only the room it needs. */
-  .log .log-second .kind-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .log .log-second .kind-drawn { display: inline; width: auto; margin: 0; }
-}
+/* Tasks and Records show the type alone, so that a title has its room; a switch in the filter line shows the
+   whole prefix, which is never cut: where it is longer than its column, it takes a second line in it. */
+.kind-bang { flex: none; }
+:is(.log, .records) .kind-short { display: none; }
+:is(.log, .records):not([data-scopes]) .kind-column::before { content: var(--bare) / ""; }
+:is(.log, .records):not([data-scopes]) .kind-column::after { content: var(--bare-bold) / ""; }
+:is(.log, .records):not([data-scopes]) :is(.kind-scope, .kind-mark) { display: none; }
+/* A fixed widest width, the same for every row, so that the titles stay in one line; the title keeps the wider part. */
+:is(.log, .records)[data-scopes] .kind-column::before { content: var(--whole) / ""; max-width: var(--widest); }
+:is(.log, .records)[data-scopes] .kind-column::after { content: var(--whole-bold) / ""; max-width: var(--widest); }
+:is(.log, .records)[data-scopes] .kind-column { vertical-align: middle; font-size: .85em; --widest: 7rem; }
+:is(.log, .records)[data-scopes] .kind-column > .kind { height: auto; vertical-align: middle; white-space: normal; overflow: visible; line-height: 1; }
+:is(.log, .records)[data-scopes] .kind-text { white-space: pre; }
+:is(.log, .records)[data-scopes] .kind-drawn { display: inline-block; white-space: normal; overflow-wrap: anywhere; }
+/* In rows of two lines two lines of the prefix fit beside the title in a smaller type. */
+:is(.log, .records)[data-two][data-scopes] .kind-column { font-size: .8em; --widest: min(7rem, 26vw); }
+/* A Record of two lines has no room for both side by side: the prefix takes a line of its own above the title, in the
+   height of the row. */
+.records[data-two][data-scopes] .record-subject .kind-column { display: block; font-size: .75em; line-height: 1; --widest: 100%; }
+.records[data-two][data-scopes] .record-subject { line-height: 1.1; }
+.records[data-two][data-scopes] :is(.record-first, .record-second) { line-height: 1.1; }
+.records[data-two][data-scopes] .record-subject .kind-column > .kind { vertical-align: top; }
+/* A scope longer than two lines makes its row higher; the other rows stay as they are. The lines of the graph of a
+   Record go on through such a row. */
+.log[data-two][data-scopes] .log-row { grid-template-rows: 22px minmax(22px, auto); height: auto; min-height: 46px; }
+.log[data-two][data-scopes] .log-body[data-give~="7"] .log-row { grid-template-rows: repeat(2, 22px) minmax(22px, auto); height: auto; min-height: 68px; }
+.records[data-scopes] .record-row { height: auto; min-height: 28px; }
+.records[data-two][data-scopes] .record-row { height: auto; min-height: 46px; }
+.records[data-scopes] .record-row > svg.record-graph { height: 100%; }
+/* The switch stands a little apart from the filters beside it. */
+.scope-toggle { margin-inline-start: .25rem; min-width: 4.35rem; padding-inline: .4rem; text-align: center; }
+/* On the narrowest phone it gives that room up, so that it takes no line of its own. */
+@media (max-width: 360px) { .scope-toggle { margin-inline-start: 0; min-width: 0; padding-inline: .4rem; } }
+/* Room between the prefix on a line of its own and the line above, and around a scope of more than two lines. */
+.records[data-two][data-scopes] .record-two .record-first { padding-block-start: 2px; }
+.records[data-two][data-scopes] .record-second { margin-block: -3.5px; }
+:is(.log, .records)[data-scopes] .kind-column:has([data-tall]) { padding-block: 3px; }
 /* The sidebar is narrow: the type alone. The row names the whole title. */
 .work-list .kind-short { display: none; }
 .work-list .kind-column::before { content: var(--types) / ""; }
@@ -800,10 +827,5 @@ a.layout-button { color: inherit; text-decoration: none; }
   .log[data-two] .log-files { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 
-/* One line that has little room for the title: the type alone. */
-.log[data-tight] .log-head .kind-short { display: none; }
-.log[data-tight] .log-head .kind-column::before { content: var(--types) / ""; }
-.log[data-tight] .log-head .kind-column::after { content: var(--types-bold) / ""; }
-.log[data-tight] .log-head .kind-scope { display: none; }
 /* Where nothing hovers, the copy sign stands beside a Record ID: a row without a Record keeps that room too. */
 @media (hover: none) { .log-record { min-width: calc(7ch + 1.5rem); } }

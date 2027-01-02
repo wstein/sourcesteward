@@ -22,8 +22,7 @@ export function titleAlone(room: number, rail: number, several = false): boolean
     return room <= (several ? NAMES_CUT : PHONE) || room - rail < 250;
 }
 
-/** `two`: a Task takes two lines. `tight`: one line, and the names beside the signs are only read out, and the
- *  prefix of a title is drawn as its type alone. */
+/** `two`: a Task takes two lines. `tight`: one line, and the names beside the signs are only read out. */
 export function limits(room: number, overview: Overview, touch: boolean, rail = 0): { two: boolean; tight: boolean } {
     const several = overview.repositories.length > 1;
     const state = stated(overview);

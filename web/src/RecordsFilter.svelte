@@ -1,5 +1,6 @@
 <!-- The two lines under the navigation of the Records page: filter, which Records to show and where to jump. -->
 <script lang="ts">
+    import ScopeToggle from "./ScopeToggle.svelte";
     import { formatRecords, SHOWS, type RecordsRoute } from "./route.ts";
 
     let { at, jumps }: { at: RecordsRoute; jumps: { name: string; record: string }[] } = $props();
@@ -22,6 +23,7 @@
     <label>from <input type="date" value={at.since} aria-label="From this day" onchange={event => choose({ since: event.currentTarget.value })} /></label>
     <label>to <input type="date" value={at.until} aria-label="Up to this day" onchange={event => choose({ until: event.currentTarget.value })} /></label>
     <button type="button" onclick={() => choose({ q: "", since: "", until: "" })}>Clear</button>
+    <ScopeToggle />
 </div>
 <div class="bar-row log-filter records-show">
     <span>Show</span>

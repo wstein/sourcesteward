@@ -1,5 +1,6 @@
 <!-- The filter line of the Task log, under the head line. The address holds what is set. -->
 <script lang="ts">
+    import ScopeToggle from "./ScopeToggle.svelte";
     import { LOG_STATES, NO_FILTER, type Filter } from "./log.ts";
     import { formatLog } from "./route.ts";
 
@@ -22,4 +23,5 @@
         {/each}
     </div>
     <button type="button" onclick={() => choose(NO_FILTER)}>Clear</button>
+    <ScopeToggle />
 </div>

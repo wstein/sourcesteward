@@ -19,6 +19,7 @@
     import Sheet from "./Sheet.svelte";
     import Subject from "./Subject.svelte";
     import { prefixed } from "./prefix.ts";
+    import { scopes } from "./scopes.svelte.ts";
     import { clock, day, dayTitle, stamp } from "./task.ts";
 
     let { at, version, overview, onjumps }: { at: RecordsRoute; version: number; overview: Overview | null;
@@ -134,7 +135,7 @@
 {#if !found}
     {#if !trouble}<p class="side-note" role="status">Reading Records…</p>{/if}
 {:else}
-    <div class="records" style:--graph="{width}px" data-two={two || undefined} data-tight={tight || undefined} bind:clientWidth={room}>
+    <div class="records" data-scopes={scopes.full ? "" : undefined} style:--graph="{width}px" data-two={two || undefined} data-tight={tight || undefined} bind:clientWidth={room}>
         <h1 class="sr-only">Records of {found.name}</h1>
         <p class="records-explained">{explained} {beyond(found)}</p>
         {#if found.problem}<p class="side-note wait-warning" role="status">{found.problem}: their Records carry no Task or are missing.</p>{/if}
@@ -171,6 +172,16 @@
                     {@attach countWhenSeen({ key, source: "/api/v1/records/" + key + "/numbers" })}>
                     <span class="record-time" title={stamp(row.time)}>{clock(row.time)}</span>
                     <svg class="record-graph" {width} height={ROW} aria-hidden="true">
+                        <!-- In a row made higher by its prefix the drawing of one row stands in the middle, unstretched, and
+                             only the lines reach to its edges. -->
+                        {#each lane.lines as line}
+                            {const task = $derived(found!.records[line.of].task)}
+                            {const top = $derived(line.half === "top")}
+                            <svg y={top ? "0" : "50%"} width="100%" height="50%">
+                                <line x1={x(top ? line.from : line.to)} x2={x(top ? line.from : line.to)} y1="0" y2="100%" transform="translate(0 {top ? -ROW / 2 : ROW / 2})" class={{ "record-more": shared(lane, line) }} data-series={task ? "" : undefined} style={hue(task)} />
+                            </svg>
+                        {/each}
+                        <svg y="50%" overflow="visible"><g transform="translate(0 {-ROW / 2})">
                         {#each lane.lines as line}
                             {const task = $derived(found!.records[line.of].task)}
                             <path d={path(lane, line)} class={{ "record-more": shared(lane, line) }} data-series={task ? "" : undefined} style={hue(task)} />
@@ -184,6 +195,7 @@
                             <circle class="record-node" data-series={row.task ? "" : undefined} style={hue(row.task)} data-unassigned={row.unassigned || undefined} cx={x(lane.col)} cy={ROW / 2} r="4.5" />
                         {/if}
                         {#if row.tip || here}<circle class="record-dot" data-series={row.task ? "" : undefined} style={hue(row.task)} cx={x(lane.col)} cy={ROW / 2} r="1.8" />{/if}
+                        </g></svg>
                     </svg>
                     {#snippet ident()}
                         <Copy value={row.id} label="Copy the Record ID"><a class="record-id" href={record(row.id)}><code>{row.id.slice(0, 7)}</code></a></Copy>

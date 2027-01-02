@@ -17,6 +17,7 @@
     import Signs from "./Signs.svelte";
     import Subject from "./Subject.svelte";
     import { prefixed } from "./prefix.ts";
+    import { scopes } from "./scopes.svelte.ts";
 
     let { overview, filter }: { overview: Overview; filter: Filter } = $props();
 
@@ -99,7 +100,7 @@
         - shown.reduce((sum, part) => sum + part.lines.length, 0));
 </script>
 
-<div class="log" data-several={several ? "" : undefined} data-two={two || undefined} data-tight={tight || undefined} bind:clientWidth={room}>
+<div class="log" data-scopes={scopes.full ? "" : undefined} data-several={several ? "" : undefined} data-two={two || undefined} data-tight={tight || undefined} bind:clientWidth={room}>
 <div class="log-body" data-rail={beside ? "" : undefined} data-give={give || undefined} style:--rail="{beside}px">
 <div class="log-grid" {@attach prefixed(titles)}>
     <h1 class="sr-only">Tasks</h1>

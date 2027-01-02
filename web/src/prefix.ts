@@ -17,14 +17,21 @@ export function convention(subject: string): Convention | null {
     };
 }
 
-/** What the column of a list has to hold, each as a CSS string with one prefix in a line: the whole prefixes, the
- *  least each needs with its type whole and its scope cut, and for a narrow list the types alone; those that mark a
- *  break apart, since they are drawn bold. A prefix far longer than the others of its list does not widen the column;
- *  it is cut like any prefix in a narrower one. Null where no title has a prefix. */
+// Every cell of a column lays out what it holds, and a list has hundreds of different scopes; the column of whole
+// prefixes is capped, so the longest few set its width as well as all of them do.
+const WIDEST = 12;
+const longest = (set: Set<string>) => set.size <= WIDEST ? set : new Set([...set].sort((a, b) => b.length - a.length).slice(0, WIDEST));
+
+/** What the column of a list has to hold, each as a CSS string with one prefix in a line; those that mark a break
+ *  apart, since they are drawn bold. Tasks and Records hold the types without punctuation, but with the mark of a
+ *  break, or every whole prefix. The other lists hold the whole prefixes, the least each needs with its type whole and
+ *  its scope cut, and for a narrow list the types; there a prefix far longer than the others does not widen the
+ *  column and is cut. Null where no title has a prefix. */
 export function column(titles: Iterable<string>) {
     const sets = {
         full: new Set<string>(), bold: new Set<string>(), short: new Set<string>(), boldShort: new Set<string>(),
-        types: new Set<string>(), boldTypes: new Set<string>(),
+        types: new Set<string>(), boldTypes: new Set<string>(), bare: new Set<string>(), boldBare: new Set<string>(),
+        whole: new Set<string>(), boldWhole: new Set<string>(),
     };
     const all = [...titles].map(convention).filter(found => found !== null);
     // Three characters above what nine in ten of them need, and never below the 16 of a middle width.
@@ -35,13 +42,16 @@ export function column(titles: Iterable<string>) {
         const mark = found.breaking ? "!:" : ":";
         (found.breaking ? sets.boldShort : sets.short).add(found.type + (found.scope ? "(" + (found.scope.length > 2 ? found.scope[0] + "…" : found.scope) + ")" : "") + mark);
         (found.breaking ? sets.boldTypes : sets.types).add(found.type + mark);
+        (found.breaking ? sets.boldBare : sets.bare).add(found.type + (found.breaking ? "!" : ""));
+        (found.breaking ? sets.boldWhole : sets.whole).add(found.prefix);
     }
     if (!all.length) return null;
     // Sorted, so that the same prefixes give the same string and nothing is set again.
     const text = (set: Set<string>) => '"' + [...set].sort().map(line => line.replace(/[\\"]/g, "\\$&")).join("\\a ") + '"';
     return {
         full: text(sets.full), bold: text(sets.bold), short: text(sets.short), boldShort: text(sets.boldShort),
-        types: text(sets.types), boldTypes: text(sets.boldTypes),
+        types: text(sets.types), boldTypes: text(sets.boldTypes), bare: text(sets.bare), boldBare: text(sets.boldBare),
+        whole: text(longest(sets.whole)), boldWhole: text(longest(sets.boldWhole)),
     };
 }
 
@@ -51,10 +61,21 @@ export const prefixed = (titles: string[]) => (node: HTMLElement) => {
     node.toggleAttribute("data-kinds", !!found);
     const values = {
         "--kinds": found?.full, "--kinds-bold": found?.bold, "--short": found?.short, "--short-bold": found?.boldShort,
-        "--types": found?.types, "--types-bold": found?.boldTypes,
+        "--types": found?.types, "--types-bold": found?.boldTypes, "--bare": found?.bare, "--bare-bold": found?.boldBare,
+        "--whole": found?.whole, "--whole-bold": found?.boldWhole,
     };
     for (const [name, value] of Object.entries(values)) {
         if (value) node.style.setProperty(name, value);
         else node.style.removeProperty(name);
     }
 };
+
+/** Whether a drawn prefix of these lines takes more than two, which asks for room above and below it. */
+export const isTall = (height: number, line: number) => height > 2.5 * line;
+
+/** Marks a drawn prefix that does, as the list gets narrower or wider. */
+export function measured(node: HTMLElement) {
+    const observer = new ResizeObserver(() => node.toggleAttribute("data-tall", isTall(node.offsetHeight, parseFloat(getComputedStyle(node).lineHeight))));
+    observer.observe(node);
+    return () => observer.disconnect();
+}
