@@ -2037,6 +2037,8 @@ fn foreign_origin_task(r: &Repo) -> (Done, String) {
     let source = r.git(&["rev-parse", "HEAD"]);
     r.git(&["checkout", "-q", "main"]);
     let (id, worktree) = r.start("copy foreign content");
+    // Give the copy a distinct commit, so its original stays outside every Task.
+    r.commit(&worktree, "author-base");
     r.run(&worktree, &["record", "copy", &source]);
     let head = git_in(&worktree, &["rev-parse", "HEAD"]);
     r.run(&worktree, &["task", "finish", "--save"]);
