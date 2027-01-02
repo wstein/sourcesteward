@@ -6070,7 +6070,10 @@ fn f06_foreign_actor_cannot_address_an_owned_fix() {
     assert_eq!(f.git(&f.root, &["count-objects", "-v"]), objects);
     let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(
-        error["error"].as_str().unwrap().contains("active Task"),
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("is held by author"),
         "{error}"
     );
     assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
@@ -7363,6 +7366,15 @@ fn v07_direct_git_record_keeps_author_and_allows_independent_review_with_notice(
     assert!(vote["warnings"].to_string().contains("Git"), "{vote}");
 }
 fn confirmed_finding(reviewer: &str) -> (Fixture, String, String, serde_json::Value) {
+    let (f, id, next) = addressed_finding(reviewer);
+    let output = f.stw(&f.root, reviewer, &["review", "resolve", &id, "--json"]);
+    assert!(output.status.success(), "confirmation: {output:?}");
+    let confirmed = serde_json::from_slice(&output.stdout).unwrap();
+    (f, id, next, confirmed)
+}
+
+/// A finding with a saved fix, which `reviewer` has started to look at.
+fn addressed_finding(reviewer: &str) -> (Fixture, String, String) {
     let f = Fixture::saved();
     let start: serde_json::Value = serde_json::from_str(&f.run(
         &f.root,
@@ -7402,10 +7414,20 @@ fn confirmed_finding(reviewer: &str) -> (Fixture, String, String, serde_json::Va
     ))
     .unwrap();
     assert_eq!(delta["revision"], next);
-    let output = f.stw(&f.root, reviewer, &["review", "resolve", &id, "--json"]);
-    assert!(output.status.success(), "confirmation: {output:?}");
-    let confirmed = serde_json::from_slice(&output.stdout).unwrap();
-    (f, id, next, confirmed)
+    (f, id, next)
+}
+
+#[test]
+fn whoever_took_the_task_over_cannot_confirm_its_fix() {
+    let (f, id, next) = addressed_finding("reviewer");
+    let task = next.split('/').next().unwrap();
+    f.run(&f.root, "reviewer", &["task", "take", task]);
+    let refused = f.stw(&f.root, "reviewer", &["review", "resolve", &id, "--json"]);
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stdout).contains("independent reviewer is required"),
+        "{refused:?}"
+    );
 }
 
 #[test]

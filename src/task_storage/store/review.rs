@@ -1473,11 +1473,8 @@ pub(crate) fn read_history(repo: &gix::Repository, reference: &str) -> Result<se
                         Ok(authors) => (Some(authors), None),
                         Err(error) => (None, Some(error.to_string())),
                     });
-                // a take after the vote does not undo it
-                let taken = *told != Some(true)
-                    && taken_over_by(repo, &saved.task_name, state)?
-                        .iter()
-                        .any(|holder| holder == actor);
+                // the vote of one who had taken the Task over by then
+                let taken = *told == Some(false);
                 let independent = authors
                     .as_ref()
                     .map(|authors| !taken && !authors.actors.contains(actor));
@@ -1630,9 +1627,6 @@ fn confirmation_proof(
         Ok(authors) => authors,
         Err(_) => return Ok(None),
     };
-    authors
-        .actors
-        .extend(taken_over_by(repo, &selected.task_name, state)?);
     let fix_holders = match task_authors_at(
         repo,
         TaskIdentity {
@@ -2837,10 +2831,14 @@ fn standing_objections(
     use crate::task_storage::ReviewPayload;
     let mut latest = BTreeMap::new();
     for row in rows {
-        let ReviewPayload::Vote { value, .. } = row.payload else {
+        let ReviewPayload::Vote {
+            value, independent, ..
+        } = row.payload
+        else {
             continue;
         };
-        if row.occurrence != saved.occurrence
+        if independent == Some(false)
+            || row.occurrence != saved.occurrence
             || rows.iter().any(|other| {
                 matches!(other.payload, ReviewPayload::WithdrawVote { vote, .. } if vote == row.id)
             })
@@ -3143,8 +3141,11 @@ pub(crate) fn finish(
             payload: ReviewPayload::Vote {
                 value,
                 reason: reason.into(),
-                // what held when the vote was given: a later take does not undo it
-                independent,
+                // Only what a take made of the voter is kept: a later take does not change it.
+                independent: taken_over_by(repo, &subject.task_name, state)?
+                    .iter()
+                    .any(|holder| holder == actor)
+                    .then_some(false),
             },
         };
         if append_once(repo, old, rows.len() + 1, &event)? {
@@ -3337,6 +3338,15 @@ pub(crate) fn confirm(
             gix::ObjectId::from_hex(selected.manifest.head.hex().as_bytes()).map_err(failure)?;
         if !crate::repo::is_ancestor(repo, record_id, head_id).map_err(failure)? {
             return Err(Error::preflight(format!("the addressed fix is not in this Revision; inspect head {} and, if it is the fix, run stw review address {} --commit {}", selected.manifest.head.hex(), key(finding.id), selected.manifest.head.hex())));
+        }
+        // one who has taken the Task over by now cannot confirm; earlier confirmations stay
+        if taken_over_by(repo, &selected.task_name, state)?
+            .iter()
+            .any(|holder| holder == actor)
+        {
+            return Err(Error::preflight(
+                "an independent reviewer is required to confirm this fix",
+            ));
         }
         match confirmation_proof(repo, &selected, state, finding, address, actor)? {
             Some(true) => {}
