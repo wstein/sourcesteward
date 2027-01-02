@@ -422,6 +422,29 @@ fn the_holder_and_the_author_of_the_finish_may_change_a_task() {
 }
 
 #[test]
+fn after_a_take_of_a_finished_task_the_new_holder_changes_it_and_the_author_does_not() {
+    let repo = Repo::new();
+    repo.item("Item", FULL);
+    let (id, worktree) = repo.start(&[]);
+    std::fs::write(worktree.join("file"), "x\n").unwrap();
+    repo.run_in(&worktree, &["add", "file"]);
+    repo.run_in(&worktree, &["commit", "-m", "feat: file"]);
+    repo.run_in(&worktree, &["task", "finish"]);
+    assert!(repo
+        .call_as("other", &["task", "take", &id])
+        .status
+        .success());
+    let title = ["task", "set", &id, "--title", "Theirs"];
+    let link = ["task", "link", "add", &id, "--wi", "WI-0001"];
+    repo.refused("author", &title, "was taken over by other");
+    repo.refused("author", &link, "was taken over by other");
+    for args in [&title[..], &link[..]] {
+        let output = repo.call_as("other", args);
+        assert!(output.status.success(), "{output:?}");
+    }
+}
+
+#[test]
 fn a_landed_task_stays_and_shows_no_change_of_its_items() {
     let repo = Repo::new();
     repo.item("Item", FULL);

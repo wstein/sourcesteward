@@ -239,7 +239,7 @@ pub(crate) struct Edited {
 }
 
 /// A planned Task is open to every named caller, a claimed one to its holder and a finished one to the author of its
-/// finish. A Task that has ended stays as it is.
+/// finish, or to whoever took it over. A Task that has ended stays as it is.
 fn allowed(
     repo: &gix::Repository,
     snapshot: &TaskSnapshot<'_>,
@@ -276,11 +276,21 @@ fn allowed(
         }
     } else if snapshot.task.base.is_some() {
         let evidence = super::save::read_finished(repo, tree, snapshot.old, id, None)?;
-        if evidence.finish.actor != actor {
-            return Err(Error::preflight(format!(
-                "Task {id} was finished by {}; only the author can change it",
-                evidence.finish.actor
-            )));
+        match super::take::holders_of(tree, id)? {
+            Some(holders) if holders.holder != actor => {
+                return Err(Error::preflight(format!(
+                    "Task {id} was taken over by {}; only the holder can change it",
+                    holders.holder
+                )))
+            }
+            Some(_) => {}
+            None if evidence.finish.actor != actor => {
+                return Err(Error::preflight(format!(
+                    "Task {id} was finished by {}; only the author can change it",
+                    evidence.finish.actor
+                )))
+            }
+            None => {}
         }
     }
     Ok(())
