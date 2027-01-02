@@ -5,10 +5,12 @@
     import Copy from "./Copy.svelte";
     let { repo, task, version }: { repo: string; task: string; version: number } = $props();
     let items = $state<WebTaskItem[]>([]), trouble = $state("");
+    let lastSource = "";
     $effect(() => {
         const source = "/api/v1/work-items/" + repo + "/tasks/" + task, _ = version;
         let stale = false;
-        items = []; trouble = "";
+        if (source !== lastSource) { items = []; lastSource = source; }
+        trouble = "";
         fetch(source, { cache: "no-store" }).then(async answer => {
             if (!answer.ok) throw new Error("Work item links cannot be read.");
             const found: WebTaskItems = await answer.json();

@@ -5,10 +5,12 @@
     import WorkItem from "./WorkItem.svelte";
     let { at, repo, overview, version }: { at: BacklogRoute; repo: string; overview: Overview | null; version: number } = $props();
     let page = $state<WebWorkItems | null>(null), trouble = $state("");
+    let lastSource = "";
     $effect(() => {
         const source = repo, _ = version;
         let stale = false;
-        page = null; trouble = "";
+        if (source !== lastSource) { page = null; lastSource = source; }
+        trouble = "";
         if (!source) return;
         fetch("/api/v1/work-items/" + source, { cache: "no-store" }).then(async answer => {
             if (!answer.ok) throw new Error("stw serve could not read this backlog.");
@@ -42,8 +44,8 @@
             <label class="search"><span class="sr-only">Search work items</span><input type="search" placeholder="Search ID, title or description" value={at.q} oninput={event => update({ q: event.currentTarget.value })} /></label>
             <div class="states" role="group" aria-label="Work item state">{#each ["open", "closed", "all"] as state}<button type="button" aria-pressed={at.state === state} onclick={() => update({ state: state as BacklogRoute["state"] })}>{state === "all" ? "All" : state === "open" ? "Open" : "Closed"}</button>{/each}</div>
         </div>
-        {#if trouble}<p class="wait-warning" role="status">{trouble}</p>
-        {:else if !page}<p class="side-note" role="status">Reading backlog…</p>
+        {#if trouble}<p class="wait-warning" role="status">{trouble}</p>{/if}
+        {#if !page}<p class="side-note" role="status">Reading backlog…</p>
         {:else if page.problem}<p class="wait-warning source-problem" role="status">{page.problem}</p>
         {:else if !page.items?.length}<p class="empty">No work items yet.</p>
         {:else if !rows.length}<p class="empty">No work item matches this search and state. <button type="button" onclick={() => update({ q: "", state: "all" })}>Clear filters</button></p>

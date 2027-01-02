@@ -9,10 +9,12 @@
     let { at, repo, version }: { at: BacklogRoute; repo: string; version: number } = $props();
     let page = $state<WebWorkItemPage | null>(null);
     let trouble = $state("");
+    let lastSource = "";
     $effect(() => {
         const source = "/api/v1/work-items/" + repo + "/" + at.number, _ = version;
         let stale = false;
-        page = null; trouble = "";
+        if (source !== lastSource) { page = null; lastSource = source; }
+        trouble = "";
         fetch(source, { cache: "no-store" }).then(async answer => {
             if (!answer.ok) throw new Error("This work item or its fixed place cannot be read.");
             const found: WebWorkItemPage = await answer.json();
@@ -24,8 +26,8 @@
     });
 </script>
 <p class="backlog-back"><a href={formatBacklog({ ...at, number: null })}>← Backlog</a></p>
-{#if trouble}<p class="side-note wait-warning" role="status">{trouble}</p>
-{:else if !page}<p class="side-note" role="status">Reading work item…</p>
+{#if trouble}<p class="side-note wait-warning" role="status">{trouble}</p>{/if}
+{#if !page}<p class="side-note" role="status">Reading work item…</p>
 {:else}
     <article class="wi-detail">
         <header>
