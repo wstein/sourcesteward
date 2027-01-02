@@ -1728,7 +1728,7 @@ Usage: stw review check [OPTIONS] [CHANGE]
 
 Arguments:
   [CHANGE]
-          Change ID or a unique prefix [default: the Change of the current worktree]
+          Change ID, Task ID or saved Task Revision [default: the Change of the current worktree]
 
 Options:
   -C <PATH>

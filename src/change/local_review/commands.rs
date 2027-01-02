@@ -252,7 +252,7 @@ pub(crate) enum Command {
     Check {
         #[command(flatten)]
         options: Options,
-        /// Change ID or a unique prefix [default: the Change of the current worktree]
+        /// Change ID, Task ID or saved Task Revision [default: the Change of the current worktree]
         change: Option<String>,
     },
     /// Carry a trusted local review over a proven trivial rebase
@@ -470,6 +470,43 @@ impl Command {
                     error.exit_code()
                 }
             };
+        }
+        if let Self::Check {
+            options,
+            change: Some(reference),
+        } = &self
+        {
+            if let Ok(ctx) = Ctx::open(&options.repo) {
+                let address = if reference.contains('/') {
+                    reference.clone()
+                } else {
+                    format!("{reference}/1")
+                };
+                if !matches!(
+                    crate::task_storage::store::review::matches_task(&ctx.repo, &address),
+                    Ok(false)
+                ) {
+                    let check = crate::task_storage::store::check_review(&ctx.repo, reference);
+                    if options.json {
+                        println!(
+                            "{}",
+                            serde_json::to_string(&check).expect("review check is serializable")
+                        );
+                    } else if check.approved {
+                        println!("Review requirements fulfilled for {reference}");
+                    } else {
+                        for missing in &check.missing {
+                            println!(
+                                "{}",
+                                crate::task_storage::store::review::requirement_advice(
+                                    &check, missing
+                                )
+                            );
+                        }
+                    }
+                    return if check.approved { 0 } else { 2 };
+                }
+            }
         }
         if let Self::Status {
             options,

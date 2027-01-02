@@ -4,6 +4,7 @@ mod cbor;
 pub(crate) mod store;
 use cbor::{Fields, Value};
 use std::collections::BTreeSet;
+pub use store::{check_review, ReviewCheck, ReviewRequirement};
 
 type Result<T> = std::result::Result<T, &'static str>;
 

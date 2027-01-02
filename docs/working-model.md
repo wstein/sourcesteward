@@ -205,11 +205,16 @@ Records of the saved Revision, by fast-forward only. The commits on the Stream a
 were saved and reviewed. Set `STW_ACTOR`; the name is stored with the landing in the local
 metadata. The author may land too: the protection is an effective CLEAR from an independent
 reviewer on the exact saved Revision. For each reviewer, the latest non-withdrawn vote on that
-saved occurrence counts. A contributor's CLEAR is informational; unknown authorship cannot grant
+saved occurrence counts. A contributor's CLEAR is informational; a vote with unknown independence when recorded cannot later grant CLEAR automatically. Unknown authorship cannot grant
 approval. An independent vote below zero or any open blocking finding prevents landing; nits and
 information do not. The refusal explains the next review or repair command. Only changed Records
 make a new Revision: to request another review without a code fix, reopen the Task, reword a
 Record, then finish and save it again.
+
+`stw review check TASK` checks the latest saved Revision; `stw review check TASK/N` checks
+that exact Revision. Text and `--json` report every missing review requirement. This is the
+same review decision used by landing; it does not check whether the Task is finished or
+whether its Stream and checkout can move.
 
 The review history is pinned while the Stream moves. A new vote, withdrawal or finding during
 checks is read again; a history that changes after that check refuses the landing. Interrupted

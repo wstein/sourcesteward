@@ -254,7 +254,6 @@ fn review_and_watch_examples_supply_the_required_mode_flags() {
     assert!(help_contains_option(&watch, "--stream"));
 }
 
-
 #[test]
 fn documentation_binds_a_finding_confirmation_to_one_revision() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));

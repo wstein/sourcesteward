@@ -39,10 +39,11 @@ keys 3 and 4. A reply (3) stores the original finding ID at key 1 and text at
 key 2. A reply has its own event ID; it is not another top-level finding.
 A finding withdrawal (4) stores the original finding ID at key 1 and its reason
 at key 2. A vote (5) stores the value at key 1 and the reason at key 2, and may
-store independence as a Boolean at key 3. `review finish` writes `false` there
-for a reviewer who had taken the Task over by then, and otherwise leaves the
-field out: `finish` and `status` derive independence from the Task history each
-time they read, and an absent field is never read as independent. A later take
+store independence as a Boolean at key 3. `review finish` records the established
+independence, including `true` for a proven independent reviewer and `false` for a
+contributor. Missing independence is unknown. A +2 needs both a stored `true` and
+continued evidence of independence today; later knowledge never promotes an
+unknown vote to CLEAR. A later take
 changes neither an earlier vote nor an earlier confirmation. A vote
 may also store an optional array of confirmed foreign source OIDs at key 4.
 An absent key means no confirmation; an empty list is omitted when writing.

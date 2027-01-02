@@ -1388,16 +1388,23 @@ impl Repo {
     fn gate_refusal(&self, done: &Done, why: &str) -> String {
         let base = self.main();
         let state = self.state();
-        let output = self.cmd(&self.0, &["task", "land", &done.id, "--dry-run"]);
-        let message = String::from_utf8_lossy(&output.stderr).into_owned();
-        assert_eq!(output.status.code(), Some(2), "{output:?}");
-        assert!(
-            message.contains(&format!("Revision {}/", done.id))
-                && message.contains("has no effective approval:"),
-            "{message}"
-        );
-        assert!(message.contains(why), "expected {why:?}: {message}");
-        assert_eq!((self.main(), self.state()), (base, state));
+        let mut message = String::new();
+        for preview in [false, true] {
+            let mut args = vec!["task", "land", done.id.as_str()];
+            if preview {
+                args.push("--dry-run");
+            }
+            let output = self.cmd(&self.0, &args);
+            message = String::from_utf8_lossy(&output.stderr).into_owned();
+            assert_eq!(output.status.code(), Some(2), "{output:?}");
+            assert!(
+                message.contains(&format!("Revision {}/", done.id))
+                    && message.contains("has no effective approval:"),
+                "{message}"
+            );
+            assert!(message.contains(why), "expected {why:?}: {message}");
+            assert_eq!((self.main(), self.state()), (base.clone(), state.clone()));
+        }
         message
     }
 }
@@ -1554,6 +1561,16 @@ fn approval_gate_fails_closed_for_unreadable_or_legacy_reviews() {
         } else {
             r.git(&["update-ref", &format!("{REVIEWS}/{}", done.id), &done.head]);
         }
+        let repo = stw::repo::open(&r.0).unwrap();
+        let check = stw::task_storage::check_review(&repo, &done.id);
+        assert!(!check.approved);
+        assert!(
+            check.missing.iter().any(|missing| matches!(
+                missing,
+                stw::task_storage::ReviewRequirement::Unreadable { .. }
+            )),
+            "{check:?}"
+        );
         let message = r.gate_refusal(&done, "cannot read the reviews:");
         assert!(message.contains("stw review status"), "{message}");
     }
@@ -1694,6 +1711,248 @@ fn approval_gate_reports_an_open_finding_from_an_older_revision() {
     assert!(
         message.contains("for an older finding whose fix is in this Revision"),
         "{message}"
+    );
+}
+
+fn assert_shared_clear_case(actor: &str, withdrawn: bool, expected: bool, missing: &str) {
+    let r = Repo::new();
+    let done = r.done("shared");
+    let revision = format!("{}/1", done.id);
+    let vote = r.vote(actor, &revision, "+2");
+    if withdrawn {
+        r.json_as(
+            actor,
+            &["review", "withdraw", &vote, "-m", "withdrawn", "--json"],
+        );
+    }
+    let repo = stw::repo::open(&r.0).unwrap();
+    for reference in [&done.id, &revision] {
+        let check = stw::task_storage::check_review(&repo, reference);
+        let data = serde_json::to_value(&check).unwrap();
+        assert_eq!(data["approved"], expected, "{data}");
+        if !expected {
+            assert!(
+                data["missing"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|row| row["kind"] == missing),
+                "{data}"
+            );
+        }
+        let out = r.as_actor("observer", &["review", "check", reference, "--json"]);
+        let cli: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(cli, data, "{out:?}");
+        assert_eq!(out.status.success(), expected, "{out:?}");
+    }
+    let text = r.as_actor("observer", &["review", "check", &revision]);
+    assert_eq!(text.status.success(), expected, "{text:?}");
+    let rendered = String::from_utf8_lossy(&text.stdout);
+    assert!(
+        rendered.contains(if expected {
+            "Review requirements fulfilled"
+        } else {
+            "no CLEAR on"
+        }),
+        "{text:?}"
+    );
+    let output = r.cmd(&r.0, &["task", "land", &done.id]);
+    assert_eq!(output.status.success(), expected, "{output:?}");
+    if expected {
+        assert_eq!(r.main(), done.head);
+    }
+}
+
+#[test]
+fn shared_review_and_land_accept_a_proven_independent_clear() {
+    assert_shared_clear_case("reviewer", false, true, "");
+}
+#[test]
+fn shared_review_and_land_reject_a_contributor_clear() {
+    assert_shared_clear_case("author", false, false, "contributor");
+}
+#[test]
+fn shared_review_and_land_reject_a_withdrawn_clear() {
+    assert_shared_clear_case("reviewer", true, false, "no_clear");
+}
+
+#[test]
+fn an_unknown_clear_does_not_upgrade_when_authorship_becomes_known() {
+    let r = Repo::new();
+    let done = r.done("recorded unknown");
+    let revision = format!("{}/1", done.id);
+    let state = r.state();
+    std::fs::write(r.0.join(".git/shallow"), format!("{state}\n")).unwrap();
+    r.vote("reviewer", &revision, "+2");
+    std::fs::remove_file(r.0.join(".git/shallow")).unwrap();
+    let repo = stw::repo::open(&r.0).unwrap();
+    let data = serde_json::to_value(stw::task_storage::check_review(&repo, &revision)).unwrap();
+    assert_eq!(data["approved"], false, "{data}");
+    assert!(
+        data["missing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["kind"] == "unknown_independence" && row["at_recording"] == true),
+        "{data}"
+    );
+    let message = r.gate_refusal(
+        &done,
+        "independence was not established when this vote was recorded",
+    );
+    assert!(
+        message.contains("stw review start") && message.contains("stw review finish"),
+        "{message}"
+    );
+    let out = r.as_actor("observer", &["review", "check", &revision, "--json"]);
+    let cli: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(cli, data, "{out:?}");
+    let text = r.as_actor("observer", &["review", "check", &revision]);
+    assert!(!text.status.success());
+    assert!(
+        String::from_utf8_lossy(&text.stdout)
+            .contains("independence was not established when this vote was recorded"),
+        "{text:?}"
+    );
+    let history = r.json_as("observer", &["review", "status", &revision, "--json"]);
+    assert!(
+        history["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["kind"] == "vote")
+            .all(|row| row["independent"].is_null()),
+        "{history}"
+    );
+    // A new explicit vote is required; learning more about the old vote never promotes it.
+    r.vote("reviewer", &revision, "+2");
+    r.run(&r.0, &["land", &done.id, "--dry-run"]);
+}
+
+#[test]
+fn review_requirements_collect_every_missing_point_and_write_nothing() {
+    let r = Repo::new();
+    let done = r.done("all requirements");
+    let revision = format!("{}/1", done.id);
+    r.vote("critic", &revision, "-1");
+    r.review_start("finder", &revision);
+    r.json_as(
+        "finder",
+        &["review", "comment", "--blocking", "first", "--json"],
+    );
+    r.json_as(
+        "finder",
+        &["review", "comment", "--blocking", "second", "--json"],
+    );
+    r.run(&r.0, &["task", "reopen", &done.id]);
+    r.run(&done.worktree, &["reword", "-m", "new work"]);
+    r.run(&done.worktree, &["task", "finish"]);
+    let state = r.state();
+    let main = r.main();
+    let repo = stw::repo::open(&r.0).unwrap();
+    let data = serde_json::to_value(stw::task_storage::check_review(&repo, &done.id)).unwrap();
+    let missing = data["missing"].as_array().unwrap();
+    for kind in ["no_clear", "objection", "open_blocker", "newer_work"] {
+        assert!(
+            missing.iter().any(|row| row["kind"] == kind),
+            "{kind}: {data}"
+        );
+    }
+    assert_eq!(
+        missing
+            .iter()
+            .filter(|row| row["kind"] == "open_blocker")
+            .count(),
+        2
+    );
+    assert_eq!((r.state(), r.main()), (state, main));
+    // A readable State still proves newer work when the separate review history cannot be read.
+    r.git(&["update-ref", &format!("{REVIEWS}/{}", done.id), &done.head]);
+    let repo = stw::repo::open(&r.0).unwrap();
+    let check = stw::task_storage::check_review(&repo, &done.id);
+    assert!(
+        check
+            .missing
+            .iter()
+            .any(|missing| matches!(missing, stw::task_storage::ReviewRequirement::NewerWork)),
+        "{check:?}"
+    );
+    assert!(
+        check.missing.iter().any(|missing| matches!(
+            missing,
+            stw::task_storage::ReviewRequirement::Unreadable { .. }
+        )),
+        "{check:?}"
+    );
+}
+
+#[test]
+fn a_recorded_unknown_objection_keeps_blocking_after_authorship_is_known() {
+    let r = Repo::new();
+    let done = r.done("unknown objection");
+    let revision = format!("{}/1", done.id);
+    let state = r.state();
+    std::fs::write(r.0.join(".git/shallow"), format!("{state}\n")).unwrap();
+    r.vote("critic", &revision, "-1");
+    std::fs::remove_file(r.0.join(".git/shallow")).unwrap();
+    r.vote("reviewer", &revision, "+2");
+    let repo = stw::repo::open(&r.0).unwrap();
+    let data = serde_json::to_value(stw::task_storage::check_review(&repo, &done.id)).unwrap();
+    assert_eq!(data["approved"], false, "{data}");
+    assert!(
+        data["missing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["kind"] == "objection" && row["actor"] == "critic"),
+        "{data}"
+    );
+    r.gate_refusal(&done, "critic holds -1");
+}
+
+#[test]
+fn a_proven_clear_needs_independence_to_remain_proven_today() {
+    let r = Repo::new();
+    let done = r.done("proof today");
+    let revision = format!("{}/1", done.id);
+    r.vote("reviewer", &revision, "+2");
+    let state = r.state();
+    std::fs::write(r.0.join(".git/shallow"), format!("{state}\n")).unwrap();
+    let repo = stw::repo::open(&r.0).unwrap();
+    let data = serde_json::to_value(stw::task_storage::check_review(&repo, &revision)).unwrap();
+    assert_eq!(data["approved"], false, "{data}");
+    assert!(
+        data["missing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["kind"] == "unknown_independence" && row["at_recording"] == false),
+        "{data}"
+    );
+    r.gate_refusal(&done, "independence cannot be established");
+}
+
+#[test]
+fn the_review_check_is_independent_of_other_landing_conditions() {
+    let r = Repo::new();
+    let done = r.done("review only");
+    r.vote("reviewer", &format!("{}/1", done.id), "+2");
+    r.run(&r.0, &["task", "reopen", &done.id]);
+    let repo = stw::repo::open(&r.0).unwrap();
+    let check = stw::task_storage::check_review(&repo, &done.id);
+    assert!(check.approved, "{check:?}");
+    let out = r.cmd(&r.0, &["land", &done.id, "--dry-run"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("is not finished"));
+    let (planned, _) = r.start("no saved revision");
+    let data = serde_json::to_value(stw::task_storage::check_review(&repo, &planned)).unwrap();
+    assert!(
+        data["missing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["kind"] == "no_saved_revision"),
+        "{data}"
     );
 }
 

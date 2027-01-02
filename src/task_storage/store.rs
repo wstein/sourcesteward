@@ -495,6 +495,7 @@ mod proof;
 pub(crate) mod read;
 pub(crate) mod reopen;
 pub(crate) mod review;
+pub use review::{check_review, ReviewCheck, ReviewRequirement};
 pub(crate) mod save;
 pub(crate) mod source;
 pub(crate) mod start;

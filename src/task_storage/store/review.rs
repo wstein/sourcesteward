@@ -907,7 +907,7 @@ fn find_session_task(
             [task] => Ok(task.clone()),
             [] => Err(Error::preflight("start a review session first")),
             _ => Err(Error::preflight(
-                "multiple review sessions match; select a Revision",
+                "multiple review sessions match; select one with --revision",
             )),
         };
     }
@@ -1496,10 +1496,18 @@ pub(crate) fn read_history(repo: &gix::Repository, reference: &str) -> Result<se
                         Err(error) => (None, Some(error.to_string())),
                     });
                 // the vote of one who had taken the Task over by then
-                let taken = *told == Some(false);
-                let independent = authors
+                let current = authors
                     .as_ref()
-                    .map(|authors| !taken && !authors.actors.contains(actor));
+                    .map(|authors| !authors.actors.contains(actor));
+                let independent = retained_independence(*told, current);
+                let independence_reason = if independent.is_none() && told.is_none() {
+                    Some(match independence_reason.as_deref() {
+                        Some(reason) => format!("independence was not established when this vote was recorded; {reason}"),
+                        None => "independence was not established when this vote was recorded".to_owned(),
+                    })
+                } else {
+                    independence_reason.clone()
+                };
                 let origins: Vec<_> = foreign_origins
                     .iter()
                     .map(|source| json!({"source":source.hex(), "reason":reason}))
@@ -2977,48 +2985,229 @@ fn effective_votes<'a>(
     latest
 }
 
-/// Approve only the exact saved subject and pin the private history that supplied its votes.
-pub(crate) fn approval(
-    repo: &gix::Repository,
-    request: &super::land::Request,
-) -> std::result::Result<super::land::Approval, String> {
-    use crate::task_storage::ReviewPayload;
-    let reference = format!("{}/{}", request.task, request.revision);
-    let refused = |why: String| format!("Revision {reference} has no effective approval: {why}");
-    let unreadable = |error: Error| {
-        refused(format!(
-            "cannot read the reviews: {error}; inspect them with stw review status {reference}"
-        ))
+fn retained_independence(stored: Option<bool>, current: Option<bool>) -> Option<bool> {
+    match (stored, current) {
+        (Some(false), _) | (_, Some(false)) => Some(false),
+        (Some(true), Some(true)) => Some(true),
+        _ => None,
+    }
+}
+
+/// Missing review requirements, separate from command-line advice and other landing conditions.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ReviewRequirement {
+    NoSavedRevision,
+    NoClear,
+    Contributor {
+        actor: String,
+        vote: String,
+    },
+    UnknownIndependence {
+        actor: Option<String>,
+        vote: Option<String>,
+        reason: String,
+        at_recording: bool,
+    },
+    Objection {
+        actor: String,
+        value: i64,
+        vote: String,
+    },
+    OpenBlocker {
+        finding: String,
+        revision: u64,
+    },
+    NewerWork,
+    Unreadable {
+        reason: String,
+    },
+}
+
+/// The shared read-only review decision for a Task or one saved Revision.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ReviewCheck {
+    pub task: String,
+    pub revision: Option<u64>,
+    pub occurrence: Option<String>,
+    pub head: Option<String>,
+    pub approved: bool,
+    pub votes: Vec<String>,
+    pub missing: Vec<ReviewRequirement>,
+    #[serde(skip)]
+    review_tip: Option<(String, Option<String>)>,
+}
+
+/// Read one pinned State and review history. This does not inspect any other landing condition or write anything.
+pub fn check_review(repo: &gix::Repository, reference: &str) -> ReviewCheck {
+    let mut check = ReviewCheck {
+        task: reference.split('/').next().unwrap_or(reference).into(),
+        revision: None,
+        occurrence: None,
+        head: None,
+        approved: false,
+        votes: Vec::new(),
+        missing: Vec::new(),
+        review_tip: None,
     };
-    let state = snapshot(repo)
-        .map_err(|error| unreadable(failure(error)))?
-        .ok_or_else(|| refused("cannot read the reviews: repository State is missing".into()))?;
-    let saved = subject_at(repo, &reference, Some(state)).map_err(&unreadable)?;
-    if key(saved.occurrence) != request.occurrence || saved.manifest.head.hex() != request.head {
-        return Err(refused(
-            "the saved Revision changed while landing; retry stw task land".into(),
+    if let Err(error) = review_requirements(repo, reference, &mut check) {
+        check.missing.push(ReviewRequirement::Unreadable {
+            reason: error.to_string(),
+        });
+    }
+    check.approved = check.missing.is_empty();
+    check
+}
+
+fn review_requirements(
+    repo: &gix::Repository,
+    reference: &str,
+    check: &mut ReviewCheck,
+) -> Result<()> {
+    use crate::task_storage::ReviewPayload;
+    let prefix = reference.split('/').next().unwrap_or(reference);
+    if !(4..=21).contains(&prefix.len())
+        || !prefix
+            .bytes()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+    {
+        return Err(Error::preflight(
+            "expected a Task ID or saved Task Revision",
         ));
     }
-    // Read the tip first, then validate precisely that history. Landing holds this tip while moving the Stream.
-    let tip = task_tip(repo, &request.task).map_err(&unreadable)?;
-    let rows = task_history_at(repo, &request.task, tip, Some(state)).map_err(&unreadable)?;
-    let authors = recorded_authors(repo, &saved, state)
-        .map_err(|error| refused(format!("independence cannot be established: {error}")))?;
-    let latest = effective_votes(&rows, &saved);
-    for (actor, row) in &latest {
-        if let ReviewPayload::Vote {
-            value, independent, ..
-        } = row.payload
+    let state = snapshot(repo)
+        .map_err(failure)?
+        .ok_or_else(|| Error::preflight("run stw init first"))?;
+    let reference = if reference.contains('/') {
+        reference.to_owned()
+    } else {
+        let tree = repo
+            .find_commit(state)
+            .map_err(failure)?
+            .tree()
+            .map_err(failure)?;
+        let matching: Vec<_> = state_tasks(&tree)?
+            .into_iter()
+            .filter(|task| task.starts_with(reference))
+            .collect();
+        let task = match matching.as_slice() {
+            [task] => task,
+            [] => return Err(Error::preflight("no matching Task")),
+            _ => return Err(Error::preflight("Task prefix is ambiguous")),
+        };
+        check.task = task.clone();
+        let mut newest = None;
+        if let Some(numbers) = tree
+            .lookup_entry_by_path(format!("revisions/{task}/numbers"))
+            .map_err(failure)?
         {
-            if value < 0 && independent != Some(false) && !authors.actors.contains(*actor) {
-                return Err(refused(format!(
-                    "{actor} holds {value} (vote {}); resolve it in a new Revision, or {actor} can run stw review withdraw {} -m REASON; \
-                     to save a new Revision without a code fix, run stw task reopen {}, stw reword -m MESSAGE, then stw task finish --save",
-                    key(row.id), key(row.id), request.task
-                )));
+            let numbers = numbers
+                .object()
+                .map_err(failure)?
+                .try_into_tree()
+                .map_err(failure)?;
+            for entry in numbers.iter() {
+                let filename = entry.map_err(failure)?.filename().to_string();
+                let number = filename
+                    .strip_suffix(".cbor")
+                    .and_then(|n| n.parse::<u64>().ok())
+                    .filter(|number| *number > 0)
+                    .ok_or_else(|| Error::repository("invalid saved Revision number"))?;
+                newest = newest.max(Some(number));
             }
         }
+        let Some(number) = newest else {
+            check.missing.push(ReviewRequirement::NoSavedRevision);
+            return Ok(());
+        };
+        format!("{task}/{number}")
+    };
+    let saved = subject_at(repo, &reference, Some(state))?;
+    check.task = saved.task_name.clone();
+    check.revision = Some(saved.number);
+    check.occurrence = Some(key(saved.occurrence));
+    check.head = Some(saved.manifest.head.hex());
+    if saved.newer_work || saved.newer_saved {
+        check.missing.push(ReviewRequirement::NewerWork);
     }
+    // Pin first and validate exactly this history; approval holds this same tip while the Stream moves.
+    let tip = task_tip(repo, &saved.task_name)?;
+    let rows = task_history_at(repo, &saved.task_name, tip, Some(state))?;
+    check.review_tip = Some((review_ref(&saved.task_name), tip.map(|tip| tip.to_string())));
+    let authors = recorded_authors(repo, &saved, state);
+    let mut rejected = Vec::new();
+    let mut objections = Vec::new();
+    for (actor, row) in effective_votes(&rows, &saved) {
+        let ReviewPayload::Vote {
+            value, independent, ..
+        } = row.payload
+        else {
+            continue;
+        };
+        let current = authors
+            .as_ref()
+            .map(|authors| !authors.actors.contains(actor));
+        if value < 0
+            && independent != Some(false)
+            && (independent.is_none() || current.as_ref().map_or(true, |v| *v))
+        {
+            objections.push(ReviewRequirement::Objection {
+                actor: actor.into(),
+                value,
+                vote: key(row.id),
+            });
+        }
+        if value != 2 {
+            continue;
+        }
+        if retained_independence(independent, current.as_ref().ok().copied()) == Some(true) {
+            check.votes.push(key(row.id));
+        } else if independent == Some(false) || matches!(current, Ok(false)) {
+            rejected.push(ReviewRequirement::Contributor {
+                actor: actor.into(),
+                vote: key(row.id),
+            });
+        } else {
+            let at_recording = independent != Some(true);
+            let reason = if at_recording {
+                match authors.as_ref().err() {
+                    Some(error) => format!(
+                        "independence was not established when this vote was recorded; {error}"
+                    ),
+                    None => {
+                        "independence was not established when this vote was recorded".to_owned()
+                    }
+                }
+            } else {
+                authors
+                    .as_ref()
+                    .err()
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| "independence is unknown".into())
+            };
+            rejected.push(ReviewRequirement::UnknownIndependence {
+                actor: Some(actor.into()),
+                vote: Some(key(row.id)),
+                reason,
+                at_recording,
+            });
+        }
+    }
+    if check.votes.is_empty() {
+        check.missing.push(ReviewRequirement::NoClear);
+        if rejected.is_empty() {
+            if let Err(error) = &authors {
+                rejected.push(ReviewRequirement::UnknownIndependence {
+                    actor: None,
+                    vote: None,
+                    reason: error.to_string(),
+                    at_recording: false,
+                });
+            }
+        }
+        check.missing.extend(rejected);
+    }
+    check.missing.extend(objections);
     for (finding, _) in open_findings(repo, &rows, &saved, state) {
         if matches!(
             finding.payload,
@@ -3027,45 +3216,65 @@ pub(crate) fn approval(
                 ..
             }
         ) {
-            let id = key(finding.id);
-            return Err(refused(format!(
-                "finding {id} is open; its finder can run stw review resolve {id} --withdrawn --note REASON; \
-                 for an older finding whose fix is in this Revision run stw review start {reference}, then stw review resolve {id} in that session; \
-                 otherwise run stw task reopen {} (another holder first runs stw task take {}), fix it, \
-                 stw task finish --save, stw review address {id} --commit RECORD, then review the new Revision and run stw review resolve {id} in that session",
-                request.task, request.task
-            )));
+            check.missing.push(ReviewRequirement::OpenBlocker {
+                finding: key(finding.id),
+                revision: finding.number,
+            });
         }
     }
-    let mut votes = Vec::new();
-    let mut contributors = Vec::new();
-    for (actor, row) in latest {
-        if let ReviewPayload::Vote {
-            value: 2,
-            independent,
-            ..
-        } = row.payload
-        {
-            if independent == Some(false) || authors.actors.contains(actor) {
-                contributors.push(format!("{actor} contributed to the Task"));
-            } else {
-                votes.push(key(row.id));
-            }
-        }
+    Ok(())
+}
+
+/// Command-line advice for the shared data decision, used by check and land.
+pub(crate) fn requirement_advice(check: &ReviewCheck, missing: &ReviewRequirement) -> String {
+    let task = &check.task;
+    let reference = check
+        .revision
+        .map_or_else(|| task.clone(), |n| format!("{task}/{n}"));
+    match missing {
+        ReviewRequirement::NoSavedRevision => format!("Task {task} has no saved Revision; finish and save it with stw task finish --save"),
+        ReviewRequirement::NoClear => format!("no CLEAR on {reference}; an independent reviewer runs stw review start {reference}, then stw review finish --revision {reference} --clear -m REASON"),
+        ReviewRequirement::Contributor { actor, .. } => format!("{actor} contributed to the Task; another independent reviewer runs stw review start {reference}, then stw review finish --revision {reference} --clear -m REASON"),
+        ReviewRequirement::UnknownIndependence { reason, .. } => format!("independence cannot be established: {reason}; establish the origin explicitly and cast a new vote with stw review start {reference}, then stw review finish --revision {reference} --clear -m REASON; a foreign origin needs the reviewer's explicit confirmation"),
+        ReviewRequirement::Objection { actor, value, vote } => format!("{actor} holds {value} (vote {vote}); resolve it in a new Revision, or {actor} can run stw review withdraw {vote} -m REASON; to save a new Revision without a code fix, run stw task reopen {task}, stw reword -m MESSAGE, then stw task finish --save"),
+        ReviewRequirement::OpenBlocker { finding, .. } => format!("finding {finding} is open; its finder can run stw review resolve {finding} --withdrawn --note REASON; for an older finding whose fix is in this Revision run stw review start {reference}, then stw review resolve {finding} in that session; otherwise run stw task reopen {task} (someone else first runs stw task take {task}), fix it, stw task finish --save, stw review address {finding} --commit RECORD, then review the new Revision and run stw review resolve {finding} in that session"),
+        ReviewRequirement::NewerWork => format!("Task {task} has newer work or a newer saved Revision; finish and save the current work with stw task finish --save and review that Revision"),
+        ReviewRequirement::Unreadable { reason } => format!("cannot read the reviews: {reason}; inspect them with stw review status {reference}"),
     }
-    if votes.is_empty() {
-        let reason = if contributors.is_empty() {
-            format!("no CLEAR on {reference}")
-        } else {
-            contributors.join("; ")
-        };
-        return Err(refused(format!(
-            "{reason}; an independent reviewer runs stw review start {reference}, then stw review finish --revision {reference} --clear -m REASON"
-        )));
+}
+
+/// Approve only the exact saved subject checked by the shared read-only decision.
+pub(crate) fn approval(
+    repo: &gix::Repository,
+    request: &super::land::Request,
+) -> std::result::Result<super::land::Approval, String> {
+    let reference = format!("{}/{}", request.task, request.revision);
+    let check = check_review(repo, &reference);
+    if check
+        .occurrence
+        .as_ref()
+        .is_some_and(|id| id != &request.occurrence)
+        || check
+            .head
+            .as_ref()
+            .is_some_and(|head| head != &request.head)
+    {
+        return Err(format!("Revision {reference} has no effective approval: the saved Revision changed while landing; retry stw task land {}", request.task));
+    }
+    if !check.approved {
+        let advice: Vec<_> = check
+            .missing
+            .iter()
+            .map(|missing| requirement_advice(&check, missing))
+            .collect();
+        return Err(format!(
+            "Revision {reference} has no effective approval: {}",
+            advice.join("; ")
+        ));
     }
     Ok(super::land::Approval {
-        votes,
-        review: Some((review_ref(&request.task), tip.map(|tip| tip.to_string()))),
+        votes: check.votes,
+        review: check.review_tip,
     })
 }
 
@@ -3092,8 +3301,8 @@ fn standing_objections(
                 && independent != Some(false)
                 && voter != actor
                 // An objection from before a take stays one.
-                && recorded_authors(repo, saved, state)
-                    .map_or(true, |authors| !authors.actors.contains(voter)))
+                && (independent.is_none() || recorded_authors(repo, saved, state)
+                    .map_or(true, |authors| !authors.actors.contains(voter))))
             .then_some((voter, (value, row.id)))
         })
         .map(|(voter, (value, id))| {
@@ -3259,8 +3468,20 @@ pub(crate) fn finish(
                     .map_err(failure)?
                     .ok_or_else(|| Error::preflight("run stw init first"))?;
                 let saved = subject_at(repo, &reference, Some(state))?;
-                let (independent, reason, notes) =
-                    reviewer_independence(repo, &saved, state, actor, &foreign_origins);
+                let (current, reason, notes) = reviewer_independence(repo, &saved, state, actor, &foreign_origins);
+                let ReviewPayload::Vote {
+                    independent: stored,
+                    ..
+                } = vote.payload
+                else {
+                    unreachable!()
+                };
+                let independent = retained_independence(stored, current);
+                let reason = if independent.is_none() && stored.is_none() {
+                    Some("independence was not established when this vote was recorded".to_owned())
+                } else {
+                    reason
+                };
                 let mut warnings = target_warnings(repo, &saved)?;
                 warnings.extend(notes);
                 if value == 2 {
@@ -3315,7 +3536,7 @@ pub(crate) fn finish(
             [] => return Err(Error::preflight("start a review session before voting")),
             _ => {
                 return Err(Error::preflight(
-                    "multiple review sessions match; select a Revision",
+                    "multiple review sessions match; select one with --revision",
                 ))
             }
         };
@@ -3414,11 +3635,8 @@ pub(crate) fn finish(
             payload: ReviewPayload::Vote {
                 value,
                 reason: reason.into(),
-                // Only what a take made of the voter is kept: a later take does not change it.
-                independent: taken_over_by(repo, &subject.task_name, state)?
-                    .iter()
-                    .any(|holder| holder == actor)
-                    .then_some(false),
+                // Preserve what was established when voting; later knowledge never upgrades an unknown vote.
+                independent,
                 foreign_origins: foreign_origins.clone(),
             },
         };
@@ -3599,7 +3817,7 @@ pub(crate) fn confirm(
             }
             _ => {
                 return Err(Error::preflight(
-                    "multiple review sessions match; select a Revision",
+                    "multiple review sessions match; select one with --revision",
                 ))
             }
         };
@@ -4229,7 +4447,7 @@ pub(crate) fn comment(
             [] => return Err(Error::preflight("start a review session before commenting")),
             _ => {
                 return Err(Error::preflight(
-                    "multiple review sessions match; select a Revision",
+                    "multiple review sessions match; select one with --revision",
                 ))
             }
         };

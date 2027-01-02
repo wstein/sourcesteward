@@ -2509,7 +2509,7 @@ fn v02_positive_one_is_not_clear() {
     assert_eq!(vote["revision"], f.revision);
     assert_eq!(vote["clear"], false);
     assert!(
-        matches!(f.event(2).payload, stw::task_storage::ReviewPayload::Vote { value: 1, ref reason, independent: None, .. } if reason == "Reviewed this Revision")
+        matches!(f.event(2).payload, stw::task_storage::ReviewPayload::Vote { value: 1, ref reason, independent: Some(true), .. } if reason == "Reviewed this Revision")
     );
 }
 
@@ -2564,7 +2564,7 @@ fn v01_complete_saved_history_proves_an_independent_clear() {
         f.event(2).payload,
         stw::task_storage::ReviewPayload::Vote {
             value: 2,
-            independent: None,
+            independent: Some(true),
             ..
         }
     ));
@@ -2689,7 +2689,7 @@ fn v07_author_vote_is_informative_not_independent_clear() {
         f.event(2).payload,
         stw::task_storage::ReviewPayload::Vote {
             value: 2,
-            independent: None,
+            independent: Some(false),
             ..
         }
     ));
