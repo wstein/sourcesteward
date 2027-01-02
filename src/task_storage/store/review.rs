@@ -308,14 +308,25 @@ fn subject_at(
             "Revision manifest does not match repository, Task or Stream",
         ));
     }
-    let newer_work =
-        *base != Some(manifest.base) || records.as_deref() != Some(manifest.records.as_slice());
-    let newer_saved = if let Some(next) = number.checked_add(1) {
-        tree.lookup_entry_by_path(format!("revisions/{task_name}/numbers/{next}.cbor"))
+    let saved = |number: Option<u64>| -> Result<bool> {
+        let Some(number) = number else {
+            return Ok(false);
+        };
+        Ok(tree
+            .lookup_entry_by_path(format!("{prefix}/numbers/{number}.cbor"))
             .map_err(failure)?
-            .is_some()
+            .is_some())
+    };
+    let newer_saved = saved(number.checked_add(1))?;
+    // what may be unsaved is told against the newest saved Revision
+    let newer_work = if newer_saved {
+        let mut newest = number + 1;
+        while saved(newest.checked_add(1))? {
+            newest += 1;
+        }
+        subject_at(repo, &format!("{task_name}/{newest}"), Some(state))?.newer_work
     } else {
-        false
+        *base != Some(manifest.base) || records.as_deref() != Some(manifest.records.as_slice())
     };
     manifest
         .check_parents(|record| {

@@ -8368,6 +8368,17 @@ fn a_reopened_task_takes_no_vote_along_and_keeps_its_findings() {
     ))
     .unwrap();
     assert_eq!(late["revision"], f.revision, "{late}");
+    // everything is saved, so nothing is called unsaved
+    assert!(
+        !late["warnings"].to_string().contains("may be unsaved"),
+        "{late}"
+    );
+    assert!(
+        late["warnings"]
+            .to_string()
+            .contains("Task has a newer saved Revision"),
+        "{late}"
+    );
     let shown: serde_json::Value =
         serde_json::from_str(&f.run(&f.root, "early", &["review", "status", &second, "--json"]))
             .unwrap();
@@ -8393,6 +8404,21 @@ fn a_reopened_task_takes_no_vote_along_and_keeps_its_findings() {
     );
     let blocked = f.stw(&f.root, "late", &["review", "finish", "--clear", "-m", "x"]);
     assert!(!blocked.status.success(), "{blocked:?}");
+    // work beyond the newest Revision is named for the older ones too
+    std::fs::write(f.author.join("README.md"), "more\n").unwrap();
+    f.run(&f.root, "author", &["task", "reopen", &task]);
+    f.run(&f.author, "author", &["commit", "-m", "more"]);
+    f.run(
+        &f.root,
+        "after",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    let vote = f.run(
+        &f.root,
+        "after",
+        &["review", "finish", "--vote", "+1", "-m", "old", "--json"],
+    );
+    assert!(vote.contains("may be unsaved"), "{vote}");
 }
 
 /// Nine lines on the Stream, so that two changes can be neighbours.
