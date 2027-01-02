@@ -115,6 +115,8 @@ pub(crate) fn finish(cwd: &Path, no_change: bool) -> Result<String> {
     crate::record::publish::recover(&ctx.top, &admin).map_err(|e| Error::preflight(e.message))?;
     let locks = locks::Locks::acquire(&admin, &binding)?;
     let head = head(&ctx, &admin)?;
+    // Another author's Task is refused as such, whatever state its checkout is in.
+    native::require_owner(&ctx.repo, &ctx.top, &id)?;
     clean(&ctx.repo, true)?;
     let active = native::active(&ctx.repo, &ctx.top, &id, head)?;
     #[cfg(debug_assertions)]

@@ -129,7 +129,7 @@ pub(crate) fn look(repo: &gix::Repository, id: &str, actor: &str) -> Result<Foun
     if let Some(claim) = claim_of(&tree, id)? {
         if claim.actor != actor {
             return Err(Error::preflight(format!(
-                "Task {id} is claimed by {}; only the holder works on it",
+                "Task {id} is claimed by {}; only the holder works on it; to take it over run stw task take {id}",
                 claim.actor
             )));
         }
@@ -143,14 +143,14 @@ pub(crate) fn look(repo: &gix::Repository, id: &str, actor: &str) -> Result<Foun
     match super::take::holders_of(&tree, id)? {
         Some(holders) if holders.holder != actor => {
             return Err(Error::preflight(format!(
-                "Task {id} was taken over by {}; only the holder can reopen it",
+                "Task {id} was taken over by {}; only the holder can reopen it; to take it over run stw task take {id}",
                 holders.holder
             )))
         }
         Some(_) => {}
         None if evidence.finish.actor != actor => {
             return Err(Error::preflight(format!(
-                "Task {id} was finished by {}; only the author can reopen it",
+                "Task {id} was finished by {}; only the author can reopen it; to take it over run stw task take {id}",
                 evidence.finish.actor
             )))
         }

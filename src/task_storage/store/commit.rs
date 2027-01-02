@@ -74,6 +74,13 @@ fn bound(repo: &gix::Repository, top: &Path, id: &str, actor: &str) -> Result<Ac
     let base = task
         .base
         .ok_or_else(|| Error::preflight("missing Task base"))?;
+    if let Some(holder) = claim["actor"].as_str() {
+        if actor != "unknown" && holder != actor && task.lifecycle == Lifecycle::Open {
+            return Err(Error::preflight(format!(
+                "Task {id} is held by {holder}; to take it over run stw task take {id}"
+            )));
+        }
+    }
     if key(task.id) != id
         || task.lifecycle != Lifecycle::Open
         || claim["task"] != id
