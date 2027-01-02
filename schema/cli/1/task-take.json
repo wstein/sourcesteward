@@ -1,0 +1,88 @@
+{
+  "$id": "https://wstein.github.io/sourcesteward/schema/cli/1/task-take.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "allOf": [
+    {
+      "else": {
+        "required": [
+          "blocker"
+        ]
+      },
+      "if": {
+        "properties": {
+          "outcome": {
+            "enum": [
+              "taken",
+              "already-yours"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "id",
+          "from",
+          "holder",
+          "task_state",
+          "worktree",
+          "notes"
+        ]
+      }
+    }
+  ],
+  "properties": {
+    "blocker": {
+      "type": "string"
+    },
+    "command": {
+      "const": "task take"
+    },
+    "from": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "holder": {
+      "type": "string"
+    },
+    "id": {
+      "type": "string"
+    },
+    "notes": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "outcome": {
+      "enum": [
+        "taken",
+        "already-yours",
+        "refused",
+        "failed"
+      ]
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "task_state": {
+      "enum": [
+        "in-work",
+        "finished"
+      ]
+    },
+    "worktree": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "command",
+    "outcome"
+  ],
+  "type": "object"
+}

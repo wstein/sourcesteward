@@ -2766,6 +2766,7 @@ Commands:
   show    Show one Task by full or unique abbreviated ID
   finish  Finish the Task in this worktree without landing it
   save    Save a finished Task as a reviewable Revision
+  take    Take over a running or finished Task of another author
   reopen  Open a finished Task again for rework, in the checkout it was finished in
   start   Claim a planned Task and check out its current Stream tip in a new detached worktree
   create  Plan a Task and print its ID
@@ -2860,12 +2861,35 @@ Options:
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
 
+## `stw task take`
+
+```text
+Take over a running or finished Task of another author.
+
+The Task, its Records, its checkout and its uncommitted changes stay; the earlier author cannot change its Records or reopen it any more and stays listed as a contributor. Open a finished Task again with `stw task reopen` afterwards.
+
+Usage: stw task take [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+
+Options:
+      --json
+          Print a machine-readable result
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
 ## `stw task reopen`
 
 ```text
 Open a finished Task again for rework, in the checkout it was finished in.
 
-Only the author of the finish can, and only until every Record is on the Stream. Records, saved Revisions and the files of the checkout stay as they are. Finish the Task again when the rework is done; a saved Revision is never changed and a new state is not reviewed by itself.
+Only the author can, or whoever took the Task over with `stw task take`, and only until every Record is on the Stream. Records, saved Revisions and the files of the checkout stay as they are. Finish the Task again when the rework is done; a saved Revision is never changed and a new state is not reviewed by itself.
 
 Usage: stw task reopen [OPTIONS] <ID>
 

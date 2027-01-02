@@ -433,5 +433,6 @@ pub(crate) mod read;
 pub(crate) mod reopen;
 pub(crate) mod save;
 pub(crate) mod start;
+pub(crate) mod take;
 mod walk;
 pub(crate) mod work_items;

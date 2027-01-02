@@ -6,6 +6,7 @@ pub(crate) mod inspect;
 pub(crate) mod revision;
 pub(crate) mod work;
 use crate::error::{Error, Result};
+use crate::status::escape_for_text;
 use crate::task_storage::{store, Entry, Lifecycle, Task};
 use serde_json::json;
 
@@ -43,9 +44,20 @@ pub(crate) enum Action {
         #[arg(long)]
         json: bool,
     },
+    /// Take over a running or finished Task of another author.
+    ///
+    /// The Task, its Records, its checkout and its uncommitted changes stay; the earlier author cannot change its
+    /// Records or reopen it any more and stays listed as a contributor. Open a finished Task again with
+    /// `stw task reopen` afterwards.
+    Take {
+        id: String,
+        /// Print a machine-readable result.
+        #[arg(long)]
+        json: bool,
+    },
     /// Open a finished Task again for rework, in the checkout it was finished in.
     ///
-    /// Only the author of the finish can, and only until every Record is on the Stream. Records, saved Revisions and
+    /// Only the author can, or whoever took the Task over with `stw task take`, and only until every Record is on the Stream. Records, saved Revisions and
     /// the files of the checkout stay as they are. Finish the Task again when the rework is done; a saved Revision is
     /// never changed and a new state is not reviewed by itself.
     Reopen {
@@ -124,6 +136,9 @@ pub(crate) fn run(action: Action) -> Result<u8> {
             saved.map(|revision| json!({"revision":revision})),
         );
     }
+    if let Action::Take { id, json } = &action {
+        return take(id, *json);
+    }
     if let Action::Reopen { id, dry_run, json } = &action {
         return reopen(id, *dry_run, *json);
     }
@@ -132,7 +147,8 @@ pub(crate) fn run(action: Action) -> Result<u8> {
         | Action::Show { .. }
         | Action::Save { .. }
         | Action::Finish { .. }
-        | Action::Reopen { .. } => {
+        | Action::Reopen { .. }
+        | Action::Take { .. } => {
             unreachable!()
         }
         Action::Start { id, json } => ("task start", json, store::start::start(&id)),
@@ -171,6 +187,37 @@ pub(crate) fn run(action: Action) -> Result<u8> {
     report(
         command,
         result.map(|s| json!({"id":s.id,"worktree":s.worktree,"base":s.base})),
+    )
+}
+
+fn take(id: &str, json: bool) -> Result<u8> {
+    let taken = crate::change::native_task::take::take(&std::env::current_dir()?, id);
+    if !json {
+        let done = taken?;
+        for note in &done.notes {
+            eprintln!("note: {note}");
+        }
+        let said = match &done.from {
+            Some(from) => format!("taken over {id} from {}", escape_for_text(from)),
+            None => format!("already yours {id}"),
+        };
+        match &done.worktree {
+            Some(worktree) => println!("{said}  {}", worktree.display()),
+            None => println!("{said}"),
+        }
+        return Ok(0);
+    }
+    report(
+        "task take",
+        taken.map(|done| {
+            let outcome = if done.from.is_some() {
+                "taken"
+            } else {
+                "already-yours"
+            };
+            let state = if done.running { "in-work" } else { "finished" };
+            json!({"outcome":outcome,"id":id,"from":done.from,"holder":done.holder,"task_state":state,"worktree":done.worktree,"notes":done.notes})
+        }),
     )
 }
 

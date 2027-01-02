@@ -40,13 +40,13 @@ pub(crate) enum Found {
     },
 }
 
-struct View<'a> {
-    old: gix::ObjectId,
-    tree: gix::Tree<'a>,
-    task: crate::task_storage::Task,
+pub(super) struct View<'a> {
+    pub old: gix::ObjectId,
+    pub tree: gix::Tree<'a>,
+    pub task: crate::task_storage::Task,
 }
 
-fn view<'a>(repo: &'a gix::Repository, id: &str) -> Result<View<'a>> {
+pub(super) fn view<'a>(repo: &'a gix::Repository, id: &str) -> Result<View<'a>> {
     if id.len() != 21
         || !id
             .bytes()
@@ -76,7 +76,7 @@ fn view<'a>(repo: &'a gix::Repository, id: &str) -> Result<View<'a>> {
     Ok(View { old, tree, task })
 }
 
-fn claim_of(tree: &gix::Tree<'_>, id: &str) -> Result<Option<Claim>> {
+pub(super) fn claim_of(tree: &gix::Tree<'_>, id: &str) -> Result<Option<Claim>> {
     let path = format!("claims/{id}.json");
     if tree
         .lookup_entry_by_path(path.as_str())
@@ -140,11 +140,21 @@ pub(crate) fn look(repo: &gix::Repository, id: &str, actor: &str) -> Result<Foun
         });
     }
     let evidence = super::save::read_finished(repo, &tree, old, id, None)?;
-    if evidence.finish.actor != actor {
-        return Err(Error::preflight(format!(
-            "Task {id} was finished by {}; only the author can reopen it",
-            evidence.finish.actor
-        )));
+    match super::take::holders_of(&tree, id)? {
+        Some(holders) if holders.holder != actor => {
+            return Err(Error::preflight(format!(
+                "Task {id} was taken over by {}; only the holder can reopen it",
+                holders.holder
+            )))
+        }
+        Some(_) => {}
+        None if evidence.finish.actor != actor => {
+            return Err(Error::preflight(format!(
+                "Task {id} was finished by {}; only the author can reopen it",
+                evidence.finish.actor
+            )))
+        }
+        None => {}
     }
     let records = records.iter().map(object).collect::<Result<Vec<_>>>()?;
     let on_stream = on_the_stream(repo, &tree, &task, object(&base)?, &records)?;
