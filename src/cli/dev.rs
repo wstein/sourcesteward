@@ -34,9 +34,28 @@ pub(super) fn cli_command() -> clap::Command {
             .mut_subcommands(add_agent_help)
     }
 
+    /// Give every command below `stw` that lists the exit codes the line about `--json` if it has the option.
+    fn fit_exit_codes(command: clap::Command) -> clap::Command {
+        let full = command
+            .get_after_help()
+            .is_some_and(|help| help.to_string() == EXIT_CODES);
+        let command = if full {
+            let json = command
+                .get_arguments()
+                .any(|arg| arg.get_long() == Some("json"));
+            command.after_help(exit_help(json))
+        } else {
+            command
+        };
+        command.mut_subcommands(fit_exit_codes)
+    }
+
     // clap takes a `&'static str` (feature `string` is off); the command is built once or twice per run
     let version: &'static str = Box::leak(crate::output::version_text().into_boxed_str());
-    add_agent_help(Cli::command().version(version))
+    let command = Cli::command()
+        .version(version)
+        .mut_subcommands(fit_exit_codes);
+    add_agent_help(command)
 }
 
 /// Generate the reference from the same command graph used by the CLI.
@@ -65,4 +84,47 @@ pub(super) fn command_reference() -> String {
     render(&mut command, "stw", &mut output);
     output.pop();
     output
+}
+
+#[cfg(test)]
+mod help_tests {
+    use super::*;
+
+    /// Visit every command with its path, its long help and whether it has `--json`.
+    fn walk(command: &mut clap::Command, path: &str, visit: &mut impl FnMut(&str, String, bool)) {
+        let json = command
+            .get_arguments()
+            .any(|arg| arg.get_long() == Some("json"));
+        visit(path, command.render_long_help().to_string(), json);
+        for child in command.get_subcommands_mut() {
+            if child.get_name() != "help" {
+                let path = format!("{path} {}", child.get_name()).trim().to_owned();
+                walk(child, &path, visit);
+            }
+        }
+    }
+
+    #[test]
+    fn a_help_names_json_only_where_the_option_is() {
+        let mut command = cli_command();
+        command.build();
+        let mut wrong = Vec::new();
+        let mut footers = 0;
+        walk(&mut command, "", &mut |path, help, json| {
+            let line = help.contains("--json prints one JSON object");
+            if line && !json {
+                wrong.push(format!("stw {path}: the --json line without the option"));
+            }
+            let Some((_, codes)) = help.split_once("Exit codes:") else {
+                return;
+            };
+            footers += 1;
+            let fitted = codes.contains("everything asked for worked");
+            if fitted && !path.is_empty() && json != line {
+                wrong.push(format!("stw {path}: the option without the --json line"));
+            }
+        });
+        assert!(footers > 20, "{footers}");
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
 }

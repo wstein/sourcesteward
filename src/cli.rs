@@ -100,15 +100,24 @@ use topic_cmd::*;
 
 pub use status_cmd::{parse_timeout, MAX_TIMEOUT, MIN_TIMEOUT};
 
+/// The exit codes of every command together, as `stw --help` lists them. The help of a single command takes the part
+/// that applies to it, see `exit_help`.
 const EXIT_CODES: &str = "\
 Exit codes:
   0  everything asked for worked
   1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
      failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
      entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  2  usage error or a refusal before writing (including `sync restore` with no run)";
 
---json prints one JSON object with \"schema_version\" (see README.md).";
+/// The footer of one of the commands below `stw`: the line about `--json` belongs to those that have the option.
+fn exit_help(json: bool) -> String {
+    if json {
+        format!("{EXIT_CODES}\n\n--json prints one JSON object with \"schema_version\" (see README.md).")
+    } else {
+        EXIT_CODES.to_owned()
+    }
+}
 
 const AGENT_HELP: &str = "For AI agents: https://wstein.github.io/sourcesteward/agents/";
 

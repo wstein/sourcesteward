@@ -70,8 +70,6 @@ Exit codes:
      entry not restored, or `sync restore` left an entry unrestored
   2  usage error or a refusal before writing (including `sync restore` with no run)
 
---json prints one JSON object with "schema_version" (see README.md).
-
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
 
@@ -266,8 +264,6 @@ Exit codes:
      failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
      entry not restored, or `sync restore` left an entry unrestored
   2  usage error or a refusal before writing (including `sync restore` with no run)
-
---json prints one JSON object with "schema_version" (see README.md).
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -585,8 +581,6 @@ Exit codes:
      entry not restored, or `sync restore` left an entry unrestored
   2  usage error or a refusal before writing (including `sync restore` with no run)
 
---json prints one JSON object with "schema_version" (see README.md).
-
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
 
@@ -622,8 +616,6 @@ Exit codes:
      failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
      entry not restored, or `sync restore` left an entry unrestored
   2  usage error or a refusal before writing (including `sync restore` with no run)
-
---json prints one JSON object with "schema_version" (see README.md).
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -1825,8 +1817,6 @@ Exit codes:
      failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
      entry not restored, or `sync restore` left an entry unrestored
   2  usage error or a refusal before writing (including `sync restore` with no run)
-
---json prints one JSON object with "schema_version" (see README.md).
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -5748,8 +5738,6 @@ Exit codes:
      failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
      entry not restored, or `sync restore` left an entry unrestored
   2  usage error or a refusal before writing (including `sync restore` with no run)
-
---json prints one JSON object with "schema_version" (see README.md).
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
