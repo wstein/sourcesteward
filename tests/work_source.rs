@@ -359,3 +359,46 @@ fn a_wrong_place_can_be_corrected_when_links_name_the_real_place() {
     ws.run(&code, &["wi", "source", "set", "../.."]);
     assert_eq!(ws.json(&code, &["wi", "source"])["source"], original);
 }
+
+#[test]
+fn a_source_switch_during_task_creation_keeps_every_successful_link_readable() {
+    let ws = Workspace::shared();
+    let code = ws.code();
+    repository(&ws.path("other"));
+    ws.run(&ws.path("other"), &["init"]);
+    ws.run(&ws.path("other"), &["wi", "create", "Other title"]);
+    for _ in 0..60 {
+        let barrier = std::sync::Barrier::new(2);
+        let (created, _) = std::thread::scope(|scope| {
+            let create = scope.spawn(|| {
+                barrier.wait();
+                ws.call(&code, &["task", "create", "Work", "--wi", "WI-1"])
+            });
+            let switch = scope.spawn(|| {
+                barrier.wait();
+                ws.call(&code, &["wi", "source", "set", "../../../other"])
+            });
+            (create.join().unwrap(), switch.join().unwrap())
+        });
+        assert!(created.status.success(), "{created:?}");
+        let id = String::from_utf8(created.stdout).unwrap().trim().to_owned();
+        let shown = ws.json(&code, &["task", "links", &id]);
+        let linked = &shown["work_items"][0];
+        assert!(
+            linked["title"].is_string(),
+            "a successful create must link the current place: {shown}"
+        );
+        ws.run(
+            &code,
+            &[
+                "task",
+                "link",
+                "remove",
+                &id,
+                "--wi",
+                linked["id"].as_str().unwrap(),
+            ],
+        );
+        ws.run(&code, &["wi", "source", "set", "../.."]);
+    }
+}
