@@ -104,6 +104,19 @@ fn printable(value: &Value) -> String {
         .unwrap_or_else(|| "unknown".into())
 }
 
+/// One entry of a list of `task show`: an ID, or a work item with its scope.
+fn item(value: &Value) -> String {
+    match value.as_str() {
+        Some(id) => escape_for_text(id),
+        None => format!(
+            "{} ({} {})",
+            printable(&value["id"]),
+            printable(&value["scope"]),
+            printable(&value["scope_id"])
+        ),
+    }
+}
+
 fn text(doc: &Value) -> String {
     let mut out = String::new();
     if let Some(rows) = doc["tasks"].as_array() {
@@ -148,8 +161,9 @@ fn text(doc: &Value) -> String {
                     let _ = writeln!(out, "{label}: none");
                 }
                 Some(values) => {
+                    let _ = writeln!(out, "{label}:");
                     for value in values {
-                        let _ = writeln!(out, "{label}: {}", escape_for_text(&value.to_string()));
+                        let _ = writeln!(out, "  {}", item(value));
                     }
                 }
                 None => {
@@ -189,6 +203,22 @@ pub(crate) fn run(id: Option<&str>, json_mode: bool) -> Result<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_have_one_heading_and_their_ids_unquoted() {
+        let text = text(&json!({"task": {
+            "records": ["1111", "2222"],
+            "revisions": [],
+            "work_items": [{"scope":"repository", "scope_id":"a\u{1b}b", "id":"WI-1"}],
+        }}));
+        assert!(text.contains("\nRecords:\n  1111\n  2222\n"), "{text}");
+        assert!(text.contains("\nRevisions: none\n"), "{text}");
+        assert!(
+            text.contains("\nWork items:\n  WI-1 (repository a"),
+            "{text}"
+        );
+        assert!(!text.contains('\u{1b}') && !text.contains('"'), "{text}");
+    }
 
     #[test]
     fn incomplete_stream_check_is_explicit_in_text_and_json() {
