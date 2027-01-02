@@ -8292,3 +8292,25 @@ fn an_altered_apply_still_counts_behind_a_cherry_pick() {
     taken_after_an_altered_apply(true);
 }
 
+#[test]
+fn applying_a_repeat_later_does_not_take_a_writer_out() {
+    let f = Fixture::saved();
+    let (_, second) = started_by(&f, "second");
+    f.git(&second, &["cherry-pick", &f.head]);
+    let repeat = f.git(&second, &["rev-parse", "HEAD"]);
+    let revision = saved_by(&f, "second", &second);
+    reopen_review_task(&f);
+    std::fs::write(f.author.join("README.md"), "before\n").unwrap();
+    f.run(&f.author, "author", &["commit", "-m", "remove"]);
+    // refreshes the stat data that a commit through stw leaves empty in the index
+    f.git(&f.author, &["status", "--porcelain"]);
+    f.run(
+        &f.author,
+        "author",
+        &["record", "copy", &repeat, "--no-commit"],
+    );
+    f.run(&f.author, "author", &["commit", "-m", "again"]);
+    saved_by(&f, "author", &f.author);
+    assert_contributor(&f, "author", &revision);
+}
+

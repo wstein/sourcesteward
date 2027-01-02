@@ -2447,11 +2447,15 @@ impl Sources<'_> {
     }
 
     fn took_over(&self, task: &str, record: Oid, patch: Option<gix::ObjectId>) -> Result<bool> {
-        if self.index.origins.contains_key(&(task.to_owned(), record)) {
+        let Some(first) = self.first_held(task, record) else {
+            return Ok(false);
+        };
+        let key = (task.to_owned(), record);
+        if self.index.origins.get(&key).is_some_and(|at| *at <= first) {
             return Ok(true);
         }
-        for (_, source) in self.index.applied.keys().filter(|(own, _)| own == task) {
-            if patch_of(self.repo, record_id(*source)?)? == patch {
+        for (source, _) in self.applied_before(task, first) {
+            if patch_of(self.repo, record_id(source)?)? == patch {
                 return Ok(true);
             }
         }
