@@ -72,11 +72,12 @@ fn relative(from: &Path, to: &Path) -> PathBuf {
     up.chain(to[same..].iter().copied()).collect()
 }
 
-/// The main checkout, as it is spelled.
+/// The main checkout with aliases resolved, so paths between checkouts survive a move together.
 pub(super) fn root(repo: &gix::Repository) -> Result<PathBuf> {
     crate::repo::worktrees::spelled_main_work_tree(repo)
-        .map(|root| lexical(&root))
-        .ok_or_else(|| Error::preflight("a work item source needs a main checkout"))
+        .ok_or_else(|| Error::preflight("a work item source needs a main checkout"))?
+        .canonicalize()
+        .map_err(Into::into)
 }
 
 /// The main checkout at `dir` and its registered State.
@@ -160,7 +161,7 @@ pub(crate) fn set(path: &Path) -> Result<(Source, bool)> {
     let target = lexical(&cwd.join(path));
     let (_, _, repository) = registered_at(&target)
         .map_err(|why| Error::preflight(format!("cannot use {}: {why}", path.display())))?;
-    let relative = relative(&root(&own)?, &target);
+    let relative = relative(&root(&own)?, &target.canonicalize()?);
     let source = Source {
         schema_version: 1,
         repository: key(repository),
@@ -191,7 +192,7 @@ pub(crate) fn set(path: &Path) -> Result<(Source, bool)> {
                         Error::preflight("unreadable work item source repository ID")
                     })?,
                 )?
-{
+            {
                 return Err(Error::preflight(
                     "Tasks link work items of the place entered now; it cannot be replaced",
                 ));
