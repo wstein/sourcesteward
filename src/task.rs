@@ -100,7 +100,7 @@ pub(crate) enum Action {
     },
     /// Fast-forward the Stream of a finished and saved Task to its Records.
     ///
-    /// This version does not yet use the reviews of a Task Revision, so it refuses every Task for lack of an approval.
+    /// Requires CLEAR from an independent reviewer on the saved Revision.
     /// With a remote the Stream lands there, by a push; the local branch follows. A check runs with /bin/sh in a temporary checkout of the commit.
     Land(LandArgs),
     /// Claim a planned Task and check out its current Stream tip in a new detached worktree.

@@ -203,8 +203,17 @@ build ignores the entry and does not see the items of the place.
 `stw task land ID` (short: `stw land ID`) takes the full Task ID and moves the Stream to the
 Records of the saved Revision, by fast-forward only. The commits on the Stream are the ones that
 were saved and reviewed. Set `STW_ACTOR`; the name is stored with the landing in the local
-metadata. **It refuses every Task for now:** a landing needs an effective approval of the saved
-Revision by an independent reviewer, and this version does not yet use the recorded reviews for it.
+metadata. The author may land too: the protection is an effective CLEAR from an independent
+reviewer on the exact saved Revision. For each reviewer, the latest non-withdrawn vote on that
+saved occurrence counts. A contributor's CLEAR is informational; unknown authorship cannot grant
+approval. An independent vote below zero or any open blocking finding prevents landing; nits and
+information do not. The refusal explains the next review or repair command. Only changed Records
+make a new Revision: to request another review without a code fix, reopen the Task, reword a
+Record, then finish and save it again.
+
+The review history is pinned while the Stream moves. A new vote, withdrawal or finding during
+checks is read again; a history that changes after that check refuses the landing. Interrupted
+landings whose Records are already on the Stream are concluded without asking for a new approval.
 
 A landing also needs all of these, and a configured Git `user.name` and `user.email`.
 `--dry-run` asks for the same and writes nothing; it runs no check.

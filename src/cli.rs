@@ -278,7 +278,7 @@ enum Command {
     },
     /// Land a finished Task on its Stream (short for `stw task land`)
     ///
-    /// This version does not yet use the reviews of a Task Revision, so it refuses every Task for lack of an approval.
+    /// Requires CLEAR from an independent reviewer on the saved Revision.
     /// With a remote the Stream lands there, by a push; the local branch follows.
     Land(crate::task::LandArgs),
     /// Plan work in a repository with registered Streams
