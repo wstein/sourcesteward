@@ -1,0 +1,73 @@
+{
+  "$id": "https://wstein.github.io/sourcesteward/schema/cli/1/task-reopen.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "allOf": [
+    {
+      "else": {
+        "required": [
+          "blocker"
+        ]
+      },
+      "if": {
+        "properties": {
+          "outcome": {
+            "enum": [
+              "reopened",
+              "already-open",
+              "would-reopen"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "id",
+          "worktree",
+          "head",
+          "notes"
+        ]
+      }
+    }
+  ],
+  "properties": {
+    "blocker": {
+      "type": "string"
+    },
+    "command": {
+      "const": "task reopen"
+    },
+    "head": {
+      "type": "string"
+    },
+    "id": {
+      "type": "string"
+    },
+    "notes": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "outcome": {
+      "enum": [
+        "reopened",
+        "already-open",
+        "would-reopen",
+        "refused",
+        "failed"
+      ]
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "worktree": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "command",
+    "outcome"
+  ],
+  "type": "object"
+}
