@@ -156,7 +156,8 @@ fn subject(commit: &gix::Commit<'_>) -> String {
 pub(super) fn history(key: &str, stand: Stand, path: &str) -> Option<WebHistory> {
     let record = stand.record?;
     let until = Instant::now() + PATIENCE;
-    let found = walk(&stand.repo, record, path, SEARCHED, ENTRIES, until);
+    let late = || Instant::now() > until;
+    let found = walk(&stand.repo, record, path, SEARCHED, ENTRIES, &late);
     Some(WebHistory {
         api: "v1".into(),
         repository: key.to_owned(),
@@ -235,14 +236,14 @@ fn came_from(
 }
 
 /// From `start` backwards, newest first, with the name the file has on each line of history. A merge is not an
-/// entry: what it brought is listed at the Records that made it.
+/// entry: what it brought is listed at the Records that made it. `late` says that the time is up.
 fn walk(
     repo: &gix::Repository,
     start: ObjectId,
     path: &str,
     searched: usize,
     wanted: usize,
-    until: Instant,
+    late: &dyn Fn() -> bool,
 ) -> Walked {
     let mut out = Walked::default();
     let time_of = |id: ObjectId| repo.find_commit(id).ok()?.time().ok().map(|t| t.seconds);
@@ -257,7 +258,7 @@ fn walk(
     let mut queued = 0;
     let mut read = 0;
     while let Some((time, _, id)) = queue.pop() {
-        if read >= searched || Instant::now() > until {
+        if read >= searched || late() {
             out.stopped = true;
             break;
         }
@@ -327,7 +328,7 @@ fn walk(
             merged => {
                 for (parent, old) in merged.iter().flatten() {
                     // Each side may have to be compared with all its files.
-                    if Instant::now() > until {
+                    if late() {
                         out.stopped = true;
                         return out;
                     }
@@ -419,20 +420,20 @@ mod tests {
             head = Some(repo.write_object(commit).unwrap().detach());
         }
         let head = head.unwrap();
-        let later = Instant::now() + PATIENCE;
-        let all = walk(&repo, head, "a.txt", 100, 100, later);
+        let later = || false;
+        let all = walk(&repo, head, "a.txt", 100, 100, &later);
         assert_eq!(
             (all.entries.len(), all.more, all.stopped),
             (5, false, false)
         );
-        let few = walk(&repo, head, "a.txt", 100, 3, later);
+        let few = walk(&repo, head, "a.txt", 100, 3, &later);
         assert_eq!((few.entries.len(), few.more, few.stopped), (3, true, false));
-        let exact = walk(&repo, head, "a.txt", 100, 5, later);
+        let exact = walk(&repo, head, "a.txt", 100, 5, &later);
         assert_eq!((exact.entries.len(), exact.more), (5, false));
-        let short = walk(&repo, head, "a.txt", 2, 100, later);
+        let short = walk(&repo, head, "a.txt", 2, 100, &later);
         assert_eq!((short.entries.len(), short.stopped), (2, true));
         // No time left: nothing is listed, and the answer says that the search ended.
-        let late = walk(&repo, head, "a.txt", 100, 100, Instant::now() - PATIENCE);
+        let late = walk(&repo, head, "a.txt", 100, 100, &|| true);
         assert_eq!((late.entries.len(), late.stopped), (0, true));
         assert!(blocks(&repo, head, "a.txt", OBJECTS, BYTES).is_some());
         assert!(blocks(&repo, head, "a.txt", 2, BYTES).is_none());
