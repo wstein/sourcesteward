@@ -18,6 +18,18 @@ pub(crate) fn local(repo: &gix::Repository, id: &str, generation: &str) -> Optio
     })
 }
 
+/// A retained Task checkout, also after its claim and binding have gone.
+pub(crate) fn retained(repo: &gix::Repository, name: &str) -> Option<PathBuf> {
+    repo.worktrees().ok()?.into_iter().find_map(|wt| {
+        if !wt.id().is_ok_and(|id| id == name) {
+            return None;
+        }
+        let path = wt.base().ok()?;
+        let actual = crate::repo::open_isolated(&path).ok()?;
+        (actual.git_dir().canonicalize().ok()? == wt.git_dir().canonicalize().ok()?).then_some(path)
+    })
+}
+
 /// Locate the registration for an error message without changing a checkout.
 pub(crate) fn review_location(
     repo: &gix::Repository,

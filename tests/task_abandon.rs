@@ -474,3 +474,33 @@ fn a_foreign_reopen_and_take_name_the_holder_and_the_way_to_new_work() {
         }
     }
 }
+
+#[test]
+fn an_abandoned_checkout_is_named_in_show_and_in_its_local_status() {
+    let repo = Repo::new();
+    let task = repo.start();
+    std::fs::write(task.worktree.join("draft"), "only here").unwrap();
+    repo.ok(&["task", "abandon", &task.id]);
+    assert_eq!(
+        shown(&repo, &task.id)["worktree"],
+        task.worktree.to_str().unwrap()
+    );
+    let status = task.ok(&["status"]);
+    assert!(
+        status.contains(&task.id) && status.contains("abandoned"),
+        "{status}"
+    );
+    assert!(
+        status.contains(&format!("stw task reopen {}", task.id)),
+        "{status}"
+    );
+    let status = json(&task.ok(&["status", "--json"]));
+    assert_eq!(status["data"]["task"]["id"], task.id);
+    assert_eq!(status["data"]["task"]["state"], "abandoned");
+    assert!(
+        status["next"][0]["command"]
+            .as_str()
+            .is_some_and(|s| s.contains("task reopen")),
+        "{status}"
+    );
+}

@@ -151,6 +151,17 @@ pub(in crate::cli) fn describe(
         }
     }
     let Some(task) = current else { return Ok(None) };
+    if task.state == read::State::Abandoned {
+        if json {
+            data["task"] = row(task, observed.get(&task.id).copied());
+        } else {
+            println!("Task {} is abandoned; its uncommitted changes stay here; run stw task reopen {} to take it up again", task.id, task.id);
+        }
+        return Ok(Some(stw_model::Next {
+            command: format!("stw task reopen {}", task.id),
+            why: "Take up the abandoned Task in its retained checkout.".into(),
+        }));
+    }
     let checkout = repo::open(top)?;
     let head = checkout.head()?.id().map(|id| id.detach());
     let tip = task

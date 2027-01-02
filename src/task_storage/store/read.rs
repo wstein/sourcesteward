@@ -985,6 +985,13 @@ impl Look<'_, '_> {
             row.holder = Some(claim.actor);
             row.claimed_at = Some(claim.started_at);
         }
+        if life == Life::Abandoned {
+            row.worktree = super::abandon::abandonment_of(self.tree, id)
+                .ok()
+                .flatten()
+                .and_then(|record| record.generation)
+                .and_then(|generation| checkout::retained(repo, &format!("{id}-{generation}")));
+        }
         let local = row.holder.is_some().then_some(row.worktree.is_some());
         row.state = domain::state(life, has_base, local);
         if row.state == State::Unknown && life == Life::Open && local.is_none() {
