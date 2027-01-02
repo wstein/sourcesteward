@@ -2739,3 +2739,33 @@ fn external_work_item_changes_reach_the_event_stream() {
     assert_eq!(status, 200);
     assert!(body.contains("After"), "{body}");
 }
+
+#[test]
+fn an_uninitialized_served_repository_does_not_make_work_item_links_unknown() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = repository(&temp, "items");
+    let empty = repository(&temp, "uninitialized");
+    stw(&root, &["init"]);
+    stw(&root, &["wi", "create", "Known"]);
+    let task = stw(&root, &["task", "create", "Linked", "--wi", "WI-1"]);
+    let server = Server::start(&[&root, &empty]);
+    let overview = server.overview();
+    let key = overview["repositories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|repo| repo["name"] == "items")
+        .unwrap()["key"]
+        .as_str()
+        .unwrap();
+    let (status, _, body) = server.ask(
+        "GET",
+        &format!("/api/v1/work-items/{key}/1"),
+        &[server.host()],
+    );
+    assert_eq!(status, 200, "{body}");
+    let page: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(page["tasks_problem"].is_null(), "{page}");
+    assert_eq!(page["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(page["tasks"][0]["task"], task);
+}

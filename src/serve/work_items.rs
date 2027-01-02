@@ -56,12 +56,10 @@ pub(super) fn page(
     if let (Some(source), Some(item_id)) = (&source, &item.id) {
         for root in roots {
             let known = match read::tasks(root)
-                .and_then(|view| {
-                    view.ok_or_else(|| crate::error::Error::preflight("not registered"))
-                })
-                .and_then(|view| read::item_links(&view))
+                .and_then(|view| view.map(|view| read::item_links(&view)).transpose())
             {
-                Ok(links) => links,
+                Ok(Some(links)) => links,
+                Ok(None) => continue,
                 Err(_) => {
                     tasks_problem = Some("Some served Task links cannot be read.".into());
                     continue;
