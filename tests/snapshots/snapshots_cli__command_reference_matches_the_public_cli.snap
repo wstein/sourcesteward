@@ -121,10 +121,8 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  1  the command ran and failed, for example because a repository could not be read
+  2  usage error or a refusal before writing
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -230,10 +228,8 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  1  the command ran and failed, for example because a repository could not be read
+  2  usage error or a refusal before writing
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -260,10 +256,9 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  1  the command ran, but a repository could not be read, `tidy apply` failed a step (a branch,
+     worktree, registration or the exclude file), or `tidy restore` left an entry not restored
+  2  usage error or a refusal before writing
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -320,10 +315,9 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  1  the command ran, but a repository could not be read, `tidy apply` failed a step (a branch,
+     worktree, registration or the exclude file), or `tidy restore` left an entry not restored
+  2  usage error or a refusal before writing
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -367,10 +361,9 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  1  the command ran, but a repository could not be read, `tidy apply` failed a step (a branch,
+     worktree, registration or the exclude file), or `tidy restore` left an entry not restored
+  2  usage error or a refusal before writing
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -402,10 +395,9 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  1  the command ran, but a repository could not be read, `tidy apply` failed a step (a branch,
+     worktree, registration or the exclude file), or `tidy restore` left an entry not restored
+  2  usage error or a refusal before writing
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -436,10 +428,9 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  1  the command ran, but a repository could not be read, `tidy apply` failed a step (a branch,
+     worktree, registration or the exclude file), or `tidy restore` left an entry not restored
+  2  usage error or a refusal before writing
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -511,9 +502,8 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
+  1  the command ran, but a repository could not be read, `sync` failed in one, or `sync restore`
+     left an entry unrestored
   2  usage error or a refusal before writing (including `sync restore` with no run)
 
 --json prints one JSON object with "schema_version" (see README.md).
@@ -547,9 +537,8 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
+  1  the command ran, but a repository could not be read, `sync` failed in one, or `sync restore`
+     left an entry unrestored
   2  usage error or a refusal before writing (including `sync restore` with no run)
 
 --json prints one JSON object with "schema_version" (see README.md).
@@ -576,10 +565,8 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  1  the command ran and failed, for example because a repository could not be read
+  2  usage error or a refusal before writing
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -612,10 +599,8 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  1  the command ran and failed, for example because a repository could not be read
+  2  usage error or a refusal before writing
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -643,10 +628,8 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  1  the command ran and failed, for example because a repository could not be read
+  2  usage error or a refusal before writing
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -676,10 +659,8 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  1  the command ran and failed, for example because a repository could not be read
+  2  usage error or a refusal before writing
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -712,10 +693,8 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  1  the command ran and failed, for example because a repository could not be read
+  2  usage error or a refusal before writing
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -748,10 +727,8 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  1  the command ran and failed, for example because a repository could not be read
+  2  usage error or a refusal before writing
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -784,10 +761,8 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  1  the command ran and failed, for example because a repository could not be read
+  2  usage error or a refusal before writing
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -839,10 +814,8 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  1  the command ran and failed, for example because a repository could not be read
+  2  usage error or a refusal before writing
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -869,10 +842,8 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  1  the command ran and failed, for example because a repository could not be read
+  2  usage error or a refusal before writing
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -920,10 +891,8 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  1  the command ran and failed, for example because a repository could not be read
+  2  usage error or a refusal before writing
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -973,10 +942,8 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  1  the command ran and failed, for example because a repository could not be read
+  2  usage error or a refusal before writing
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -1019,10 +986,8 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  1  the command ran and failed, for example because a repository could not be read
+  2  usage error or a refusal before writing
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -1070,10 +1035,8 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  1  the command ran and failed, for example because a repository could not be read
+  2  usage error or a refusal before writing
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -1123,10 +1086,8 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  1  the command ran and failed, for example because a repository could not be read
+  2  usage error or a refusal before writing
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -1169,10 +1130,8 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  1  the command ran and failed, for example because a repository could not be read
+  2  usage error or a refusal before writing
 
 --json prints one JSON object with "schema_version" (see README.md).
 
@@ -1813,10 +1772,8 @@ Options:
 
 Exit codes:
   0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  1  the command ran and failed, for example because a repository could not be read
+  2  usage error or a refusal before writing
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -5733,11 +5690,10 @@ Options:
           Print help (see a summary with '-h')
 
 Exit codes:
-  0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` left an entry unrestored
-  2  usage error or a refusal before writing (including `sync restore` with no run)
+  0  no finding of severity error
+  1  a required read failed
+  2  usage error
+  3  at least one error finding
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```

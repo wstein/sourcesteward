@@ -34,8 +34,8 @@ pub(super) fn cli_command() -> clap::Command {
             .mut_subcommands(add_agent_help)
     }
 
-    /// Give every command below `stw` that lists the exit codes the line about `--json` if it has the option.
-    fn fit_exit_codes(command: clap::Command) -> clap::Command {
+    /// Replace the full list of exit codes below `stw` by the part of each command.
+    fn fit_exit_codes(command: clap::Command, top: &str) -> clap::Command {
         let full = command
             .get_after_help()
             .is_some_and(|help| help.to_string() == EXIT_CODES);
@@ -43,18 +43,19 @@ pub(super) fn cli_command() -> clap::Command {
             let json = command
                 .get_arguments()
                 .any(|arg| arg.get_long() == Some("json"));
-            command.after_help(exit_help(json))
+            command.after_help(exit_help(top, json))
         } else {
             command
         };
-        command.mut_subcommands(fit_exit_codes)
+        command.mut_subcommands(|child| fit_exit_codes(child, top))
     }
 
     // clap takes a `&'static str` (feature `string` is off); the command is built once or twice per run
     let version: &'static str = Box::leak(crate::output::version_text().into_boxed_str());
-    let command = Cli::command()
-        .version(version)
-        .mut_subcommands(fit_exit_codes);
+    let command = Cli::command().version(version).mut_subcommands(|child| {
+        let top = child.get_name().to_owned();
+        fit_exit_codes(child, &top)
+    });
     add_agent_help(command)
 }
 
@@ -105,7 +106,7 @@ mod help_tests {
     }
 
     #[test]
-    fn a_help_names_json_only_where_the_option_is() {
+    fn a_help_names_json_and_other_commands_only_where_they_apply() {
         let mut command = cli_command();
         command.build();
         let mut wrong = Vec::new();
@@ -119,9 +120,19 @@ mod help_tests {
                 return;
             };
             footers += 1;
+            // The footer that the builder fits to a command names the option whenever it is there.
             let fitted = codes.contains("everything asked for worked");
             if fitted && !path.is_empty() && json != line {
                 wrong.push(format!("stw {path}: the option without the --json line"));
+            }
+            for other in ["sync", "tidy"] {
+                if fitted
+                    && !path.is_empty()
+                    && !path.starts_with(other)
+                    && codes.contains(&format!("`{other} "))
+                {
+                    wrong.push(format!("stw {path}: exit codes of {other}"));
+                }
             }
         });
         assert!(footers > 20, "{footers}");

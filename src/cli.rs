@@ -110,12 +110,42 @@ Exit codes:
      entry not restored, or `sync restore` left an entry unrestored
   2  usage error or a refusal before writing (including `sync restore` with no run)";
 
-/// The footer of one of the commands below `stw`: the line about `--json` belongs to those that have the option.
-fn exit_help(json: bool) -> String {
+/// What the footer of `command`, one of the commands below `stw`, says. The line about `--json` belongs to the
+/// commands that have the option.
+fn exit_help(command: &str, json: bool) -> String {
+    let codes = match command {
+        "sync" => {
+            "Exit codes:
+  0  everything asked for worked
+  1  the command ran, but a repository could not be read, `sync` failed in one, or `sync restore`
+     left an entry unrestored
+  2  usage error or a refusal before writing (including `sync restore` with no run)"
+        }
+        "tidy" => {
+            "Exit codes:
+  0  everything asked for worked
+  1  the command ran, but a repository could not be read, `tidy apply` failed a step (a branch,
+     worktree, registration or the exclude file), or `tidy restore` left an entry not restored
+  2  usage error or a refusal before writing"
+        }
+        "lint" => {
+            "Exit codes:
+  0  no finding of severity error
+  1  a required read failed
+  2  usage error
+  3  at least one error finding"
+        }
+        _ => {
+            "Exit codes:
+  0  everything asked for worked
+  1  the command ran and failed, for example because a repository could not be read
+  2  usage error or a refusal before writing"
+        }
+    };
     if json {
-        format!("{EXIT_CODES}\n\n--json prints one JSON object with \"schema_version\" (see README.md).")
+        format!("{codes}\n\n--json prints one JSON object with \"schema_version\" (see README.md).")
     } else {
-        EXIT_CODES.to_owned()
+        codes.to_owned()
     }
 }
 
