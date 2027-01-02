@@ -209,12 +209,9 @@ pub fn timeline_steps(
                 continue;
             }
         }
-        let kind = entry
-            .raw_message
-            .split([':', '('])
-            .next()
-            .unwrap_or("")
-            .trim();
+        // What is printed; the ID stays that of the stored text.
+        let shown = crate::git_runner::redact(&entry.raw_message, &[]);
+        let kind = shown.split([':', '(']).next().unwrap_or("").trim();
         let content = (
             name,
             &entry.old,
@@ -232,7 +229,7 @@ pub fn timeline_steps(
                 .map(Time::from_seconds)
                 .transpose()?,
             kind,
-            &crate::git_runner::redact(&entry.raw_message, &[]),
+            &shown,
             Source::Reflog,
         );
         s.sources = sources;

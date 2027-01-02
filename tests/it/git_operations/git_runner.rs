@@ -615,6 +615,10 @@ fn redaction_removes_url_credentials_and_tokens() {
             "To https://host/x?t=*** and ssh://host:22/y?u=*** end",
         ),
         ("git@host:a/b.git?t=1", "git@host:a/b.git?t=***"),
+        (
+            "pull /srv/a.git?key=abc: Fast-forward",
+            "pull /srv/a.git?key=***: Fast-forward",
+        ),
         ("host.example:a/b#t", "host.example:a/b#***"),
         (
             "fatal: '/srv/a.git?t=1' does not appear to be a git repository",

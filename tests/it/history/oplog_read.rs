@@ -1461,8 +1461,8 @@ fn the_help_names_the_three_commands() {
 #[test]
 fn reflog_addresses_are_printed_without_their_parameters() {
     let fx = Fx::new();
-    let [a, b, _] = three(&fx);
-    fx.branch("x", b);
+    let [a, b, c] = three(&fx);
+    fx.branch("x", c);
     reflog(
         &fx,
         "refs/heads/x",
@@ -1479,6 +1479,12 @@ fn reflog_addresses_are_printed_without_their_parameters() {
                 1_800_000_100,
                 "commit (amend): pull https://host/x?key=zzz",
             ),
+            (
+                &b.to_string(),
+                &c.to_string(),
+                1_800_000_200,
+                "pull /srv/a.git?key=zzz: Fast-forward",
+            ),
         ],
     );
     oplog(&fx, "events.log", "2026-01-01T00:00:00Z\tinstall\n");
@@ -1489,4 +1495,13 @@ fn reflog_addresses_are_printed_without_their_parameters() {
         let data = json(&fx, args).to_string();
         assert!(!data.contains("zzz"), "{data}");
     }
+    let data = json(&fx, &["timeline"]);
+    assert!(
+        data["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|step| step["kind"] == "pull /srv/a.git?key=***"),
+        "{data}"
+    );
 }

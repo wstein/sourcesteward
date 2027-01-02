@@ -3377,7 +3377,11 @@ fn mask_line_parameters(line: &str) -> String {
             .chars()
             .next_back()
             .filter(|c| matches!(c, '\'' | '"'));
-        let end = address_end(line, at, quote);
+        let mut end = address_end(line, at, quote);
+        // `pull ADDRESS: Fast-forward`: the colon ends the reflog action, not the address.
+        if line[at + 1..end].ends_with(':') && line[end..].starts_with(char::is_whitespace) {
+            end -= 1;
+        }
         let tail = &line[at + 1..end];
         out.push_str(&line[copied..=at]);
         if query {
