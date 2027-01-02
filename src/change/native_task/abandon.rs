@@ -54,6 +54,12 @@ pub(crate) fn abandon(cwd: &Path, id: &str, reason: Option<&str>) -> Result<Aban
             "its checkout is not in this clone; what was not committed stays there".to_owned(),
         );
     }
+    if checked_out.is_some() && checked_out != found.head {
+        notes.push(format!(
+            "checkout HEAD {} is kept, including its plain Git commits",
+            checked_out.unwrap()
+        ));
+    }
     let found = store::publish_abandon(&ctx.repo, id, &actor, reason, checked_out)?;
     if !found.already {
         notes.push(format!("take it up again with stw task reopen {id}"));

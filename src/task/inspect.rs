@@ -83,7 +83,14 @@ fn document(id: Option<&str>) -> Result<Value> {
             let mut item = make(task);
             let extra = details.get(&task.id);
             item["base"] = json!(task.base.map(|oid| oid.to_string()));
-            item["head"] = json!(head(task));
+            item["head"] = json!(if task.worktree.is_none() {
+                extra
+                    .and_then(|d| d.kept_head)
+                    .map(|id| id.to_string())
+                    .or_else(|| head(task))
+            } else {
+                head(task)
+            });
             item["worktree"] = json!(task
                 .worktree
                 .as_ref()

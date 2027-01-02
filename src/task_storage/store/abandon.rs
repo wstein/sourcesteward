@@ -38,6 +38,9 @@ pub(crate) struct Abandonment {
     /// The generation of the claim or finish; it names the checkout.
     pub generation: Option<String>,
     pub was: Was,
+    /// The kept checkout HEAD, including commits not assigned to a Record. Absent in older records.
+    #[serde(default)]
+    pub head: Option<String>,
 }
 
 pub(super) fn path(id: &str) -> String {
@@ -102,7 +105,12 @@ pub(crate) fn look(repo: &gix::Repository, id: &str, actor: &str) -> Result<Foun
             return Ok(Found {
                 was: record.was,
                 generation: record.generation,
-                head,
+                head: record
+                    .head
+                    .as_deref()
+                    .map(|head| gix::ObjectId::from_hex(head.as_bytes()).map_err(refusal))
+                    .transpose()?
+                    .or(head),
                 already: true,
             });
         }
@@ -165,6 +173,7 @@ pub(crate) fn publish_abandon(
             at: gix::date::Time::now_local_or_utc().seconds,
             generation: found.generation.clone(),
             was: found.was,
+            head: checked_out.or(found.head).map(|id| id.to_string()),
         };
         let mut keep: Vec<_> = found
             .head
@@ -185,7 +194,10 @@ pub(crate) fn publish_abandon(
         ];
         let message = format!("Abandon Task {id}");
         if super::publish_change(repo, old, &tree, &writes, &keep, &message)? {
-            return Ok(found);
+            return Ok(Found {
+                head: checked_out.or(found.head),
+                ..found
+            });
         }
         std::thread::sleep(std::time::Duration::from_millis(2 + attempt));
     }

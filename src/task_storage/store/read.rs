@@ -410,6 +410,8 @@ pub(crate) struct Details {
     pub contributors: Option<Vec<String>>,
     /// Who abandoned the Task and why, while it is abandoned.
     pub abandoned: Option<serde_json::Value>,
+    /// The checkout HEAD retained at abandonment, when recorded by this version.
+    pub kept_head: Option<gix::ObjectId>,
 }
 
 pub(crate) fn details(view: &Overview, selected: Option<&str>) -> HashMap<String, Details> {
@@ -467,6 +469,10 @@ pub(crate) fn details(view: &Overview, selected: Option<&str>) -> HashMap<String
                         .or(abandonment.as_ref().map(|record| &record.actor)),
                 )
                 .ok(),
+                kept_head: abandonment
+                    .as_ref()
+                    .and_then(|record| record.head.as_ref())
+                    .and_then(|head| gix::ObjectId::from_hex(head.as_bytes()).ok()),
                 abandoned: abandonment
                     .as_ref()
                     .map(|record| serde_json::json!({"by": record.actor, "reason": record.reason})),

@@ -373,11 +373,25 @@ fn a_running_abandonment_reopen_completes_an_interrupted_binding() {
     task.record("one");
     let head = task.head();
     repo.ok(&["task", "abandon", &task.id]);
-    git(&repo.main, &["worktree", "remove", task.worktree.to_str().unwrap()]);
-    git(&repo.main, &["worktree", "add", "--detach", task.worktree.to_str().unwrap(), &head]);
+    git(
+        &repo.main,
+        &["worktree", "remove", task.worktree.to_str().unwrap()],
+    );
+    git(
+        &repo.main,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            task.worktree.to_str().unwrap(),
+            &head,
+        ],
+    );
     let admin = PathBuf::from(git(&task.worktree, &["rev-parse", "--absolute-git-dir"]));
     let killed = stw(&repo.main, "author", &["task", "reopen", &task.id])
-        .env("STW_UNDO_KILL_AT", "after-task-reopen").output().unwrap();
+        .env("STW_UNDO_KILL_AT", "after-task-reopen")
+        .output()
+        .unwrap();
     assert!(!killed.status.success(), "{killed:?}");
     assert!(!admin.join("stw-task-binding").exists());
     let before = repo.state();
@@ -385,6 +399,44 @@ fn a_running_abandonment_reopen_completes_an_interrupted_binding() {
     assert_eq!(repo.state(), before);
     assert!(!admin.join("stw-task-binding").exists());
     repo.ok(&["task", "reopen", &task.id]);
-    assert!(admin.join("stw-task-binding").is_file(), "reopen must complete its binding");
+    assert!(
+        admin.join("stw-task-binding").is_file(),
+        "reopen must complete its binding"
+    );
     task.record("two");
+}
+
+#[test]
+fn abandonment_names_the_plain_git_head_after_its_checkout_is_removed() {
+    let repo = Repo::new();
+    let task = repo.start();
+    task.record("one");
+    git(&task.worktree, &["commit", "--allow-empty", "-m", "plain"]);
+    let plain = task.head();
+    let done = contract(&repo.ok(&["task", "abandon", &task.id, "--json"]));
+    assert_eq!(
+        done["head"], plain,
+        "abandon must name the kept checkout HEAD"
+    );
+    git(
+        &repo.main,
+        &["worktree", "remove", task.worktree.to_str().unwrap()],
+    );
+    assert_eq!(shown(&repo, &task.id)["head"], plain);
+    repo.refused(
+        &["task", "reopen", &task.id],
+        &format!("{} {plain}", task.worktree.display()),
+    );
+    git(
+        &repo.main,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            task.worktree.to_str().unwrap(),
+            &plain,
+        ],
+    );
+    repo.ok(&["task", "reopen", &task.id]);
+    assert_eq!(task.head(), plain);
 }

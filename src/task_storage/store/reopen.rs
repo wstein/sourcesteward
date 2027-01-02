@@ -200,7 +200,12 @@ fn look_abandoned(
     };
     let records = records.iter().map(object).collect::<Result<Vec<_>>>()?;
     let base_id = object(&base)?;
-    let head = records.last().copied().unwrap_or(base_id);
+    let head = record
+        .head
+        .as_deref()
+        .map(|head| gix::ObjectId::from_hex(head.as_bytes()).map_err(refusal))
+        .transpose()?
+        .unwrap_or_else(|| records.last().copied().unwrap_or(base_id));
     let on_stream = on_the_stream(repo, tree, task, base_id, &records)?;
     if !records.is_empty() && on_stream.held.len() + on_stream.copied.len() == records.len() {
         return Err(Error::preflight(format!(
