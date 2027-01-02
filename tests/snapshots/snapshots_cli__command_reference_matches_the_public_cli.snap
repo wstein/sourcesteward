@@ -2818,6 +2818,7 @@ Commands:
   show    Show one Task by full or unique abbreviated ID
   finish  Finish the Task in this worktree without landing it
   save    Save a finished Task as a reviewable Revision
+  reopen  Open a finished Task again for rework, in the checkout it was finished in
   start   Claim a planned Task and check out its current Stream tip in a new detached worktree
   create  Plan a Task and print its ID
   help    Print this message or the help of the given subcommand(s)
@@ -2902,6 +2903,32 @@ Arguments:
 
 
 Options:
+      --json
+          Print a machine-readable result
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw task reopen`
+
+```text
+Open a finished Task again for rework, in the checkout it was finished in.
+
+Only the author of the finish can, and only until every Record is on the Stream. Records, saved Revisions and the files of the checkout stay as they are. Finish the Task again when the rework is done; a saved Revision is never changed and a new state is not reviewed by itself.
+
+Usage: stw task reopen [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+
+Options:
+      --dry-run
+          Check and say what would happen; write nothing
+
       --json
           Print a machine-readable result
 
@@ -5596,7 +5623,7 @@ stw watch --changes watches the local Changes instead of GitHub (no network, no 
   Interval: --interval DURATION from 1s [default: 2s].
 
 stw watch --tasks reads the first-parent history of the local State.
-  task-created, task-started, task-finished, task-saved, task-landed, task-holder-changed, message-posted.
+  task-created, task-started, task-finished, task-saved, task-landed, task-holder-changed, task-reopened, message-posted.
   Use --until-event KIND or KIND:ID to wait. The first run prints a task-snapshot.
 
 See https://github.com/wstein/sourcesteward/blob/main/docs/review-and-watch.md

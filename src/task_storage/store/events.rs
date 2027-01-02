@@ -10,6 +10,7 @@ pub(crate) enum Action {
     Started,
     HolderChanged,
     Finished,
+    Reopened,
     Saved(u64),
     Landed,
 }
@@ -233,7 +234,10 @@ fn compare(
         if !before.exists {
             emit(Action::Created);
         }
-        if before.holder.is_none() && after.holder.is_some() {
+        // A claim on a Task that was finished takes it up again; it is not started a second time.
+        if before.finished && after.holder.is_some() {
+            emit(Action::Reopened);
+        } else if before.holder.is_none() && after.holder.is_some() {
             emit(Action::Started);
         }
         if !before.finished && after.finished {

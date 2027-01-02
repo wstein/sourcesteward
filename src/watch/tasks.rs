@@ -68,7 +68,10 @@ pub(super) fn already_met(
         let Until::Kind(kind, Some(id)) = entry else {
             continue;
         };
-        if matches!(kind, Kind::TaskHolderChanged | Kind::MessagePosted) {
+        if matches!(
+            kind,
+            Kind::TaskHolderChanged | Kind::TaskReopened | Kind::MessagePosted
+        ) {
             continue;
         }
         let task = task_at(&config.repo, &cursor.state, id).map_err(|error| error.to_string())?;
@@ -109,6 +112,7 @@ fn event(now: i64, cursor: Cursor, transition: Option<Transition>) -> Event {
                 Action::Created => (Kind::TaskCreated, None),
                 Action::Started => (Kind::TaskStarted, None),
                 Action::Finished => (Kind::TaskFinished, None),
+                Action::Reopened => (Kind::TaskReopened, None),
                 Action::Saved(number) => (Kind::TaskSaved, Some(number)),
                 Action::Landed => (Kind::TaskLanded, None),
                 Action::HolderChanged => (Kind::TaskHolderChanged, None),
