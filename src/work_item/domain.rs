@@ -90,18 +90,30 @@ pub(crate) fn template(kind: Kind) -> String {
         .join("\n")
 }
 
+/// The fence a line starts with: its character, its length and whether nothing follows it.
+fn marker(line: &str) -> Option<(char, usize, bool)> {
+    let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let rest = line.trim_start_matches(mark);
+    let length = line.len() - rest.len();
+    (length >= 3).then_some((mark, length, rest.is_empty()))
+}
+
 /// The required sections that are absent or hold nothing but empty list items. A section is a `## Name` line
 /// outside a fenced code block, up to the next heading of its level or above.
 pub(crate) fn missing_sections(kind: Kind, description: &str) -> Vec<&'static str> {
     let mut filled = std::collections::BTreeSet::new();
     let mut section = None;
-    let mut fence: Option<&str> = None;
+    let mut fence: Option<(char, usize)> = None;
     for line in description.lines() {
         let line = line.trim();
-        let marker = ["```", "~~~"].into_iter().find(|m| line.starts_with(m));
-        match (fence, marker) {
-            (None, Some(marker)) => fence = Some(marker),
-            (Some(open), Some(marker)) if open == marker => fence = None,
+        match (fence, marker(line)) {
+            (None, Some((mark, length, _))) => fence = Some((mark, length)),
+            // A block ends at a bare fence of its own kind that is at least as long; a shorter one is its content.
+            (Some((open, least)), Some((mark, length, true)))
+                if open == mark && length >= least =>
+            {
+                fence = None
+            }
             (None, None) if line.starts_with("# ") || line.starts_with("## ") => {
                 section = line
                     .strip_prefix("## ")
@@ -179,6 +191,17 @@ mod tests {
     fn a_heading_in_a_code_block_is_no_section() {
         let text = "## why\ntext\n```\n## Done when\nx\n```\n# Done when\nx\n";
         assert_eq!(missing_sections(Kind::Chore, text), ["Done when"]);
+        // A shorter or labelled fence inside a block does not end it.
+        for inner in ["```\n## Done when\nx\n```", "````text\n## Done when\nx"] {
+            let text = format!("## Why\ntext\n````\n{inner}\n````\n");
+            assert_eq!(
+                missing_sections(Kind::Chore, &text),
+                ["Done when"],
+                "{text}"
+            );
+        }
+        let text = "## Why\ntext\n~~~\nx\n~~~~\n## Done when\nx\n";
+        assert!(missing_sections(Kind::Chore, text).is_empty());
     }
 
     #[test]
