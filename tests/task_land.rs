@@ -861,3 +861,20 @@ fn a_stream_that_cannot_be_read_keeps_the_open_landing() {
     land_reviewed(&r, &done.id).unwrap();
     assert_eq!(r.main(), done.head);
 }
+
+#[test]
+fn a_reopen_preview_names_the_open_landing_like_the_reopen() {
+    for step in ["land-review-held", "land-after-move"] {
+        let r = Repo::new();
+        let done = r.done("one");
+        killed_at(&r, &done.id, step);
+        for args in [&["--dry-run"][..], &[]] {
+            let command = [&["task", "reopen", &done.id][..], args].concat();
+            let refused = r.cmd(&done.worktree, &command);
+            let stderr = String::from_utf8_lossy(&refused.stderr);
+            assert!(!refused.status.success(), "{step} {args:?}: {refused:?}");
+            let next = format!("run stw task land {}", done.id);
+            assert!(stderr.contains(&next), "{step} {args:?}: {stderr}");
+        }
+    }
+}

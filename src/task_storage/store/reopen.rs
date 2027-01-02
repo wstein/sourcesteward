@@ -117,6 +117,8 @@ pub(crate) fn look(repo: &gix::Repository, id: &str, actor: &str) -> Result<Foun
             )))
         }
     }
+    // Before the Records are looked at: after an interrupted landing the Stream may have them already.
+    super::land::require_no_open_landing(&tree, id)?;
     let (Some(base), Some(records)) = (task.base, task.records.as_ref()) else {
         return Err(Error::preflight(format!(
             "Task {id} has not been started; run stw task start {id}"
