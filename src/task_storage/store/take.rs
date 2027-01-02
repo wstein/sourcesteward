@@ -82,7 +82,7 @@ pub(crate) fn look(repo: &gix::Repository, id: &str) -> Result<Found> {
         }
         Lifecycle::Abandoned => {
             return Err(Error::preflight(format!(
-                "Task {id} is abandoned; there is nothing to take over"
+                "Task {id} is abandoned; there is nothing to take over; plan a new Task with stw task create and bring its Records with stw record copy"
             )))
         }
     }

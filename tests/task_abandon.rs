@@ -440,3 +440,37 @@ fn abandonment_names_the_plain_git_head_after_its_checkout_is_removed() {
     repo.ok(&["task", "reopen", &task.id]);
     assert_eq!(task.head(), plain);
 }
+
+#[test]
+fn any_named_caller_can_replan_a_task_abandoned_before_starting() {
+    let repo = Repo::new();
+    let id = repo.ok(&["task", "create", "planned"]);
+    second(&repo.main, &["task", "abandon", &id]);
+    refused(
+        stw(&repo.main, "unknown", &["task", "reopen", &id]),
+        "STW_ACTOR",
+        &repo.main,
+    );
+    repo.ok(&["task", "reopen", &id, "--dry-run"]);
+    repo.ok(&["task", "reopen", &id]);
+    assert_eq!(repo.overview(&id), "planned");
+}
+
+#[test]
+fn a_foreign_reopen_and_take_name_the_holder_and_the_way_to_new_work() {
+    let repo = Repo::new();
+    let task = repo.saved();
+    second(&repo.main, &["task", "take", &task.id]);
+    second(&repo.main, &["task", "abandon", &task.id]);
+    for (command, hints) in [
+        (
+            "reopen",
+            vec!["only second can", "stw task create", "stw record copy"],
+        ),
+        ("take", vec!["stw task create", "stw record copy"]),
+    ] {
+        for hint in hints {
+            repo.refused(&["task", command, &task.id], hint);
+        }
+    }
+}

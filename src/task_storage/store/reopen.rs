@@ -166,7 +166,7 @@ pub(crate) fn look(repo: &gix::Repository, id: &str, actor: &str) -> Result<Foun
     }))
 }
 
-/// An abandoned Task comes back with the claim it had: for whoever abandoned it.
+/// A started abandoned Task comes back for its last holder; a planned one is open to any named caller.
 fn look_abandoned(
     repo: &gix::Repository,
     tree: &gix::Tree<'_>,
@@ -179,6 +179,9 @@ fn look_abandoned(
             "Task {id} is abandoned; plan a new Task with stw task create"
         ))
     })?;
+    if task.base.is_none() {
+        return Ok(Found::Planned);
+    }
     let holder = super::take::holders_of(tree, id)?.map(|holders| holders.holder);
     let allowed = match (&holder, record.was) {
         (Some(holder), super::abandon::Was::Finished) => holder,
@@ -186,7 +189,7 @@ fn look_abandoned(
     };
     if allowed != actor {
         return Err(Error::preflight(format!(
-            "Task {id} was abandoned by {}; only the author can reopen it",
+            "Task {id} was abandoned by {}; only {allowed} can reopen it; plan a new Task with stw task create and bring its Records with stw record copy",
             record.actor
         )));
     }
