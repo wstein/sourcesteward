@@ -9252,6 +9252,8 @@ fn foreign_origin_confirmation_requires_every_source_and_rejects_duplicates() {
             &first,
             "--confirm-foreign-origin",
             &first,
+            "--confirm-foreign-origin",
+            &second,
             "-m",
             "checked",
             "--json",
