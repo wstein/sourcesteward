@@ -116,7 +116,8 @@ fn text(value: &str, what: &str) -> Result<CloneText> {
     CloneText::parse(value).ok_or_else(|| {
         Refusal::usage(
             "usage",
-            format!("{what} {value:?} is empty, starts with `-` or holds a control character"),
+            // The value is not printed: it can be an address with parameters.
+            format!("{what} is empty, starts with `-` or holds a control character"),
             "stw clone --help",
         )
     })
@@ -183,14 +184,21 @@ fn execute(args: CloneArgs, cloned: &mut Option<Cloned>) -> Result<Report> {
         options.push(CloneOption::NoTags);
     }
     let url = text(&args.url, "the address")?;
-    let dir = args
+    let mut dir = args
         .dir
         .as_deref()
         .map(|d| text(d, "the directory"))
         .transpose()?;
     let name = match &args.dir {
         Some(d) => d.clone(),
-        None => default_dir(&args.url),
+        None => match without_parameters(&args.url, &cwd) {
+            Some(address) => {
+                let name = default_dir(&address);
+                dir = Some(text(&name, "the directory")?);
+                name
+            }
+            None => default_dir(&args.url),
+        },
     };
     let target = cwd.join(&name);
 
@@ -233,9 +241,11 @@ fn execute(args: CloneArgs, cloned: &mut Option<Cloned>) -> Result<Report> {
             warnings,
         )
     })?;
-    report.text = git_runner::redact(
-        &format!("Cloned {} into {}\n", args.url, target.display()),
-        &[],
+    // The folder is printed as it is on disk.
+    report.text = format!(
+        "Cloned {} into {}\n",
+        git_runner::redact(&args.url, &[]),
+        target.display()
     );
     for w in warnings {
         report.text.push_str(&format!("warning: {w}\n"));
@@ -271,6 +281,20 @@ fn after_clone(message: String, name: &str, warnings: &[String]) -> Refusal {
     );
     refusal.writes = vec!["clone"];
     refusal
+}
+
+/// A URL or `host:path` address that has parameters or a fragment, without them; a local path keeps its name.
+fn without_parameters(url: &str, cwd: &std::path::Path) -> Option<String> {
+    let address = url.contains("://")
+        || url
+            .split_once(':')
+            .is_some_and(|(host, _)| !host.contains('/') && !cwd.join(url).exists());
+    if !address || !url.contains(['?', '#']) {
+        return None;
+    }
+    // Redacted first: a password may hold `?` or `#`.
+    let shown = git_runner::redact(url, &[]);
+    shown.split(['?', '#']).next().map(str::to_string)
 }
 
 /// The directory `git clone` makes for `url`: the last path part without a trailing `.git`.

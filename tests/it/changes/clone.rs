@@ -114,6 +114,53 @@ fn a_clone_names_the_address_without_its_parameters() {
 }
 
 #[test]
+fn the_folder_of_an_address_has_no_parameters_and_is_the_one_printed() {
+    let (keep, bare, _one) = remote();
+    let named = keep.path().join("o.git?key=zzz");
+    std::fs::rename(&bare, &named).unwrap();
+    let address = format!("file://{}", named.display());
+    for json in [false, true] {
+        let work = tempfile::tempdir().unwrap();
+        let folder = work.path().canonicalize().unwrap().join("o");
+        if json {
+            let (code, doc) = clone_json(work.path(), &[&address]);
+            assert_eq!(code, 0, "{doc}");
+            let dir = doc["data"]["items"][0]["dir"].to_string();
+            assert!(!dir.contains("zzz") && !dir.contains("***"), "{doc}");
+        } else {
+            let (code, out, err) = clone(work.path(), &[&address]);
+            assert_eq!(code, 0, "{out} {err}");
+            assert!(!out.contains("zzz"), "{out}");
+            assert!(
+                out.contains(&format!("into {}\n", folder.display())),
+                "{out}"
+            );
+        }
+        assert!(folder.join("a").is_file());
+    }
+    // A local path keeps its name, and the text names the folder that is there.
+    let work = tempfile::tempdir().unwrap();
+    let (code, out, err) = clone(work.path(), &[named.to_str().unwrap()]);
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(work.path().join("o.git?key=zzz").exists() || work.path().join("o?key=zzz").exists());
+    assert!(out.contains("?key=zzz\n"), "{out}");
+}
+
+#[test]
+fn a_refused_address_is_not_printed() {
+    let work = tempfile::tempdir().unwrap();
+    for json in [false, true] {
+        let mut args = vec!["https://host/x?key=zzz\nmore=zzz"];
+        if json {
+            args.push("--json");
+        }
+        let (code, out, err) = clone(work.path(), &args);
+        assert_eq!(code, 2, "{out} {err}");
+        assert!(!out.contains("zzz") && !err.contains("zzz"), "{out} {err}");
+    }
+}
+
+#[test]
 fn a_remote_without_data_records_is_no_error() {
     let (_keep, bare, _one) = remote();
     let work = tempfile::tempdir().unwrap();
