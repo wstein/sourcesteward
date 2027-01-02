@@ -815,15 +815,19 @@ a.layout-button { color: inherit; text-decoration: none; }
 /* A fixed widest width, the same for every row, so that the titles stay in one line; the title keeps the wider part. */
 :is(.log, .records)[data-scopes] .kind-column::before { content: var(--whole) / ""; max-width: var(--widest); }
 :is(.log, .records)[data-scopes] .kind-column::after { content: var(--whole-bold) / ""; max-width: var(--widest); }
-:is(.log, .records)[data-scopes] .kind-column { vertical-align: middle; font-size: .85em; --widest: 7rem; }
-:is(.log, .records)[data-scopes] .kind-column > .kind { height: auto; vertical-align: middle; white-space: normal; overflow: visible; line-height: 1; }
+/* The prefix has the size of the title in both modes. Its first line stands on the line of the title, and the further
+   lines of a long scope go below. */
+:is(.log, .records)[data-scopes] .kind-column { vertical-align: top; --widest: 8.25rem; }
+:is(.log, .records)[data-scopes] .kind-column > .kind { height: auto; vertical-align: top; white-space: normal; overflow: visible; }
+/* Where it wraps in a row of one line, the title stays in the middle of the row, level with the ID. */
+:is(.log, .records):not([data-two])[data-scopes] .kind-column:has([data-wrapped]) { vertical-align: middle; }
 :is(.log, .records)[data-scopes] .kind-text { white-space: pre; }
 :is(.log, .records)[data-scopes] .kind-drawn { display: inline-block; white-space: normal; overflow-wrap: anywhere; }
-/* In rows of two lines two lines of the prefix fit beside the title in a smaller type. */
-:is(.log, .records)[data-two][data-scopes] .kind-column { font-size: .8em; --widest: min(7rem, 26vw); }
+/* In rows of two lines the title keeps more of the width. */
+:is(.log, .records)[data-two][data-scopes] .kind-column { --widest: min(8.75rem, 32.5vw); }
 /* A Record of two lines has no room for both side by side: the prefix takes a line of its own above the title, in the
    height of the row. */
-.records[data-two][data-scopes] .record-subject .kind-column { display: block; font-size: .75em; line-height: 1; --widest: 100%; }
+.records[data-two][data-scopes] .record-subject .kind-column { display: block; line-height: 1; --widest: 100%; }
 .records[data-two][data-scopes] .record-subject { line-height: 1.1; }
 .records[data-two][data-scopes] :is(.record-first, .record-second) { line-height: 1.1; }
 .records[data-two][data-scopes] .record-subject .kind-column > .kind { vertical-align: top; }

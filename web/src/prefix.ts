@@ -80,12 +80,19 @@ export const prefixed = (titles: string[]) => (node: HTMLElement) => {
     }
 };
 
-/** Whether a drawn prefix of these lines takes more than two, which asks for room above and below it. */
+/** Whether a drawn prefix takes more than one line, which sets it around the line of the title, and more than two,
+ *  which asks for room above and below it. */
+export const isWrapped = (height: number, line: number) => height > 1.5 * line;
 export const isTall = (height: number, line: number) => height > 2.5 * line;
 
-/** Marks a drawn prefix that does, as the list gets narrower or wider. */
+/** Marks a drawn prefix that does, as the list gets narrower or wider. Its first piece is as high as one line; the
+ *  line height of the page has no number to go by. */
 export function measured(node: HTMLElement) {
-    const observer = new ResizeObserver(() => node.toggleAttribute("data-tall", isTall(node.offsetHeight, parseFloat(getComputedStyle(node).lineHeight))));
+    const observer = new ResizeObserver(() => {
+        const line = (node.firstElementChild as HTMLElement).offsetHeight;
+        node.toggleAttribute("data-wrapped", isWrapped(node.offsetHeight, line));
+        node.toggleAttribute("data-tall", isTall(node.offsetHeight, line));
+    });
     observer.observe(node);
     return () => observer.disconnect();
 }

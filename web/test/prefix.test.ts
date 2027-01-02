@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { column, convention, isTall } from "../src/prefix.ts";
+import { column, convention, isTall, isWrapped } from "../src/prefix.ts";
 
 test("a prefix is split off with its kind, its scope and its mark for a break", () => {
     assert.deepEqual(convention("fix: report it"), { prefix: "fix:", type: "fix", scope: "", kind: "fix", breaking: false, rest: "report it" });
@@ -128,12 +128,15 @@ test("Tasks and Records draw the type alone until the scopes are switched on, an
 });
 
 test("only a prefix of more than two lines asks for room above and below", () => {
+    assert.equal(isWrapped(16, 16), false);
+    assert.equal(isWrapped(32, 16), true);
     assert.equal(isTall(11, 11), false);
     assert.equal(isTall(22, 11), false);
     assert.equal(isTall(33, 11), true);
     const read = (name: string) => readFileSync(new URL("../src/" + name, import.meta.url), "utf8");
     assert.ok(read("app.css").includes("\n:is(.log, .records)[data-scopes] .kind-column:has([data-tall]) { padding-block: 3px; }"));
     assert.match(read("Subject.svelte"), /class="kind-drawn" aria-hidden="true" \{@attach measured\}/);
+    assert.ok(read("app.css").includes("\n:is(.log, .records):not([data-two])[data-scopes] .kind-column:has([data-wrapped]) { vertical-align: middle; }"));
 });
 
 test("the mark of a break is drawn in both modes, and a higher row keeps the form of its signs", () => {
@@ -163,4 +166,11 @@ test("the widest prefixes set the column, not those with the most characters", (
     const held = column([...titles, wide + " x"], width)!.whole.slice(1, -1).split("\\a ");
     assert.equal(held.length, 12);
     assert.ok(held.includes(wide));
+});
+
+test("the switch leaves the size of the prefix as it is", () => {
+    const css = readFileSync(new URL("../src/app.css", import.meta.url), "utf8");
+    const sized = [...css.matchAll(/^([^{}\n]*\[data-scopes\][^{}\n]*\.kind[^{}\n]*)\{([^{}]*)\}/gm)]
+        .filter(([, selector, body]) => !selector.includes(":not([data-scopes])") && /(^|[\s;])font(-size)?\s*:/.test(body));
+    assert.deepEqual(sized.map(([, selector]) => selector.trim()), []);
 });
