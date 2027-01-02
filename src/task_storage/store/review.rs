@@ -2658,6 +2658,22 @@ fn independence_warning(
     }
 }
 
+/// Whether the ID names a finding of a native Task review.
+pub(crate) fn is_task_finding(
+    repo: &gix::Repository,
+    target: &str,
+    scope: Option<&str>,
+) -> Result<bool> {
+    use crate::task_storage::ReviewPayload;
+    let state = snapshot(repo).map_err(failure)?;
+    Ok(
+        find_event_task(repo, target, state, scope, "unknown finding", |row| {
+            matches!(row.payload, ReviewPayload::Finding { .. })
+        })
+        .is_ok(),
+    )
+}
+
 /// Append a vote with unknown independence until authorship can be established.
 pub(crate) fn finish(
     repo: &gix::Repository,

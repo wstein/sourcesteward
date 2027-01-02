@@ -8083,6 +8083,16 @@ fn text_output_names_the_checkout_and_reads_the_history_line_by_line() {
 }
 
 #[test]
+fn reopening_a_task_finding_says_what_to_do_instead() {
+    let (f, finding) = finding_fixture(Some("--blocking"));
+    let id = finding["id"].as_str().unwrap();
+    let refused = f.stw(&f.root, "reviewer", &["review", "resolve", id, "--reopen"]);
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    let error = String::from_utf8_lossy(&refused.stderr);
+    assert!(error.contains("new finding"), "{error}");
+}
+
+#[test]
 fn a_recorded_copy_does_not_make_its_taker_a_contributor_of_the_source() {
     for no_commit in [false, true] {
         let f = Fixture::saved();

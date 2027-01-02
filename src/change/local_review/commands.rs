@@ -665,6 +665,31 @@ impl Command {
                 }
             };
         }
+        if let Self::Resolve {
+            options,
+            head: None,
+            id,
+            task,
+            reopen: true,
+            ..
+        } = &self
+        {
+            let native = Ctx::open(&options.repo).ok().is_some_and(|ctx| {
+                crate::task_storage::store::review::is_task_finding(&ctx.repo, id, task.as_deref())
+                    .unwrap_or(false)
+            });
+            if native {
+                let error = crate::error::Error::usage(
+                    "a Task finding is not reopened; record a problem that persists as a new finding with stw review comment",
+                );
+                if options.json {
+                    println!("{}", json!({"error":error.to_string()}));
+                } else {
+                    eprintln!("{error}");
+                }
+                return error.exit_code();
+            }
+        }
         if let Self::Comment {
             options,
             finding: Some(message),
