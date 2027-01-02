@@ -333,6 +333,123 @@ fn a_refused_landing_leaves_no_record_behind() {
     assert!(!tree.contains("landing/"), "{tree}");
 }
 
+const REVIEWS: &str = "refs/stw/v2/private-review";
+
+/// An approval read from the review ref of the Task, as it is now.
+fn approved_at(dir: &Path, request: &Request) -> Result<Approval, String> {
+    let name = format!("{REVIEWS}/{}", request.task);
+    let tip = Command::new("git")
+        .current_dir(dir)
+        .args(["rev-parse", "--verify", "--quiet", &name])
+        .output()
+        .unwrap();
+    let tip = String::from_utf8(tip.stdout).unwrap().trim().to_owned();
+    let mut approval = approved(request)?;
+    approval.review = Some((name, (!tip.is_empty()).then_some(tip)));
+    Ok(approval)
+}
+
+fn land_reviewed(r: &Repo, id: &str) -> Result<Outcome, Error> {
+    let approve = |request: &Request| approved_at(&r.0, request);
+    land_with(&r.0, "lander", id, &Options::default(), &approve)
+}
+
+/// Lands in a process of its own that is killed at a named step. Does nothing in a normal run.
+#[test]
+fn crash_child() {
+    let Ok(target) = std::env::var("LAND_CHILD") else {
+        return;
+    };
+    let (dir, id) = target.split_once('\n').unwrap();
+    let approve = |request: &Request| approved_at(Path::new(dir), request);
+    let _ = land_with(Path::new(dir), "lander", id, &Options::default(), &approve);
+}
+
+fn killed_at(r: &Repo, id: &str, step: &str) {
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "crash_child"])
+        .env("LAND_CHILD", format!("{}\n{id}", r.0.display()))
+        .env("STW_UNDO_KILL_AT", step)
+        .output()
+        .unwrap()
+        .status;
+    assert!(!status.success(), "the child was not killed at {step}");
+}
+
+fn lock_of(r: &Repo, id: &str) -> PathBuf {
+    r.0.join(".git").join(format!("{REVIEWS}/{id}.lock"))
+}
+
+#[test]
+fn the_review_ref_may_be_missing_loose_or_packed() {
+    for stored in ["missing", "loose", "packed"] {
+        let r = Repo::new();
+        let done = r.done("one");
+        let name = format!("{REVIEWS}/{}", done.id);
+        if stored != "missing" {
+            r.git(&["update-ref", &name, &done.head]);
+        }
+        if stored == "packed" {
+            r.git(&["pack-refs", "--all"]);
+            assert!(!r.0.join(".git").join(&name).exists());
+        }
+        land_reviewed(&r, &done.id).unwrap();
+        assert_eq!(r.main(), done.head, "{stored}");
+        assert!(!lock_of(&r, &done.id).exists(), "{stored}");
+    }
+}
+
+#[test]
+fn a_review_that_moved_on_or_is_being_written_stops_the_landing() {
+    let r = Repo::new();
+    let base = r.main();
+    let done = r.done("one");
+    let name = format!("{REVIEWS}/{}", done.id);
+    r.git(&["update-ref", &name, &base]);
+    let approve = |request: &Request| {
+        let approval = approved_at(&r.0, request);
+        r.git(&["update-ref", &name, &done.head]);
+        approval
+    };
+    let message = refusal(land_with(
+        &r.0,
+        "lander",
+        &done.id,
+        &Options::default(),
+        &approve,
+    ));
+    assert!(message.contains("reviews of Task"), "{message}");
+    assert!(!lock_of(&r, &done.id).exists());
+
+    std::fs::write(lock_of(&r, &done.id), "another writer").unwrap();
+    let message = refusal(land_reviewed(&r, &done.id));
+    assert!(message.contains("are being written"), "{message}");
+    assert_eq!(
+        std::fs::read_to_string(lock_of(&r, &done.id)).unwrap(),
+        "another writer"
+    );
+    assert_eq!(r.main(), base);
+}
+
+#[test]
+fn a_killed_landing_releases_the_review_lock_it_left() {
+    let r = Repo::new();
+    let base = r.main();
+    let done = r.done("one");
+    killed_at(&r, &done.id, "land-review-held");
+    assert!(lock_of(&r, &done.id).exists());
+    let name = format!("{REVIEWS}/{}", done.id);
+    let write = Command::new("git")
+        .current_dir(&r.0)
+        .args(["update-ref", &name, &base])
+        .output()
+        .unwrap();
+    assert!(!write.status.success(), "the ref was not held");
+    land_reviewed(&r, &done.id).unwrap();
+    assert_eq!(r.main(), done.head);
+    assert!(!lock_of(&r, &done.id).exists());
+}
+
 #[test]
 fn a_missing_identity_is_named_before_anything_runs() {
     let r = Repo::new();
@@ -405,4 +522,18 @@ fn a_task_changed_between_the_conditions_and_the_record_is_not_landed() {
     let message = refusal(land_with(&r.0, "lander", &done.id, &options, &approve));
     assert!(message.contains("changed while landing"), "{message}");
     assert_eq!(r.main(), base);
+}
+
+#[test]
+fn a_foreign_review_lock_stays_also_when_a_landing_is_open() {
+    let r = Repo::new();
+    let done = r.done("one");
+    killed_at(&r, &done.id, "land-review-held");
+    std::fs::write(lock_of(&r, &done.id), "someone else\n").unwrap();
+    let message = refusal(land_reviewed(&r, &done.id));
+    assert!(message.contains("are being written"), "{message}");
+    assert_eq!(
+        std::fs::read_to_string(lock_of(&r, &done.id)).unwrap(),
+        "someone else\n"
+    );
 }

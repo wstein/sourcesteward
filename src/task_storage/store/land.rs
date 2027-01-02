@@ -57,6 +57,8 @@ struct Landing {
     new: String,
     records: Vec<String>,
     votes: Vec<String>,
+    /// The review ref held while the Stream moves.
+    review: Option<String>,
     actor: String,
     at: i64,
 }
@@ -219,6 +221,79 @@ fn task_lock(repo: &gix::Repository, id: &str) -> Result<std::fs::File> {
         ))),
         Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
     }
+}
+
+/// The lock file of the review ref, so that no vote or finding is added while the Stream moves. It names the Task:
+/// a landing that was killed leaves it, and only a later landing of the same Task releases it.
+struct Held(PathBuf);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn lock_mark(id: &str) -> String {
+    format!("landing of Task {id} by stw\n")
+}
+
+fn lock_path(repo: &gix::Repository, refname: &str) -> Result<PathBuf> {
+    gix::refs::FullName::try_from(refname).map_err(refusal)?;
+    if !refname.starts_with("refs/") {
+        return Err(Error::preflight("expected a review ref below refs/"));
+    }
+    let storage = repo.config_snapshot().string("extensions.refstorage");
+    if storage.is_some_and(|storage| storage.as_slice() != b"files") {
+        return Err(Error::preflight(
+            "this repository does not store refs as files; stw cannot hold its review ref while landing",
+        ));
+    }
+    Ok(repo.common_dir().join(format!("{refname}.lock")))
+}
+
+/// Remove the lock that a killed landing of this Task left. Only under the lock of the Task.
+fn release_left(repo: &gix::Repository, id: &str, refname: &str) -> Result<()> {
+    let path = lock_path(repo, refname)?;
+    if std::fs::read_to_string(&path).is_ok_and(|text| text == lock_mark(id)) {
+        std::fs::remove_file(&path)?;
+    }
+    Ok(())
+}
+
+fn hold_review(
+    repo: &gix::Repository,
+    id: &str,
+    refname: &str,
+    expected: Option<&str>,
+) -> Result<Held> {
+    let path = lock_path(repo, refname)?;
+    let folder = path.parent().ok_or_else(|| failure("review ref path"))?;
+    std::fs::create_dir_all(folder)?;
+    // Linked into place, so that the lock never exists without its mark.
+    let mut mark = tempfile::NamedTempFile::new_in(folder)?;
+    std::io::Write::write_all(&mut mark, lock_mark(id).as_bytes())?;
+    if let Err(error) = std::fs::hard_link(mark.path(), &path) {
+        return Err(if error.kind() == std::io::ErrorKind::AlreadyExists {
+            Error::preflight(format!(
+                "the reviews of Task {id} are being written ({}); retry, and remove the file only if no stw or git \
+                 process is running",
+                path.display()
+            ))
+        } else {
+            error.into()
+        });
+    }
+    let held = Held(path);
+    let tip = repo
+        .try_find_reference(refname)
+        .map_err(refusal)?
+        .and_then(|found| found.try_id().map(|id| id.to_string()));
+    if tip.as_deref() != expected {
+        return Err(Error::preflight(format!(
+            "the reviews of Task {id} changed while landing; nothing was landed"
+        )));
+    }
+    Ok(held)
 }
 
 /// Everything a landing was decided on.
@@ -586,13 +661,31 @@ pub fn land_with(
     }
     let _only = task_lock(&repo, id)?;
     // A record left by a landing that did not move the Stream has no effect and is replaced.
+    if let Some(left) = begun(&state_tree(&repo)?.1, id)? {
+        if let Some(refname) = &left.review {
+            release_left(&repo, id, refname)?;
+        }
+    }
     drop_plan(&repo, id)?;
     let plan = plan(&repo, id, approve)?;
     begin(&repo, actor, &plan)?;
+    let held = match &plan.approval.review {
+        Some((refname, tip)) => hold_review(&repo, id, refname, tip.as_deref()).map(Some),
+        None => Ok(None),
+    };
+    let reviews = match held {
+        Ok(held) => held,
+        Err(error) => {
+            drop_plan(&repo, id)?;
+            return Err(error);
+        }
+    };
+    crate::journal::kill_point("land-review-held");
     if let Err(why) = move_stream(&repo, &plan) {
         let now = crate::repo::resolve(&repo, &plan.outcome.branch);
         return Err(failed_move(&repo, &plan, now, &why));
     }
+    drop(reviews);
     crate::journal::kill_point("land-after-move");
     conclude(&repo, id)?;
     Ok(plan.outcome)
@@ -616,6 +709,7 @@ fn begin(repo: &gix::Repository, actor: &str, plan: &Plan) -> Result<()> {
         new: outcome.new.clone(),
         records: outcome.records.clone(),
         votes: plan.approval.votes.clone(),
+        review: plan.approval.review.as_ref().map(|(name, _)| name.clone()),
         actor: actor.to_owned(),
         at: gix::date::Time::now_local_or_utc().seconds,
     })
