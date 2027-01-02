@@ -12,7 +12,7 @@ never a status or assignee. `stw` does not enforce this convention. Keep existin
 | Task type | Goal | Status |
 | --- | --- | --- |
 | `impl` | Add a capability | in use |
-| `improve` | Make a feature more useful | in use |
+| `imprv` | Make a feature more useful | in use |
 | `doc` | Explain how something works | in use |
 | `maint` | Keep a system working | in use |
 | `solve` | Remove a problem | proposed |
@@ -21,6 +21,8 @@ never a status or assignee. `stw` does not enforce this convention. Keep existin
 | `design` | Define a solution | proposed |
 | `verify` | Confirm a claim | proposed |
 | `migrate` | Move to a new system | proposed |
+
+`imprv` was written `improve` before. That spelling is still recognized, and titles that have it stay as they are.
 
 Record types such as `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore` and `revert` are independent of Task types.
 

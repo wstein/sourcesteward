@@ -174,3 +174,12 @@ test("the switch leaves the size of the prefix as it is", () => {
         .filter(([, selector, body]) => !selector.includes(":not([data-scopes])") && /(^|[\s;])font(-size)?\s*:/.test(body));
     assert.deepEqual(sized.map(([, selector]) => selector.trim()), []);
 });
+
+test("the Task types imprv and improve are drawn alike", () => {
+    const [short, long] = ["imprv", "improve"].map(type => convention(type + "(monitor): x")!);
+    assert.deepEqual([short.type, short.scope, short.kind, short.rest], ["imprv", "monitor", long.kind, "x"]);
+    assert.deepEqual([long.type, long.kind], ["improve", "other"]);
+    const held = column(["imprv(monitor): x", "improve(monitor): x"])!;
+    assert.ok(held.bare.includes("imprv") && held.bare.includes("improve"));
+    assert.ok(held.whole.includes("imprv(monitor):") && held.whole.includes("improve(monitor):"));
+});
