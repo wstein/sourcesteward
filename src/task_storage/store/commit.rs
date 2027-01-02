@@ -66,6 +66,11 @@ fn bound(repo: &gix::Repository, top: &Path, id: &str, actor: &str) -> Result<Ac
     let Document::Known(Entry::Task(task)) = Document::read(&raw).map_err(refusal)? else {
         return Err(Error::preflight("unsupported Task"));
     };
+    if task.lifecycle == Lifecycle::Abandoned {
+        return Err(Error::preflight(format!(
+            "Task {id} is abandoned; to go on with it run stw task reopen {id}"
+        )));
+    }
     let claim = blob(&tree, &format!("claims/{id}.json")).map_err(refusal)?;
     let claim: serde_json::Value = serde_json::from_slice(&claim).map_err(refusal)?;
     let generation = claim["generation"]

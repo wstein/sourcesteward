@@ -255,6 +255,11 @@ fn check_finished(
     if key(task.id) != id {
         return Err(Error::preflight("Task identity mismatch"));
     }
+    if task.lifecycle == crate::task_storage::Lifecycle::Abandoned {
+        return Err(Error::preflight(format!(
+            "Task {id} is abandoned; to go on with it run stw task reopen {id}"
+        )));
+    }
     if task.lifecycle != crate::task_storage::Lifecycle::Open {
         return Err(Error::preflight("expected a finished, unlanded Task"));
     }

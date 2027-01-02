@@ -97,6 +97,11 @@ fn read<'a>(
         mut task,
     } = task_snapshot(repo, id, path)?;
     super::land::require_no_open_landing(&tree, id)?;
+    if task.lifecycle == Lifecycle::Abandoned {
+        return Err(Error::preflight(format!(
+            "Task {id} is abandoned; run stw task reopen {id} first"
+        )));
+    }
     let claimed = tree.lookup_entry_by_path(claim).map_err(refusal)?.is_some();
     let streams = state.streams.iter().map(|s| (s.id, s)).collect::<Vec<_>>();
     let stream = match domain::start(
