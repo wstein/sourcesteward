@@ -64,5 +64,7 @@ The terms of `stw`, with links to further details where available. A term marked
   See [`stw undo`](cleanup-and-recovery.md#stw-undo).
 - **vote**: the verdict of a reviewer on one head, `Code-Review` from -2 to +2. A negative vote of an independent
   reviewer blocks. See [Review a local Change](review-and-watch.md#review-a-local-change).
-- **work item**: the planned work a Change belongs to, written `WI-<digits>` or `<owner>/<repo>#<n>`.
+- **work item**: planned work, written `WI-<digits>`. In a repository registered with `stw init`,
+  [`stw wi`](working-model.md#work-items) keeps it with its description and versions. A Change names the work item it
+  belongs to, as `WI-<digits>` or `<owner>/<repo>#<n>`.
   See [Work item and topic of a Change](worktrees-and-handoff.md#work-item-and-topic-of-a-change).

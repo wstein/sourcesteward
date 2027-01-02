@@ -104,6 +104,30 @@ on the Stream, including verified copies; it speaks of commits, not of content, 
 or a later revert leaves the state as it is. It does not claim that a landing was recorded. `landed` and
 `abandoned` require the corresponding stored lifecycle state.
 
+### Work items
+
+A work item describes planned work: a number such as `WI-0007`, a title, a kind (`feature`, `bug`, `chore` or `docs`),
+a priority (`P0`, the most urgent, to `P3`), a state (open or closed) and a description in Markdown. It is kept in the
+private metadata of the registered repository, which `stw push` does not send.
+
+```sh
+stw wi template bug > item.md              # the sections of the kind, to fill in
+stw wi create "Empty input fails" --kind bug -F item.md
+stw wi set WI-0007 --priority P1           # a new version; earlier ones stay
+stw wi list                                # open items, the most urgent first
+stw wi show WI-0007
+stw wi history WI-0007
+stw wi close WI-0007                       # stw wi reopen opens it again
+```
+
+A title is enough for a draft. The sections are `## Why`, `## Scope` (features), `## Reproduce` (bugs) and
+`## Done when`. `--number WI-0376` keeps a number given elsewhere; otherwise the highest number plus one is used.
+`--expect-version` refuses a change when someone else changed the item since you read it. Writing needs `STW_ACTOR`,
+except at a terminal. With `--json`, the contract is [wi.json](../schema/cli/1/wi.json).
+
+The metadata of two clones is not merged: both can give out the same number. Until it is, write work items in one
+clone.
+
 **Task review and landing are planned.** An independent reviewer will check the exact
 saved Revision. The coordinator will land a Task in its Stream, alone or with other Tasks
 in a Topic. The [target workflow](https://github.com/wstein/sourcesteward#quick-start) marks each planned command.
