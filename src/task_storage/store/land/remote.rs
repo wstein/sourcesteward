@@ -170,15 +170,17 @@ pub(super) fn has(
 
 /// Where a begun landing is looked up now.
 pub(super) struct Seen {
-    /// Whether the Stream has the Records.
-    pub there: bool,
+    /// The remote branch that has the Records; the local branch when no remote is left.
+    pub found: Option<String>,
     /// The remote that has the Stream now, none when the repository has no remote left.
     pub at: Option<Remote>,
-    /// It is not the URL that was pushed to.
+    /// It is not the URL or not the branch that was pushed to.
     pub moved: bool,
 }
 
-/// Ask where the Stream lives now: the remote of the landing may have been renamed, moved or removed.
+/// Ask where the Stream lives now: the remote of the landing may have been renamed, moved or removed, and the
+/// Stream may track another branch. The branch that was pushed to is asked first, so that Records that are there
+/// are never landed a second time elsewhere.
 pub(super) fn look(
     repo: &gix::Repository,
     branch: &str,
@@ -186,19 +188,36 @@ pub(super) fn look(
     head: gix::ObjectId,
 ) -> std::result::Result<Seen, String> {
     let at = authority(repo, branch).map_err(|e| e.to_string())?;
-    let moved = at.as_ref().is_none_or(|now| now.url != was.url);
-    let there = match &at {
-        Some(now) => match tip(repo, now)? {
-            Some(tip) => holds(repo, now, tip, head)?,
-            None => false,
-        },
+    let moved = at
+        .as_ref()
+        .is_none_or(|now| now.url != was.url || now.branch != was.branch);
+    let mut found = None;
+    match &at {
+        Some(now) => {
+            let pushed = Remote {
+                branch: was.branch.clone(),
+                ..now.clone()
+            };
+            for place in [&pushed, now] {
+                let there = match tip(repo, place)? {
+                    Some(tip) => holds(repo, place, tip, head)?,
+                    None => false,
+                };
+                if there {
+                    found = Some(label(place));
+                    break;
+                }
+            }
+        }
         None => {
             let tip =
                 crate::repo::resolve(repo, branch).ok_or("the local branch cannot be read")?;
-            descends(repo, head, tip)?
+            if descends(repo, head, tip)? {
+                found = Some(short(branch).to_owned());
+            }
         }
-    };
-    Ok(Seen { there, at, moved })
+    }
+    Ok(Seen { found, at, moved })
 }
 
 fn push_op(

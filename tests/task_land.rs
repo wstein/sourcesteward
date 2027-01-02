@@ -1225,7 +1225,7 @@ fn an_open_landing_is_settled_where_the_remote_moved_to() {
     let outcome = land_reviewed(&r, &done.id).unwrap();
     assert!(outcome.resumed);
     let said = outcome.warnings.join("\n");
-    assert!(said.contains("not the URL of the push"), "{said}");
+    assert!(said.contains("not the URL or branch of the push"), "{said}");
     assert_eq!((r.main(), tip_of(&moved)), (done.head.clone(), done.head));
 }
 
@@ -1310,4 +1310,32 @@ fn a_landing_pushes_no_tag_even_when_git_is_set_to_follow_tags() {
         git_in(&bare, &["for-each-ref", "--format=%(refname)"]),
         "refs/heads/main"
     );
+}
+
+#[test]
+fn an_open_landing_is_not_repeated_on_another_branch() {
+    for (step, pushed) in [("land-pushed", true), ("land-review-held", false)] {
+        let (r, bare) = Repo::with_remote();
+        let base = r.main();
+        let done = r.done("one");
+        killed_at(&r, &done.id, step);
+        r.git(&["push", "origin", &format!("{base}:refs/heads/trunk")]);
+        r.git(&["branch", "--set-upstream-to=origin/trunk", "main"]);
+        let trunk = || git_in(&bare, &["rev-parse", "trunk"]);
+        if pushed {
+            let outcome = land_reviewed(&r, &done.id).unwrap();
+            let said = outcome.warnings.join("\\n");
+            assert!(said.contains("what origin/main has"), "{said}");
+            assert_eq!(
+                (r.main(), tip_of(&bare), trunk()),
+                (base.clone(), done.head, base)
+            );
+        } else {
+            let message = refusal(land_reviewed(&r, &done.id));
+            assert!(message.contains("it is released"), "{message}");
+            assert_eq!((tip_of(&bare), trunk()), (base.clone(), base.clone()));
+            land_reviewed(&r, &done.id).unwrap();
+            assert_eq!((tip_of(&bare), trunk()), (base, done.head));
+        }
+    }
 }

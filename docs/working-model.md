@@ -195,8 +195,9 @@ metadata of `stw`. What the remote has is looked up afterwards, whatever Git rep
 push changes nothing, here or there. After a confirmed landing the local branch follows; if it
 cannot, the Task is landed and a warning says why. If the result cannot be looked up, it is
 reported as unknown and the Task stays as it is until landing it again finds out. It looks where
-the Stream lives then, so a renamed or moved remote works. If that is another URL and the Records
-are not there, the landing is released and the next one lands at the new place.
+the Stream lives then, so a renamed or moved remote works. The branch that was pushed to is asked
+first, and Records found there conclude the landing. If the URL or the tracked branch changed and the
+Records are not there, the landing is released and the next one lands at the new place.
 
 `--check CMD` names a command that must pass on the commit to be landed; repeat it for more.
 Each runs with `/bin/sh -c` in a temporary checkout of that commit, and must leave it unchanged,

@@ -805,7 +805,7 @@ fn resume(repo: &gix::Repository, id: &str, dry_run: bool) -> Result<Option<Outc
                 .at
                 .as_ref()
                 .map_or_else(|| remote::short(&landing.branch).to_owned(), remote::label);
-            if !seen.there {
+            let Some(found) = seen.found else {
                 // The same place: the landing is planned again. Another one: the caller must know of it first.
                 if !seen.moved {
                     return Ok(None);
@@ -819,19 +819,25 @@ fn resume(repo: &gix::Repository, id: &str, dry_run: bool) -> Result<Option<Outc
                     "it is released"
                 };
                 return Err(Error::preflight(format!(
-                    "the landing of Task {id} to {} was begun at another URL, and {place} does not have its Records; \
-                     {released}; run stw task land {id} again to land on {place}",
+                    "the landing of Task {id} to {} was begun at another URL or branch, and {place} does not have its \
+                     Records; {released}; run stw task land {id} again to land on {place}",
                     remote::label(was)
                 )));
-            }
+            };
             let mut warnings = Vec::new();
             if seen.moved {
                 warnings.push(format!(
-                    "the landing was concluded by what {place} has, which is not the URL of the push"
+                    "the landing was concluded by what {found} has, which is not the URL or branch of the push"
                 ));
             }
             if let Some(now) = &seen.at {
-                if !dry_run {
+                // A local branch that tracks another branch now must not take these Records there.
+                if found != remote::label(now) {
+                    warnings.push(format!(
+                        "{} tracks {place} now, so it was not moved to the Records on {found}",
+                        remote::short(&landing.branch)
+                    ));
+                } else if !dry_run {
                     warnings.extend(remote::follow(repo, now, &landing.branch, new));
                 }
             }
