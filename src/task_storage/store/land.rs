@@ -42,6 +42,10 @@ pub struct Outcome {
     pub old: String,
     pub new: String,
     pub records: Vec<String>,
+    /// The Records were already on the Stream: an interrupted landing was concluded.
+    pub resumed: bool,
+    /// What the caller still has to look after.
+    pub warnings: Vec<String>,
 }
 
 /// Private, in the State. Written before the Stream moves: while the Task is open it says that a landing was begun,
@@ -536,11 +540,80 @@ fn plan(repo: &gix::Repository, id: &str, approve: Approve<'_>) -> Result<Plan> 
             old: tip.to_string(),
             new: head.to_string(),
             records: manifest.records.iter().map(|r| r.hex()).collect(),
+            resumed: false,
+            warnings: Vec::new(),
         },
         approval,
         checkout,
         subject: subject(&tree, id)?,
     })
+}
+
+fn quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// A landing killed after the ref moved can leave a checkout on the old state. It is never overwritten: say how.
+fn left_behind(repo: &gix::Repository, landing: &Landing) -> Result<Vec<String>> {
+    let old = commit_id(&landing.old)?;
+    let new = commit_id(&landing.new)?;
+    let mut warnings = Vec::new();
+    for dir in checkouts(repo, &landing.branch)
+        .into_iter()
+        .filter(|dir| dir.is_dir())
+    {
+        let there = crate::repo::open(&dir).map_err(refusal)?;
+        let paths = changed_here(repo, &dir, old, new)?;
+        if paths.is_empty() {
+            continue;
+        }
+        let (at, paths) = (quoted(&dir.to_string_lossy()), paths.join(" "));
+        warnings.push(format!(
+            "{at} differs from the landed Records in {paths}; look with git -C {at} diff HEAD -- {paths}; where none \
+             of it is your own work, take the landed files with git -C {at} restore --source=HEAD --staged \
+             --worktree -- {paths}"
+        ));
+        if there.git_dir().join("index.lock").exists() {
+            warnings.push(format!(
+                "{at} has an index.lock; remove it only if no git or stw process is running"
+            ));
+        }
+    }
+    Ok(warnings)
+}
+
+/// Conclude a landing that was interrupted after the Stream took the Records. Nothing is checked again: what is
+/// on the Stream stays landed.
+fn resume(repo: &gix::Repository, id: &str, dry_run: bool) -> Result<Option<Outcome>> {
+    let (_, tree) = state_tree(repo)?;
+    let Some(landing) = begun(&tree, id)? else {
+        return Ok(None);
+    };
+    if stored_task(&tree, id)?.lifecycle != Lifecycle::Open {
+        return Ok(None);
+    }
+    let new = commit_id(&landing.new)?;
+    let on_stream = match crate::repo::resolve(repo, &landing.branch) {
+        Some(tip) => crate::repo::is_ancestor(repo, new, tip).map_err(refusal)?,
+        None => false,
+    };
+    if !on_stream {
+        return Ok(None);
+    }
+    let warnings = left_behind(repo, &landing)?;
+    if !dry_run {
+        conclude(repo, id)?;
+    }
+    Ok(Some(Outcome {
+        task: id.to_owned(),
+        revision: landing.revision,
+        branch: landing.branch,
+        old: landing.old,
+        new: landing.new,
+        records: landing.records,
+        resumed: true,
+        warnings,
+    }))
 }
 
 /// The files between `old` and `new` that differ from `HEAD` in the checkout `dir`, quoted for a shell.
@@ -673,15 +746,21 @@ pub fn land_with(
     save::path_id(id)?;
     let repo = open_in(dir)?;
     if options.dry_run {
-        return Ok(plan(&repo, id, approve)?.outcome);
+        return match resume(&repo, id, true)? {
+            Some(outcome) => Ok(outcome),
+            None => Ok(plan(&repo, id, approve)?.outcome),
+        };
     }
     let _only = task_lock(&repo, id)?;
-    // A record left by a landing that did not move the Stream has no effect and is replaced.
     if let Some(left) = begun(&state_tree(&repo)?.1, id)? {
         if let Some(refname) = &left.review {
             release_left(&repo, id, refname)?;
         }
     }
+    if let Some(outcome) = resume(&repo, id, false)? {
+        return Ok(outcome);
+    }
+    // A record left by a landing that did not move the Stream has no effect and is replaced.
     drop_plan(&repo, id)?;
     let plan = plan(&repo, id, approve)?;
     begin(&repo, actor, &plan)?;
@@ -775,6 +854,8 @@ mod tests {
                 old: old.to_string(),
                 new: new.to_string(),
                 records: vec![new.to_string()],
+                resumed: false,
+                warnings: Vec::new(),
             },
             approval: Approval {
                 votes: Vec::new(),

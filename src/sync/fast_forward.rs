@@ -186,6 +186,20 @@ pub(super) fn tree_changes(
     Ok(out)
 }
 
+/// The paths that differ between two commits.
+pub(crate) fn changed_paths(
+    repo: &gix::Repository,
+    old: ObjectId,
+    new: ObjectId,
+) -> Result<Vec<BString>, FfError> {
+    let old = repo.find_commit(old)?.tree()?;
+    let new = repo.find_commit(new)?.tree()?;
+    Ok(tree_changes(repo, &old, &new)?
+        .into_iter()
+        .map(|change| change.path)
+        .collect())
+}
+
 /// Move HEAD (and the branch it points to) from `from` to `to`, writing both reflogs, expecting `from`.
 fn move_head(
     repo: &gix::Repository,

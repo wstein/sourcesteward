@@ -472,6 +472,45 @@ fn an_open_landing_keeps_the_task_as_it_is() {
     land_reviewed(&r, &done.id).unwrap();
 }
 
+/// Lands again after a kill: the approval may be gone, what is on the Stream stays landed.
+fn resumed(r: &Repo, id: &str) -> Outcome {
+    let deny = |_: &Request| -> Result<Approval, String> { Err("withdrawn".into()) };
+    land_with(&r.0, "lander", id, &Options::default(), &deny).unwrap()
+}
+
+#[test]
+fn a_landing_killed_after_the_move_is_concluded_by_the_next_one() {
+    for step in ["ff-after-ref", "land-after-move"] {
+        let r = Repo::new();
+        let done = r.done("one");
+        killed_at(&r, &done.id, step);
+        assert_eq!(r.main(), done.head, "{step}");
+        assert_eq!(
+            lock_of(&r, &done.id).exists(),
+            step == "ff-after-ref",
+            "{step}"
+        );
+        let preview = r.preview(&done.id).unwrap();
+        assert!(preview.resumed, "{step}");
+        let outcome = resumed(&r, &done.id);
+        assert!(outcome.resumed && outcome.new == done.head, "{step}");
+        assert!(!lock_of(&r, &done.id).exists(), "{step}");
+        assert!(refusal(r.land(&done.id, &Options::default())).contains("already landed"));
+        if step == "land-after-move" {
+            assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+            continue;
+        }
+        // The kill came before the files: the checkout still shows the old state and is left alone.
+        assert!(!r.0.join("one").exists());
+        let warnings = outcome.warnings.join("\n");
+        assert!(
+            warnings.contains("differs from the landed Records in 'one'")
+                && warnings.contains("restore --source=HEAD --staged --worktree -- 'one'"),
+            "{warnings}"
+        );
+    }
+}
+
 #[test]
 fn a_missing_identity_is_named_before_anything_runs() {
     let r = Repo::new();
