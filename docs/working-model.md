@@ -158,10 +158,24 @@ stw task set ID --title "Reject blank input"
 
 Starting a Task warns about each missing section of its work items, and reads the version of each item. When the
 title, kind or description of an item changes later, `task show` and `status` say so; nothing is blocked. Linking
-the item again accepts the new text. `wi show` lists the Tasks of an item. Links name work items of the same
-repository. The claim holder changes a started Task, the author of the finish a finished one, and anyone with
+the item again accepts the new text. `wi show` lists the Tasks of an item. The claim holder changes a started Task, the author of the finish a finished one, and anyone with
 `STW_ACTOR` a planned one. A landed or abandoned Task stays as it is, and landing a Task does not close its work
 items. With `--json`, link and set follow [task-link.json](../schema/cli/1/task-link.json).
+
+Repositories that share their work, such as the submodules of a workspace, keep all work items in one place:
+
+```sh
+cd projects/tool
+stw wi source set ../..                    # the main checkout of a registered repository
+stw wi source
+```
+
+The entry is private metadata of the repository that makes it. It holds the ID of that place and the relative path to
+it, so it also works where the folders are mounted elsewhere. `stw wi` and the Task links then use that place, and
+the code repository stores IDs and version numbers, never a title or a description. A repository with work items of
+its own cannot name another place. While the place cannot be read, Tasks show the item IDs as `unknown` and keep
+working; only new links are refused. `wi show` lists the Tasks of the repository it is run in. An older development
+build ignores the entry and does not see the items of the place.
 
 ### Land a Task
 
