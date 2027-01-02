@@ -12,8 +12,8 @@ An old single private-review ref is left untouched and requires separate handlin
 
 Before transfer to a public or unclassified destination, outgoing Git objects
 are checked against private State and Review commits and their metadata trees
-and blobs. The check follows their first-parent histories and State commits
-pinned as Review commit parents; it does not classify Record ancestry as private.
+and blobs. The check follows their first-parent histories; it does not classify
+Record ancestry as private. Address events name their evidence State directly.
 It identifies exact Git objects, including objects reached through another ref
 or history, but cannot detect content copied into different object bytes.
 
