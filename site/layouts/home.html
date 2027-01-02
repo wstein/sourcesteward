@@ -18,7 +18,12 @@
         <p class="comment"># In the new Task worktree, edit and test the parser</p>
         <p><span class="prompt">$</span> stw commit -m "fix: handle empty input"</p>
         <p><span class="prompt">$</span> stw task finish <span class="option">--save</span></p>
-        <p class="comment"># Review and landing for Tasks are planned</p>
+        <p class="comment"># An independent reviewer checks the saved Revision</p>
+        <p><span class="prompt">$</span> stw review start "$REV"</p>
+        <p class="comment"># After review and the required tests</p>
+        <p><span class="prompt">$</span> stw review finish <span class="option">--clear</span> -m "Tested empty input"</p>
+        <p class="comment"># The coordinator lands the approved Task</p>
+        <p><span class="prompt">$</span> stw land "$TASK"</p>
       </div>
     </div>
   </div>
@@ -26,7 +31,7 @@
     <ul class="wrap points">
       <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 7.5v9M18 7.5c0 8-12 2-12 9"/></svg><span><strong>Git-native</strong>Keep your repository, editors and CI.</span></li>
       <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 7V3M10 3h4M2 12v3M22 12v3M9 12v1M15 12v1M10 17h4"/></svg><span><strong>AI-first</strong>Give each agent its own worktree.</span></li>
-      <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10l2 2 4-4"/></svg><span><strong>Review-driven</strong>Independent review of a saved Revision is planned.</span></li>
+      <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10l2 2 4-4"/></svg><span><strong>Review-driven</strong>Require independent review of the saved Revision before landing.</span></li>
       <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M12 1v2.5m0 5v7m0 5V23"/></svg><span><strong>Trunk-first</strong>Aim for one linear integration history.</span></li>
     </ul>
   </section>
@@ -54,8 +59,8 @@
       <li>
         <span class="step-num">3</span>
         <div class="step-body">
-          <h3>Review and land · planned</h3>
-          <p>An independent reviewer will check the saved Revision. The coordinator will land approved work in its Stream, one Task at a time or together in an optional Topic.</p>
+          <h3>Review and land</h3>
+          <p>An independent reviewer checks the saved Revision. The coordinator lands approved work in its Stream, one Task at a time. Landing several Tasks together in a Topic remains planned.</p>
         </div>
       </li>
     </ol>
@@ -64,7 +69,7 @@
     <div class="wrap release-plan">
       <h2>Development status</h2>
       <p>Source Steward is undergoing a major architectural modernization. Releases v0.5.0–v0.7.0 are legacy and retained for historical reference only. The next planned release is <strong>v0.10.0</strong>.</p>
-      <p>On <code>main</code>, you can start a Task, commit changes and save a Revision. Task review and landing are planned. Homebrew installation is disabled.</p>
+      <p>On <code>main</code>, you can start a Task, commit changes, save and review a Revision, and land the approved Task. These features are available in development builds, but are not yet in a public release. Homebrew installation is disabled.</p>
       <p><a href="https://github.com/wstein/sourcesteward#installation">Build for evaluation in a disposable repository</a> · <a href="https://github.com/wstein/sourcesteward/blob/main/ROADMAP.md">Roadmap</a></p>
     </div>
   </section>
