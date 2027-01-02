@@ -135,6 +135,23 @@ impl Repo {
         names.sort();
         names
     }
+    /// Change the metadata through an index of its own.
+    fn rewrite(&self, change: impl FnOnce(&Self, &[(&str, &str)])) {
+        let index = self.0.path().join("index");
+        let index = [("GIT_INDEX_FILE", index.to_str().unwrap())];
+        self.git_bytes(&["read-tree", STATE], &index, b"");
+        change(self, &index);
+        let tree = String::from_utf8(self.git_bytes(&["write-tree"], &index, b"")).unwrap();
+        let commit = self.git(&["commit-tree", tree.trim(), "-p", STATE, "-m", "edit"]);
+        self.git(&["update-ref", STATE, &commit]);
+    }
+    fn replace(&self, path: &str, bytes: &[u8]) {
+        self.rewrite(|repo, index| {
+            let blob = repo.git_bytes(&["hash-object", "-w", "--stdin"], &[], bytes);
+            let info = format!("100644,{},{path}", String::from_utf8(blob).unwrap().trim());
+            repo.git_bytes(&["update-index", "--add", "--cacheinfo", &info], index, b"");
+        });
+    }
     /// Store the Task as landed, which no command does yet.
     fn land(&self, id: &str, title: &str) {
         let path = format!("tasks/{}/{id}.cbor", &id[..2]);
@@ -142,19 +159,7 @@ impl Repo {
         let open = [title.as_bytes(), &[5, 1]].concat();
         let at = task.windows(open.len()).position(|w| w == open).unwrap();
         task[at + open.len() - 1] = 4;
-        let index = self.0.path().join("index");
-        let index = [("GIT_INDEX_FILE", index.to_str().unwrap())];
-        self.git_bytes(&["read-tree", STATE], &index, b"");
-        let blob = self.git_bytes(&["hash-object", "-w", "--stdin"], &[], &task);
-        let info = format!("100644,{},{path}", String::from_utf8(blob).unwrap().trim());
-        self.git_bytes(
-            &["update-index", "--add", "--cacheinfo", &info],
-            &index,
-            b"",
-        );
-        let tree = String::from_utf8(self.git_bytes(&["write-tree"], &index, b"")).unwrap();
-        let commit = self.git(&["commit-tree", tree.trim(), "-p", STATE, "-m", "land"]);
-        self.git(&["update-ref", STATE, &commit]);
+        self.replace(&path, &task);
     }
 }
 
@@ -249,6 +254,70 @@ fn a_later_change_of_the_text_is_shown_until_the_item_is_linked_again() {
     let again = repo.json(&["task", "link", "add", &id, "--wi", "WI-0001"]);
     assert_eq!(again["outcome"], "unchanged");
     assert_eq!(repo.state(), before);
+}
+
+#[test]
+fn a_change_of_description_or_kind_counts_and_the_old_text_does_not() {
+    let repo = Repo::new();
+    repo.item("Item", FULL);
+    let (id, _) = repo.start(&["WI-0001"]);
+    for (set, old) in [
+        (
+            ["--description", "## Why\nanother\n"],
+            ["--description", FULL],
+        ),
+        (["--kind", "bug"], ["--kind", "feature"]),
+    ] {
+        repo.run(&["wi", "set", "WI-0001", set[0], set[1]]);
+        assert_eq!(repo.links(&id)[0]["changed"], true, "{set:?}");
+        repo.run(&["wi", "set", "WI-0001", old[0], old[1]]);
+        assert_eq!(repo.links(&id)[0]["changed"], false, "{old:?}");
+    }
+}
+
+#[test]
+fn a_start_warns_of_an_item_that_cannot_be_read_and_starts() {
+    let repo = Repo::new();
+    repo.item("Item", FULL);
+    let id = repo.run(&["task", "create", "Work", "--wi", "WI-0001"]);
+    let folder = repo.git(&["ls-tree", "--name-only", STATE, "work-items/"]);
+    repo.rewrite(|repo, index| {
+        repo.git_bytes(&["rm", "--cached", "-rq", &folder], index, b"");
+    });
+    let output = repo.call_as("author", &["task", "start", &id]);
+    assert!(output.status.success(), "{output:?}");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("cannot be read"), "{said}");
+}
+
+#[test]
+fn an_item_of_another_repository_is_unknown_although_the_id_is_here() {
+    let repo = Repo::new();
+    repo.item("Item", FULL);
+    let id = repo.run(&["task", "create", "Work", "--wi", "WI-0001"]);
+    let link = repo.links(&id).remove(0);
+    // The stored scope of the link, changed to a repository that is not this one.
+    let own = decode(link["scope_id"].as_str().unwrap());
+    let path = format!("tasks/{}/{id}.cbor", &id[..2]);
+    let mut task = repo.git_bytes(&["cat-file", "blob", &format!("{STATE}:{path}")], &[], b"");
+    let at = task.windows(own.len()).rposition(|w| w == own).unwrap();
+    task[at] ^= 1;
+    repo.replace(&path, &task);
+    let link = repo.links(&id).remove(0);
+    assert_eq!(link["work_item"], Value::Null, "{link}");
+    assert_eq!(link["title"], Value::Null);
+    let item = repo.json(&["wi", "show", "WI-0001"]);
+    assert_eq!(item["work_item"]["tasks"], json!([]));
+}
+
+/// The bytes that an ID of 21 characters writes.
+fn decode(text: &str) -> [u8; 13] {
+    const ALPHABET: &str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let mut bits: u128 = 0;
+    for c in text.chars() {
+        bits = bits << 5 | ALPHABET.find(c).unwrap() as u128;
+    }
+    bits.to_be_bytes()[3..].try_into().unwrap()
 }
 
 #[test]
