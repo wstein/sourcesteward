@@ -108,7 +108,8 @@ array and the repository ID. List has `tasks`; show has `task`. Each row has `id
 `stream`, `holder`, `saved` and `records`. `saved` says whether at least one Revision exists; it does
 not say that a current worktree matches it. Records are ordered oldest first. Show also has `base`,
 `head`, `worktree`, `work_items` and `revisions`; each work-item reference gives `scope` (`repository`
-or `workspace`), `scope_id` and `id`, and Revisions are named `TASK-ID/NUMBER`. The `review` field is
+or `workspace`), `scope_id`, `id`, its number and title, the version the Task read and the current one, and whether
+its text `changed`, with `null` for what is unknown. Revisions are named `TASK-ID/NUMBER`. The `review` field is
 `null` because these commands do not read review data. Other unreadable or unavailable values are `null`;
 for a readable Task, a `null` holder or base also means that none is present. An empty list is known to be empty. A refusal has `outcome` `refused` or `failed`, `blocker`, and no
 Task data. The contracts are [task-list.json](../schema/cli/1/task-list.json) and
@@ -142,6 +143,23 @@ except at a terminal. With `--json`, the contract is [wi.json](../schema/cli/1/w
 
 The metadata of two clones is not merged: both can give out the same number. Until it is, write work items in one
 clone.
+
+A Task can work on several work items, and a work item can have several Tasks. A Task without one is fine.
+
+```sh
+stw task create "Reject empty input" --start --wi WI-0007
+stw task link add ID --wi WI-0009          # also reads the current text of a linked item again
+stw task link remove ID --wi WI-0009
+stw task links ID
+stw task set ID --title "Reject blank input"
+```
+
+Starting a Task warns about each missing section of its work items, and reads the version of each item. When the
+title, kind or description of an item changes later, `task show` and `status` say so; nothing is blocked. Linking
+the item again accepts the new text. `wi show` lists the Tasks of an item. Links name work items of the same
+repository. The claim holder changes a started Task, the author of the finish a finished one, and anyone with
+`STW_ACTOR` a planned one. A landed or abandoned Task stays as it is, and landing a Task does not close its work
+items. With `--json`, link and set follow [task-link.json](../schema/cli/1/task-link.json).
 
 ### Land a Task
 
