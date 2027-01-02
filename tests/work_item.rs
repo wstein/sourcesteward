@@ -42,7 +42,8 @@ impl Repo {
             .unwrap();
         let output = child.wait_with_output().unwrap();
         assert!(output.status.success(), "{args:?}: {output:?}");
-        String::from_utf8(output.stdout).unwrap().trim().into()
+        // Tree objects are not text.
+        String::from_utf8_lossy(&output.stdout).trim().into()
     }
     fn git(&self, args: &[&str]) -> String {
         self.git_with(args, &[], "")
@@ -416,6 +417,17 @@ fn a_push_carries_no_work_item() {
         "confidential-text",
     ]);
     repo.run(&["push"]);
+    // A public record gives a push of the data something to send.
+    let mut append = repo
+        .command(&["data", "append", "backlog", "B-1"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    append.stdin.take().unwrap().write_all(b"{}").unwrap();
+    assert!(append.wait().unwrap().success());
+    repo.run(&["push", "--data"]);
+    repo.run(&["push", "--all", "--data", "--root", "."]);
     let objects = repo.git(&[
         "--git-dir",
         remote,
@@ -426,5 +438,5 @@ fn a_push_carries_no_work_item() {
     assert!(objects.contains("initial"), "{objects}");
     assert!(!objects.contains("confidential"), "{objects}");
     let refs = repo.git(&["--git-dir", remote, "for-each-ref", "--format=%(refname)"]);
-    assert_eq!(refs, "refs/heads/main");
+    assert_eq!(refs, "refs/heads/main\nrefs/stw/data/backlog/B-1");
 }
