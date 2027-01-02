@@ -58,6 +58,33 @@ If the Task is not updated after Git made the commit, for example because its st
 `post-commit` hook added a commit, keep the commit. The next `stw` command that writes the Task takes over
 what `HEAD` holds. The message of the failed command says how to go back instead.
 
+### List and inspect Tasks
+
+`stw task list` reads all Tasks of the current registered repository. `stw task show ID` reads one;
+a unique ID prefix is enough. An ambiguous prefix is refused and lists its matches. Both commands are
+read-only: they do not update a ref, index, worktree or journal. In text, unavailable values are shown as
+`unknown`. A readable Task without a holder or base shows `none` for that field. A Task that cannot
+be read stays visible with an `unreadable` state.
+
+If the Stream cannot be read far enough to establish whether a finished Task's Records are on it,
+its state is `finished-stream-unknown`; it is not reported as certainly off the Stream.
+
+With `--json`, list and show return schema version 1. Both include `command`, `outcome`, an empty `writes`
+array and the repository ID. List has `tasks`; show has `task`. Each row has `id`, `title`, `state`,
+`stream`, `holder`, `saved` and `records`. `saved` says whether at least one Revision exists; it does
+not say that a current worktree matches it. Records are ordered oldest first. Show also has `base`,
+`head`, `worktree`, `work_items` and `revisions`; each work-item reference gives `scope` (`repository`
+or `workspace`), `scope_id` and `id`, and Revisions are named `TASK-ID/NUMBER`. The `review` field is
+`null` because these commands do not read review data. Other unreadable or unavailable values are `null`;
+for a readable Task, a `null` holder or base also means that none is present. An empty list is known to be empty. A refusal has `outcome` `refused` or `failed`, `blocker`, and no
+Task data. The contracts are [task-list.json](../schema/cli/1/task-list.json) and
+[task-show.json](../schema/cli/1/task-show.json).
+
+The state is the same phase used in Status and Monitor. `finished-on-stream` means every Record is
+on the Stream, including verified copies; it speaks of commits, not of content, so a merge that keeps only one side
+or a later revert leaves the state as it is. It does not claim that a landing was recorded. `landed` and
+`abandoned` require the corresponding stored lifecycle state.
+
 **Task review and landing are planned.** An independent reviewer will check the exact
 saved Revision. The coordinator will land a Task in its Stream, alone or with other Tasks
 in a Topic. The [target workflow](https://github.com/wstein/sourcesteward#quick-start) marks each planned command.
