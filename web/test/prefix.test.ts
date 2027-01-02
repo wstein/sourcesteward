@@ -148,10 +148,19 @@ test("the mark of a break is drawn in both modes, and a higher row keeps the for
     assert.ok(records.includes('y1="0" y2="100%" transform="translate(0 {top ? -ROW / 2 : ROW / 2})"'));
 });
 
-test("the column of whole prefixes holds only the longest few of many", () => {
+test("the column of whole prefixes holds only the widest few of many", () => {
     const titles = Array.from({ length: 40 }, (_, i) => "fix(" + "a".repeat(i + 1) + "): x");
     const held = column(titles)!.whole.slice(1, -1).split("\\a ");
     assert.equal(held.length, 12);
     assert.ok(held.includes("fix(" + "a".repeat(40) + "):"));
     assert.ok(held.every(prefix => prefix.length >= "fix():".length + 29));
+});
+
+test("the widest prefixes set the column, not those with the most characters", () => {
+    const titles = Array.from({ length: 20 }, (_, i) => "fix(" + "i".repeat(20 + i) + "): x");
+    const wide = "fix(" + "W".repeat(12) + "):";
+    const width = (text: string) => [...text].reduce((sum, letter) => sum + (letter === "W" ? 4 : 1), 0);
+    const held = column([...titles, wide + " x"], width)!.whole.slice(1, -1).split("\\a ");
+    assert.equal(held.length, 12);
+    assert.ok(held.includes(wide));
 });

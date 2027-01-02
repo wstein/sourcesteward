@@ -18,16 +18,17 @@ export function convention(subject: string): Convention | null {
 }
 
 // Every cell of a column lays out what it holds, and a list has hundreds of different scopes; the column of whole
-// prefixes is capped, so the longest few set its width as well as all of them do.
+// prefixes is capped, so the widest few set its width as well as all of them do.
 const WIDEST = 12;
-const longest = (set: Set<string>) => set.size <= WIDEST ? set : new Set([...set].sort((a, b) => b.length - a.length).slice(0, WIDEST));
+const widest = (set: Set<string>, width: (text: string) => number) => set.size <= WIDEST ? set
+    : new Set([...set].map(text => [text, width(text)] as const).sort((a, b) => b[1] - a[1]).slice(0, WIDEST).map(([text]) => text));
 
 /** What the column of a list has to hold, each as a CSS string with one prefix in a line; those that mark a break
  *  apart, since they are drawn bold. Tasks and Records hold the types without punctuation, but with the mark of a
  *  break, or every whole prefix. The other lists hold the whole prefixes, the least each needs with its type whole and
  *  its scope cut, and for a narrow list the types; there a prefix far longer than the others does not widen the
  *  column and is cut. Null where no title has a prefix. */
-export function column(titles: Iterable<string>) {
+export function column(titles: Iterable<string>, width: (text: string) => number = text => text.length) {
     const sets = {
         full: new Set<string>(), bold: new Set<string>(), short: new Set<string>(), boldShort: new Set<string>(),
         types: new Set<string>(), boldTypes: new Set<string>(), bare: new Set<string>(), boldBare: new Set<string>(),
@@ -51,13 +52,22 @@ export function column(titles: Iterable<string>) {
     return {
         full: text(sets.full), bold: text(sets.bold), short: text(sets.short), boldShort: text(sets.boldShort),
         types: text(sets.types), boldTypes: text(sets.boldTypes), bare: text(sets.bare), boldBare: text(sets.boldBare),
-        whole: text(longest(sets.whole)), boldWhole: text(longest(sets.boldWhole)),
+        whole: text(widest(sets.whole, width)), boldWhole: text(widest(sets.boldWhole, width)),
     };
+}
+
+/** How wide a text is in the italics the prefixes of `node` are drawn in: which of two is wider is the same at every
+ *  size. */
+function italics(node: HTMLElement) {
+    const context = document.createElement("canvas").getContext("2d");
+    if (!context) return undefined;
+    context.font = "italic 16px " + getComputedStyle(node).fontFamily;
+    return (text: string) => context.measureText(text).width;
 }
 
 /** Gives a list its column of prefixes. */
 export const prefixed = (titles: string[]) => (node: HTMLElement) => {
-    const found = column(titles);
+    const found = column(titles, italics(node));
     node.toggleAttribute("data-kinds", !!found);
     const values = {
         "--kinds": found?.full, "--kinds-bold": found?.bold, "--short": found?.short, "--short-bold": found?.boldShort,
