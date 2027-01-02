@@ -701,37 +701,6 @@ fn task_watch_workspace_only_reports_changed_errors_until_recovery() {
 }
 
 #[test]
-fn task_watch_workspace_keeps_legacy_namesake_positions() {
-    let repo = Repo::new();
-    let source = Repo::new();
-    let sub = task_module(&repo, source.0.to_str().unwrap(), "repo");
-    register_module(&repo, "repo");
-    let watch = || repo.watch_tasks(&["--workspace", "--once"]);
-    assert_eq!(watch().len(), 2);
-    let path = repo.1.path().join("task-cursor/state.json");
-    let mut state: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    let cursors = state["task_repos"].as_object_mut().unwrap();
-    let root = cursors.remove(".").unwrap();
-    let child = cursors.remove("repo").unwrap();
-    cursors.insert("repo".into(), root);
-    cursors.insert("./repo".into(), child);
-    std::fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
-    for dir in [&repo.0, &sub] {
-        let out = repo
-            .cmd(&["message", "send", "--to", "reader", "-m", "after upgrade"])
-            .current_dir(dir)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-    }
-    let events = watch();
-    assert_eq!(events.len(), 2, "{events:?}");
-    assert!(events.iter().all(|e| e["kind"] == "message-posted"));
-    assert!(watch().is_empty());
-}
-
-#[test]
 fn task_watch_workspace_named_wait_honors_the_current_holder() {
     let repo = Repo::new();
     task_module(&repo, "./", "module");
@@ -767,4 +736,102 @@ fn task_watch_workspace_named_wait_honors_the_current_holder() {
             "{result:?}"
         );
     }
+}
+
+#[test]
+fn task_watch_filtered_replay_keeps_seen_messages() {
+    let repo = Repo::new();
+    let task = repo.run(&["task", "create", "watch"]);
+    let other = repo.run(&["task", "create", "excluded"]);
+    let watch = || repo.watch_tasks(&["--task", &task, "--once"]);
+    repo.run(&[
+        "message", "send", "--to", "reader", "--task", &task, "-m", "old",
+    ]);
+    watch();
+    repo.run(&[
+        "message", "send", "--to", "reader", "--task", &other, "-m", "other",
+    ]);
+    assert!(watch().is_empty());
+    repo.run(&[
+        "message", "send", "--to", "reader", "--task", &task, "-m", "current",
+    ]);
+    let current = watch();
+    assert_eq!(current.len(), 1, "{current:?}");
+    assert_eq!(current[0]["details"]["detail"]["text"], "current");
+    std::fs::remove_file(repo.1.path().join("task-cursor/state.json")).unwrap();
+    let replay = watch();
+    assert!(
+        replay.iter().all(|e| e["kind"] == "task-snapshot"),
+        "{replay:?}"
+    );
+    assert!(watch().is_empty());
+}
+
+#[test]
+fn task_watch_reports_loss_of_a_claim_to_its_previous_holder() {
+    let repo = Repo::new();
+    let task = repo.run(&["task", "create", "release"]);
+    repo.run(&["task", "start", &task]);
+    let filtered = || repo.watch_tasks(&["--for", "starter", "--once"]);
+    filtered();
+
+    // A normal Finish also records the actor in its proof. Remove just
+    // the claim in a private State tree to isolate the previous holder.
+    let state = "refs/stw/v2/state";
+    let tip = repo.git(&["rev-parse", state]);
+    let index = repo.1.path().join("release-index");
+    let staged = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(&repo.0)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    staged(&["read-tree", &tip]);
+    staged(&[
+        "update-index",
+        "--force-remove",
+        &format!("claims/{task}.json"),
+    ]);
+    let tree = staged(&["write-tree"]);
+    let next = repo.git(&["commit-tree", &tree, "-p", &tip, "-m", "release claim"]);
+    repo.git(&["update-ref", state, &next, &tip]);
+    let events = filtered();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["kind"], "task-holder-changed");
+    assert_eq!(events[0]["details"]["previous_holder"], "starter");
+}
+
+#[test]
+fn task_watch_workspace_keeps_legacy_namesake_positions() {
+    let repo = Repo::new();
+    let source = Repo::new();
+    let sub = task_module(&repo, source.0.to_str().unwrap(), "repo");
+    register_module(&repo, "repo");
+    let watch = || repo.watch_tasks(&["--workspace", "--once"]);
+    assert_eq!(watch().len(), 2);
+    let path = repo.1.path().join("task-cursor/state.json");
+    let mut state: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let cursors = state["task_repos"].as_object_mut().unwrap();
+    let root = cursors.remove(".").unwrap();
+    let child = cursors.remove("repo").unwrap();
+    cursors.insert("repo".into(), root);
+    cursors.insert("./repo".into(), child);
+    std::fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+    for dir in [&repo.0, &sub] {
+        let out = repo
+            .cmd(&["message", "send", "--to", "reader", "-m", "after upgrade"])
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    let events = watch();
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert!(events.iter().all(|e| e["kind"] == "message-posted"));
+    assert!(watch().is_empty());
 }

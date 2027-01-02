@@ -1076,7 +1076,11 @@ pub fn run(
         core.state.changes.clear();
         core.state.changes_baselined = false;
         core.state.changes_overflow = false;
-        core.state.messages.clear();
+        // A lost state file replays Task cursors and the corresponding
+        // inbox boundary together. Only an explicit baseline resets both.
+        if !config.tasks || limits.baseline {
+            core.state.messages.clear();
+        }
         core.baseline = false;
     }
     if config.tasks && core.tail() == 0 {
