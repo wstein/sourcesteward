@@ -285,7 +285,12 @@ pub(super) fn follow(
         if !crate::repo::is_ancestor(repo, local, new).map_err(|e| fail(&e))? {
             return Err("it holds Records that the remote does not".to_owned());
         }
-        require_no_detached_work(repo, branch).map_err(|e| fail(&e))?;
+        if let Some(admin) = detached_work(repo, branch) {
+            return Err(format!(
+                "a rebase or bisect of {branch} is in progress (see {}); finish or abort it",
+                admin.display()
+            ));
+        }
         let found = checkouts(repo, branch);
         if found.len() > 1 {
             return Err("it is checked out in several working trees".to_owned());

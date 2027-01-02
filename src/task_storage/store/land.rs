@@ -528,8 +528,9 @@ fn checkouts(repo: &gix::Repository, branch: &str) -> Vec<PathBuf> {
     found
 }
 
-/// A rebase or bisect of the branch detaches its HEAD: moving the branch under it would break that work.
-fn require_no_detached_work(repo: &gix::Repository, branch: &str) -> Result<()> {
+/// A rebase or bisect of the branch detaches its HEAD: moving the branch under it would break that work. Answers
+/// with the git directory of the worktree that does one.
+fn detached_work(repo: &gix::Repository, branch: &str) -> Option<PathBuf> {
     let short = branch.strip_prefix("refs/heads/").unwrap_or(branch);
     let linked = std::fs::read_dir(repo.common_dir().join("worktrees"));
     let admins = std::iter::once(repo.common_dir().to_owned()).chain(
@@ -552,13 +553,10 @@ fn require_no_detached_work(repo: &gix::Repository, branch: &str) -> Result<()> 
         .iter()
         .any(|file| names(file, branch));
         if rebased || names("BISECT_START", short) {
-            return Err(Error::preflight(format!(
-                "a rebase or bisect of {branch} is in progress (see {}); finish or abort it before landing",
-                admin.display()
-            )));
+            return Some(admin);
         }
     }
-    Ok(())
+    None
 }
 
 fn stored_task(tree: &gix::Tree<'_>, id: &str) -> Result<Task> {
@@ -705,7 +703,12 @@ fn local_checkout(
     branch: &str,
     head: gix::ObjectId,
 ) -> Result<Option<PathBuf>> {
-    require_no_detached_work(repo, branch)?;
+    if let Some(admin) = detached_work(repo, branch) {
+        return Err(Error::preflight(format!(
+            "a rebase or bisect of {branch} is in progress (see {}); finish or abort it before landing",
+            admin.display()
+        )));
+    }
     let found = checkouts(repo, branch);
     if let Some(gone) = found.iter().find(|dir| !dir.is_dir()) {
         return Err(Error::preflight(format!(

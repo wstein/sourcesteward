@@ -177,8 +177,8 @@ A landing also needs all of these, and a configured Git `user.name` and `user.em
 - The Task is finished and saved, and the saved Revision is its finished state.
 - The tip of the Stream is the base of the Task. Otherwise the base is out of date.
 - Without a remote, the Stream is checked out in at most one worktree, its folder is there, and
-  no local work or unfinished Git operation is in the way.
-- No worktree is in a rebase or bisect of the Stream.
+  no local work or unfinished Git operation is in the way. No worktree is in a rebase or bisect
+  of the Stream.
 
 **Where a Stream lives.** In a repository without a remote, it is the local branch. In a
 repository with a remote, it is the branch on the remote that the local branch tracks, and only

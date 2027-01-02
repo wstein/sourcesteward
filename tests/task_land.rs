@@ -1192,3 +1192,17 @@ fn a_checkout_that_did_not_follow_the_local_branch_is_named() {
     );
     assert!(said.contains("'one'"), "{said}");
 }
+
+#[test]
+fn a_bisect_of_the_local_branch_keeps_it_from_following() {
+    let (r, bare) = Repo::with_remote();
+    let base = r.main();
+    let done = r.done("one");
+    r.git(&["checkout", "--detach"]);
+    std::fs::write(r.0.join(".git/BISECT_START"), "main\n").unwrap();
+    let outcome = r.land(&done.id, &Options::default()).unwrap();
+    let said = outcome.warnings.join("\n");
+    assert!(said.contains("a rebase or bisect of refs/heads/main"), "{said}");
+    assert!(!said.contains("before landing"), "{said}");
+    assert_eq!((r.main(), tip_of(&bare)), (base, done.head));
+}
