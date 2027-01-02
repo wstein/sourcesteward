@@ -277,7 +277,7 @@ pub fn fast_forward_with(
 }
 
 /// Check the same local update as an actual run, stopping before the index lock.
-pub(super) fn check(repo: &gix::Repository, target: ObjectId) -> Result<(), FfError> {
+pub(crate) fn check(repo: &gix::Repository, target: ObjectId) -> Result<(), FfError> {
     advance(repo, target, "", &mut |_, _| Ok(()), true).map(|_| ())
 }
 

@@ -1,0 +1,259 @@
+#[path = "common/isolate.rs"]
+mod isolate;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use stw::error::Error;
+use stw::landing::{land_with, Approval, Options, Outcome, Request};
+
+struct Repo(PathBuf, tempfile::TempDir);
+
+/// A finished Task: its ID, its checkout and the head of its Records.
+struct Done {
+    id: String,
+    worktree: PathBuf,
+    head: String,
+}
+
+fn git_in(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{args:?}: {out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().into()
+}
+
+impl Repo {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let r = Self(temp.path().canonicalize().unwrap().join("repo"), temp);
+        std::fs::create_dir(&r.0).unwrap();
+        r.git(&["init", "-b", "main"]);
+        r.git(&["config", "user.name", "Example"]);
+        r.git(&["config", "user.email", "example@example.test"]);
+        r.git(&["commit", "--allow-empty", "-m", "first"]);
+        r.run(&r.0, &["init"]);
+        r
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        git_in(&self.0, args)
+    }
+
+    fn cmd(&self, dir: &Path, args: &[&str]) -> std::process::Output {
+        Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(dir)
+            .env("STW_ACTOR", "author")
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    fn run(&self, dir: &Path, args: &[&str]) -> String {
+        let out = self.cmd(dir, args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().into()
+    }
+
+    fn start(&self, title: &str) -> (String, PathBuf) {
+        let id = self.run(&self.0, &["task", "create", title]);
+        let started = self.run(&self.0, &["task", "start", &id, "--json"]);
+        let started: serde_json::Value = serde_json::from_str(&started).unwrap();
+        (id, started["worktree"].as_str().unwrap().into())
+    }
+
+    fn commit(&self, dir: &Path, file: &str) -> String {
+        std::fs::write(dir.join(file), file).unwrap();
+        git_in(dir, &["add", file]);
+        self.run(dir, &["commit", "-m", file]);
+        git_in(dir, &["rev-parse", "HEAD"])
+    }
+
+    fn done(&self, file: &str) -> Done {
+        let (id, worktree) = self.start(file);
+        let head = self.commit(&worktree, file);
+        self.run(&worktree, &["task", "finish", "--save"]);
+        Done { id, worktree, head }
+    }
+
+    fn land(&self, id: &str, options: &Options) -> Result<Outcome, Error> {
+        land_with(&self.0, "lander", id, options, &approved)
+    }
+
+    fn preview(&self, id: &str) -> Result<Outcome, Error> {
+        let options = Options {
+            dry_run: true,
+            ..Options::default()
+        };
+        self.land(id, &options)
+    }
+
+    fn state(&self) -> String {
+        self.git(&["rev-parse", "refs/stw/v2/state"])
+    }
+
+    fn main(&self) -> String {
+        self.git(&["rev-parse", "main"])
+    }
+}
+
+fn approved(request: &Request) -> Result<Approval, String> {
+    Ok(Approval {
+        votes: vec![format!("test-{}-{}", request.task, request.revision)],
+        review: None,
+    })
+}
+
+fn refusal(result: Result<Outcome, Error>) -> String {
+    result.expect_err("expected a refusal").to_string()
+}
+
+#[test]
+fn a_preview_names_the_saved_revision_and_writes_nothing() {
+    let r = Repo::new();
+    let base = r.main();
+    let done = r.done("one");
+    let state = r.state();
+    let outcome = r.preview(&done.id).unwrap();
+    assert_eq!(
+        (outcome.old.as_str(), outcome.new.as_str()),
+        (base.as_str(), done.head.as_str())
+    );
+    assert_eq!(outcome.records, [done.head.clone()]);
+    assert_eq!(outcome.revision, 1);
+    assert_eq!(outcome.branch, "refs/heads/main");
+    assert_eq!((r.main(), r.state()), (base, state));
+}
+
+#[test]
+fn only_a_finished_and_saved_task_can_land() {
+    let r = Repo::new();
+    let (active, worktree) = r.start("active");
+    r.commit(&worktree, "active");
+    assert!(refusal(r.preview(&active)).contains("is not finished"));
+    r.run(&worktree, &["task", "finish"]);
+    assert!(refusal(r.preview(&active)).contains("is not saved; run stw task save"));
+    r.run(&r.0, &["task", "save", &active]);
+    r.preview(&active).unwrap();
+
+    let (empty, worktree) = r.start("empty");
+    r.run(&worktree, &["task", "finish", "--no-change"]);
+    assert!(refusal(r.preview(&empty)).contains("nothing to land"));
+    let planned = r.run(&r.0, &["task", "create", "planned"]);
+    assert!(refusal(r.preview(&planned)).contains("is not finished"));
+    assert!(refusal(r.preview("HHHHHHHHHHHHHHHHHHHHH")).contains("no Task"));
+    assert!(refusal(land_with(
+        &r.0,
+        "unknown",
+        &active,
+        &Options::default(),
+        &approved
+    ))
+    .contains("set STW_ACTOR"));
+}
+
+#[test]
+fn a_moved_stream_makes_the_base_out_of_date() {
+    let r = Repo::new();
+    let done = r.done("one");
+    r.git(&["commit", "--allow-empty", "-m", "other"]);
+    let message = refusal(r.preview(&done.id));
+    assert!(
+        message.contains("out of date") && message.contains("stw task finish --save"),
+        "{message}"
+    );
+    r.git(&["reset", "--hard", &done.head]);
+    let message = refusal(r.preview(&done.id));
+    assert!(
+        message.contains("already on") && message.contains("no landing is recorded"),
+        "{message}"
+    );
+}
+
+#[test]
+fn local_work_in_the_way_stops_the_preview() {
+    let r = Repo::new();
+    let done = r.done("one");
+    std::fs::write(r.0.join("one"), "local").unwrap();
+    let message = refusal(r.preview(&done.id));
+    assert!(message.contains("cannot follow the Stream"), "{message}");
+}
+
+#[test]
+fn a_repository_with_a_remote_does_not_land_locally() {
+    let r = Repo::new();
+    let done = r.done("one");
+    r.git(&["remote", "add", "origin", "/nonexistent"]);
+    let message = refusal(r.preview(&done.id));
+    assert!(
+        message.contains("has no upstream")
+            && message.contains("git branch --set-upstream-to=REMOTE/main main"),
+        "{message}"
+    );
+    r.git(&["config", "branch.main.remote", "origin"]);
+    let message = refusal(r.preview(&done.id));
+    assert!(message.contains("has an upstream"), "{message}");
+}
+
+#[test]
+fn without_an_approval_nothing_lands() {
+    let r = Repo::new();
+    let done = r.done("one");
+    let deny = |request: &Request| -> Result<Approval, String> {
+        assert_eq!(
+            (request.revision, request.head.as_str()),
+            (1, done.head.as_str())
+        );
+        Err("not approved".into())
+    };
+    for dry_run in [true, false] {
+        let options = Options {
+            dry_run,
+            ..Options::default()
+        };
+        let message = refusal(land_with(&r.0, "lander", &done.id, &options, &deny));
+        assert!(message.contains("not approved"), "{message}");
+    }
+}
+
+#[test]
+fn a_missing_identity_is_named_before_anything_runs() {
+    let r = Repo::new();
+    let done = r.done("one");
+    r.git(&["config", "--unset", "user.name"]);
+    for result in [r.preview(&done.id), r.land(&done.id, &checked(&["false"]))] {
+        let message = refusal(result);
+        assert!(message.contains("configure Git user.name"), "{message}");
+    }
+}
+
+#[test]
+fn a_checkout_of_the_stream_whose_folder_is_gone_is_named() {
+    let r = Repo::new();
+    let done = r.done("one");
+    r.git(&["checkout", "--detach"]);
+    let other = r.1.path().join("other");
+    r.git(&["worktree", "add", other.to_str().unwrap(), "main"]);
+    std::fs::remove_dir_all(&other).unwrap();
+    let message = refusal(r.preview(&done.id));
+    assert!(message.contains("git worktree prune"), "{message}");
+}
+
+#[test]
+fn a_rebase_or_bisect_of_the_stream_blocks_the_landing() {
+    for (file, content) in [
+        ("rebase-merge/head-name", "refs/heads/main\n"),
+        ("rebase-apply/head-name", "refs/heads/main\n"),
+        ("BISECT_START", "main\n"),
+    ] {
+        let r = Repo::new();
+        let done = r.done("one");
+        r.git(&["checkout", "--detach"]);
+        let path = r.0.join(".git").join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+        let message = refusal(r.preview(&done.id));
+        assert!(message.contains("rebase or bisect"), "{file}: {message}");
+    }
+}

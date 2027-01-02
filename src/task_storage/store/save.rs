@@ -120,7 +120,7 @@ struct Latest {
     number: u64,
 }
 
-fn path_id(id: &str) -> Result<()> {
+pub(super) fn path_id(id: &str) -> Result<()> {
     if id.len() != 21
         || !id
             .bytes()
@@ -222,8 +222,8 @@ pub(super) fn unchanged(tree: &gix::Tree<'_>, id: &str, task: &Task) -> Result<b
 pub(super) struct FinishedEvidence {
     task: crate::task_storage::Task,
     pub(super) finish: Finish,
-    manifest: Option<Manifest>,
-    current: Option<Saved>,
+    pub(super) manifest: Option<Manifest>,
+    pub(super) current: Option<Saved>,
     pub(super) original: (Vec<u8>, Vec<u8>, Vec<u8>),
 }
 

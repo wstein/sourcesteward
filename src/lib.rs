@@ -30,6 +30,12 @@ pub mod hunk_select;
 mod inspect;
 pub mod issue_list;
 pub mod journal;
+/// Landing with an approval given by the caller. Only for the tests of this package: the command line has no
+/// way to it.
+#[doc(hidden)]
+pub mod landing {
+    pub use crate::task_storage::store::land::{land_with, Approval, Options, Outcome, Request};
+}
 pub mod lint_files;
 pub mod lint_pr;
 pub mod lint_pr_cmd;
