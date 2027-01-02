@@ -161,6 +161,35 @@ fn a_refused_address_is_not_printed() {
 }
 
 #[test]
+fn a_value_that_is_no_remote_name_is_not_printed() {
+    let (_keep, _bare, one) = remote();
+    let value = "https://user:zzz@host/r.git?key=zzz";
+    let commands: [&[&str]; 2] = [
+        &["data", "fetch", "--remote", value],
+        &["clone", "--origin", value, "https://host/r.git", "copy"],
+    ];
+    for command in commands {
+        for json in [false, true] {
+            let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+                .current_dir(&one.path)
+                .stdin(Stdio::null())
+                .args(command)
+                .args(json.then_some("--json"))
+                .output()
+                .unwrap();
+            let shown = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(out.status.code(), Some(2), "{command:?}: {shown}");
+            assert!(shown.contains("no remote name"), "{command:?}: {shown}");
+            assert!(!shown.contains("zzz"), "{command:?}: {shown}");
+        }
+    }
+}
+
+#[test]
 fn a_remote_without_data_records_is_no_error() {
     let (_keep, bare, _one) = remote();
     let work = tempfile::tempdir().unwrap();

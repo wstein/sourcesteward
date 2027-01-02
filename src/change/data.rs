@@ -328,7 +328,8 @@ fn remote_name(remote: &str) -> Result<RemoteName> {
     RemoteName::parse(remote).ok_or_else(|| {
         Refusal::usage(
             "bad-remote",
-            format!("{remote:?} is no remote name"),
+            // The value is not printed: it can be an address with parameters.
+            "the value given is no remote name",
             "stw data --help",
         )
     })
