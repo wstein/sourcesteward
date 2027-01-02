@@ -2898,3 +2898,105 @@ fn task_watch_proof_requires_the_finished_record() {
     let error = String::from_utf8_lossy(&out.stdout);
     assert!(!out.status.success() && error.contains(&missing), "{out:?}");
 }
+
+#[test]
+fn interactive_rebase_reconciles_assigned_and_plain_git_records() {
+    let mut failed = Vec::new();
+    for assigned in [false, true] {
+        for (case, todo) in [
+            ("pick", "true"),
+            ("reword", "sed -i.bak 2s/^pick/reword/"),
+            ("edit", "sed -i.bak 2s/^pick/edit/"),
+            ("amend", "sed -i.bak 2s/^pick/edit/"),
+            ("extra", "sed -i.bak 2s/^pick/edit/"),
+            ("squash", "sed -i.bak 2s/^pick/squash/"),
+            ("fixup", "sed -i.bak 2s/^pick/fixup/"),
+            ("fixup -C", "sed -i.bak '2s/^pick/fixup -C/'"),
+            ("drop", "sed -i.bak 2s/^pick/drop/"),
+            ("reorder", "sed -i.bak '1{h;d;};2G'"),
+            ("break", "sed -i.bak '2s/^/break\\n/'"),
+            ("exec", "sed -i.bak '2s/^/exec git status --short\\n/'"),
+            ("continue", "true"),
+            ("skip", "true"),
+            ("abort", "true"),
+            ("autosquash", "true"),
+        ] {
+            let name = format!("{case}, assigned={assigned}");
+            let finish = if assigned {
+                &["task", "finish", "--save"][..]
+            } else {
+                &["task", "finish"][..]
+            };
+            check(&mut failed, &name, finish, |s| {
+                for file in ["alpha", "beta", "gamma"] {
+                    s.write(file, file);
+                    let subject = if case == "autosquash" && file == "gamma" {
+                        "fixup! alpha"
+                    } else {
+                        file
+                    };
+                    if assigned {
+                        s.repo.run(&["commit", "-m", subject]);
+                    } else {
+                        s.git(&["commit", "-m", subject]);
+                    }
+                }
+                let conflict = matches!(case, "continue" | "skip" | "abort");
+                if conflict {
+                    std::fs::write(s.main.join("beta"), "upstream").unwrap();
+                    s.in_main(&["add", "beta"]);
+                    s.in_main(&["commit", "-m", "upstream"]);
+                } else {
+                    s.stream("upstream");
+                }
+                let mut rebase = Command::new("git");
+                rebase
+                    .current_dir(&s.tree)
+                    .env("GIT_SEQUENCE_EDITOR", todo)
+                    .env("GIT_EDITOR", "sed -i.bak 1s/$/modified/")
+                    .args(["rebase", "-i"]);
+                if case == "autosquash" {
+                    rebase.arg("--autosquash");
+                }
+                let out = rebase.arg("main").output().unwrap();
+                assert_eq!(!out.status.success(), conflict, "{out:?}");
+                match case {
+                    "continue" => {
+                        s.write("beta", "resolved");
+                        s.git(&["rebase", "--continue"]);
+                    }
+                    "abort" | "skip" => {
+                        s.git(&["rebase", &format!("--{case}")]);
+                    }
+                    "break" | "edit" | "amend" | "extra" => {
+                        assert!(s
+                            .tree
+                            .join(s.git(&["rev-parse", "--git-path", "rebase-merge"]))
+                            .is_dir());
+                        if case == "amend" {
+                            s.write("beta", "edited");
+                            s.git(&["commit", "--amend", "--no-edit"]);
+                        }
+                        if case == "extra" {
+                            s.plain("extra");
+                        }
+                        s.git(&["rebase", "--continue"]);
+                    }
+                    _ => {}
+                }
+                if assigned && matches!(case, "drop" | "skip") {
+                    return words(&["Record", "missing"]);
+                }
+                let ids = s.git(&["rev-list", "--reverse", "main..HEAD"]);
+                let count = match case {
+                    "drop" | "skip" | "squash" | "fixup" | "fixup -C" | "autosquash" => 2,
+                    "extra" => 4,
+                    _ => 3,
+                };
+                assert_eq!(ids.lines().count(), count);
+                Want::Stored(ids.lines().map(str::to_owned).collect())
+            });
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}

@@ -322,16 +322,23 @@ fn direct_record_step(
     after: ObjectId,
     message: &[u8],
 ) -> Result<bool> {
+    let parents = parents_of(repo, after)?;
+    let step = replay_step(message);
+    // Git can log both the replay onto a new parent and the subsequent
+    // message-only amendment as reword steps.
+    if step.is_some_and(|step| step.starts_with(b"reword):")) && parents == [before] {
+        return Ok(true);
+    }
     if message.starts_with(b"commit (amend):")
-        || replay_step(message).is_some_and(|step| {
+        || step.is_some_and(|step| {
             step.starts_with(b"fixup):")
                 || step.starts_with(b"squash):")
                 || step.starts_with(b"reword):")
         })
     {
-        Ok(parents_of(repo, before)? == parents_of(repo, after)?)
+        Ok(parents_of(repo, before)? == parents)
     } else {
-        Ok(parents_of(repo, after)? == [before])
+        Ok(parents == [before])
     }
 }
 
@@ -955,6 +962,7 @@ fn produces(message: &[u8]) -> bool {
                 [
                     b"pick):".as_slice(),
                     b"continue):",
+                    b"edit):",
                     b"fixup):",
                     b"squash):",
                     b"reword):",
