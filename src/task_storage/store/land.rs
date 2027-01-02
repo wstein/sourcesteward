@@ -585,7 +585,11 @@ fn plan(repo: &gix::Repository, id: &str, approve: Approve<'_>) -> Result<Plan> 
     match task.lifecycle {
         Lifecycle::Open => {}
         Lifecycle::Landed => return Err(Error::preflight(format!("Task {id} is already landed"))),
-        _ => return Err(Error::preflight(format!("Task {id} is abandoned"))),
+        _ => {
+            return Err(Error::preflight(format!(
+                "Task {id} is abandoned; run stw task reopen {id} first"
+            )))
+        }
     }
     let claimed = tree
         .lookup_entry_by_path(format!("claims/{id}.json").as_str())

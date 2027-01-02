@@ -155,6 +155,7 @@ pub(crate) fn publish_abandon(
             tree,
             mut task,
         } = view(repo, id)?;
+        super::land::require_no_open_landing(&tree, id)?;
         task.lifecycle = Lifecycle::Abandoned;
         let record = Abandonment {
             version: 1,

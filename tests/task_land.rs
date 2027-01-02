@@ -1361,3 +1361,22 @@ fn a_task_with_an_open_landing_is_not_taken_over() {
     assert!(stderr.contains("a landing of Task"), "{stderr}");
     assert_eq!(r.state(), state);
 }
+
+#[test]
+fn a_task_with_an_open_landing_is_not_abandoned_and_an_abandoned_one_does_not_land() {
+    let r = Repo::new();
+    let done = r.done("one");
+    killed_at(&r, &done.id, "land-review-held");
+    let out = r.cmd(&r.0, &["task", "abandon", &done.id]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(stderr.contains("a landing of Task"), "{stderr}");
+
+    let r = Repo::new();
+    let done = r.done("one");
+    let base = r.main();
+    r.run(&r.0, &["task", "abandon", &done.id]);
+    let message = refusal(r.land(&done.id, &Options::default()));
+    assert!(message.contains("stw task reopen"), "{message}");
+    assert_eq!(r.main(), base);
+}
