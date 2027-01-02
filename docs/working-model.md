@@ -169,7 +169,7 @@ items. With `--json`, link and set follow [task-link.json](../schema/cli/1/task-
 Records of the saved Revision, by fast-forward only. The commits on the Stream are the ones that
 were saved and reviewed. Set `STW_ACTOR`; the name is stored with the landing in the local
 metadata. **It refuses every Task for now:** a landing needs an effective approval of the saved
-Revision by an independent reviewer, and this version records no review of a Task Revision.
+Revision by an independent reviewer, and this version does not yet use the recorded reviews for it.
 
 A landing also needs all of these, and a configured Git `user.name` and `user.email`.
 `--dry-run` asks for the same and writes nothing; it runs no check.

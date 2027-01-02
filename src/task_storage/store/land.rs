@@ -888,10 +888,10 @@ fn failed_move(
     }
 }
 
-/// The approval of the command line. This version records no review of a Task Revision, so it never approves.
+/// The approval of the command line. It does not read the reviews of a Task Revision yet, so it never approves.
 pub(crate) fn no_approval(request: &Request) -> std::result::Result<Approval, String> {
     Err(format!(
-        "Revision {}/{} has no effective review approval; this version cannot yet record one for a Task Revision, \
+        "Revision {}/{} has no effective review approval; this version does not yet use the reviews of a Task Revision, \
          so it cannot be landed",
         request.task, request.revision
     ))
