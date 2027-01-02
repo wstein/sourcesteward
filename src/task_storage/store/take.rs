@@ -108,8 +108,6 @@ pub(crate) fn look(repo: &gix::Repository, id: &str) -> Result<Found> {
 
 /// One State transition: the holders, and the claim of a running Task. Returns what was there before.
 pub(crate) fn publish_take(repo: &gix::Repository, id: &str, actor: &str) -> Result<Found> {
-    let (name, email) = crate::replay::configured_user(repo)
-        .ok_or_else(|| Error::preflight("configure Git user.name and user.email"))?;
     for attempt in 0..32 {
         // Decide again on the State that is replaced: anything may have happened to the Task.
         let found = look(repo, id)?;
@@ -126,21 +124,10 @@ pub(crate) fn publish_take(repo: &gix::Repository, id: &str, actor: &str) -> Res
             holder: actor.into(),
             earlier,
         };
-        let signature = gix::actor::Signature {
-            name: name.clone(),
-            email: email.clone(),
-            time: gix::date::Time::now_local_or_utc(),
-        };
-        let mut time = Default::default();
-        let author = signature.to_ref(&mut time);
-        let mut edit = tree.edit().map_err(failure)?;
-        let mut upsert = |path: String, data: Vec<u8>| -> Result<()> {
-            let blob = repo.write_blob(&data).map_err(failure)?;
-            edit.upsert(path.as_str(), EntryKind::Blob, blob)
-                .map_err(failure)?;
-            Ok(())
-        };
-        upsert(file(id), serde_json::to_vec(&holders).map_err(failure)?)?;
+        let mut writes = vec![(
+            file(id),
+            Some(serde_json::to_vec(&holders).map_err(failure)?),
+        )];
         if let Some(claim) = &found.claim {
             let claim = Claim {
                 task: id.into(),
@@ -149,32 +136,14 @@ pub(crate) fn publish_take(repo: &gix::Repository, id: &str, actor: &str) -> Res
                 base: claim.base.clone(),
                 started_at: gix::date::Time::now_local_or_utc().seconds,
             };
-            upsert(
+            writes.push((
                 format!("claims/{id}.json"),
-                serde_json::to_vec(&claim).map_err(failure)?,
-            )?;
+                Some(serde_json::to_vec(&claim).map_err(failure)?),
+            ));
         }
         let message = format!("Take over Task {id}");
-        let updated = repo
-            .new_commit_as(
-                author,
-                author,
-                &message,
-                edit.write().map_err(failure)?,
-                [old],
-            )
-            .map_err(failure)?;
-        match repo.reference(
-            STATE,
-            updated.id,
-            PreviousValue::MustExistAndMatch(old.into()),
-            message.as_str(),
-        ) {
-            Ok(_) => return Ok(found),
-            Err(_)
-                if snapshot(repo).map_err(failure)? != Some(old)
-                    || repo.common_dir().join(format!("{STATE}.lock")).exists() => {}
-            Err(error) => return Err(failure(error)),
+        if super::publish_change(repo, old, &tree, &writes, &[], &message)? {
+            return Ok(found);
         }
         std::thread::sleep(std::time::Duration::from_millis(2 + attempt));
     }

@@ -426,6 +426,65 @@ fn publish(
     }
 }
 
+/// Replace the State `old`, keeping `keep` reachable through it. `None` removes a file, which need not exist.
+/// `false`: another writer was first.
+fn publish_change(
+    repo: &gix::Repository,
+    old: gix::ObjectId,
+    tree: &gix::Tree<'_>,
+    writes: &[(String, Option<Vec<u8>>)],
+    keep: &[gix::ObjectId],
+    message: &str,
+) -> Result<bool> {
+    let (name, email) = crate::replay::configured_user(repo)
+        .ok_or_else(|| Error::preflight("configure Git user.name and user.email"))?;
+    let signature = gix::actor::Signature {
+        name,
+        email,
+        time: gix::date::Time::now_local_or_utc(),
+    };
+    let mut edit = tree.edit().map_err(failure)?;
+    for (path, bytes) in writes {
+        match bytes {
+            Some(bytes) => edit.upsert(
+                path.as_str(),
+                EntryKind::Blob,
+                repo.write_blob(bytes).map_err(failure)?,
+            ),
+            None => edit.remove(path.as_str()),
+        }
+        .map_err(failure)?;
+    }
+    let mut time = Default::default();
+    let actor = signature.to_ref(&mut time);
+    // The previous State stays the first parent: history readers follow it.
+    let parents = std::iter::once(old).chain(keep.iter().copied());
+    let updated = repo
+        .new_commit_as(
+            actor,
+            actor,
+            message,
+            edit.write().map_err(failure)?,
+            parents,
+        )
+        .map_err(failure)?;
+    match repo.reference(
+        STATE,
+        updated.id,
+        PreviousValue::MustExistAndMatch(old.into()),
+        message,
+    ) {
+        Ok(_) => Ok(true),
+        Err(_)
+            if snapshot(repo).map_err(failure)? != Some(old)
+                || repo.common_dir().join(format!("{STATE}.lock")).exists() =>
+        {
+            Ok(false)
+        }
+        Err(e) => Err(failure(e)),
+    }
+}
+
 pub(crate) mod commit;
 pub(crate) mod diff;
 pub(crate) mod events;
