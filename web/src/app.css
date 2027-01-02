@@ -169,6 +169,14 @@ button:focus-visible, input:focus-visible { outline: 2px solid #1a5944; outline-
 .focus-star svg.focus-star-icon { display: block; width: 17px; height: 17px; overflow: visible; }
 .focus-star-shape { fill: none; stroke: #49615b; stroke-width: 1; stroke-linejoin: round; }
 .focus-star[aria-pressed="true"] .focus-star-shape { fill: #f5b800; stroke: #6b4e00; }
+/* The filled star says that it is set: no ring of a pressed button, which would cover its neighbours. */
+.focus-star[aria-pressed="true"] { box-shadow: none; font-weight: inherit; }
+.focus-star:focus-visible { outline: 2px solid var(--ink); outline-offset: -1px; }
+/* Forced colours: filled against outline. */
+@media (forced-colors: active) {
+    .focus-star .focus-star-shape { stroke: ButtonText; }
+    .focus-star[aria-pressed="true"] .focus-star-shape { fill: ButtonText; stroke: ButtonText; }
+}
 .copy-icon { flex: none; display: inline-grid; place-content: center; width: 1rem; height: 1.5rem; min-width: 1rem; padding: 0; border: 0; background: none; color: var(--muted-ink, #49615b); vertical-align: middle; cursor: pointer; }
 .copy-icon svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
 .copy-icon .copy-done, .copy-icon .copy-failed, .copy-icon[data-state] .copy-sheets { display: none; }

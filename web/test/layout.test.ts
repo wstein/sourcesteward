@@ -64,3 +64,16 @@ test("a count of a Record is shown whole or not at all", async () => {
     // The number of files gives way before the lines.
     assert.ok(css.includes("\n.records .record-second > .record-files { order: 1; }\n"));
 });
+
+test("a set star, the current page and the filters of the Tasks", async () => {
+    const { readFileSync } = await import("node:fs");
+    const read = (name: string) => readFileSync(new URL("../src/" + name, import.meta.url), "utf8");
+    const css = read("app.css");
+    // The star carries no ring; without colour it is told by its filling.
+    assert.ok(css.includes('\n.focus-star[aria-pressed="true"] { box-shadow: none; font-weight: inherit; }\n'));
+    assert.ok(css.includes('.focus-star[aria-pressed="true"] .focus-star-shape { fill: ButtonText; stroke: ButtonText; }'));
+    assert.ok(css.includes('.repo-nav a:not([aria-current="page"]) { border-bottom-color: Canvas; }'));
+    // Starred, Clear and Scopes break a line together, and the text field gives way first.
+    assert.match(read("LogFilter.svelte"), /<span class="log-marks">[\s\S]*Starred<\/button>[\s\S]*Clear<\/button>\s*<ScopeToggle \/>\s*<\/span>/);
+    assert.ok(css.includes("\n.log-filter label.log-search { flex: 1 1 11rem; max-width: 18.75rem; }\n"));
+});
