@@ -1,0 +1,205 @@
+{
+  "$defs": {
+    "row": {
+      "properties": {
+        "holder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "records": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "saved": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "state": {
+          "enum": [
+            "on-stream",
+            "not-started",
+            "unread",
+            "unsaved",
+            "in-work",
+            "planned",
+            "elsewhere",
+            "finished-on-stream",
+            "finished-stream-unknown",
+            "finished",
+            "landed",
+            "abandoned",
+            "unreadable"
+          ]
+        },
+        "stream": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "state",
+        "stream",
+        "holder",
+        "saved",
+        "records"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/cli/1/task-show.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "allOf": [
+    {
+      "else": {
+        "required": [
+          "blocker"
+        ]
+      },
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "shown"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "repository",
+          "task"
+        ]
+      }
+    }
+  ],
+  "properties": {
+    "blocker": {
+      "type": "string"
+    },
+    "command": {
+      "const": "task show"
+    },
+    "outcome": {
+      "enum": [
+        "shown",
+        "refused",
+        "failed"
+      ]
+    },
+    "repository": {
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "task": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/row"
+        },
+        {
+          "properties": {
+            "base": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "head": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "review": {
+              "type": "null"
+            },
+            "revisions": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "work_items": {
+              "items": {
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "enum": [
+                      "repository",
+                      "workspace"
+                    ]
+                  },
+                  "scope_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "scope",
+                  "scope_id",
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "worktree": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "base",
+            "head",
+            "worktree",
+            "work_items",
+            "revisions",
+            "review"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "writes": {
+      "maxItems": 0,
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema_version",
+    "command",
+    "outcome",
+    "writes"
+  ],
+  "type": "object"
+}

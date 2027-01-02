@@ -1,0 +1,133 @@
+{
+  "$defs": {
+    "row": {
+      "properties": {
+        "holder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "records": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "saved": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "state": {
+          "enum": [
+            "on-stream",
+            "not-started",
+            "unread",
+            "unsaved",
+            "in-work",
+            "planned",
+            "elsewhere",
+            "finished-on-stream",
+            "finished-stream-unknown",
+            "finished",
+            "landed",
+            "abandoned",
+            "unreadable"
+          ]
+        },
+        "stream": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "state",
+        "stream",
+        "holder",
+        "saved",
+        "records"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/cli/1/task-list.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "allOf": [
+    {
+      "else": {
+        "required": [
+          "blocker"
+        ]
+      },
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "listed"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "repository",
+          "tasks"
+        ]
+      }
+    }
+  ],
+  "properties": {
+    "blocker": {
+      "type": "string"
+    },
+    "command": {
+      "const": "task list"
+    },
+    "outcome": {
+      "enum": [
+        "listed",
+        "refused",
+        "failed"
+      ]
+    },
+    "repository": {
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "tasks": {
+      "items": {
+        "$ref": "#/$defs/row"
+      },
+      "type": "array"
+    },
+    "writes": {
+      "maxItems": 0,
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema_version",
+    "command",
+    "outcome",
+    "writes"
+  ],
+  "type": "object"
+}

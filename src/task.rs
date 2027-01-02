@@ -2,6 +2,7 @@
 pub(crate) mod changes;
 pub(crate) mod checkout;
 pub(crate) mod domain;
+pub(crate) mod inspect;
 pub(crate) mod revision;
 pub(crate) mod work;
 use crate::error::{Error, Result};
@@ -10,6 +11,19 @@ use serde_json::json;
 
 #[derive(clap::Subcommand)]
 pub(crate) enum Action {
+    /// List Tasks in this repository without changing it.
+    List {
+        /// Print a machine-readable result.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show one Task by full or unique abbreviated ID.
+    Show {
+        id: String,
+        /// Print a machine-readable result.
+        #[arg(long)]
+        json: bool,
+    },
     /// Finish the Task in this worktree without landing it.
     Finish {
         /// Finish intentionally without new Records.
@@ -56,6 +70,11 @@ pub(crate) enum Action {
 }
 
 pub(crate) fn run(action: Action) -> Result<u8> {
+    match &action {
+        Action::List { json } => return inspect::run(None, *json),
+        Action::Show { id, json } => return inspect::run(Some(id), *json),
+        _ => {}
+    }
     if let Action::Finish {
         no_change,
         save,
@@ -92,7 +111,9 @@ pub(crate) fn run(action: Action) -> Result<u8> {
         );
     }
     let (command, json, result) = match action {
-        Action::Save { .. } | Action::Finish { .. } => unreachable!(),
+        Action::List { .. } | Action::Show { .. } | Action::Save { .. } | Action::Finish { .. } => {
+            unreachable!()
+        }
         Action::Start { id, json } => ("task start", json, store::start::start(&id)),
         Action::Create {
             title,

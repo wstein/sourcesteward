@@ -2775,6 +2775,8 @@ Plan work in a repository with registered Streams
 Usage: stw task <COMMAND>
 
 Commands:
+  list    List Tasks in this repository without changing it
+  show    Show one Task by full or unique abbreviated ID
   finish  Finish the Task in this worktree without landing it
   save    Save a finished Task as a reviewable Revision
   start   Claim a planned Task and check out its current Stream tip in a new detached worktree
@@ -2782,6 +2784,44 @@ Commands:
   help    Print this message or the help of the given subcommand(s)
 
 Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw task list`
+
+```text
+List Tasks in this repository without changing it
+
+Usage: stw task list [OPTIONS]
+
+Options:
+      --json
+          Print a machine-readable result
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw task show`
+
+```text
+Show one Task by full or unique abbreviated ID
+
+Usage: stw task show [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+
+Options:
+      --json
+          Print a machine-readable result
+
   -h, --help
           Print help (see a summary with '-h')
 
