@@ -132,7 +132,7 @@ fn edits_guard_the_owner_and_ignored_files_even_when_added_only_to_the_index() {
 }
 
 #[test]
-fn edits_restore_an_undo_pin_only_in_its_branch_checkout() {
+fn linked_undo_pin_requires_recovery_in_a_separate_worktree() {
     let fx = repo();
     let ws = fx.path.join("branch");
     git(
@@ -285,12 +285,12 @@ fn restore_linked_pin_from_each_checkout(operation: &str) {
 }
 
 #[test]
-fn sync_pin_finds_its_linked_owner_from_main_and_linked_checkouts() {
+fn sync_linked_pin_recovers_separately_from_each_checkout() {
     restore_linked_pin_from_each_checkout("sync");
 }
 
 #[test]
-fn undo_pin_finds_its_linked_owner_from_main_and_linked_checkouts() {
+fn undo_linked_pin_recovers_separately_from_each_checkout() {
     restore_linked_pin_from_each_checkout("undo");
 }
 
