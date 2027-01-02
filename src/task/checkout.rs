@@ -159,9 +159,17 @@ fn exclude_local(outer: &Path) -> Result<()> {
     require_ignored(&owner, Path::new(crate::tidy_apply::WORKTREES_DIR), outer)
 }
 
-/// A configured parent may be in the superproject, a module or another
-/// checkout. Never hide an existing directory of the user by ignoring it.
-fn custom_parent(dir: &Path, source: &Path, outer: &Path) -> Result<PathBuf> {
+/// The checkout that holds a configured parent folder, if one does.
+struct Holder {
+    owner: gix::Repository,
+    top: PathBuf,
+    /// The configured folder, relative to `top`.
+    relative: PathBuf,
+}
+
+/// A configured parent may be in the superproject, a module or another checkout: there each repository gets a
+/// folder of its own. Reads only.
+fn custom_folder(dir: &Path, source: &Path, outer: &Path) -> Result<(PathBuf, Option<Holder>)> {
     let mut existing = dir;
     while !existing.try_exists().map_err(directory_error(dir))? {
         existing = existing
@@ -170,24 +178,44 @@ fn custom_parent(dir: &Path, source: &Path, outer: &Path) -> Result<PathBuf> {
     }
     let base = existing.canonicalize().map_err(directory_error(dir))?;
     let Some(owner) = crate::repo::discover::discover(&base) else {
-        return Ok(dir.to_owned());
+        return Ok((dir.to_owned(), None));
     };
     let Some(root) = owner.workdir() else {
-        return Ok(dir.to_owned());
+        return Ok((dir.to_owned(), None));
     };
     let top = root.canonicalize().map_err(directory_error(root))?;
     let relative = base
         .strip_prefix(&top)
         .map_err(|_| Error::preflight("cannot identify the parent worktree"))?
         .join(dir.strip_prefix(existing).expect("ancestor of directory"));
-    let folder = repository_folder(source, outer)?;
-    let parent = dir.join(&folder);
+    let parent = dir.join(repository_folder(source, outer)?);
+    Ok((
+        parent,
+        Some(Holder {
+            owner,
+            top,
+            relative,
+        }),
+    ))
+}
+
+/// Make Git ignore a parent inside a checkout. Never hide an existing directory of the user by ignoring it.
+fn custom_parent(dir: &Path, source: &Path, outer: &Path) -> Result<PathBuf> {
+    let (parent, holder) = custom_folder(dir, source, outer)?;
+    let Some(Holder {
+        owner,
+        top,
+        relative,
+    }) = holder
+    else {
+        return Ok(parent);
+    };
     reject_link(&parent)?;
     if relative == Path::new(crate::tidy_apply::WORKTREES_DIR) {
         exclude_local(&top)?;
         return Ok(parent);
     }
-    let path = relative.join(folder);
+    let path = relative.join(repository_folder(source, outer)?);
     if require_ignored(&owner, &path, &top).is_ok() {
         return Ok(parent);
     }
@@ -259,8 +287,19 @@ fn require_ignored(owner: &gix::Repository, relative: &Path, top: &Path) -> Resu
     Ok(())
 }
 
-impl Checkout {
-    pub fn add(repo: &gix::Repository, id: &str, generation: &str, base: &str) -> Result<Self> {
+/// Where the checkouts of the Tasks of a repository go.
+struct Folders {
+    git_dir: PathBuf,
+    /// The main checkout, or the Git directory of a bare repository.
+    root: PathBuf,
+    /// The outermost superproject, or the repository itself.
+    outer: PathBuf,
+    dir: PathBuf,
+    custom: bool,
+}
+
+impl Folders {
+    fn of(repo: &gix::Repository) -> Result<Self> {
         let git_dir = repo
             .common_dir()
             .canonicalize()
@@ -288,6 +327,37 @@ impl Checkout {
                 "STW_TASK_WORKTREES needs an absolute directory",
             ));
         }
+        Ok(Self {
+            git_dir,
+            root,
+            outer,
+            dir,
+            custom: custom.is_some(),
+        })
+    }
+}
+
+/// The folder in which `stw task start` makes the checkout called `name`, for `STW_TASK_WORKTREES` inside a
+/// checkout too. Reads only.
+pub(crate) fn folder(repo: &gix::Repository, name: &str) -> Result<PathBuf> {
+    let folders = Folders::of(repo)?;
+    let parent = if folders.custom {
+        custom_folder(&folders.dir, &folders.root, &folders.outer)?.0
+    } else {
+        folders.dir
+    };
+    Ok(parent.join(name))
+}
+
+impl Checkout {
+    pub fn add(repo: &gix::Repository, id: &str, generation: &str, base: &str) -> Result<Self> {
+        let Folders {
+            git_dir,
+            root,
+            outer,
+            dir,
+            custom,
+        } = Folders::of(repo)?;
         let shared = outer.join(crate::tidy_apply::WORKTREES_DIR);
         if !repo.is_bare() && dir.starts_with(&shared) {
             reject_link(&shared)?;
@@ -301,7 +371,7 @@ impl Checkout {
                 "keep Task checkouts outside the Git directory",
             ));
         }
-        let dir = if custom.is_some() {
+        let dir = if custom {
             custom_parent(&dir, &root, &outer)?
         } else {
             dir
