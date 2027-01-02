@@ -1721,6 +1721,62 @@ fn assert_unverified_confirmation_is_refused(case: &str) {
     append_synthetic_review_event(&f, confirmation);
     let before = f.git(&f.root, &["rev-parse", &f.review_ref()]);
     let result = f.stw(&f.root, "observer", &["review", "status", next, "--json"]);
+    if case == "author" {
+        assert!(result.status.success(), "{result:?}");
+        let history: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        let events = history["events"].as_array().unwrap();
+        let confirmation = events
+            .iter()
+            .find(|row| row["kind"] == "confirmation")
+            .unwrap();
+        assert_eq!(confirmation["independent"], false, "{history}");
+        assert!(!confirmation["independence_reason"]
+            .as_str()
+            .unwrap()
+            .is_empty());
+        let text = f.run(&f.root, "observer", &["review", "status", next]);
+        assert!(
+            text.contains("confirmation by author is not independent"),
+            "{text}"
+        );
+        assert_eq!(
+            events
+                .iter()
+                .find(|row| row["id"] == id_key(finding))
+                .unwrap()["open"],
+            true,
+            "{history}"
+        );
+        assert_eq!(f.git(&f.root, &["rev-parse", &f.review_ref()]), before);
+        f.run(
+            &f.root,
+            "reviewer-proof",
+            &["review", "start", next, "--no-worktree"],
+        );
+        let refused = f.stw(
+            &f.root,
+            "reviewer-proof",
+            &[
+                "review",
+                "finish",
+                "--revision",
+                next,
+                "--clear",
+                "-m",
+                "Reviewed",
+                "--json",
+            ],
+        );
+        assert!(
+            !refused.status.success(),
+            "the author's recorded confirmation cannot grant CLEAR: {refused:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&refused.stdout).contains("blocking"),
+            "{refused:?}"
+        );
+        return;
+    }
     assert_eq!(result.status.code(), Some(1), "{result:?}");
     let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
     assert!(
@@ -8172,9 +8228,9 @@ fn a_confirmation_does_not_close_the_finding_on_a_later_revision() {
     }
 }
 
-/// An Address must name a State of the current State history.
+/// An unrecognized Address State cannot prove a confirmation; the stored event stays readable.
 #[test]
-fn a_confirmation_on_a_state_outside_the_history_is_refused() {
+fn an_unrecognized_address_state_keeps_the_confirmation_readable_but_ineffective() {
     let (f, finding, _) = f04_active_fix();
     f.run(
         &f.author,
@@ -8227,11 +8283,89 @@ fn a_confirmation_on_a_state_outside_the_history_is_refused() {
     append_synthetic_review_event(&f, address);
     append_synthetic_review_event(&f, confirmation);
     let result = f.stw(&f.root, "observer", &["review", "status", &next, "--json"]);
-    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    assert!(result.status.success(), "{result:?}");
+    let history: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    let events = history["events"].as_array().unwrap();
+    let confirmation = events
+        .iter()
+        .find(|row| row["kind"] == "confirmation")
+        .unwrap();
+    assert!(confirmation["independent"].is_null(), "{history}");
     assert!(
-        String::from_utf8_lossy(&result.stdout).contains("cannot verify finding confirmation"),
-        "{result:?}"
+        confirmation["independence_reason"]
+            .as_str()
+            .unwrap()
+            .contains("Address State is not in this State history"),
+        "{history}"
     );
+    assert_eq!(
+        events
+            .iter()
+            .find(|row| row["id"] == id_key(finding))
+            .unwrap()["open"],
+        true,
+        "{history}"
+    );
+    let refused = f.stw(
+        &f.root,
+        "reviewer-next",
+        &["review", "resolve", &id_key(finding), "--json"],
+    );
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stdout).contains("Address State"),
+        "{refused:?}"
+    );
+    let refused = f.stw(
+        &f.root,
+        "reviewer-next",
+        &[
+            "review",
+            "finish",
+            "--revision",
+            &next,
+            "--clear",
+            "-m",
+            "Reviewed",
+            "--json",
+        ],
+    );
+    assert!(
+        !refused.status.success(),
+        "an unrecognized Address must not grant CLEAR: {refused:?}"
+    );
+    f.run(
+        &f.root,
+        "author",
+        &[
+            "review",
+            "address",
+            &id_key(finding),
+            "--commit",
+            &record.hex(),
+        ],
+    );
+    f.run(
+        &f.root,
+        "reviewer-next",
+        &["review", "resolve", &id_key(finding)],
+    );
+    let vote: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer-next",
+        &[
+            "review",
+            "finish",
+            "--revision",
+            &next,
+            "--clear",
+            "-m",
+            "Verified the evidenced Address",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(vote["clear"], true, "{vote}");
 }
 
 #[test]
@@ -9677,5 +9811,283 @@ fn foreign_origin_resolve_still_excludes_contributors_and_takers() {
             String::from_utf8_lossy(&refused.stdout).contains("independent"),
             "{refused:?}"
         );
+    }
+}
+
+struct ConfirmedFinding {
+    fixture: Fixture,
+    revision: String,
+    finding: String,
+    roots: Vec<String>,
+    owner: &'static str,
+    patch: String,
+}
+
+fn confirmed_finding_for_a_later_source(foreign: bool) -> ConfirmedFinding {
+    let (f, revision, finding, roots, owner, patch) = if foreign {
+        let (f, source, revision, finding, _) = foreign_origin_addressed_fix();
+        (
+            f,
+            revision,
+            finding,
+            vec![source.clone()],
+            "integrator",
+            source,
+        )
+    } else {
+        let f = Fixture::saved();
+        f.run(
+            &f.root,
+            "reviewer",
+            &["review", "start", &f.revision, "--no-worktree"],
+        );
+        let finding: serde_json::Value = serde_json::from_str(&f.run(
+            &f.root,
+            "reviewer",
+            &[
+                "review",
+                "comment",
+                "--blocking",
+                "Correct the content",
+                "--json",
+            ],
+        ))
+        .unwrap();
+        let finding = finding["id"].as_str().unwrap().to_owned();
+        f.run(
+            &f.root,
+            "reviewer",
+            &["review", "finish", "--changes", "-m", "Fix required"],
+        );
+        f.run(
+            &f.root,
+            "author",
+            &["task", "reopen", f.revision.split('/').next().unwrap()],
+        );
+        std::fs::write(f.author.join("README.md"), "addressed\n").unwrap();
+        f.run(&f.author, "author", &["commit", "-m", "Address finding"]);
+        f.run(
+            &f.author,
+            "author",
+            &["review", "address", &finding, "--commit", "HEAD"],
+        );
+        let revision = saved_by(&f, "author", &f.author);
+        f.run(
+            &f.root,
+            "reviewer",
+            &["review", "start", &revision, "--no-worktree"],
+        );
+        let patch = f.head.clone();
+        (f, revision, finding, Vec::new(), "author", patch)
+    };
+    resolve_with_sources(&f, &finding, &revision, &roots);
+    let vote = finish_with_sources(&f, &revision, &roots);
+    assert_eq!(vote["independent"], true, "{vote}");
+    assert_eq!(vote["clear"], true, "{vote}");
+    ConfirmedFinding {
+        fixture: f,
+        revision,
+        finding,
+        roots,
+        owner,
+        patch,
+    }
+}
+
+fn resolve_with_sources(f: &Fixture, finding: &str, revision: &str, sources: &[String]) {
+    let mut args = vec!["review", "resolve", finding, "--task", revision];
+    for source in sources {
+        args.extend(["--confirm-foreign-origin", source.as_str()]);
+    }
+    if !sources.is_empty() {
+        args.extend(["--note", "Checked the sources and the addressed fix"]);
+    }
+    f.run(&f.root, "reviewer", &args);
+}
+
+fn finish_with_sources(f: &Fixture, revision: &str, sources: &[String]) -> serde_json::Value {
+    let mut args = vec![
+        "review",
+        "finish",
+        "--revision",
+        revision,
+        "--clear",
+        "-m",
+        "Checked sources and changes",
+        "--json",
+    ];
+    for source in sources {
+        args.extend(["--confirm-foreign-origin", source.as_str()]);
+    }
+    serde_json::from_str(&f.run(&f.root, "reviewer", &args)).unwrap()
+}
+
+fn git_patch_id(f: &Fixture, commit: &str) -> String {
+    let patch = Command::new("git")
+        .current_dir(&f.root)
+        .args(["show", "--format=", "--binary", commit])
+        .output()
+        .unwrap();
+    assert!(patch.status.success(), "{patch:?}");
+    let mut id = Command::new("git")
+        .current_dir(&f.root)
+        .args(["patch-id", "--stable"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(id.stdin.as_mut().unwrap(), &patch.stdout).unwrap();
+    drop(id.stdin.take());
+    let id = id.wait_with_output().unwrap();
+    assert!(id.status.success(), "{id:?}");
+    String::from_utf8(id.stdout)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_owned()
+}
+
+fn add_a_later_equal_foreign_source(case: &ConfirmedFinding, foreign: bool) -> String {
+    let f = &case.fixture;
+    let parent = f.git(&f.root, &["rev-parse", &format!("{}^", case.patch)]);
+    f.git(&f.root, &["checkout", "-q", "--detach", &parent]);
+    git_commit_file(
+        f,
+        &f.root,
+        "other-context.txt",
+        "another branch\n",
+        "Other base",
+    );
+    let (file, content) = if foreign {
+        ("foreign.txt", "foreign\n")
+    } else {
+        ("README.md", "after\n")
+    };
+    git_commit_file(f, &f.root, file, content, "Equal upstream change");
+    let source = f.git(&f.root, &["rev-parse", "HEAD"]);
+    assert_ne!(source, case.patch);
+    assert_eq!(git_patch_id(f, &source), git_patch_id(f, &case.patch));
+    f.git(&f.root, &["checkout", "-q", "main"]);
+    let (_, other) = started_by(f, "other");
+    f.run(&other, "other", &["record", "copy", &source]);
+    saved_by(f, "other", &other);
+    source
+}
+
+#[test]
+fn a_later_equal_copy_keeps_confirmation_history_readable_and_the_finding_open() {
+    for foreign in [false, true] {
+        let case = confirmed_finding_for_a_later_source(foreign);
+        let f = &case.fixture;
+        let task = case.revision.split('/').next().unwrap();
+        let review = format!("refs/stw/v2/private-review/{task}");
+        let before = f.git(&f.root, &["rev-parse", &review]);
+        add_a_later_equal_foreign_source(&case, foreign);
+        let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+        let history: serde_json::Value = serde_json::from_str(&f.run(
+            &f.root,
+            "observer",
+            &["review", "status", &case.revision, "--json"],
+        ))
+        .unwrap();
+        let events = history["events"].as_array().unwrap();
+        let confirmation = events
+            .iter()
+            .find(|row| row["kind"] == "confirmation")
+            .unwrap();
+        assert!(confirmation["independent"].is_null(), "{history}");
+        let reason = confirmation["independence_reason"].as_str().unwrap();
+        assert!(!reason.is_empty(), "{history}");
+        let finding = events.iter().find(|row| row["id"] == case.finding).unwrap();
+        assert_eq!(finding["open"], true, "{history}");
+        let vote = events
+            .iter()
+            .find(|row| row["kind"] == "vote" && row["value"] == 2)
+            .unwrap();
+        assert!(
+            vote["independent"].is_null(),
+            "the old vote is also unproven: {history}"
+        );
+        assert!(!vote["independence_reason"].as_str().unwrap().is_empty());
+        let text = f.run(&f.root, "observer", &["review", "status", &case.revision]);
+        assert!(
+            text.contains("cannot currently be verified") && text.contains(reason),
+            "{text}"
+        );
+        assert_eq!(f.git(&f.root, &["rev-parse", &review]), before);
+        assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+        let main = f.git(&f.root, &["rev-parse", "main"]);
+        let refused = f.stw(&f.root, case.owner, &["task", "land", task, "--json"]);
+        assert!(!refused.status.success(), "{refused:?}");
+        assert_eq!(f.git(&f.root, &["rev-parse", "main"]), main);
+        assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+        f.run(
+            &f.root,
+            "observer",
+            &["review", "start", &case.revision, "--no-worktree"],
+        );
+    }
+}
+
+#[test]
+fn an_unproven_fix_can_be_confirmed_again_without_rewriting_history() {
+    for foreign in [false, true] {
+        let mut case = confirmed_finding_for_a_later_source(foreign);
+        let f = &case.fixture;
+        let task = case.revision.split('/').next().unwrap();
+        let review = format!("refs/stw/v2/private-review/{task}");
+        let before = f.git(&f.root, &["rev-parse", &review]);
+        let original_entries = f.git(&f.root, &["ls-tree", "-r", &before, "--", "events"]);
+        let extra = add_a_later_equal_foreign_source(&case, foreign);
+        case.roots.push(extra);
+        f.run(
+            &f.root,
+            "reviewer",
+            &["review", "start", &case.revision, "--no-worktree"],
+        );
+        resolve_with_sources(f, &case.finding, &case.revision, &case.roots);
+        let vote = finish_with_sources(f, &case.revision, &case.roots);
+        assert_eq!(vote["independent"], true, "{vote}");
+        assert_eq!(vote["clear"], true, "{vote}");
+        let history: serde_json::Value = serde_json::from_str(&f.run(
+            &f.root,
+            "observer",
+            &["review", "status", &case.revision, "--json"],
+        ))
+        .unwrap();
+        let confirmations: Vec<_> = history["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["kind"] == "confirmation")
+            .collect();
+        assert_eq!(confirmations.len(), 2, "{history}");
+        assert!(confirmations[0]["independent"].is_null(), "{history}");
+        assert_eq!(confirmations[1]["independent"], true, "{history}");
+        let votes: Vec<_> = history["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["kind"] == "vote" && row["value"] == 2)
+            .collect();
+        assert_eq!(votes.len(), 2, "{history}");
+        assert!(votes[0]["independent"].is_null(), "{history}");
+        assert_eq!(votes[1]["independent"], true, "{history}");
+        let finding = history["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == case.finding)
+            .unwrap();
+        assert_eq!(finding["open"], false, "{history}");
+        let after = f.git(&f.root, &["rev-parse", &review]);
+        let entries = f.git(&f.root, &["ls-tree", "-r", &after, "--", "events"]);
+        for entry in original_entries.lines() {
+            assert!(
+                entries.lines().any(|line| line == entry),
+                "old event changed: {entry}\n{entries}"
+            );
+        }
     }
 }

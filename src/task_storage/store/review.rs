@@ -1196,35 +1196,8 @@ fn history_with_state(
                 {
                     return Err(Error::repository("cannot verify finding confirmation"));
                 }
-                let selected = subjects
-                    .get(&(event.task, event.number))
-                    .expect("subject was verified");
-                let actor = match &event.actor {
-                    Actor::Declared(actor) => actor,
-                    Actor::Unknown => {
-                        return Err(Error::repository("cannot verify finding confirmation"))
-                    }
-                };
-                let record_id =
-                    gix::ObjectId::from_hex(record.hex().as_bytes()).map_err(failure)?;
-                let head_id = gix::ObjectId::from_hex(selected.manifest.head.hex().as_bytes())
-                    .map_err(failure)?;
-                if !matches!(crate::repo::is_ancestor(repo, record_id, head_id), Ok(true))
-                    || !matches!(
-                        confirmation_proof(
-                            repo,
-                            selected,
-                            state,
-                            original,
-                            fix,
-                            actor,
-                            foreign_origins
-                        ),
-                        Ok(Some(true))
-                    )
-                {
-                    return Err(Error::repository("cannot verify finding confirmation"));
-                }
+                // Current authorship belongs to the read-side proof. New source evidence
+                // can invalidate a confirmation without corrupting its recorded event.
                 confirmed.insert(*finding);
             }
         }
@@ -1536,7 +1509,9 @@ pub(crate) fn read_history(repo: &gix::Repository, reference: &str) -> Result<se
                     .iter()
                     .map(|source| json!({"source":source.hex(), "reason":reason}))
                     .collect();
-                json!({"kind":"confirmation", "finding":key(*finding), "address":key(*address), "record":record.hex(), "foreign_origins":origins})
+                let (independent, independence_reason) =
+                    confirmation_check(repo, saved, state, event, &rows);
+                json!({"kind":"confirmation", "finding":key(*finding), "address":key(*address), "record":record.hex(), "foreign_origins":origins, "independent":independent, "independence_reason":independence_reason})
             }
         };
         let mut row = payload.as_object().expect("payload is an object").clone();
@@ -1664,11 +1639,8 @@ fn confirmation_proof(
     {
         return Err(Error::repository("fix Task is not a recorded successor"));
     }
-    let mut authors = match recorded_sources(repo, selected, state) {
-        Ok(authors) => authors,
-        Err(_) => return Ok(None),
-    };
-    let fix_holders = match task_authors_at(
+    let mut authors = recorded_sources(repo, selected, state)?;
+    let fix_holders = task_authors_at(
         repo,
         TaskIdentity {
             repository: finding.repository,
@@ -1678,10 +1650,7 @@ fn confirmation_proof(
         },
         pinned,
         state,
-    ) {
-        Ok(holders) => holders,
-        Err(_) => return Ok(None),
-    };
+    )?;
     let Actor::Declared(ref address_actor) = address.actor else {
         return Err(Error::repository("Address has no declared actor"));
     };
@@ -1694,6 +1663,74 @@ fn confirmation_proof(
     authors.foreign_origins.extend(fix_holders.foreign_origins);
     let authors = confirmed_sources(authors, confirmed)?;
     Ok(Some(!authors.actors.contains(actor)))
+}
+
+/// Re-evaluate one structurally verified stored confirmation without rewriting it.
+fn confirmation_check(
+    repo: &gix::Repository,
+    selected: &Subject,
+    state: gix::ObjectId,
+    event: &crate::task_storage::ReviewEvent,
+    rows: &[crate::task_storage::ReviewEvent],
+) -> (Option<bool>, Option<String>) {
+    use crate::task_storage::ReviewPayload;
+    let checked = (|| -> Result<Option<bool>> {
+        let ReviewPayload::Confirmation {
+            finding,
+            address,
+            record,
+            foreign_origins,
+            ..
+        } = &event.payload
+        else {
+            return Err(Error::repository("not a finding confirmation"));
+        };
+        let at = rows
+            .iter()
+            .position(|row| row.id == event.id)
+            .ok_or_else(|| Error::repository("confirmation is not in this history"))?;
+        let earlier = &rows[..at];
+        let original = earlier
+            .iter()
+            .find(|row| row.id == *finding)
+            .ok_or_else(|| Error::repository("confirmation has no finding"))?;
+        let fixed = earlier
+            .iter()
+            .find(|row| row.id == *address)
+            .ok_or_else(|| Error::repository("confirmation has no Address"))?;
+        let Actor::Declared(actor) = &event.actor else {
+            return Err(Error::repository("confirmation has no declared actor"));
+        };
+        let record = gix::ObjectId::from_hex(record.hex().as_bytes()).map_err(failure)?;
+        let head =
+            gix::ObjectId::from_hex(selected.manifest.head.hex().as_bytes()).map_err(failure)?;
+        if !crate::repo::is_ancestor(repo, record, head).map_err(failure)? {
+            return Err(Error::repository(
+                "the addressed fix is not in this Revision",
+            ));
+        }
+        confirmation_proof(
+            repo,
+            selected,
+            state,
+            original,
+            fixed,
+            actor,
+            foreign_origins,
+        )
+    })();
+    match checked {
+        Ok(Some(true)) => (Some(true), None),
+        Ok(Some(false)) => (
+            Some(false),
+            Some("reviewer is not independent of this Task and its addressed fix".into()),
+        ),
+        Ok(None) => (
+            None,
+            Some("authorship history is incomplete for this confirmation".into()),
+        ),
+        Err(error) => (None, Some(error.to_string())),
+    }
 }
 
 /// Evaluate findings for one immutable occurrence. Only a proven independent confirmation closes one.
@@ -1726,15 +1763,13 @@ fn open_findings<'a>(
             _ => false,
         });
         let mut closed = false;
-        for (index, row) in rows.iter().enumerate() {
+        for row in rows {
             if row.occurrence != selected.occurrence {
                 continue;
             }
             let ReviewPayload::Confirmation {
                 finding: id,
-                address: linked,
                 record,
-                ref foreign_origins,
                 ..
             } = row.payload
             else {
@@ -1743,24 +1778,7 @@ fn open_findings<'a>(
             if id != finding.id || contained(record) != Some(true) {
                 continue;
             }
-            let Some(address) = rows[..index].iter().find(|address| address.id == linked) else {
-                continue;
-            };
-            let Actor::Declared(ref actor) = row.actor else {
-                continue;
-            };
-            if matches!(
-                confirmation_proof(
-                    repo,
-                    selected,
-                    state,
-                    finding,
-                    address,
-                    actor,
-                    foreign_origins
-                ),
-                Ok(Some(true))
-            ) {
+            if confirmation_check(repo, selected, state, row, rows).0 == Some(true) {
                 closed = true;
                 break;
             }
@@ -3876,7 +3894,9 @@ pub(crate) fn confirm(
                 ))
             }
         }
-        if rows.iter().any(|row| row.occurrence == selected.occurrence && matches!(row.payload, ReviewPayload::Confirmation { finding: linked, address: applied, .. } if linked == finding.id && applied == address.id)) {
+        if rows.iter().any(|row| row.occurrence == selected.occurrence
+            && matches!(row.payload, ReviewPayload::Confirmation { finding: linked, address: applied, .. } if linked == finding.id && applied == address.id)
+            && confirmation_check(repo, &selected, state, row, &rows).0 == Some(true)) {
             return Err(Error::preflight("this fix is already confirmed on the Revision"));
         }
         let event = ReviewEvent {

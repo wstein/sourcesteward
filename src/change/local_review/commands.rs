@@ -395,7 +395,22 @@ fn event_line(event: &serde_json::Value) -> String {
             } else {
                 format!("; foreign origin confirmed: {origins}")
             };
-            format!("finding {} confirmed by {actor}{suffix}", text("finding"))
+            if event["independent"] == true {
+                format!("finding {} confirmed by {actor}{suffix}", text("finding"))
+            } else {
+                let reason = event["independence_reason"]
+                    .as_str()
+                    .unwrap_or("independence is unknown");
+                let state = if event["independent"] == false {
+                    "is not independent"
+                } else {
+                    "cannot currently be verified"
+                };
+                format!(
+                    "finding {} confirmation by {actor} {state}: {reason}{suffix}",
+                    text("finding")
+                )
+            }
         }
         _ => format!("{kind} {id} by {actor}"),
     };
