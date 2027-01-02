@@ -294,6 +294,69 @@ fn refuse_unnumbered(repo: &gix::Repository, reference: &str, json: bool) -> Opt
     Some(error.exit_code())
 }
 
+/// One readable line for a Task review event.
+fn event_line(event: &serde_json::Value) -> String {
+    let text = |name: &str| event[name].as_str().unwrap_or("").to_owned();
+    let (id, actor, kind) = (text("id"), text("actor"), text("kind"));
+    let line = match kind.as_str() {
+        "start" => format!("{} review started by {actor}", text("revision")),
+        "finding" => {
+            let open = match event["open"].as_bool() {
+                Some(true) => ", open",
+                Some(false) => ", closed",
+                None => "",
+            };
+            let place = event["file"]
+                .as_str()
+                .map_or(String::new(), |file| format!(" {file}:{}", event["line"]));
+            format!(
+                "finding {id} [{}{open}]{place} by {actor}: {}",
+                text("classification"),
+                text("text")
+            )
+        }
+        "reply" => format!("reply to {} by {actor}: {}", text("finding"), text("text")),
+        "finding-withdrawal" => format!(
+            "finding {} withdrawn by {actor}: {}",
+            text("finding"),
+            text("reason")
+        ),
+        "vote" => {
+            let independent = match event["independent"].as_bool() {
+                Some(true) => "independent",
+                Some(false) => "not independent",
+                None => "independence unknown",
+            };
+            let withdrawn = if event["withdrawn"] == true {
+                ", withdrawn"
+            } else {
+                ""
+            };
+            format!(
+                "vote {id} {:+} [{independent}{withdrawn}] by {actor}: {}",
+                event["value"].as_i64().unwrap_or(0),
+                text("reason")
+            )
+        }
+        "vote-withdrawal" => format!(
+            "vote {} withdrawn by {actor}: {}",
+            text("vote"),
+            text("reason")
+        ),
+        "address" => format!(
+            "finding {} addressed by {actor} with Record {}",
+            text("finding"),
+            text("record")
+        ),
+        "confirmation" => format!("finding {} confirmed by {actor}", text("finding")),
+        _ => format!("{kind} {id} by {actor}"),
+    };
+    // review texts are data: no line breaks or terminal controls
+    line.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
 impl Command {
     fn options(&self) -> &Options {
         match self {
@@ -387,7 +450,7 @@ impl Command {
                                 );
                                 if let Some(events) = output["events"].as_array() {
                                     for event in events {
-                                        println!("{event}");
+                                        println!("{}", event_line(event));
                                     }
                                 }
                             }

@@ -8037,6 +8037,52 @@ fn a_task_without_a_revision_number_is_told_which_to_name() {
 }
 
 #[test]
+fn text_output_names_the_checkout_and_reads_the_history_line_by_line() {
+    let f = Fixture::saved();
+    let started = f.run(&f.root, "reviewer", &["review", "start", &f.revision]);
+    let checkout = started
+        .lines()
+        .find_map(|line| line.strip_prefix("Review checkout: "))
+        .unwrap_or_else(|| panic!("{started}"));
+    assert!(Path::new(checkout).is_dir(), "{started}");
+    f.run(&f.root, "reviewer", &["review", "comment", "look\nhere"]);
+    let vote: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "finish", "--changes", "-m", "no", "--json"],
+    ))
+    .unwrap();
+    let id = vote["id"].as_str().unwrap();
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "withdraw", id, "-m", "done"],
+    );
+    let text = f.run(&f.root, "observer", &["review", "status", &f.revision]);
+    assert!(!text.contains('{'), "{text}");
+    assert!(text.contains(": look here"), "{text}");
+    assert!(
+        text.contains(&format!(
+            "vote {id} -1 [independent, withdrawn] by reviewer: no"
+        )),
+        "{text}"
+    );
+    let json: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "observer",
+        &["review", "status", &f.revision, "--json"],
+    ))
+    .unwrap();
+    let row = json["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["kind"] == "vote")
+        .unwrap();
+    assert_eq!(row["withdrawn"], true, "{json}");
+}
+
+#[test]
 fn a_recorded_copy_does_not_make_its_taker_a_contributor_of_the_source() {
     for no_commit in [false, true] {
         let f = Fixture::saved();

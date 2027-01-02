@@ -1343,6 +1343,13 @@ pub(crate) fn read_history(repo: &gix::Repository, reference: &str) -> Result<se
     let selected = subject_at(repo, reference, Some(state))?;
     let (_, rows) = task_history(repo, &key(selected.task), Some(state))?;
     let findings = open_findings(repo, &rows, &selected, state);
+    let withdrawn: BTreeSet<Id> = rows
+        .iter()
+        .filter_map(|row| match row.payload {
+            ReviewPayload::WithdrawVote { vote, .. } => Some(vote),
+            _ => None,
+        })
+        .collect();
     let mut subjects = std::collections::BTreeMap::new();
     let mut author_cache = std::collections::BTreeMap::new();
     let mut events = Vec::new();
@@ -1413,7 +1420,7 @@ pub(crate) fn read_history(repo: &gix::Repository, reference: &str) -> Result<se
                 let independent = authors
                     .as_ref()
                     .map(|authors| !authors.actors.contains(actor));
-                json!({"kind":"vote", "value":value, "reason":reason, "independent":independent, "independence_reason":independence_reason.as_deref()})
+                json!({"kind":"vote", "value":value, "reason":reason, "independent":independent, "independence_reason":independence_reason.as_deref(), "withdrawn":withdrawn.contains(&event.id)})
             }
             ReviewPayload::WithdrawVote { vote, reason } => {
                 json!({"kind":"vote-withdrawal", "vote":key(*vote), "reason":reason})
