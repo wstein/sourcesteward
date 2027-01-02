@@ -1244,3 +1244,70 @@ fn an_open_landing_without_its_remote_is_released() {
     land_reviewed(&r, &done.id).unwrap();
     assert_eq!(r.main(), done.head);
 }
+
+#[test]
+fn a_push_that_failed_without_a_refusal_is_unknown() {
+    let (r, bare) = Repo::with_remote();
+    let base = r.main();
+    let done = r.done("one");
+    hook(&bare, "pre-receive", "kill -9 $PPID");
+    let message = refusal(r.land(&done.id, &Options::default()));
+    assert!(message.contains("it is unknown whether"), "{message}");
+    let refused = r.cmd(&r.0, &["task", "start", &done.id]);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("a landing of Task"), "{refused:?}");
+    assert_eq!((r.main(), tip_of(&bare)), (base, r.main()));
+    std::fs::remove_file(bare.join("hooks/pre-receive")).unwrap();
+    r.land(&done.id, &Options::default()).unwrap();
+    assert_eq!(tip_of(&bare), done.head);
+}
+
+#[test]
+fn a_url_that_changed_during_the_push_is_not_believed() {
+    let (r, bare) = Repo::with_remote();
+    let base = r.main();
+    let done = r.done("one");
+    let other = bare.with_extension("other");
+    git_in(
+        r.1.path(),
+        &[
+            "clone",
+            "--bare",
+            bare.to_str().unwrap(),
+            other.to_str().unwrap(),
+        ],
+    );
+    let git_dir = r.0.join(".git");
+    hook(
+        &bare,
+        "pre-receive",
+        &format!(
+            "git --git-dir='{}' config remote.origin.url '{}'\nexit 1",
+            git_dir.display(),
+            other.display()
+        ),
+    );
+    let message = refusal(r.land(&done.id, &Options::default()));
+    assert!(
+        message.contains("it is unknown whether") && message.contains("another URL"),
+        "{message}"
+    );
+    let message = refusal(r.land(&done.id, &Options::default()));
+    assert!(message.contains("it is released"), "{message}");
+    assert_eq!((r.main(), tip_of(&other)), (base.clone(), base));
+    r.land(&done.id, &Options::default()).unwrap();
+    assert_eq!(tip_of(&other), done.head);
+}
+
+#[test]
+fn a_landing_pushes_no_tag_even_when_git_is_set_to_follow_tags() {
+    let (r, bare) = Repo::with_remote();
+    let done = r.done("one");
+    r.git(&["config", "push.followTags", "true"]);
+    r.git(&["tag", "-a", "-m", "mine", "mine", &done.head]);
+    r.land(&done.id, &Options::default()).unwrap();
+    assert_eq!(
+        git_in(&bare, &["for-each-ref", "--format=%(refname)"]),
+        "refs/heads/main"
+    );
+}
