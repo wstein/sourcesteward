@@ -9312,3 +9312,48 @@ fn foreign_origin_confirmation_keeps_contributors_of_a_matching_record() {
     let independent = foreign_origin_vote(&f, "outsider", &revision, &source, "2");
     assert!(independent.status.success(), "{independent:?}");
 }
+
+#[test]
+fn foreign_origin_confirmation_terminates_for_equal_foreign_sources() {
+    let (f, first, revision) = foreign_origin_fixture();
+    let tree = f.git(&f.root, &["rev-parse", &format!("{first}^{{tree}}")]);
+    let parent = f.git(&f.root, &["rev-parse", &format!("{first}^")]);
+    let second = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &parent,
+            "-m",
+            "another foreign message",
+        ],
+    );
+    let (_, relay) = started_by(&f, "relay");
+    f.run(&relay, "relay", &["record", "copy", &second]);
+    saved_by(&f, "relay", &relay);
+    f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &revision, "--no-worktree"],
+    );
+    let out = f.stw(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "finish",
+            "--clear",
+            "--confirm-foreign-origin",
+            &first,
+            "--confirm-foreign-origin",
+            &second,
+            "-m",
+            "checked both foreign sources",
+            "--json",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let vote: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(vote["clear"], true, "{vote}");
+}

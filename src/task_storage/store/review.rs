@@ -2521,7 +2521,9 @@ impl Sources<'_> {
             // This is a separate, explicitly confirmable cause. Every other
             // missing piece of evidence still makes the traversal fail.
             self.repo.find_commit(object_id(source)?).map_err(failure)?;
-            self.found.foreign_origins.insert(source);
+            if !self.found.foreign_origins.insert(source) {
+                return Ok(());
+            }
             return self.matching(into, source);
         }
         let mut originals = Vec::new();
