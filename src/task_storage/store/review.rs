@@ -1890,12 +1890,108 @@ fn address_evidence(
     actor: &str,
     revision: &str,
 ) -> Result<AddressEvidence> {
-    let task = crate::task_storage::store::commit::binding(repo)?;
-    let head = repo.head_id()?.detach();
-    let active = crate::task_storage::store::commit::inspect(repo, top, &task, head, actor)?;
+    if actor == "unknown" || !crate::change::claim::valid_agent(actor) {
+        return Err(Error::preflight("set STW_ACTOR to address a finding"));
+    }
+    let binding = repo.git_dir().join("stw-task-binding");
+    match std::fs::symlink_metadata(binding) {
+        Ok(_) => {
+            let task = crate::task_storage::store::commit::binding(repo)?;
+            let head = repo.head_id()?.detach();
+            let active =
+                crate::task_storage::store::commit::inspect(repo, top, &task, head, actor)?;
+            let record = resolve_fix_commit(repo, revision)?;
+            let record = Oid::Sha1(record.as_slice().try_into().map_err(failure)?);
+            let (state, task, predecessor) = active.review_record(repo, record)?;
+            Ok(AddressEvidence {
+                state,
+                task,
+                predecessor,
+                record,
+            })
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            finished_address_evidence(repo, actor, revision)
+        }
+        Err(error) => Err(failure(error)),
+    }
+}
+
+/// Resolve an address from a uniquely matching finished Task in one pinned State.
+fn finished_address_evidence(
+    repo: &gix::Repository,
+    actor: &str,
+    revision: &str,
+) -> Result<AddressEvidence> {
     let record = resolve_fix_commit(repo, revision)?;
     let record = Oid::Sha1(record.as_slice().try_into().map_err(failure)?);
-    let (state, task, predecessor) = active.review_record(repo, record)?;
+    let state = snapshot(repo)
+        .map_err(failure)?
+        .ok_or_else(|| Error::preflight("run stw init first"))?;
+    let tree = repo
+        .find_commit(state)
+        .map_err(failure)?
+        .tree()
+        .map_err(failure)?;
+    let registration = registered(&tree).map_err(failure)?;
+    let tasks = tree
+        .lookup_entry_by_path("tasks")
+        .map_err(failure)?
+        .ok_or_else(|| Error::preflight("no finished Task contains that Record"))?
+        .object()
+        .map_err(failure)?
+        .try_into_tree()
+        .map_err(failure)?;
+    let mut matching = Vec::new();
+    for shard in tasks.iter() {
+        let shard = shard
+            .map_err(failure)?
+            .object()
+            .map_err(failure)?
+            .try_into_tree()
+            .map_err(failure)?;
+        for entry in shard.iter() {
+            let entry = entry.map_err(failure)?;
+            let name = entry.filename().to_string();
+            let id = name
+                .strip_suffix(".cbor")
+                .ok_or_else(|| Error::repository("invalid Task record name"))?;
+            let object = entry
+                .object()
+                .map_err(failure)?
+                .try_into_blob()
+                .map_err(failure)?;
+            let doc = Document::read(&object.data).map_err(failure)?;
+            let Entry::Task(task) = doc.entry().map_err(failure)? else {
+                return Err(Error::repository("invalid Task record"));
+            };
+            if key(task.id) != id
+                || !registration
+                    .streams
+                    .iter()
+                    .any(|stream| stream.id == task.target)
+            {
+                return Err(Error::repository("Task identity or Stream does not match"));
+            }
+            if task
+                .records
+                .as_ref()
+                .is_some_and(|records| records.contains(&record))
+            {
+                matching.push((id.to_owned(), task.id, task.predecessor.clone()));
+            }
+        }
+    }
+    let (name, task, predecessor) = match matching.as_slice() {
+        [entry] => entry.clone(),
+        [] => return Err(Error::preflight("no finished Task contains that Record")),
+        _ => {
+            return Err(Error::preflight(
+                "Record belongs to multiple Tasks; cannot select an address",
+            ))
+        }
+    };
+    save::read_finished(repo, &tree, state, &name, Some(actor))?;
     Ok(AddressEvidence {
         state,
         task,

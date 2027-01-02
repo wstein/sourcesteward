@@ -5694,6 +5694,166 @@ fn f04_address_records_owned_fix_without_saving_or_closing_finding() {
     );
 }
 
+fn f04_finished_fix_without_worktree() -> (Fixture, String, String) {
+    let (f, finding, fix) = f04_active_fix();
+    f.run(&f.author, "author", &["task", "finish", "--save", "--json"]);
+    f.git(&f.root, &["worktree", "remove", f.author.to_str().unwrap()]);
+    assert!(!f.author.exists(), "finished Task has no worktree");
+    (f, finding, fix)
+}
+
+#[test]
+fn f04_finished_saved_fix_can_be_addressed_without_a_worktree() {
+    let (f, finding, fix) = f04_finished_fix_without_worktree();
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    f.run(
+        &f.root,
+        "author",
+        &["review", "address", &finding, "--commit", &fix, "--json"],
+    );
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+    assert!(
+        matches!(f.event(3).payload, stw::task_storage::ReviewPayload::Address { ref record, state: Some(ref bound), .. } if record.hex() == fix && bound.hex() == state)
+    );
+    let history: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "status", &f.revision, "--json"],
+    ))
+    .unwrap();
+    assert!(history.to_string().contains(&finding));
+}
+
+#[test]
+fn f04_finished_unsaved_fix_can_be_addressed_without_a_worktree() {
+    let (f, finding, fix) = f04_active_fix();
+    f.run(&f.author, "author", &["task", "finish", "--json"]);
+    f.git(&f.root, &["worktree", "remove", f.author.to_str().unwrap()]);
+    assert!(!f.author.exists());
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    f.run(
+        &f.root,
+        "author",
+        &["review", "address", &finding, "--commit", &fix, "--json"],
+    );
+    assert!(
+        matches!(f.event(3).payload, stw::task_storage::ReviewPayload::Address { ref record, state: Some(ref bound), .. } if record.hex() == fix && bound.hex() == state)
+    );
+}
+
+#[test]
+fn f04_finished_fix_refuses_an_unrecorded_commit() {
+    let (f, finding, _) = f04_finished_fix_without_worktree();
+    let foreign = f.git(&f.root, &["rev-parse", "refs/heads/main"]);
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let review = f.git(&f.root, &["rev-parse", &f.review_ref()]);
+    let output = f.stw(
+        &f.root,
+        "author",
+        &[
+            "review", "address", &finding, "--commit", &foreign, "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+    assert_eq!(f.git(&f.root, &["rev-parse", &f.review_ref()]), review);
+}
+
+#[test]
+fn f04_finished_fix_refuses_multiple_matching_tasks() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let (f, finding, fix) = f04_finished_fix_without_worktree();
+    let old = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let task = f.revision.split('/').next().unwrap();
+    let path = format!("tasks/{}/{task}.cbor", &task[..2]);
+    let raw = Command::new("git")
+        .current_dir(&f.root)
+        .args(["show", &format!("{old}:{path}")])
+        .output()
+        .unwrap();
+    assert!(raw.status.success(), "{raw:?}");
+    let stw::task_storage::Document::Known(stw::task_storage::Entry::Task(mut other)) =
+        stw::task_storage::Document::read(&raw.stdout).unwrap()
+    else {
+        panic!("expected Task")
+    };
+    other.id = stw::task_storage::Id([3; 13]);
+    let other_name = id_key(other.id);
+    assert_ne!(other_name, task);
+    let data = stw::task_storage::Entry::Task(other).bytes().unwrap();
+    let mut hash = Command::new("git")
+        .current_dir(&f.root)
+        .args(["hash-object", "-w", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    hash.stdin.take().unwrap().write_all(&data).unwrap();
+    let hash = hash.wait_with_output().unwrap();
+    assert!(hash.status.success(), "{hash:?}");
+    let blob = String::from_utf8(hash.stdout).unwrap().trim().to_owned();
+    let index = f._dir.path().join("duplicate-task-index");
+    let indexed = |args: &[&str]| {
+        let result = Command::new("git")
+            .current_dir(&f.root)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        String::from_utf8(result.stdout).unwrap().trim().to_owned()
+    };
+    indexed(&["read-tree", &old]);
+    indexed(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{blob},tasks/{}/{other_name}.cbor", &other_name[..2]),
+    ]);
+    let tree = indexed(&["write-tree"]);
+    let state = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &old,
+            "-m",
+            "duplicate record fixture",
+        ],
+    );
+    f.git(&f.root, &["update-ref", "refs/stw/v2/state", &state, &old]);
+    let review = f.git(&f.root, &["rev-parse", &f.review_ref()]);
+    let output = f.stw(
+        &f.root,
+        "author",
+        &["review", "address", &finding, "--commit", &fix, "--json"],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("multiple Tasks"),
+        "{output:?}"
+    );
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+    assert_eq!(f.git(&f.root, &["rev-parse", &f.review_ref()]), review);
+}
+
+#[test]
+fn f04_finished_fix_cannot_be_attributed_to_another_actor() {
+    let (f, finding, fix) = f04_finished_fix_without_worktree();
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let review = f.git(&f.root, &["rev-parse", &f.review_ref()]);
+    let output = f.stw(
+        &f.root,
+        "intruder",
+        &["review", "address", &finding, "--commit", &fix, "--json"],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+    assert_eq!(f.git(&f.root, &["rev-parse", &f.review_ref()]), review);
+}
+
 #[test]
 fn f06_foreign_actor_cannot_address_an_owned_fix() {
     let (f, finding, _fix) = f04_active_fix();

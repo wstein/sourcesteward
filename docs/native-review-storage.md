@@ -64,6 +64,10 @@ For an ID lookup, `--task TASK` on `address`, `withdraw`, or a finding
 withdrawal limits the search to that Task; replies use `--revision TASK/N`.
 A full ID can identify an event despite an unreadable unrelated Task, which is
 reported as a warning. A prefix requires every searched history to be readable.
+After a Task is finished, its finishing actor can address a finding from another
+checkout with `review address FINDING --commit RECORD`. The Record must belong
+to exactly one Task and match its verified Finish evidence. This association
+does not close the finding; the reviewer confirms it separately.
 The independence of a vote remains unknown until its authorship is established.
 A +2 with unknown independence is recorded as informational, not as CLEAR;
 finish explains the missing authorship evidence in text and JSON.
