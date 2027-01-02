@@ -8122,6 +8122,91 @@ fn a_review_checkout_without_a_session_is_named_on_the_next_start() {
 }
 
 #[test]
+fn a_confirmation_does_not_close_the_finding_on_a_later_revision() {
+    let (f, id, next, _) = confirmed_finding("reviewer");
+    reopen_review_task(&f);
+    std::fs::write(f.author.join("later.txt"), "later\n").unwrap();
+    f.run(&f.author, "author", &["add", "--", "later.txt"]);
+    f.run(&f.author, "author", &["commit", "-m", "later"]);
+    let later = saved_by(&f, "author", &f.author);
+    for (revision, open) in [(&next, false), (&later, true)] {
+        let history: serde_json::Value = serde_json::from_str(&f.run(
+            &f.root,
+            "observer",
+            &["review", "status", revision, "--json"],
+        ))
+        .unwrap();
+        let row = history["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id.as_str())
+            .unwrap();
+        assert_eq!(row["open"], open, "{revision}: {history}");
+    }
+}
+
+/// An Address must name a State of the current State history.
+#[test]
+fn a_confirmation_on_a_state_outside_the_history_is_refused() {
+    let (f, finding, _) = f04_active_fix();
+    f.run(
+        &f.author,
+        "author",
+        &["review", "address", &finding, "--commit", "HEAD"],
+    );
+    let mut address = f.event(3);
+    let next = saved_by(&f, "author", &f.author);
+    f.run(
+        &f.root,
+        "reviewer-next",
+        &["review", "start", &next, "--no-worktree"],
+    );
+    let mut confirmation = f.event(4);
+    let stw::task_storage::ReviewPayload::Address {
+        finding,
+        record,
+        state,
+        ..
+    } = &mut address.payload
+    else {
+        unreachable!()
+    };
+    let tree = f.git(
+        &f.root,
+        &["rev-parse", &format!("{}^{{tree}}", state.unwrap().hex())],
+    );
+    let parent = f.git(
+        &f.root,
+        &["rev-parse", &format!("{}^", state.unwrap().hex())],
+    );
+    let outside = f.git(
+        &f.root,
+        &["commit-tree", &tree, "-p", &parent, "-m", "outside"],
+    );
+    let bytes = gix::ObjectId::from_hex(outside.as_bytes()).unwrap();
+    *state = Some(stw::task_storage::Oid::Sha1(
+        bytes.as_slice().try_into().unwrap(),
+    ));
+    let (finding, record) = (*finding, *record);
+    address.id = stw::task_storage::Id([85; 13]);
+    confirmation.id = stw::task_storage::Id([86; 13]);
+    confirmation.payload = stw::task_storage::ReviewPayload::Confirmation {
+        finding,
+        address: address.id,
+        record,
+    };
+    append_synthetic_review_event(&f, address);
+    append_synthetic_review_event(&f, confirmation);
+    let result = f.stw(&f.root, "observer", &["review", "status", &next, "--json"]);
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stdout).contains("cannot verify finding confirmation"),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn a_recorded_copy_does_not_make_its_taker_a_contributor_of_the_source() {
     for no_commit in [false, true] {
         let f = Fixture::saved();
@@ -8140,4 +8225,34 @@ fn a_recorded_copy_does_not_make_its_taker_a_contributor_of_the_source() {
         let vote = clear_by(&f, "second", &f.revision);
         assert_eq!(vote["independent"], true, "{no_commit}: {vote}");
     }
+}
+
+/// A fix that is already below the base of the finding Task is no Record of it;
+/// who made it still cannot confirm it.
+#[test]
+fn the_holder_of_a_landed_fix_task_cannot_confirm_it() {
+    let (f, finding, original, task, worktree, fix) = follow_up_fixture();
+    set_fixture_predecessor(&f, &task, original.task, original.repository, false);
+    f.run(
+        &worktree,
+        "successor",
+        &["review", "address", &finding, "--commit", "HEAD"],
+    );
+    saved_by(&f, "successor", &worktree);
+    f.git(&f.root, &["reset", "--hard", &fix]);
+    f.git(&f.author, &["rebase", "main"]);
+    let next = saved_by(&f, "author", &f.author);
+    f.run(
+        &f.root,
+        "successor",
+        &["review", "start", &next, "--no-worktree"],
+    );
+    let refused = f.stw(&f.root, "successor", &["review", "resolve", &finding]);
+    assert!(!refused.status.success(), "{refused:?}");
+    f.run(
+        &f.root,
+        "outsider",
+        &["review", "start", &next, "--no-worktree"],
+    );
+    f.run(&f.root, "outsider", &["review", "resolve", &finding]);
 }
