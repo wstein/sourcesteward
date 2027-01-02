@@ -3134,16 +3134,19 @@ fn review_requirements(
     let tip = task_tip(repo, &saved.task_name)?;
     let rows = task_history_at(repo, &saved.task_name, tip, Some(state))?;
     check.review_tip = Some((review_ref(&saved.task_name), tip.map(|tip| tip.to_string())));
-    let authors = recorded_authors(repo, &saved, state);
     let mut rejected = Vec::new();
     let mut objections = Vec::new();
     for (actor, row) in effective_votes(&rows, &saved) {
         let ReviewPayload::Vote {
-            value, independent, ..
+            value,
+            independent,
+            ref foreign_origins,
+            ..
         } = row.payload
         else {
             continue;
         };
+        let authors = vote_authors(repo, &saved, state, foreign_origins);
         let current = authors
             .as_ref()
             .map(|authors| !authors.actors.contains(actor));
@@ -3196,7 +3199,7 @@ fn review_requirements(
     if check.votes.is_empty() {
         check.missing.push(ReviewRequirement::NoClear);
         if rejected.is_empty() {
-            if let Err(error) = &authors {
+            if let Err(error) = recorded_authors(repo, &saved, state) {
                 rejected.push(ReviewRequirement::UnknownIndependence {
                     actor: None,
                     vote: None,
@@ -3235,7 +3238,7 @@ pub(crate) fn requirement_advice(check: &ReviewCheck, missing: &ReviewRequiremen
         ReviewRequirement::NoSavedRevision => format!("Task {task} has no saved Revision; finish and save it with stw task finish --save"),
         ReviewRequirement::NoClear => format!("no CLEAR on {reference}; an independent reviewer runs stw review start {reference}, then stw review finish --revision {reference} --clear -m REASON"),
         ReviewRequirement::Contributor { actor, .. } => format!("{actor} contributed to the Task; another independent reviewer runs stw review start {reference}, then stw review finish --revision {reference} --clear -m REASON"),
-        ReviewRequirement::UnknownIndependence { reason, .. } => format!("independence cannot be established: {reason}; establish the origin explicitly and cast a new vote with stw review start {reference}, then stw review finish --revision {reference} --clear -m REASON; a foreign origin needs the reviewer's explicit confirmation"),
+        ReviewRequirement::UnknownIndependence { reason, .. } => format!("independence cannot be established: {reason}; establish the origin explicitly and cast a new vote with stw review start {reference}, then stw review finish --revision {reference} --clear -m REASON; for foreign origins inspect stw review status {reference}, then repeat each required --confirm-foreign-origin COMMIT on the new stw review finish vote"),
         ReviewRequirement::Objection { actor, value, vote } => format!("{actor} holds {value} (vote {vote}); resolve it in a new Revision, or {actor} can run stw review withdraw {vote} -m REASON; to save a new Revision without a code fix, run stw task reopen {task}, stw reword -m MESSAGE, then stw task finish --save"),
         ReviewRequirement::OpenBlocker { finding, .. } => format!("finding {finding} is open; its finder can run stw review resolve {finding} --withdrawn --note REASON; for an older finding whose fix is in this Revision run stw review start {reference}, then stw review resolve {finding} in that session; otherwise run stw task reopen {task} (someone else first runs stw task take {task}), fix it, stw task finish --save, stw review address {finding} --commit RECORD, then review the new Revision and run stw review resolve {finding} in that session"),
         ReviewRequirement::NewerWork => format!("Task {task} has newer work or a newer saved Revision; finish and save the current work with stw task finish --save and review that Revision"),
@@ -3292,7 +3295,10 @@ fn standing_objections(
         .into_iter()
         .filter_map(|(voter, row)| {
             let ReviewPayload::Vote {
-                value, independent, ..
+                value,
+                independent,
+                ref foreign_origins,
+                ..
             } = row.payload
             else {
                 return None;
@@ -3301,7 +3307,7 @@ fn standing_objections(
                 && independent != Some(false)
                 && voter != actor
                 // An objection from before a take stays one.
-                && (independent.is_none() || recorded_authors(repo, saved, state)
+                && (independent.is_none() || vote_authors(repo, saved, state, foreign_origins)
                     .map_or(true, |authors| !authors.actors.contains(voter))))
             .then_some((voter, (value, row.id)))
         })
@@ -3468,7 +3474,8 @@ pub(crate) fn finish(
                     .map_err(failure)?
                     .ok_or_else(|| Error::preflight("run stw init first"))?;
                 let saved = subject_at(repo, &reference, Some(state))?;
-                let (current, reason, notes) = reviewer_independence(repo, &saved, state, actor, &foreign_origins);
+                let (current, reason, notes) =
+                    reviewer_independence(repo, &saved, state, actor, &foreign_origins);
                 let ReviewPayload::Vote {
                     independent: stored,
                     ..
@@ -3817,7 +3824,7 @@ pub(crate) fn confirm(
             }
             _ => {
                 return Err(Error::preflight(
-                    "multiple review sessions match; select one with --revision",
+                    "multiple review sessions match; select a Revision",
                 ))
             }
         };
