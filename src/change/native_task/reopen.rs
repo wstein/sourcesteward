@@ -70,7 +70,7 @@ fn notes(repo: &gix::Repository, finished_head: gix::ObjectId) -> Vec<String> {
     }
     match repo.head_id() {
         Ok(head) if head.detach() != finished_head => notes.push(format!(
-            "HEAD is at {head}, not at the finished {finished_head}; the work stays"
+            "HEAD is at {head}, not at the kept {finished_head}; the work stays"
         )),
         _ => {}
     }
@@ -117,9 +117,17 @@ pub(crate) fn reopen(cwd: &Path, id: &str, dry_run: bool) -> Result<Reopened> {
         let folder = crate::task::checkout::folder(&ctx.repo, &name)?;
         let folder = shell_word(&folder.to_string_lossy());
         return Err(Error::preflight(match found {
-            store::Found::Finished(_) => format!(
-                "the checkout of Task {id} is not in this clone; in the main checkout run git worktree prune, then git worktree add --detach {folder} {head}, and retry stw task reopen {id}"
-            ),
+            store::Found::Finished(finished) => {
+                let mut advice = format!(
+                    "the checkout of Task {id} is not in this clone; in the main checkout run git worktree prune, then git worktree add --detach {folder} {head}, and retry stw task reopen {id}"
+                );
+                if let Some(kept) = finished.kept_head {
+                    advice.push_str(&format!(
+                        "; after reopening, bring the kept plain Git commits with git cherry-pick {head}..{kept}"
+                    ));
+                }
+                advice
+            }
             store::Found::Planned => unreachable!("handled above"),
             store::Found::Open { .. } => format!(
                 "Task {id} is yours, but its checkout is not in this clone: started elsewhere or interrupted"

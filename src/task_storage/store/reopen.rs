@@ -15,6 +15,8 @@ pub(crate) struct Finished {
     pub generation: String,
     /// The last Record, or the base of a Task without one.
     pub head: gix::ObjectId,
+    /// The checkout HEAD kept by abandonment, if it differs from the last Record.
+    pub kept_head: Option<gix::ObjectId>,
     /// Records the Stream already holds, while others it does not.
     pub on_stream: OnStream,
     base: String,
@@ -158,6 +160,7 @@ pub(crate) fn look(repo: &gix::Repository, id: &str, actor: &str) -> Result<Foun
     Ok(Found::Finished(Finished {
         generation: evidence.finish.generation.clone(),
         head,
+        kept_head: None,
         on_stream,
         base: base.hex(),
         actor: actor.to_owned(),
@@ -203,12 +206,13 @@ fn look_abandoned(
     };
     let records = records.iter().map(object).collect::<Result<Vec<_>>>()?;
     let base_id = object(&base)?;
-    let head = record
+    let head = records.last().copied().unwrap_or(base_id);
+    let kept_head = record
         .head
         .as_deref()
         .map(|head| gix::ObjectId::from_hex(head.as_bytes()).map_err(refusal))
         .transpose()?
-        .unwrap_or_else(|| records.last().copied().unwrap_or(base_id));
+        .filter(|kept| *kept != head);
     let on_stream = on_the_stream(repo, tree, task, base_id, &records)?;
     if !records.is_empty() && on_stream.held.len() + on_stream.copied.len() == records.len() {
         return Err(Error::preflight(format!(
@@ -218,6 +222,7 @@ fn look_abandoned(
     Ok(Found::Finished(Finished {
         generation,
         head,
+        kept_head,
         on_stream,
         base: base.hex(),
         actor: actor.to_owned(),

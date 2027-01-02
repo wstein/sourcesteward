@@ -370,7 +370,7 @@ fn work_done_with_git_after_the_finish_stays_and_is_taken_over() {
     let head = task.head();
     let done = json(&repo.ok(&["task", "reopen", &task.id, "--json"]));
     let notes = done["notes"].to_string();
-    assert!(notes.contains("not at the finished"), "{notes}");
+    assert!(notes.contains("not at the kept"), "{notes}");
     assert!(notes.contains("uncommitted changes"), "{notes}");
     assert_eq!(task.head(), head);
     assert_eq!(

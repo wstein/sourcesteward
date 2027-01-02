@@ -411,7 +411,10 @@ fn abandonment_names_the_plain_git_head_after_its_checkout_is_removed() {
     let repo = Repo::new();
     let task = repo.start();
     task.record("one");
-    git(&task.worktree, &["commit", "--allow-empty", "-m", "plain"]);
+    let record = task.head();
+    std::fs::write(task.worktree.join("plain"), "plain work").unwrap();
+    git(&task.worktree, &["add", "plain"]);
+    git(&task.worktree, &["commit", "-m", "plain"]);
     let plain = task.head();
     let done = contract(&repo.ok(&["task", "abandon", &task.id, "--json"]));
     assert_eq!(
@@ -425,8 +428,16 @@ fn abandonment_names_the_plain_git_head_after_its_checkout_is_removed() {
     assert_eq!(shown(&repo, &task.id)["head"], plain);
     repo.refused(
         &["task", "reopen", &task.id],
-        &format!("{} {plain}", task.worktree.display()),
+        &format!(
+            "git worktree add --detach {} {record}",
+            task.worktree.display()
+        ),
     );
+    repo.refused(
+        &["task", "reopen", &task.id],
+        &format!("after reopening, bring the kept plain Git commits with git cherry-pick {record}..{plain}"),
+    );
+    git(&repo.main, &["worktree", "prune"]);
     git(
         &repo.main,
         &[
@@ -434,11 +445,24 @@ fn abandonment_names_the_plain_git_head_after_its_checkout_is_removed() {
             "add",
             "--detach",
             task.worktree.to_str().unwrap(),
-            &plain,
+            &record,
         ],
     );
     repo.ok(&["task", "reopen", &task.id]);
-    assert_eq!(task.head(), plain);
+    assert_eq!(task.head(), record);
+    git(
+        &task.worktree,
+        &["cherry-pick", &format!("{record}..{plain}")],
+    );
+    task.record("after-reopening");
+    assert_eq!(
+        std::fs::read_to_string(task.worktree.join("plain")).unwrap(),
+        "plain work"
+    );
+    assert_eq!(
+        task.ok(&["task", "finish", "--save"]),
+        format!("{}/1", task.id)
+    );
 }
 
 #[test]
