@@ -1354,3 +1354,34 @@ pub(crate) mod next_command_tests {
         assert!(!next_command_parses("stw review removed-subcommand CHANGE"));
     }
 }
+
+#[cfg(test)]
+mod documentation_review_examples {
+    use clap::Parser;
+
+    #[test]
+    fn review_resolution_examples_are_complete_command_lines() {
+        let text = include_str!("../docs/working-model.md");
+        let examples: Vec<_> = text
+            .lines()
+            .filter(|line| line.starts_with("stw review resolve FINDING "))
+            .collect();
+        assert_eq!(examples.len(), 2);
+        for example in examples {
+            assert!(
+                super::Cli::try_parse_from(example.split_whitespace()).is_ok(),
+                "{example}"
+            );
+        }
+        assert!(super::Cli::try_parse_from([
+            "stw",
+            "review",
+            "resolve",
+            "FINDING",
+            "--head",
+            "SHA",
+            "--resolved"
+        ])
+        .is_err());
+    }
+}

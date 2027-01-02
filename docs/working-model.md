@@ -346,7 +346,7 @@ stw review inbox
 stw review status ID
 stw review post ID --head SHA --vote Code-Review=+2 --body-file FILE
 stw review comment --head SHA --file PATH --line N --severity blocking --text "..."
-stw review resolve FINDING --head SHA --resolved
+stw review resolve FINDING --head SHA --resolved --by-head SHA
 stw review resolve FINDING --head SHA --withdrawn --note TEXT
 stw review check ID
 ```
@@ -466,4 +466,4 @@ STW_ACTOR=claude-1 stw review inbox                                             
 
 See [Messages between agents](review-and-watch.md#messages-between-agents-stw-message).
 
-`stw watch --changes` streams events from local Changes. See [Local Change events](review-and-watch.md#local-change-events-stw-watch---changes).
+`stw watch --changes --stream` streams events from local Changes. See [Local Change events](review-and-watch.md#local-change-events-stw-watch---changes).

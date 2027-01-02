@@ -239,3 +239,18 @@ fn a_reviewed_landing_is_written_with_its_head_and_target() {
         }
     }
 }
+
+#[test]
+fn review_and_watch_examples_supply_the_required_mode_flags() {
+    let text =
+        fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/working-model.md"))
+            .unwrap();
+    assert!(text.contains("stw review resolve FINDING --head SHA --resolved --by-head SHA"));
+    assert!(text.contains("stw review resolve FINDING --head SHA --withdrawn --note TEXT"));
+    assert!(text.contains("`stw watch --changes --stream` streams"));
+    let resolve = stw_help(&["review", "resolve"]).unwrap();
+    assert!(help_contains_option(&resolve, "--by-head"));
+    let watch = stw_help(&["watch"]).unwrap();
+    assert!(help_contains_option(&watch, "--stream"));
+}
+
