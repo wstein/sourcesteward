@@ -8,6 +8,8 @@ pub(crate) struct Started {
     pub id: String,
     pub worktree: String,
     pub base: String,
+    /// What the linked work items lack.
+    pub warnings: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -38,16 +40,22 @@ struct Plan<'a> {
     tree: gix::Tree<'a>,
     base: String,
     task: Vec<u8>,
+    items: Option<(String, Vec<u8>)>,
+    warnings: Vec<String>,
 }
 
-struct TaskSnapshot<'a> {
-    old: gix::ObjectId,
-    tree: gix::Tree<'a>,
-    state: Registration,
-    task: crate::task_storage::Task,
+pub(super) struct TaskSnapshot<'a> {
+    pub(super) old: gix::ObjectId,
+    pub(super) tree: gix::Tree<'a>,
+    pub(super) state: Registration,
+    pub(super) task: crate::task_storage::Task,
 }
 
-fn task_snapshot<'a>(repo: &'a gix::Repository, id: &str, path: &str) -> Result<TaskSnapshot<'a>> {
+pub(super) fn task_snapshot<'a>(
+    repo: &'a gix::Repository,
+    id: &str,
+    path: &str,
+) -> Result<TaskSnapshot<'a>> {
     let old = snapshot(repo)
         .map_err(refusal)?
         .ok_or_else(|| Error::preflight("run stw init first"))?;
@@ -119,16 +127,19 @@ fn read<'a>(
     let oid = Oid::Sha1(base.as_slice().try_into().map_err(refusal)?);
     task.base = Some(oid);
     task.records = Some(vec![]);
+    let (items, warnings) = super::links::at_start(&tree, id, &task)?;
     let task = Entry::Task(task).bytes().map_err(refusal)?;
     Ok(Plan {
         old,
         tree,
         base: oid.hex(),
         task,
+        items,
+        warnings,
     })
 }
 
-fn task_path(id: &str) -> Result<String> {
+pub(super) fn task_path(id: &str) -> Result<String> {
     if id.len() != 21
         || !id
             .bytes()
@@ -178,21 +189,27 @@ pub(crate) fn start(id: &str) -> Result<Started> {
                 &repo,
                 Some(plan.old),
                 &plan.tree,
-                [(path.clone(), plan.task), (claim.clone(), data.clone())],
+                [(path.clone(), plan.task), (claim.clone(), data.clone())]
+                    .into_iter()
+                    .chain(plan.items),
                 &format!("Start Task {id}"),
             )? {
-                return Ok(());
+                return Ok(plan.warnings);
             }
         }
         Err(contention(&repo))
     })();
-    if let Err(e) = result {
-        checkout.remove()?;
-        return Err(e);
-    }
+    let warnings = match result {
+        Ok(warnings) => warnings,
+        Err(e) => {
+            checkout.remove()?;
+            return Err(e);
+        }
+    };
     Ok(Started {
         id: id.into(),
         worktree: checkout.path,
         base: binding.base,
+        warnings,
     })
 }

@@ -70,7 +70,7 @@ fn names(tree: &gix::Tree<'_>, path: &str) -> StoreResult<Vec<String>> {
 }
 
 /// Every taken number, ascending. A name that is no number stops the reading, so that no number is given twice.
-fn numbers(tree: &gix::Tree<'_>) -> Result<Vec<u32>> {
+pub(super) fn numbers(tree: &gix::Tree<'_>) -> Result<Vec<u32>> {
     let mut numbers = names(tree, NUMBERS)
         .map_err(refusal)?
         .iter()
@@ -82,7 +82,7 @@ fn numbers(tree: &gix::Tree<'_>) -> Result<Vec<u32>> {
 }
 
 /// The number of the ID of an item: the one place that finds an item in a tree.
-fn id_of(tree: &gix::Tree<'_>, number: u32) -> Result<String> {
+pub(super) fn id_of(tree: &gix::Tree<'_>, number: u32) -> Result<String> {
     let path = number_path(number);
     let reference = domain::reference(number);
     if tree.lookup_entry_by_path(&path).map_err(refusal)?.is_none() {
@@ -136,6 +136,32 @@ fn current(tree: &gix::Tree<'_>, number: u32) -> Result<Item> {
     version(tree, number, &id, last)
 }
 
+/// The current version of the item with this ID, where it can be read.
+pub(super) fn by_id(tree: &gix::Tree<'_>, id: &str) -> Option<Item> {
+    let number = numbers(tree)
+        .ok()?
+        .into_iter()
+        .find(|number| id_of(tree, *number).is_ok_and(|found| found == id))?;
+    current(tree, number).ok()
+}
+
+/// An earlier version of `item`, where it can be read.
+pub(super) fn at(tree: &gix::Tree<'_>, item: &Item, wanted: u64) -> Option<Item> {
+    version(tree, item.number, &item.fields.id, wanted).ok()
+}
+
+/// The ID that `key` writes.
+pub(super) fn parse_id(text: &str) -> Option<Id> {
+    let mut bits: u128 = 0;
+    for c in text.bytes() {
+        bits = bits << 5 | super::ALPHABET.iter().position(|a| *a == c)? as u128;
+    }
+    let mut bytes = [0; 13];
+    bytes.copy_from_slice(&bits.to_be_bytes()[3..]);
+    let id = Id(bytes);
+    (key(id) == text).then_some(id)
+}
+
 fn writes(item: &Item) -> Result<[(String, Vec<u8>); 2]> {
     let path = format!("work-items/{}/{}", item.fields.id, item.fields.version);
     let fields = serde_json::to_vec(&item.fields).map_err(failure)?;
@@ -145,13 +171,13 @@ fn writes(item: &Item) -> Result<[(String, Vec<u8>); 2]> {
     ])
 }
 
-fn registered_tip(repo: &gix::Repository) -> Result<gix::ObjectId> {
+pub(super) fn registered_tip(repo: &gix::Repository) -> Result<gix::ObjectId> {
     snapshot(repo)
         .map_err(refusal)?
         .ok_or_else(|| Error::preflight("repository is not registered; run stw init"))
 }
 
-fn tree_at(repo: &gix::Repository, tip: gix::ObjectId) -> Result<gix::Tree<'_>> {
+pub(super) fn tree_at(repo: &gix::Repository, tip: gix::ObjectId) -> Result<gix::Tree<'_>> {
     let tree = repo
         .find_commit(tip)
         .map_err(refusal)?
@@ -276,7 +302,7 @@ pub(crate) fn change(number: u32, change: &Change) -> Result<(Item, bool)> {
     Err(contention(&repo))
 }
 
-fn reading() -> Result<gix::Repository> {
+pub(super) fn reading() -> Result<gix::Repository> {
     let cwd = std::env::current_dir()?;
     let repo = crate::repo::discover::discover(&cwd)
         .ok_or_else(|| Error::preflight("not a Git repository"))?;

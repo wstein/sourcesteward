@@ -403,7 +403,7 @@ fn copy_observations_from(
 /// Details read from the same immutable metadata snapshot as an overview.
 #[derive(Debug)]
 pub(crate) struct Details {
-    pub items: Vec<serde_json::Value>,
+    pub items: Vec<super::links::Linked>,
     /// Unknown when any part of the revision index cannot be verified.
     pub revisions: Option<Vec<String>>,
     /// Everyone who has held the Task, the one who may work on it now last. Unknown when the record is unreadable.
@@ -455,17 +455,7 @@ pub(crate) fn details(view: &Overview, selected: Option<&str>) -> HashMap<String
         if key(task.id) != row.id {
             continue;
         }
-        let items = task
-            .items
-            .iter()
-            .map(|item| {
-                let (scope, owner) = match item.scope {
-                    crate::task_storage::Scope::Repository(id) => ("repository", id),
-                    crate::task_storage::Scope::Workspace(id) => ("workspace", id),
-                };
-                serde_json::json!({"scope": scope, "scope_id": key(owner), "id": key(item.item)})
-            })
-            .collect();
+        let items = super::links::linked(&tree, &row.id, task);
         found.insert(
             row.id.clone(),
             Details {

@@ -9,8 +9,9 @@ const LAYOUT: &[u8] = &[0xa4, 0, 1, 1, 12, 2, 1, 3, 1];
 
 type StoreResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+const ALPHABET: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
 fn key(id: Id) -> String {
-    const ALPHABET: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     let mut value = [0; 16];
     value[3..].copy_from_slice(&id.0);
     let bits = u128::from_be_bytes(value) | (1 << 104);
@@ -382,11 +383,11 @@ fn contention(repo: &gix::Repository) -> Error {
     Error::repository("another writer updated the metadata; retry the command")
 }
 
-fn publish<const N: usize>(
+fn publish(
     repo: &gix::Repository,
     old: Option<gix::ObjectId>,
     tree: &gix::Tree<'_>,
-    writes: [(String, Vec<u8>); N],
+    writes: impl IntoIterator<Item = (String, Vec<u8>)>,
     message: &str,
 ) -> Result<bool> {
     let (name, email) = crate::replay::configured_user(repo)
@@ -429,6 +430,7 @@ pub(crate) mod commit;
 pub(crate) mod diff;
 pub(crate) mod events;
 pub mod land;
+pub(crate) mod links;
 mod proof;
 pub(crate) mod read;
 pub(crate) mod reopen;
