@@ -1380,3 +1380,19 @@ fn a_task_with_an_open_landing_is_not_abandoned_and_an_abandoned_one_does_not_la
     assert!(message.contains("stw task reopen"), "{message}");
     assert_eq!(r.main(), base);
 }
+
+#[test]
+fn a_take_between_the_conditions_and_the_record_stops_the_landing() {
+    let r = Repo::new();
+    let base = r.main();
+    let done = r.done("one");
+    let approve = |request: &Request| {
+        let out = second(&r, &["task", "take", &request.task]);
+        assert!(out.status.success(), "{out:?}");
+        approved(request)
+    };
+    let options = Options::default();
+    let message = refusal(land_with(&r.0, "lander", &done.id, &options, &approve));
+    assert!(message.contains("changed while landing"), "{message}");
+    assert_eq!(r.main(), base);
+}

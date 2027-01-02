@@ -95,7 +95,7 @@ fn landing_path(id: &str) -> String {
 }
 
 /// The metadata of one Task that a landing is decided on.
-type Subject = [Option<gix::ObjectId>; 4];
+type Subject = [Option<gix::ObjectId>; 5];
 
 fn subject(tree: &gix::Tree<'_>, id: &str) -> Result<Subject> {
     let paths = [
@@ -103,8 +103,9 @@ fn subject(tree: &gix::Tree<'_>, id: &str) -> Result<Subject> {
         format!("claims/{id}.json"),
         format!("finished/{id}"),
         format!("revisions/{id}"),
+        format!("holders/{id}.json"),
     ];
-    let mut found = [None; 4];
+    let mut found = [None; 5];
     for (slot, path) in found.iter_mut().zip(paths) {
         let entry = tree.lookup_entry_by_path(path.as_str()).map_err(refusal)?;
         *slot = entry.map(|entry| entry.object_id());
@@ -1171,7 +1172,7 @@ mod tests {
         let old = commit("old", &[]);
         let new = commit("new", &[old]);
         let plan = Plan {
-            subject: [None; 4],
+            subject: [None; 5],
             outcome: Outcome {
                 task: "0".repeat(21),
                 revision: 1,
