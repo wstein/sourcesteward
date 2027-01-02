@@ -301,6 +301,14 @@ fn links_are_added_and_removed_one_by_one() {
     assert_eq!(repo.links(&started)[0]["read_version"], 1);
     repo.run(&["task", "link", "remove", &started, "--wi", "WI-0002"]);
     assert!(repo.links(&started).is_empty());
+    // Removing names no item that would have to be created.
+    let output = repo.call_as(
+        "author",
+        &["task", "link", "remove", &started, "--wi", "WI-0123"],
+    );
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success() && said.contains("no work item WI-0123"));
+    assert!(!said.contains("create it first"), "{said}");
 }
 
 #[test]
@@ -325,7 +333,11 @@ fn the_holder_and_the_author_of_the_finish_may_change_a_task() {
     repo.run_in(&worktree, &["add", "file"]);
     repo.run_in(&worktree, &["commit", "-m", "feat: file"]);
     repo.run_in(&worktree, &["task", "finish"]);
-    repo.refused("other", &title, "does not match the caller");
+    repo.refused(
+        "other",
+        &title,
+        "was finished by author; only the author can change it",
+    );
     assert_eq!(repo.json(&title)["outcome"], "retitled");
     assert_eq!(repo.json(&link)["outcome"], "linked");
     // The finish is still proved: its Revision can be saved.

@@ -168,6 +168,7 @@ pub(crate) fn resolve(numbers: &[u32]) -> Result<Vec<Id>> {
     Ok(ids)
 }
 
+/// The item of a number that is to be linked: a missing one is to be created first.
 fn existing_item(tree: &gix::Tree<'_>, number: u32) -> Result<Id> {
     let reference = domain::reference(number);
     if !work_items::numbers(tree)?.contains(&number) {
@@ -175,6 +176,11 @@ fn existing_item(tree: &gix::Tree<'_>, number: u32) -> Result<Id> {
             "no work item {reference}; create it first: stw wi create TITLE --number {reference}"
         )));
     }
+    item_id(tree, number)
+}
+
+fn item_id(tree: &gix::Tree<'_>, number: u32) -> Result<Id> {
+    let reference = domain::reference(number);
     work_items::parse_id(&work_items::id_of(tree, number)?)
         .ok_or_else(|| Error::preflight(format!("unreadable work item {reference}")))
 }
@@ -227,7 +233,13 @@ fn allowed(
             )));
         }
     } else if snapshot.task.base.is_some() {
-        super::save::read_finished(repo, tree, snapshot.old, id, Some(actor))?;
+        let evidence = super::save::read_finished(repo, tree, snapshot.old, id, None)?;
+        if evidence.finish.actor != actor {
+            return Err(Error::preflight(format!(
+                "Task {id} was finished by {}; only the author can change it",
+                evidence.finish.actor
+            )));
+        }
     }
     Ok(())
 }
@@ -295,7 +307,7 @@ pub(crate) fn edit(id: &str, change: &Edit) -> Result<Edited> {
                 format!("Link Task {id} to {}", domain::reference(*number))
             }
             Edit::Unlink(number) => {
-                let item = existing_item(&tree, *number)?;
+                let item = item_id(&tree, *number)?;
                 let before = task.items.len();
                 task.items.retain(|linked| linked.item != item);
                 if task.items.len() == before {
