@@ -8722,6 +8722,53 @@ fn a_rebased_task_passes_on_only_what_the_taken_record_holds() {
     assert_eq!(vote["independent"], true, "{vote}");
 }
 
+#[test]
+fn a_copy_of_a_copy_adds_nobody_to_the_original() {
+    let f = Fixture::saved();
+    let (_, ada) = started_by(&f, "ada");
+    std::fs::write(ada.join("ada.txt"), "ada\n").unwrap();
+    f.run(&ada, "ada", &["add", "--", "ada.txt"]);
+    f.run(&ada, "ada", &["commit", "-m", "ada"]);
+    let written = f.git(&ada, &["rev-parse", "HEAD"]);
+    let revision = saved_by(&f, "ada", &ada);
+    let (_, ben) = started_by(&f, "ben");
+    f.git(&ben, &["status", "--porcelain"]);
+    f.run(&ben, "ben", &["record", "copy", &written]);
+    let passed = f.git(&ben, &["rev-parse", "HEAD"]);
+    saved_by(&f, "ben", &ben);
+    let (_, cleo) = started_by(&f, "cleo");
+    f.git(&cleo, &["status", "--porcelain"]);
+    f.run(&cleo, "cleo", &["record", "copy", &passed]);
+    saved_by(&f, "cleo", &cleo);
+    let vote = clear_by(&f, "ben", &revision);
+    assert_eq!(vote["independent"], true, "{vote}");
+}
+
+#[test]
+fn what_a_taker_applied_besides_the_change_is_no_part_of_the_original() {
+    let f = Fixture::saved();
+    let mut sources = Vec::new();
+    let mut revision = String::new();
+    for actor in ["dora", "ada"] {
+        let (_, tree) = started_by(&f, actor);
+        let file = format!("{actor}.txt");
+        std::fs::write(tree.join(&file), actor).unwrap();
+        f.run(&tree, actor, &["add", "--", &file]);
+        f.run(&tree, actor, &["commit", "-m", actor]);
+        sources.push(f.git(&tree, &["rev-parse", "HEAD"]));
+        revision = saved_by(&f, actor, &tree);
+    }
+    let (_, ben) = started_by(&f, "ben");
+    for source in &sources {
+        f.git(&ben, &["status", "--porcelain"]);
+        f.run(&ben, "ben", &["record", "copy", source, "--no-commit"]);
+        f.run(&ben, "ben", &["commit", "-m", "applied"]);
+    }
+    saved_by(&f, "ben", &ben);
+    let vote = clear_by(&f, "dora", &revision);
+    assert_eq!(vote["independent"], true, "{vote}");
+}
+
 /// cleo puts an own neighbouring change before the copy, which gives the copy another
 /// change ID. ben, who made the same neighbouring change, takes the rewritten Record.
 #[test]
