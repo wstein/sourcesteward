@@ -78,6 +78,9 @@ struct Landing {
     remote: Option<Remote>,
     old: String,
     new: String,
+    /// Where the local branch of a remote Stream was: it may lag behind `old`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    local: Option<String>,
     records: Vec<String>,
     checks: Vec<Check>,
     votes: Vec<String>,
@@ -489,6 +492,8 @@ struct Plan {
     /// The checkout of the Stream's branch, when there is one.
     checkout: Option<PathBuf>,
     remote: Option<Remote>,
+    /// The tip of the local branch of a remote Stream.
+    local: Option<String>,
 }
 
 fn open_in(dir: &Path) -> Result<gix::Repository> {
@@ -688,6 +693,7 @@ fn plan(repo: &gix::Repository, id: &str, approve: Approve<'_>) -> Result<Plan> 
         },
         approval,
         checkout,
+        local: remote.as_ref().map(|_| local.to_string()),
         remote,
         subject: subject(&tree, id)?,
     })
@@ -735,7 +741,7 @@ fn quoted(text: &str) -> String {
 
 /// A landing killed after the ref moved can leave a checkout on the old state. It is never overwritten: say how.
 fn left_behind(repo: &gix::Repository, landing: &Landing) -> Result<Vec<String>> {
-    let old = commit_id(&landing.old)?;
+    let old = commit_id(landing.local.as_ref().unwrap_or(&landing.old))?;
     let new = commit_id(&landing.new)?;
     let mut warnings = Vec::new();
     for dir in checkouts(repo, &landing.branch)
@@ -792,11 +798,20 @@ fn resume(repo: &gix::Repository, id: &str, dry_run: bool) -> Result<Option<Outc
             if !remote::has(repo, remote, new).map_err(|why| unknown(id, remote, &why))? {
                 return Ok(None);
             }
-            if dry_run {
+            let mut warnings = if dry_run {
                 Vec::new()
             } else {
                 remote::follow(repo, remote, &landing.branch, new)
+            };
+            // A following checkout that was killed has the branch moved and the old files.
+            let moved = match crate::repo::resolve(repo, &landing.branch) {
+                Some(tip) => crate::repo::is_ancestor(repo, new, tip).map_err(refusal)?,
+                None => false,
+            };
+            if moved {
+                warnings.extend(left_behind(repo, &landing)?);
             }
+            warnings
         }
     };
     if !dry_run {
@@ -1067,6 +1082,7 @@ fn begin(repo: &gix::Repository, actor: &str, plan: &Plan) -> Result<()> {
         remote: plan.remote.clone(),
         old: outcome.old.clone(),
         new: outcome.new.clone(),
+        local: plan.local.clone(),
         records: outcome.records.clone(),
         checks: outcome.checks.clone(),
         votes: plan.approval.votes.clone(),
@@ -1131,6 +1147,7 @@ mod tests {
             },
             checkout: None,
             remote: None,
+            local: None,
         };
         let said = |has| {
             let why = "the ref could not be put back".to_owned();

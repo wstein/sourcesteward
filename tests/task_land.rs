@@ -1167,3 +1167,28 @@ fn a_local_branch_that_cannot_follow_is_reported() {
         "own work"
     );
 }
+
+#[test]
+fn a_checkout_that_did_not_follow_the_local_branch_is_named() {
+    let (r, _bare) = Repo::with_remote();
+    // The local branch lags behind the remote: the first commit there changes a file of its own.
+    let lag = r.main();
+    r.git(&["commit", "--allow-empty", "-m", "unused"]);
+    std::fs::write(r.0.join("theirs"), "theirs").unwrap();
+    r.git(&["add", "theirs"]);
+    r.git(&["commit", "-m", "theirs"]);
+    r.git(&["push", "origin", "main"]);
+    let done = r.done("one");
+    r.git(&["reset", "--hard", &lag]);
+    killed_at(&r, &done.id, "land-pushed");
+    // What a kill while the checkout follows leaves: the branch moved, the files did not.
+    r.git(&["update-ref", "refs/heads/main", &done.head]);
+    let outcome = land_reviewed(&r, &done.id).unwrap();
+    assert!(outcome.resumed);
+    let said = outcome.warnings.join("\n");
+    assert!(
+        said.contains("differs from the landed Records") && said.contains("'theirs'"),
+        "{said}"
+    );
+    assert!(said.contains("'one'"), "{said}");
+}
