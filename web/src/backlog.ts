@@ -22,7 +22,8 @@ export function filtered(items: WebWorkItem[], at: Pick<BacklogRoute, "q" | "sta
     const q = at.q.trim().toLocaleLowerCase();
     return items.filter(item => (!item.state || at.state === "all" || item.state === at.state)
         && (!q || [reference(item.number), "W" + item.number, item.title, item.description].join(" ").toLocaleLowerCase().includes(q)))
-        .sort((a, b) => Number(a.state === "closed") - Number(b.state === "closed")
+        .sort((a, b) => Number(b.problem !== null) - Number(a.problem !== null)
+            || Number(a.state === "closed") - Number(b.state === "closed")
             || (PRIORITY[a.priority ?? ""] ?? 4) - (PRIORITY[b.priority ?? ""] ?? 4) || a.number - b.number);
 }
 export function sourceFor(overview: Overview | null, repo: string): string {

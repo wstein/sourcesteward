@@ -43,3 +43,10 @@ test("an unreadable source stays unknown and another answer shape is refused", (
     assert.equal(reference(42), "WI-0042");
     assert.equal(COLORS.length, 12);
 });
+
+test("unreadable items stay ahead of readable priorities in each state filter", () => {
+    const broken = { ...item(9, "Lost"), state: null, priority: null, problem: "Not readable" };
+    const items = [item(1, "Open urgent", "open", "P0"), item(2, "Closed urgent", "closed", "P0"), broken];
+    for (const state of ["open", "closed", "all"] as const)
+        assert.equal(filtered(items, { q: "", state })[0].number, 9);
+});
