@@ -54,7 +54,7 @@ pub(crate) fn abandon(cwd: &Path, id: &str, reason: Option<&str>) -> Result<Aban
             "its checkout is not in this clone; what was not committed stays there".to_owned(),
         );
     }
-    if checked_out.is_some() && checked_out != found.head {
+    if !found.already && checked_out.is_some() && checked_out != found.head {
         notes.push(format!(
             "checkout HEAD {} is kept, including its plain Git commits",
             checked_out.unwrap()
