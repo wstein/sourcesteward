@@ -1161,11 +1161,15 @@ fn a_local_branch_that_cannot_follow_is_reported() {
     let outcome = r.land(&done.id, &Options::default()).unwrap();
     assert_eq!(outcome.warnings.len(), 1, "{:?}", outcome.warnings);
     assert!(outcome.warnings[0].contains("the local main did not follow"));
-    assert_eq!((r.main(), tip_of(&bare)), (base, done.head));
+    assert!(outcome.warnings[0].contains("run stw pull here"));
+    assert_eq!((r.main(), tip_of(&bare)), (base, done.head.clone()));
     assert_eq!(
         std::fs::read_to_string(r.0.join("one")).unwrap(),
         "own work"
     );
+    std::fs::remove_file(r.0.join("one")).unwrap();
+    r.run(&r.0, &["pull"]);
+    assert_eq!(r.main(), done.head);
 }
 
 #[test]

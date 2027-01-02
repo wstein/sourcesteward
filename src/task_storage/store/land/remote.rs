@@ -283,7 +283,7 @@ pub(super) fn follow(
             return Ok(());
         }
         if !crate::repo::is_ancestor(repo, local, new).map_err(|e| fail(&e))? {
-            return Err("it holds Records that the remote does not".to_owned());
+            return Err("it holds Records that the remote does not; move them onto the remote branch".to_owned());
         }
         if let Some(admin) = detached_work(repo, branch) {
             return Err(format!(
@@ -300,7 +300,7 @@ pub(super) fn follow(
     match follow() {
         Ok(()) => Vec::new(),
         Err(why) => vec![format!(
-            "landed on {}, but the local {} did not follow: {why}",
+            "landed on {}, but the local {} did not follow: {why}; once that is settled, run stw pull here",
             label(remote),
             short(branch)
         )],
