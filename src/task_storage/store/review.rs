@@ -376,14 +376,13 @@ fn object_graph(
     let mut pending = roots.to_vec();
     let mut seen = std::collections::BTreeSet::new();
     let mut metadata_bytes = 0u64;
+    let mut warned_size = false;
     while let Some(id) = pending.pop() {
         if !seen.insert(id) {
             continue;
         }
-        if seen.len() > 1_000_000 {
-            return Err(Error::repository(
-                "cannot verify private review isolation: object limit",
-            ));
+        if seen.len() == 1_000_001 {
+            eprintln!("warning: large Git object graph; verifying every object");
         }
         let header = repo
             .find_header(id)
@@ -394,10 +393,9 @@ fn object_graph(
         metadata_bytes = metadata_bytes.checked_add(header.size()).ok_or_else(|| {
             Error::repository("cannot verify private review isolation: size limit")
         })?;
-        if metadata_bytes > 512 * 1024 * 1024 {
-            return Err(Error::repository(
-                "cannot verify private review isolation: size limit",
-            ));
+        if metadata_bytes > 512 * 1024 * 1024 && !warned_size {
+            eprintln!("warning: large Git metadata graph; verifying every object");
+            warned_size = true;
         }
         let object = repo
             .find_object(id)
@@ -463,8 +461,8 @@ fn private_graph(repo: &gix::Repository) -> Result<std::collections::BTreeSet<gi
             if !reviews.insert(id) {
                 break;
             }
-            if reviews.len() > 1_000_000 {
-                return Err(Error::repository("cannot verify private review isolation"));
+            if reviews.len() == 1_000_001 {
+                eprintln!("warning: large private Review history; verifying every commit");
             }
             commits.insert(id);
             let commit = repo.find_commit(id).map_err(failure)?;
@@ -483,7 +481,10 @@ fn private_graph(repo: &gix::Repository) -> Result<std::collections::BTreeSet<gi
         if !states_seen.insert(id) {
             continue;
         }
-        if states_seen.len() > 1_000_000 || reviews.contains(&id) {
+        if states_seen.len() == 1_000_001 {
+            eprintln!("warning: large private State history; verifying every commit");
+        }
+        if reviews.contains(&id) {
             return Err(Error::repository("cannot verify private review isolation"));
         }
         commits.insert(id);
