@@ -2371,24 +2371,36 @@ impl Sources<'_> {
         if gone.is_empty() {
             return Ok(gone);
         }
-        let mut repeated = BTreeSet::new();
+        let patch = patch_of(self.repo, record)?;
+        // how many of the gone Records with each change no other new Record stands for
+        let mut left = BTreeMap::<_, usize>::new();
+        let mut held = Vec::new();
+        for old in gone {
+            let change = patch_of(self.repo, old)?;
+            *left.entry(change).or_default() += 1;
+            held.push((old, change));
+        }
+        // several with the same change cannot be told apart
+        let same: Vec<Oid> = held
+            .iter()
+            .filter(|(_, change)| *change == patch)
+            .map(|(old, _)| *old)
+            .collect();
+        if !same.is_empty() {
+            return Ok(same);
+        }
         for new in after.iter().filter(|new| !before.contains(new)) {
             if *new != record {
-                repeated.insert(patch_of(self.repo, *new)?);
+                if let Some(left) = left.get_mut(&patch_of(self.repo, *new)?) {
+                    *left = left.saturating_sub(1);
+                }
             }
         }
-        let patch = patch_of(self.repo, record)?;
-        let mut parts = Vec::new();
-        for old in gone {
-            let held = patch_of(self.repo, old)?;
-            if held == patch {
-                return Ok(vec![old]);
-            }
-            if !repeated.contains(&held) {
-                parts.push(old);
-            }
-        }
-        Ok(parts)
+        Ok(held
+            .into_iter()
+            .filter(|(_, change)| left[change] > 0)
+            .map(|(old, _)| old)
+            .collect())
     }
 
     /// The source of a recorded copy, with the proof that the Claim of its Task

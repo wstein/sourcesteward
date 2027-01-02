@@ -8897,3 +8897,58 @@ fn a_take_after_the_save_counts_for_votes_from_then_on() {
         "{shown}"
     );
 }
+
+/// cleo writes a change, reverts it and copies the same change from ada. A rebase of the whole
+/// Task, with or without a fixup into the copy, leaves no telling which of the two the copy was.
+#[test]
+fn equal_changes_in_one_task_cannot_be_told_apart() {
+    for melt in [false, true] {
+        let f = Fixture::saved();
+        let lines = with_shared_lines(&f);
+        let (_, ada) = started_by(&f, "ada");
+        change_line(&ada, &lines, 4, "ada");
+        f.run(&ada, "ada", &["commit", "-m", "ada"]);
+        let written = f.git(&ada, &["rev-parse", "HEAD"]);
+        saved_by(&f, "ada", &ada);
+        let (_, cleo) = started_by(&f, "cleo");
+        change_line(&cleo, &lines, 2, "cleo");
+        f.run(&cleo, "cleo", &["commit", "-m", "context"]);
+        let mut both = lines.clone();
+        both[2] = "cleo\n".into();
+        change_line(&cleo, &both, 4, "ada");
+        f.run(&cleo, "cleo", &["commit", "-m", "own"]);
+        change_line(&cleo, &both, 4, "line 4");
+        f.run(&cleo, "cleo", &["commit", "-m", "back"]);
+        f.git(&cleo, &["status", "--porcelain"]);
+        f.run(&cleo, "cleo", &["record", "copy", &written]);
+        if melt {
+            std::fs::write(cleo.join("extra.txt"), "extra\n").unwrap();
+            f.run(&cleo, "cleo", &["add", "--", "extra.txt"]);
+            f.run(&cleo, "cleo", &["commit", "-m", "extra"]);
+        }
+        let count = if melt { "HEAD~4" } else { "HEAD~3" };
+        let edit = if melt {
+            "sed -i '4s/^pick/fixup/'"
+        } else {
+            "true"
+        };
+        let rebased = Command::new("git")
+            .current_dir(&cleo)
+            .env("GIT_SEQUENCE_EDITOR", edit)
+            .env("GIT_COMMITTER_DATE", "2030-01-01T00:00:00Z")
+            .args(["rebase", "-q", "--force-rebase", "-i", count])
+            .output()
+            .unwrap();
+        assert!(rebased.status.success(), "{rebased:?}");
+        let copy = f.git(&cleo, &["rev-parse", "HEAD"]);
+        saved_by(&f, "cleo", &cleo);
+        let (_, ben) = started_by(&f, "ben");
+        change_line(&ben, &lines, 2, "cleo");
+        f.run(&ben, "ben", &["commit", "-m", "context"]);
+        f.git(&ben, &["status", "--porcelain"]);
+        f.run(&ben, "ben", &["record", "copy", &copy]);
+        let revision = saved_by(&f, "ben", &ben);
+        assert_contributor(&f, "ada", &revision);
+        assert_outsider(&f, &revision);
+    }
+}
