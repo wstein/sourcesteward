@@ -7470,3 +7470,202 @@ fn f10_new_finding_preserves_the_prior_confirmation() {
         "{clear:?}"
     );
 }
+
+#[test]
+fn f09b_confirmed_finding_cannot_be_withdrawn() {
+    let (f, id, next, _confirmed) = confirmed_finding("reviewer");
+    let before = f.git(&f.root, &["rev-parse", &f.review_ref()]);
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let rejected = f.stw(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "resolve",
+            &id,
+            "--withdrawn",
+            "--note",
+            "late withdrawal",
+            "--json",
+        ],
+    );
+    assert_eq!(rejected.status.code(), Some(2), "{rejected:?}");
+    assert!(
+        String::from_utf8_lossy(&rejected.stdout).contains("already confirmed"),
+        "{rejected:?}"
+    );
+    assert_eq!(f.git(&f.root, &["rev-parse", &f.review_ref()]), before);
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+    let mut forged = f.event(2);
+    let original = forged.id;
+    forged.id = stw::task_storage::Id([85; 13]);
+    forged.payload = stw::task_storage::ReviewPayload::WithdrawFinding {
+        finding: original,
+        reason: "forged".into(),
+    };
+    append_synthetic_review_event(&f, forged);
+    let result = f.stw(&f.root, "observer", &["review", "status", &next, "--json"]);
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stdout).contains("invalid finding withdrawal"),
+        "{result:?}"
+    );
+}
+
+fn reopened_confirmed_finding() -> (Fixture, String, String) {
+    let (f, finding, _, _) = confirmed_finding("reviewer-next");
+    reopen_review_task(&f);
+    std::fs::write(f.author.join("README.md"), "revised fix\n").unwrap();
+    f.git(&f.author, &["add", "--", "README.md"]);
+    f.git(&f.author, &["commit", "--amend", "--no-edit"]);
+    let revised_fix = f.git(&f.author, &["rev-parse", "HEAD"]);
+    let saved: serde_json::Value =
+        serde_json::from_str(&f.run(&f.author, "author", &["task", "finish", "--save", "--json"]))
+            .unwrap();
+    let revision = saved["result"].as_str().unwrap().to_owned();
+    f.run(
+        &f.root,
+        "author",
+        &["review", "address", &finding, "--commit", &revised_fix],
+    );
+    let status: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "observer",
+        &["review", "status", &revision, "--json"],
+    ))
+    .unwrap();
+    assert!(
+        status["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["id"] == finding && e["open"] == true),
+        "{status}"
+    );
+    f.run(
+        &f.root,
+        "reviewer-third",
+        &["review", "start", &revision, "--no-worktree"],
+    );
+    (f, finding, revision)
+}
+
+fn assert_confirmed_withdrawal_names_both_paths(f: &Fixture, finding: &str) {
+    let review = f.git(&f.root, &["rev-parse", &f.review_ref()]);
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let rejected = f.stw(
+        &f.root,
+        "reviewer",
+        &[
+            "review",
+            "resolve",
+            finding,
+            "--withdrawn",
+            "--note",
+            "no longer relevant",
+            "--json",
+        ],
+    );
+    assert_eq!(rejected.status.code(), Some(2), "{rejected:?}");
+    let text = String::from_utf8_lossy(&rejected.stdout);
+    assert!(
+        text.contains("new finding")
+            && text.contains("independent reviewer")
+            && text.contains("confirm"),
+        "{rejected:?}"
+    );
+    assert_eq!(f.git(&f.root, &["rev-parse", &f.review_ref()]), review);
+    assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
+}
+
+#[test]
+fn f09b_reopened_problem_can_be_reported_as_a_new_finding() {
+    let (f, finding, revision) = reopened_confirmed_finding();
+    assert_confirmed_withdrawal_names_both_paths(&f, &finding);
+    let added: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer-third",
+        &[
+            "review",
+            "comment",
+            "--blocking",
+            "Problem still present",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert_ne!(added["id"], finding);
+    let status: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "observer",
+        &["review", "status", &revision, "--json"],
+    ))
+    .unwrap();
+    assert!(
+        status["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["id"] == added["id"] && e["open"] == true),
+        "{status}"
+    );
+    let clear = f.stw(
+        &f.root,
+        "reviewer-third",
+        &["review", "finish", "--clear", "-m", "checked", "--json"],
+    );
+    assert_eq!(clear.status.code(), Some(2), "{clear:?}");
+}
+
+#[test]
+fn f09b_reopened_finding_can_be_confirmed_again() {
+    let (f, finding, revision) = reopened_confirmed_finding();
+    assert_confirmed_withdrawal_names_both_paths(&f, &finding);
+    let confirmed: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer-third",
+        &["review", "resolve", &finding, "--json"],
+    ))
+    .unwrap();
+    let status: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "observer",
+        &["review", "status", &revision, "--json"],
+    ))
+    .unwrap();
+    let events = status["events"].as_array().unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|e| e["id"] == finding && e["open"] == false),
+        "{status}"
+    );
+    assert!(
+        events.iter().any(|e| e["id"] == confirmed["id"]
+            && e["kind"] == "confirmation"
+            && e["actor"] == "reviewer-third"),
+        "{status}"
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e["kind"] == "confirmation" && e["finding"] == finding)
+            .count(),
+        2,
+        "{status}"
+    );
+    let vote: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer-third",
+        &[
+            "review",
+            "finish",
+            "--clear",
+            "-m",
+            "checked again",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(vote["clear"], true, "{vote}");
+}

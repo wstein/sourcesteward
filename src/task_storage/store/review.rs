@@ -956,6 +956,7 @@ fn history_with_state(
     let mut findings = std::collections::BTreeMap::new();
     let mut addresses = std::collections::BTreeMap::new();
     let mut withdrawn = BTreeSet::new();
+    let mut confirmed = BTreeSet::new();
     let mut votes = std::collections::BTreeMap::new();
     let mut withdrawn_votes = BTreeSet::new();
     let mut finished = BTreeSet::new();
@@ -1009,6 +1010,7 @@ fn history_with_state(
                     || event.revision != parent.revision
                     || event.number != parent.number
                     || event.actor != parent.actor
+                    || confirmed.contains(finding)
                     || !withdrawn.insert(*finding)
                 {
                     return Err(Error::repository("invalid finding withdrawal"));
@@ -1112,6 +1114,7 @@ fn history_with_state(
                 {
                     return Err(Error::repository("cannot verify finding confirmation"));
                 }
+                confirmed.insert(*finding);
             }
         }
     }
@@ -2668,6 +2671,9 @@ pub(crate) fn withdraw_finding(
         }
         if rows.iter().any(|row| matches!(row.payload, ReviewPayload::WithdrawFinding { finding, .. } if finding == parent.id)) {
             return Err(Error::preflight("finding is already withdrawn"));
+        }
+        if rows.iter().any(|row| matches!(row.payload, ReviewPayload::Confirmation { finding, .. } if finding == parent.id)) {
+            return Err(Error::preflight("finding is already confirmed and cannot be withdrawn; if the problem persists, add a new finding; if it no longer applies after reopening, address the current fix and ask an independent reviewer to confirm it on the new Revision"));
         }
         let revision = format!("{}/{}", key(parent.task), parent.number);
         let subject = subject(repo, &revision)?;
