@@ -2950,6 +2950,33 @@ fn reviewer_independence(
     }
 }
 
+/// The latest non-withdrawn vote of each reviewer on this exact saved occurrence.
+fn effective_votes<'a>(
+    rows: &'a [crate::task_storage::ReviewEvent],
+    saved: &Subject,
+) -> BTreeMap<&'a str, &'a crate::task_storage::ReviewEvent> {
+    use crate::task_storage::ReviewPayload;
+    let withdrawn: BTreeSet<_> = rows
+        .iter()
+        .filter_map(|row| match row.payload {
+            ReviewPayload::WithdrawVote { vote, .. } => Some(vote),
+            _ => None,
+        })
+        .collect();
+    let mut latest = BTreeMap::new();
+    for row in rows {
+        if row.occurrence == saved.occurrence
+            && matches!(row.payload, ReviewPayload::Vote { .. })
+            && !withdrawn.contains(&row.id)
+        {
+            if let Actor::Declared(voter) = &row.actor {
+                latest.insert(voter.as_str(), row);
+            }
+        }
+    }
+    latest
+}
+
 /// Votes below zero that other reviewers, not known to have contributed, still
 /// hold on this Revision.
 fn standing_objections(
@@ -2960,34 +2987,22 @@ fn standing_objections(
     actor: &str,
 ) -> Vec<String> {
     use crate::task_storage::ReviewPayload;
-    let mut latest = BTreeMap::new();
-    for row in rows {
-        let ReviewPayload::Vote {
-            value, independent, ..
-        } = row.payload
-        else {
-            continue;
-        };
-        if independent == Some(false)
-            || row.occurrence != saved.occurrence
-            || rows.iter().any(|other| {
-                matches!(other.payload, ReviewPayload::WithdrawVote { vote, .. } if vote == row.id)
-            })
-        {
-            continue;
-        }
-        if let Actor::Declared(voter) = &row.actor {
-            latest.insert(voter.as_str(), (value, row.id));
-        }
-    }
-    latest
+    effective_votes(rows, saved)
         .into_iter()
-        .filter(|(voter, (value, _))| {
-            *value < 0
-                && *voter != actor
-                // an objection from before a take stays one
+        .filter_map(|(voter, row)| {
+            let ReviewPayload::Vote {
+                value, independent, ..
+            } = row.payload
+            else {
+                return None;
+            };
+            (value < 0
+                && independent != Some(false)
+                && voter != actor
+                // An objection from before a take stays one.
                 && recorded_authors(repo, saved, state)
-                    .map_or(true, |authors| !authors.actors.contains(*voter))
+                    .map_or(true, |authors| !authors.actors.contains(voter)))
+            .then_some((voter, (value, row.id)))
         })
         .map(|(voter, (value, id))| {
             format!(
