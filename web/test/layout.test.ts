@@ -55,3 +55,12 @@ test("beside the railroad a phone gives the title a line of its own", () => {
     assert.ok(titleAlone(400, 178));
     assert.ok(!titleAlone(428, 178));
 });
+
+test("a count of a Record is shown whole or not at all", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../src/app.css", import.meta.url), "utf8");
+    // What does not fit the line wraps below it, out of sight, instead of being cut at its end.
+    assert.ok(css.includes("\n.records .record-second { flex-wrap: wrap; height: 1.5rem; align-content: flex-start; row-gap: 2rem; }\n"));
+    // The number of files gives way before the lines.
+    assert.ok(css.includes("\n.records .record-second > .record-files { order: 1; }\n"));
+});

@@ -673,6 +673,11 @@ button.side-repo-name[aria-pressed="true"] > span:first-child { font-weight: 700
 .record-first, .record-second { display: flex; align-items: center; gap: .5rem; min-width: 0; overflow: hidden; }
 .record-second { font-weight: 400; }
 .record-second > span:not(.copyable) { display: inline-flex; align-items: center; gap: .2rem; }
+/* A count is shown whole or not at all: what does not fit the line goes to a next one, which is not seen. The files
+   go first, the lines of code stay longer. */
+.records .record-second > .record-files { order: 1; }
+.records .record-second { flex-wrap: wrap; height: 1.5rem; align-content: flex-start; row-gap: 2rem; }
+@media (max-width: 360px) { .records .record-second { column-gap: 0; } .records .record-second > .record-files { margin-inline-end: .25rem; } .records .record-second > .record-lines { font-size: .8em; } }
 @media (max-width: 700px) {
     .records[data-two] .record-rows { grid-template-columns: var(--graph) minmax(0, 1fr) var(--col-task); }
     .records[data-two] .record-row > span.record-time, .records[data-two] .record-day > span:first-child, .records[data-two] .record-preview > span:first-child { display: none; }
