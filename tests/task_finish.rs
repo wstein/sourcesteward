@@ -2798,9 +2798,23 @@ fn task_watch_recovers_the_cursor_from_the_journal_if_the_state_file_is_lost() {
     let next = repo.run(&["task", "create", "new"]);
     std::fs::remove_file(repo.1.path().join("task-cursor/state.json")).unwrap();
     let events = repo.watch_tasks(&["--once"]);
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0]["kind"], "task-created");
-    assert_eq!(events[0]["details"]["task"], next);
+    // Nobody knows what was printed: the journalled step comes again, then the new one.
+    let steps: Vec<_> = events
+        .iter()
+        .map(|event| {
+            (
+                event["kind"].as_str().unwrap(),
+                event["details"]["task"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            ("task-created", first.as_str()),
+            ("task-created", next.as_str())
+        ]
+    );
     assert!(repo.watch_tasks(&["--once"]).is_empty());
 }
 
