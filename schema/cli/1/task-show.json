@@ -154,10 +154,8 @@
             },
             "work_items": {
               "items": {
+                "type": "object",
                 "properties": {
-                  "id": {
-                    "type": "string"
-                  },
                   "scope": {
                     "enum": [
                       "repository",
@@ -166,14 +164,52 @@
                   },
                   "scope_id": {
                     "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "work_item": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "title": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "read_version": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "current_version": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "changed": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
                   "scope",
                   "scope_id",
-                  "id"
+                  "id",
+                  "work_item",
+                  "title",
+                  "read_version",
+                  "current_version",
+                  "changed"
                 ],
-                "type": "object"
+                "additionalProperties": false
               },
               "type": [
                 "array",

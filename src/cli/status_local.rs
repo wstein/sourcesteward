@@ -241,6 +241,9 @@ pub(in crate::cli) fn describe(
     if unrecorded.is_some_and(|ids| !ids.is_empty()) {
         info.push("unrecorded commits".into());
     }
+    let linked = crate::task_storage::store::links::of_task(Some(view.state_tip), &task.id)
+        .unwrap_or_default();
+    info.extend(crate::task::links::notes(&linked));
     if json {
         let mut detail = row(task, observed.get(&task.id).copied());
         detail["head"] = json!(head.map(|id| id.to_string()));

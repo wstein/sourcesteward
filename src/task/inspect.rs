@@ -105,17 +105,11 @@ fn printable(value: &Value) -> String {
         .unwrap_or_else(|| "unknown".into())
 }
 
-/// One entry of a list of `task show`: an ID, or a work item with its scope.
+/// One entry of a list of `task show`: an ID, or a work item.
 fn item(value: &Value) -> String {
-    match value.as_str() {
-        Some(id) => escape_for_text(id),
-        None => format!(
-            "{} ({} {})",
-            printable(&value["id"]),
-            printable(&value["scope"]),
-            printable(&value["scope_id"])
-        ),
-    }
+    value
+        .as_str()
+        .map_or_else(|| crate::task::links::line(value), escape_for_text)
 }
 
 fn text(doc: &Value) -> String {

@@ -366,7 +366,17 @@ fn show_reads_scoped_work_items_without_inventing_names() {
     for item in items {
         assert_eq!(item["scope_id"].as_str().unwrap().len(), 21);
         assert_eq!(item["id"].as_str().unwrap().len(), 21);
-        assert_eq!(item.as_object().unwrap().len(), 3, "{item}");
+        assert_eq!(item.as_object().unwrap().len(), 8, "{item}");
+        // No item of these IDs is stored here: nothing else is claimed about them.
+        for key in [
+            "work_item",
+            "title",
+            "read_version",
+            "current_version",
+            "changed",
+        ] {
+            assert_eq!(item[key], Value::Null, "{item}");
+        }
     }
 }
 

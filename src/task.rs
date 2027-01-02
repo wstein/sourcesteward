@@ -3,11 +3,12 @@ pub(crate) mod changes;
 pub(crate) mod checkout;
 pub(crate) mod domain;
 pub(crate) mod inspect;
+pub(crate) mod links;
 pub(crate) mod revision;
 pub(crate) mod work;
 use crate::error::{Error, Result};
 use crate::status::escape_for_text;
-use crate::task_storage::{store, Entry, Lifecycle, Task};
+use crate::task_storage::{store, Entry, Id, Lifecycle, Scope, Task, WorkItemRef};
 use serde_json::json;
 
 #[derive(clap::Args)]
@@ -99,6 +100,29 @@ pub(crate) enum Action {
         #[arg(long)]
         json: bool,
     },
+    /// Link or unlink the work items of a Task.
+    Link {
+        #[command(subcommand)]
+        action: links::LinkAction,
+    },
+    /// Show the work items of a Task.
+    Links {
+        /// The full Task ID.
+        id: String,
+        /// Print a machine-readable result.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Change the title of a Task. Its ID, Records, Revisions and claim stay.
+    Set {
+        /// The full Task ID.
+        id: String,
+        #[arg(long)]
+        title: String,
+        /// Print a machine-readable result.
+        #[arg(long)]
+        json: bool,
+    },
     /// Plan a Task and print its ID.
     Create {
         /// Check out the Task immediately and claim it as the caller.
@@ -111,6 +135,9 @@ pub(crate) enum Action {
         /// Registered Stream name. Defaults to the repository's configured or only Stream.
         #[arg(long)]
         into: Option<String>,
+        /// A work item the Task works on, such as WI-0007; repeat for more.
+        #[arg(long, value_name = "WI")]
+        wi: Vec<String>,
     },
 }
 
@@ -119,6 +146,8 @@ pub(crate) fn run(action: Action) -> Result<u8> {
         Action::List { json } => return inspect::run(None, *json),
         Action::Show { id, json } => return inspect::run(Some(id), *json),
         Action::Land(args) => return land(args),
+        Action::Links { id, json } => return links::list(id, *json),
+        Action::Set { id, title, json } => return links::set(id, title, *json),
         _ => {}
     }
     if let Action::Finish {
@@ -162,6 +191,9 @@ pub(crate) fn run(action: Action) -> Result<u8> {
     if let Action::Reopen { id, dry_run, json } = &action {
         return reopen(id, *dry_run, *json);
     }
+    if let Action::Link { action } = action {
+        return links::link(action);
+    }
     let (command, json, result) = match action {
         Action::List { .. }
         | Action::Show { .. }
@@ -169,7 +201,10 @@ pub(crate) fn run(action: Action) -> Result<u8> {
         | Action::Save { .. }
         | Action::Finish { .. }
         | Action::Reopen { .. }
-        | Action::Take { .. } => {
+        | Action::Take { .. }
+        | Action::Link { .. }
+        | Action::Links { .. }
+        | Action::Set { .. } => {
             unreachable!()
         }
         Action::Start { id, json } => ("task start", json, store::start::start(&id)),
@@ -178,8 +213,10 @@ pub(crate) fn run(action: Action) -> Result<u8> {
             into,
             json,
             start,
+            wi,
         } => {
-            let planned = create(&title, into.as_deref());
+            let planned =
+                links::items(&wi).and_then(|items| create(&title, into.as_deref(), items));
             if !start {
                 if !json {
                     println!("{}", planned?);
@@ -202,12 +239,16 @@ pub(crate) fn run(action: Action) -> Result<u8> {
     };
     if !json {
         let started = result?;
+        for warning in &started.warnings {
+            eprintln!("warning: {}", crate::status::escape_for_text(warning));
+        }
         println!("{}  {}", started.id, started.worktree);
         return Ok(0);
     }
     report(
         command,
-        result.map(|s| json!({"id":s.id,"worktree":s.worktree,"base":s.base})),
+        result
+            .map(|s| json!({"id":s.id,"worktree":s.worktree,"base":s.base,"warnings":s.warnings})),
     )
 }
 
@@ -351,7 +392,7 @@ fn report(command: &str, result: Result<serde_json::Value>) -> Result<u8> {
     Ok(code)
 }
 
-fn create(input: &str, into: Option<&str>) -> Result<String> {
+fn create(input: &str, into: Option<&str>, items: Vec<Id>) -> Result<String> {
     let title = domain::title(input).map_err(Error::preflight)?;
     store::add_task(|id, state| {
         let streams = state
@@ -366,7 +407,13 @@ fn create(input: &str, into: Option<&str>) -> Result<String> {
             title: title.into(),
             lifecycle: Lifecycle::Open,
             target,
-            items: vec![],
+            items: items
+                .iter()
+                .map(|&item| WorkItemRef {
+                    scope: Scope::Repository(state.repository),
+                    item,
+                })
+                .collect(),
             base: None,
             records: None,
             predecessor: None,

@@ -2800,6 +2800,9 @@ Commands:
   reopen  Open a finished Task again for rework, in the checkout it was finished in
   land    Fast-forward the Stream of a finished and saved Task to its Records
   start   Claim a planned Task and check out its current Stream tip in a new detached worktree
+  link    Link or unlink the work items of a Task
+  links   Show the work items of a Task
+  set     Change the title of a Task. Its ID, Records, Revisions and claim stay
   create  Plan a Task and print its ID
   help    Print this message or the help of the given subcommand(s)
 
@@ -2993,6 +2996,118 @@ Options:
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
 
+## `stw task link`
+
+```text
+Link or unlink the work items of a Task
+
+Usage: stw task link <COMMAND>
+
+Commands:
+  add     Link a work item. Linking a started Task again reads the current version of the item anew
+  remove  Remove the link to one work item; other links stay
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw task link add`
+
+```text
+Link a work item. Linking a started Task again reads the current version of the item anew
+
+Usage: stw task link add [OPTIONS] --wi <WI> <ID>
+
+Arguments:
+  <ID>
+          The full Task ID
+
+Options:
+      --wi <WI>
+          The work item, such as WI-0007
+
+      --json
+          Print a machine-readable result
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw task link remove`
+
+```text
+Remove the link to one work item; other links stay
+
+Usage: stw task link remove [OPTIONS] --wi <WI> <ID>
+
+Arguments:
+  <ID>
+          The full Task ID
+
+Options:
+      --wi <WI>
+          The work item, such as WI-0007
+
+      --json
+          Print a machine-readable result
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw task links`
+
+```text
+Show the work items of a Task
+
+Usage: stw task links [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          The full Task ID
+
+Options:
+      --json
+          Print a machine-readable result
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw task set`
+
+```text
+Change the title of a Task. Its ID, Records, Revisions and claim stay
+
+Usage: stw task set [OPTIONS] --title <TITLE> <ID>
+
+Arguments:
+  <ID>
+          The full Task ID
+
+Options:
+      --title <TITLE>
+
+
+      --json
+          Print a machine-readable result
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
 ## `stw task create`
 
 ```text
@@ -3013,6 +3128,9 @@ Options:
 
       --into <INTO>
           Registered Stream name. Defaults to the repository's configured or only Stream
+
+      --wi <WI>
+          A work item the Task works on, such as WI-0007; repeat for more
 
   -h, --help
           Print help (see a summary with '-h')
