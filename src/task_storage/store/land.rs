@@ -1,6 +1,7 @@
 //! Land the saved Revision of a finished Task on its Stream, by fast-forward only.
 use super::*;
 use crate::task_storage::{Lifecycle, Task};
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// What an approval is asked for.
@@ -43,8 +44,186 @@ pub struct Outcome {
     pub records: Vec<String>,
 }
 
+/// Private, in the State. Written before the Stream moves: while the Task is open it says that a landing was begun,
+/// and once the Task is landed it is the evidence of it.
+#[derive(Serialize, Deserialize)]
+struct Landing {
+    version: u64,
+    task: String,
+    revision: u64,
+    occurrence: String,
+    branch: String,
+    old: String,
+    new: String,
+    records: Vec<String>,
+    votes: Vec<String>,
+    actor: String,
+    at: i64,
+}
+
+fn landing_path(id: &str) -> String {
+    format!("landing/{id}.json")
+}
+
+/// The metadata of one Task that a landing is decided on.
+type Subject = [Option<gix::ObjectId>; 4];
+
+fn subject(tree: &gix::Tree<'_>, id: &str) -> Result<Subject> {
+    let paths = [
+        format!("tasks/{}/{id}.cbor", &id[..2]),
+        format!("claims/{id}.json"),
+        format!("finished/{id}"),
+        format!("revisions/{id}"),
+    ];
+    let mut found = [None; 4];
+    for (slot, path) in found.iter_mut().zip(paths) {
+        let entry = tree.lookup_entry_by_path(path.as_str()).map_err(refusal)?;
+        *slot = entry.map(|entry| entry.object_id());
+    }
+    Ok(found)
+}
+
+fn state_tree(repo: &gix::Repository) -> Result<(gix::ObjectId, gix::Tree<'_>)> {
+    let state = snapshot(repo)
+        .map_err(refusal)?
+        .ok_or_else(|| Error::preflight("run stw init first"))?;
+    let tree = repo
+        .find_commit(state)
+        .map_err(refusal)?
+        .tree()
+        .map_err(refusal)?;
+    Ok((state, tree))
+}
+
+/// A file to write, or to remove.
+type Write = (String, Option<Vec<u8>>);
+
+/// Commit what `plan` answers for the current State; asked again when another writer was faster. Nothing to write
+/// ends it.
+fn edit_state(
+    repo: &gix::Repository,
+    message: &str,
+    plan: impl Fn(&gix::Tree<'_>) -> Result<Vec<Write>>,
+) -> Result<()> {
+    for attempt in 0..32 {
+        let (old, tree) = state_tree(repo)?;
+        let writes = plan(&tree)?;
+        if writes.is_empty() {
+            return Ok(());
+        }
+        let (name, email) = crate::replay::configured_user(repo)
+            .ok_or_else(|| Error::preflight("configure Git user.name and user.email"))?;
+        let signature = gix::actor::Signature {
+            name,
+            email,
+            time: gix::date::Time::now_local_or_utc(),
+        };
+        let mut time = Default::default();
+        let actor = signature.to_ref(&mut time);
+        let mut edit = tree.edit().map_err(failure)?;
+        for (path, bytes) in writes {
+            match bytes {
+                Some(bytes) => {
+                    let blob = repo.write_blob(bytes).map_err(failure)?;
+                    edit.upsert(path.as_str(), EntryKind::Blob, blob)
+                        .map_err(failure)?;
+                }
+                None => {
+                    edit.remove(path.as_str()).map_err(failure)?;
+                }
+            }
+        }
+        let tree = edit.write().map_err(failure)?;
+        let commit = repo
+            .new_commit_as(actor, actor, message, tree, [old])
+            .map_err(failure)?;
+        let previous = PreviousValue::MustExistAndMatch(old.into());
+        match repo.reference(STATE, commit.id, previous, message) {
+            Ok(_) => return Ok(()),
+            Err(_)
+                if snapshot(repo).map_err(failure)? != Some(old)
+                    || repo.common_dir().join(format!("{STATE}.lock")).exists() => {}
+            Err(error) => return Err(failure(error)),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2 + attempt));
+    }
+    Err(contention(repo))
+}
+
+fn begun(tree: &gix::Tree<'_>, id: &str) -> Result<Option<Landing>> {
+    let path = landing_path(id);
+    if tree
+        .lookup_entry_by_path(path.as_str())
+        .map_err(refusal)?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let landing: Landing =
+        serde_json::from_slice(&blob(tree, &path).map_err(refusal)?).map_err(refusal)?;
+    if landing.version != 1 || landing.task != id {
+        return Err(Error::preflight("unsupported landing record"));
+    }
+    Ok(Some(landing))
+}
+
+/// Remove the record of a landing that did not move the Stream.
+fn drop_plan(repo: &gix::Repository, id: &str) -> Result<()> {
+    edit_state(repo, &format!("Drop landing of Task {id}"), |tree| {
+        let open = stored_task(tree, id)?.lifecycle == Lifecycle::Open;
+        Ok(match begun(tree, id)? {
+            Some(_) if open => vec![(landing_path(id), None)],
+            _ => vec![],
+        })
+    })
+}
+
+/// Close the Task whose Records are on the Stream. Every confirmed landing passes here, so what follows a landing
+/// belongs after this.
+fn conclude(repo: &gix::Repository, id: &str) -> Result<()> {
+    edit_state(repo, &format!("Land Task {id}"), |tree| {
+        let mut task = stored_task(tree, id)?;
+        if task.lifecycle == Lifecycle::Landed {
+            return Ok(vec![]);
+        }
+        let landing = begun(tree, id)?
+            .ok_or_else(|| Error::repository("the record of the landing disappeared"))?;
+        let records: Vec<String> = task.records.iter().flatten().map(|r| r.hex()).collect();
+        if task.lifecycle != Lifecycle::Open || records != landing.records {
+            return Err(Error::repository(format!(
+                "Task {id} changed although its Records are on {}",
+                landing.branch
+            )));
+        }
+        task.lifecycle = Lifecycle::Landed;
+        let path = format!("tasks/{}/{id}.cbor", &id[..2]);
+        Ok(vec![(
+            path,
+            Some(Entry::Task(task).bytes().map_err(refusal)?),
+        )])
+    })
+}
+
+/// One landing of a Task at a time. The lock goes with its process; the file stays.
+fn task_lock(repo: &gix::Repository, id: &str) -> Result<std::fs::File> {
+    let path = repo.common_dir().join(format!("stw-land-{id}.flock"));
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)?;
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(std::fs::TryLockError::WouldBlock) => Err(Error::preflight(format!(
+            "Task {id} is being landed by another process; wait for it and look again"
+        ))),
+        Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
 /// Everything a landing was decided on.
 struct Plan {
+    subject: Subject,
     outcome: Outcome,
     approval: Approval,
     /// The checkout of the Stream's branch, when there is one.
@@ -166,14 +345,7 @@ fn plan(repo: &gix::Repository, id: &str, approve: Approve<'_>) -> Result<Plan> 
     // The record of the landing is written with it.
     crate::replay::configured_user(repo)
         .ok_or_else(|| Error::preflight("configure Git user.name and user.email"))?;
-    let state = snapshot(repo)
-        .map_err(refusal)?
-        .ok_or_else(|| Error::preflight("run stw init first"))?;
-    let tree = repo
-        .find_commit(state)
-        .map_err(refusal)?
-        .tree()
-        .map_err(refusal)?;
+    let (state, tree) = state_tree(repo)?;
     let task = stored_task(&tree, id)?;
     match task.lifecycle {
         Lifecycle::Open => {}
@@ -276,17 +448,36 @@ fn plan(repo: &gix::Repository, id: &str, approve: Approve<'_>) -> Result<Plan> 
         },
         approval,
         checkout,
+        subject: subject(&tree, id)?,
     })
 }
 
+/// The files between `old` and `new` that differ from `HEAD` in the checkout `dir`, quoted for a shell.
+fn changed_here(
+    repo: &gix::Repository,
+    dir: &Path,
+    old: gix::ObjectId,
+    new: gix::ObjectId,
+) -> Result<Vec<String>> {
+    let touched = crate::sync::fast_forward::changed_paths(repo, old, new).map_err(failure)?;
+    let there = crate::repo::open(dir).map_err(refusal)?;
+    let dirty = crate::status::changes_opts(&there, false, true).map_err(failure)?;
+    Ok(touched
+        .iter()
+        .filter(|path| dirty.paths.contains(*path))
+        .map(|path| quoted(&path.to_string()))
+        .collect())
+}
+
 /// Fast-forward the Stream from exactly the old tip, with its checkout when it has one.
-fn move_stream(repo: &gix::Repository, plan: &Plan) -> Result<()> {
+fn move_stream(repo: &gix::Repository, plan: &Plan) -> std::result::Result<(), String> {
     let branch = plan.outcome.branch.as_str();
-    let old = commit_id(&plan.outcome.old)?;
-    let new = commit_id(&plan.outcome.new)?;
-    let moved = match &plan.checkout {
+    let text = |error: Error| error.to_string();
+    let old = commit_id(&plan.outcome.old).map_err(text)?;
+    let new = commit_id(&plan.outcome.new).map_err(text)?;
+    match &plan.checkout {
         Some(dir) => {
-            let there = crate::repo::open(dir).map_err(refusal)?;
+            let there = crate::repo::open(dir).map_err(|e| e.to_string())?;
             crate::sync::fast_forward::fast_forward_with(
                 &there,
                 new,
@@ -320,12 +511,52 @@ fn move_stream(repo: &gix::Repository, plan: &Plan) -> Result<()> {
                 );
             })
             .map_err(|e| e.to_string()),
+    }
+}
+
+/// A move that reports a failure says nothing about the Stream, so the caller reads it again: `now` is its tip. Only
+/// a Stream that is read and does not have the Records proves that nothing was landed and lets the record of the
+/// landing go. Otherwise the record stays, and the next landing of the Task finds out.
+fn failed_move(
+    repo: &gix::Repository,
+    plan: &Plan,
+    now: Option<gix::ObjectId>,
+    why: &str,
+) -> Error {
+    let (id, branch) = (&plan.outcome.task, &plan.outcome.branch);
+    let again = format!("run stw task land {id} again");
+    let read = || -> Result<(gix::ObjectId, gix::ObjectId, bool)> {
+        let (old, new) = (commit_id(&plan.outcome.old)?, commit_id(&plan.outcome.new)?);
+        let tip = now.ok_or_else(|| Error::repository("the Stream cannot be read"))?;
+        let has = crate::repo::is_ancestor(repo, new, tip).map_err(refusal)?;
+        Ok((old, new, has))
     };
-    match moved {
-        Ok(()) => Ok(()),
-        Err(why) => Err(Error::preflight(format!(
-            "{branch} did not move, nothing was landed: {why}"
-        ))),
+    match read() {
+        Ok((old, new, false)) => {
+            if let Err(error) = drop_plan(repo, id) {
+                return error;
+            }
+            let changed = plan.checkout.as_deref().map_or(String::new(), |dir| {
+                let paths = changed_here(repo, dir, old, new).unwrap_or_default();
+                if paths.is_empty() {
+                    return String::new();
+                }
+                let at = quoted(&dir.to_string_lossy());
+                format!(
+                    "; files of the Records are already changed in {at}: {}; look with git -C {at} status",
+                    paths.join(" ")
+                )
+            });
+            Error::preflight(format!(
+                "{branch} did not take the Records, nothing was landed: {why}{changed}"
+            ))
+        }
+        Ok((_, _, true)) => Error::repository(format!(
+            "{branch} has the Records of Task {id}, although moving it failed: {why}; {again} to conclude the landing"
+        )),
+        Err(error) => Error::repository(format!(
+            "it is unknown whether {branch} has the Records of Task {id}: {error}; {why}; {again} to find out"
+        )),
     }
 }
 
@@ -350,10 +581,100 @@ pub fn land_with(
     }
     save::path_id(id)?;
     let repo = open_in(dir)?;
-    let plan = plan(&repo, id, approve)?;
     if options.dry_run {
-        return Ok(plan.outcome);
+        return Ok(plan(&repo, id, approve)?.outcome);
     }
-    move_stream(&repo, &plan)?;
+    let _only = task_lock(&repo, id)?;
+    // A record left by a landing that did not move the Stream has no effect and is replaced.
+    drop_plan(&repo, id)?;
+    let plan = plan(&repo, id, approve)?;
+    begin(&repo, actor, &plan)?;
+    if let Err(why) = move_stream(&repo, &plan) {
+        let now = crate::repo::resolve(&repo, &plan.outcome.branch);
+        return Err(failed_move(&repo, &plan, now, &why));
+    }
+    crate::journal::kill_point("land-after-move");
+    conclude(&repo, id)?;
     Ok(plan.outcome)
+}
+
+/// Write down what is about to be landed, if the Task is still what was checked.
+fn begin(repo: &gix::Repository, actor: &str, plan: &Plan) -> Result<()> {
+    let outcome = &plan.outcome;
+    let id = outcome.task.as_str();
+    let (_, tree) = state_tree(repo)?;
+    let occurrence = save::last_saved(&tree, id, stored_task(&tree, id)?.id)?
+        .ok_or_else(|| Error::preflight("the saved Revision disappeared"))?
+        .occurrence;
+    let record = serde_json::to_vec(&Landing {
+        version: 1,
+        task: id.to_owned(),
+        revision: outcome.revision,
+        occurrence: key(occurrence),
+        branch: outcome.branch.clone(),
+        old: outcome.old.clone(),
+        new: outcome.new.clone(),
+        records: outcome.records.clone(),
+        votes: plan.approval.votes.clone(),
+        actor: actor.to_owned(),
+        at: gix::date::Time::now_local_or_utc().seconds,
+    })
+    .map_err(failure)?;
+    edit_state(repo, &format!("Plan landing of Task {id}"), |tree| {
+        if subject(tree, id)? != plan.subject {
+            return Err(Error::preflight(format!(
+                "Task {id} changed while landing; nothing was landed"
+            )));
+        }
+        Ok(vec![(landing_path(id), Some(record.clone()))])
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No State exists here: dropping the record of the landing would fail and show in the message.
+    #[test]
+    fn a_failed_move_keeps_the_record_unless_the_stream_is_read_without_the_records() {
+        let temp = tempfile::tempdir().unwrap();
+        gix::init(temp.path()).unwrap();
+        let repo = crate::repo::open_original_objects(temp.path()).unwrap();
+        let tree = repo
+            .write_object(gix::objs::Tree::empty())
+            .unwrap()
+            .detach();
+        let commit = |message: &str, parents: &[gix::ObjectId]| {
+            let signature = gix::actor::SignatureRef {
+                name: "Example".into(),
+                email: "example@example.test".into(),
+                time: "0 +0000",
+            };
+            repo.new_commit_as(signature, signature, message, tree, parents.iter().copied())
+                .unwrap()
+                .id
+        };
+        let old = commit("old", &[]);
+        let new = commit("new", &[old]);
+        let plan = Plan {
+            subject: [None; 4],
+            outcome: Outcome {
+                task: "0".repeat(21),
+                revision: 1,
+                branch: "refs/heads/main".into(),
+                old: old.to_string(),
+                new: new.to_string(),
+                records: vec![new.to_string()],
+            },
+            approval: Approval {
+                votes: Vec::new(),
+                review: None,
+            },
+            checkout: None,
+        };
+        let said =
+            |now| failed_move(&repo, &plan, now, "the ref could not be put back").to_string();
+        assert!(said(Some(new)).contains("has the Records of Task"));
+        assert!(said(None).contains("it is unknown whether"));
+    }
 }

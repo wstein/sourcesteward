@@ -11,6 +11,7 @@ struct Repo(PathBuf, tempfile::TempDir);
 struct Done {
     id: String,
     head: String,
+    worktree: PathBuf,
 }
 
 fn git_in(dir: &Path, args: &[&str]) -> String {
@@ -73,7 +74,7 @@ impl Repo {
         let (id, worktree) = self.start(file);
         let head = self.commit(&worktree, file);
         self.run(&worktree, &["task", "finish", "--save"]);
-        Done { id, head }
+        Done { id, head, worktree }
     }
 
     fn land(&self, id: &str, options: &Options) -> Result<Outcome, Error> {
@@ -288,6 +289,51 @@ fn of_two_landings_on_the_same_base_one_wins() {
 }
 
 #[test]
+fn a_landed_task_keeps_its_evidence_in_the_state() {
+    let r = Repo::new();
+    let base = r.main();
+    let done = r.done("one");
+    r.land(&done.id, &Options::default()).unwrap();
+    let shown = r.run(&r.0, &["task", "show", &done.id, "--json"]);
+    assert!(shown.contains("\"landed\""), "{shown}");
+    let record = r.git(&[
+        "show",
+        &format!("refs/stw/v2/state:landing/{}.json", done.id),
+    ]);
+    let record: serde_json::Value = serde_json::from_str(&record).unwrap();
+    assert_eq!(record["actor"], "lander");
+    assert_eq!(record["old"], base.as_str());
+    assert_eq!(record["new"], done.head.as_str());
+    assert_eq!(record["votes"][0], format!("test-{}-1", done.id));
+    assert!(refusal(r.land(&done.id, &Options::default())).contains("already landed"));
+    assert!(refusal(r.preview(&done.id)).contains("already landed"));
+}
+
+#[test]
+fn a_refused_landing_leaves_no_record_behind() {
+    let r = Repo::new();
+    let done = r.done("one");
+    let first = std::sync::atomic::AtomicBool::new(true);
+    // The Stream moves after the conditions were read.
+    let approve = |request: &Request| {
+        if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            r.git(&["commit", "--allow-empty", "-m", "other"]);
+        }
+        approved(request)
+    };
+    let message = refusal(land_with(
+        &r.0,
+        "lander",
+        &done.id,
+        &Options::default(),
+        &approve,
+    ));
+    assert!(message.contains("nothing was landed"), "{message}");
+    let tree = r.git(&["ls-tree", "-r", "--name-only", "refs/stw/v2/state"]);
+    assert!(!tree.contains("landing/"), "{tree}");
+}
+
+#[test]
 fn a_missing_identity_is_named_before_anything_runs() {
     let r = Repo::new();
     let done = r.done("one");
@@ -326,4 +372,37 @@ fn a_rebase_or_bisect_of_the_stream_blocks_the_landing() {
         let message = refusal(r.preview(&done.id));
         assert!(message.contains("rebase or bisect"), "{file}: {message}");
     }
+}
+
+#[test]
+fn a_move_that_was_taken_back_lands_nothing_and_frees_the_task() {
+    let r = Repo::new();
+    let base = r.main();
+    let done = r.done("one");
+    r.git(&["config", "filter.bad.smudge", "false"]);
+    r.git(&["config", "filter.bad.required", "true"]);
+    let approve = |request: &Request| {
+        std::fs::write(r.0.join(".git/info/attributes"), "one filter=bad\n").unwrap();
+        approved(request)
+    };
+    let options = Options::default();
+    let message = refusal(land_with(&r.0, "lander", &done.id, &options, &approve));
+    assert!(message.contains("nothing was landed"), "{message}");
+    assert_eq!(r.main(), base);
+    r.run(&r.0, &["task", "save", &done.id]);
+}
+
+#[test]
+fn a_task_changed_between_the_conditions_and_the_record_is_not_landed() {
+    let r = Repo::new();
+    let base = r.main();
+    let done = r.done("one");
+    let approve = |request: &Request| {
+        r.run(&done.worktree, &["task", "reopen", &request.task]);
+        approved(request)
+    };
+    let options = Options::default();
+    let message = refusal(land_with(&r.0, "lander", &done.id, &options, &approve));
+    assert!(message.contains("changed while landing"), "{message}");
+    assert_eq!(r.main(), base);
 }
