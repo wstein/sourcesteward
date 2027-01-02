@@ -282,3 +282,12 @@ fn the_readme_describes_reviewed_task_landing_as_available() {
     assert!(!planned.contains("Review a Revision"), "{planned}");
     assert!(planned.contains("Topic"), "{planned}");
 }
+
+#[test]
+fn development_describes_reviewed_task_landing_as_available() {
+    let text = fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/development.md")).unwrap();
+    let intro = text.split("See the [command reference]").next().unwrap();
+    assert!(!intro.contains("planned review"));
+    assert!(!intro.contains("refuses every"));
+    assert!(intro.contains("effective independent review"), "{intro}");
+}

@@ -4,8 +4,8 @@
 
 There is no recommended public release. Build [for evaluation](https://github.com/wstein/sourcesteward#installation)
 in disposable repositories only. The [working model](working-model.md#tasks-on-main)
-separates the Task commands on `main` from planned review. `stw task land` exists and refuses every
-Task until a Revision can be approved by review.
+describes Tasks on `main`, including review of saved Revisions. `stw task land` requires an
+effective independent review of the saved Revision before it lands the Task.
 
 See the [command reference](https://wstein.github.io/sourcesteward/reference/) for public commands
 and flags. Generate a local copy from the repository root; the site build generates its own copy.
