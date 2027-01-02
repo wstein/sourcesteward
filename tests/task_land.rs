@@ -2021,3 +2021,88 @@ fn a_take_between_the_conditions_and_the_record_stops_the_landing() {
     assert!(message.contains("changed while landing"), "{message}");
     assert_eq!(r.main(), base);
 }
+
+fn foreign_origin_task(r: &Repo) -> (Done, String) {
+    r.git(&["checkout", "-q", "--detach"]);
+    std::fs::write(r.0.join("foreign"), "foreign\n").unwrap();
+    r.git(&["add", "foreign"]);
+    r.git(&["commit", "-qm", "foreign"]);
+    let source = r.git(&["rev-parse", "HEAD"]);
+    r.git(&["checkout", "-q", "main"]);
+    let (id, worktree) = r.start("copy foreign content");
+    r.run(&worktree, &["record", "copy", &source]);
+    let head = git_in(&worktree, &["rev-parse", "HEAD"]);
+    r.run(&worktree, &["task", "finish", "--save"]);
+    (Done { id, head, worktree }, source)
+}
+
+fn confirmed_clear(r: &Repo, revision: &str, source: &str) -> String {
+    r.review_start("reviewer", revision);
+    let vote = r.json_as("reviewer", &[
+        "review", "finish", "--revision", revision, "--clear",
+        "--confirm-foreign-origin", source, "-m", "Checked source and authorship", "--json",
+    ]);
+    assert_eq!(vote["independent"], true, "{vote}");
+    vote["id"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn a_foreign_origin_lands_only_with_the_effective_votes_own_confirmation() {
+    for mode in ["land", "withdraw", "replace"] {
+        let r = Repo::new();
+        let (done, source) = foreign_origin_task(&r);
+        let revision = format!("{}/1", done.id);
+        r.vote("unconfirmed", &revision, "+2");
+        r.gate_refusal(&done, "independence cannot be established");
+        let vote = confirmed_clear(&r, &revision, &source);
+        let repo = stw::repo::open(&r.0).unwrap();
+        for reference in [&done.id, &revision] {
+            let check = stw::task_storage::check_review(&repo, reference);
+            assert!(check.approved, "{mode}: {check:?}");
+            assert_eq!(check.votes, vec![vote.clone()]);
+        }
+        r.run(&r.0, &["task", "land", &done.id, "--dry-run"]);
+        match mode {
+            "land" => {
+                r.run(&r.0, &["task", "land", &done.id]);
+                assert_eq!(r.main(), done.head);
+            }
+            "withdraw" => {
+                r.json_as("reviewer", &["review", "withdraw", &vote, "-m", "Withdrawn", "--json"]);
+                assert!(!stw::task_storage::check_review(&repo, &done.id).approved);
+                r.gate_refusal(&done, "independence cannot be established");
+            }
+            "replace" => {
+                r.vote("reviewer", &revision, "+2");
+                assert!(!stw::task_storage::check_review(&repo, &done.id).approved);
+                r.gate_refusal(&done, "independence cannot be established");
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[test]
+fn resolving_a_finding_with_foreign_origin_evidence_does_not_approve_landing() {
+    let r = Repo::new();
+    let (mut done, source) = foreign_origin_task(&r);
+    let revision = format!("{}/1", done.id);
+    r.review_start("reviewer", &revision);
+    let finding = r.json_as("reviewer", &["review", "comment", "--blocking", "Correct content", "--json"]);
+    let finding = finding["id"].as_str().unwrap();
+    r.json_as("reviewer", &["review", "finish", "--revision", &revision, "--changes", "-m", "Fix content", "--json"]);
+    r.run(&r.0, &["task", "reopen", &done.id]);
+    done.head = r.commit(&done.worktree, "fix");
+    r.run(&done.worktree, &["review", "address", finding, "--commit", "HEAD"]);
+    r.run(&done.worktree, &["task", "finish", "--save"]);
+    let revision = format!("{}/2", done.id);
+    r.review_start("reviewer", &revision);
+    r.json_as("reviewer", &["review", "resolve", finding, "--confirm-foreign-origin", &source, "--note", "Checked source and fix", "--json"]);
+    let vote = r.json_as("reviewer", &["review", "finish", "--revision", &revision, "--clear", "-m", "Reviewed", "--json"]);
+    assert!(vote["independent"].is_null(), "{vote}");
+    let repo = stw::repo::open(&r.0).unwrap();
+    let check = stw::task_storage::check_review(&repo, &revision);
+    assert!(!check.approved, "{check:?}");
+    assert!(!check.missing.iter().any(|missing| matches!(missing, stw::task_storage::ReviewRequirement::OpenBlocker { .. })), "{check:?}");
+    r.gate_refusal(&done, "independence cannot be established");
+}
