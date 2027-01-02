@@ -294,8 +294,30 @@ fn task_names(repo: &gix::Repository) -> Result<Vec<String>> {
     let refs = repo.references().map_err(failure)?;
     let mut names = Vec::new();
     for reference in refs.prefixed(prefix.as_str()).map_err(failure)? {
-        let reference = reference.map_err(failure)?;
-        let name = reference.name().as_bstr().to_string();
+        let name = match reference {
+            Ok(reference) => reference.name().as_bstr().to_string(),
+            Err(error) => {
+                let Some(decoded) =
+                    error.downcast_any_ref::<gix::refs::file::find::ReferenceDecode>()
+                else {
+                    return Err(failure(error));
+                };
+                let mut root = std::path::PathBuf::new();
+                if let Some(namespace) = &repo.refs.namespace {
+                    root.push(namespace.to_path().map_err(failure)?);
+                }
+                root.push(PRIVATE_REVIEW);
+                let task = decoded
+                    .relative_path
+                    .strip_prefix(root)
+                    .map_err(|_| Error::repository("invalid private review ref"))?;
+                let task = (task.components().count() == 1)
+                    .then(|| task.to_str())
+                    .flatten()
+                    .ok_or_else(|| Error::repository("invalid private review ref"))?;
+                format!("{prefix}{task}")
+            }
+        };
         let task = name
             .strip_prefix(&prefix)
             .ok_or_else(|| Error::repository("invalid private review ref"))?;

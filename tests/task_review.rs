@@ -6456,3 +6456,125 @@ fn f06b_unreadable_commit_is_not_used_as_a_fix() {
     assert_eq!(f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]), state);
     assert_eq!(f.git(&f.root, &["rev-parse", &f.review_ref()]), review);
 }
+#[test]
+fn private_review_empty_other_ref_allows_full_id_but_refuses_prefix() {
+    let (f, second) = two_saved_review_tasks();
+    let first_task = f.revision.split('/').next().unwrap();
+    f.run(
+        &f.root,
+        "reviewer-a",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    f.run(
+        &f.root,
+        "reviewer-b",
+        &["review", "start", &second, "--no-worktree"],
+    );
+    let finding: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer-b",
+        &[
+            "review",
+            "comment",
+            "--revision",
+            &second,
+            "finding",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    let id = finding["id"].as_str().unwrap();
+    let first = f
+        .root
+        .join(".git/refs/stw/v2/private-review")
+        .join(first_task);
+    std::fs::write(&first, "").unwrap();
+    let result = f.stw(
+        &f.root,
+        "author",
+        &["review", "comment", "--reply-to", id, "reply", "--json"],
+    );
+    assert!(result.status.success(), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains(first_task),
+        "{result:?}"
+    );
+    let prefix = f.stw(
+        &f.root,
+        "author",
+        &[
+            "review",
+            "comment",
+            "--reply-to",
+            &id[..4],
+            "prefix",
+            "--json",
+        ],
+    );
+    assert!(!prefix.status.success(), "{prefix:?}");
+    let text = String::from_utf8_lossy(&prefix.stdout);
+    assert!(
+        text.contains(first_task) && text.contains("full ID"),
+        "{prefix:?}"
+    );
+    let absent = f.stw(
+        &f.root,
+        "author",
+        &[
+            "review",
+            "comment",
+            "--reply-to",
+            "GGGGGGGGGGGGGGGGGGGGG",
+            "missing",
+            "--json",
+        ],
+    );
+    assert!(!absent.status.success(), "{absent:?}");
+    assert!(
+        String::from_utf8_lossy(&absent.stdout).contains(first_task),
+        "{absent:?}"
+    );
+    let scoped = f.stw(
+        &f.root,
+        "author",
+        &[
+            "review",
+            "comment",
+            "--revision",
+            &second,
+            "--reply-to",
+            &id[..4],
+            "scoped",
+            "--json",
+        ],
+    );
+    assert!(scoped.status.success(), "{scoped:?}");
+    std::fs::write(&first, "not-a-ref\n").unwrap();
+    let corrupt = f.stw(
+        &f.root,
+        "author",
+        &["review", "comment", "--reply-to", id, "reply", "--json"],
+    );
+    assert!(corrupt.status.success(), "{corrupt:?}");
+    assert!(
+        String::from_utf8_lossy(&corrupt.stderr).contains(first_task),
+        "{corrupt:?}"
+    );
+    #[cfg(unix)]
+    {
+        use stw::git_runner::{BranchRef, GitError, Hex40, Op, RemoteName, Runner};
+        let main = f.git(&f.root, &["rev-parse", "refs/heads/main"]);
+        let (path, marker) = fake_delegating_git(&f, 0);
+        let runner = Runner::from_env(vec![("PATH".into(), path)]);
+        let result = runner.run(
+            &f.root,
+            Op::PushFastForward {
+                remote: RemoteName::parse("origin").unwrap(),
+                branch: BranchRef::parse("refs/heads/main").unwrap(),
+                new: Hex40::parse(&main).unwrap(),
+            },
+        );
+        assert!(matches!(result, Err(GitError::Repo(_))), "{result:?}");
+        assert!(!marker.exists(), "unreadable private ref reached transport");
+    }
+}
