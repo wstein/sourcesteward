@@ -61,10 +61,49 @@ pub(crate) fn between(
         .index_or_empty()
         .map_err(|why| Error::repository(why.to_string()))?;
     let mut disk = Disk::new(repo, top)?;
+    let mut changed = Vec::new();
     for path in candidates(repo, deadline)? {
-        if disk.same(head, &path)? {
-            continue;
+        if !disk.same(head, &path)? {
+            changed.push(path);
         }
+    }
+    // A rename stays one while its source is gone and its destination is there, edited or not. Else its two paths
+    // are compared on their own, so that no stale rename consumes a source that is back.
+    let mut split = Vec::new();
+    for entry in found.values() {
+        let Some(old) = &entry.old_path else {
+            continue;
+        };
+        let back = changed.contains(old) && disk.kind(old, entry.old)?.is_some();
+        let gone = changed.contains(&entry.path) && disk.kind(&entry.path, entry.old)?.is_none();
+        if back || gone {
+            split.push(entry.path.clone());
+        }
+    }
+    for path in split {
+        let Some(entry) = found.remove(&path) else {
+            continue;
+        };
+        let Some(old_path) = entry.old_path else {
+            continue;
+        };
+        for (path, old, new) in [(old_path, entry.old, New::Gone), (path, None, entry.new)] {
+            found.insert(
+                path.clone(),
+                Entry {
+                    path,
+                    old_path: None,
+                    similarity: None,
+                    old,
+                    new,
+                    committed: true,
+                    unsaved: false,
+                    untracked: false,
+                },
+            );
+        }
+    }
+    for path in changed {
         let present = disk.kind(&path, tree_entry(head, &path)?)?;
         let untracked = index.entry_by_path(path.as_bstr()).is_none()
             && head.lookup_entry(path.split_str("/"))?.is_none();
@@ -99,6 +138,53 @@ pub(crate) fn between(
     Ok(entries)
 }
 
+fn unpaired(files: Vec<FileChange>) -> Vec<Entry> {
+    files
+        .into_iter()
+        .map(|file| Entry {
+            path: file.path,
+            old_path: None,
+            similarity: None,
+            old: file.old,
+            new: file
+                .new
+                .map_or(New::Gone, |(kind, id)| New::Object(kind, id)),
+            committed: true,
+            unsaved: false,
+            untracked: false,
+        })
+        .collect()
+}
+
+/// A path as a message names it: quoted as in the header of a patch when it holds bytes a terminal would act on.
+pub(crate) fn quoted(path: &BString) -> String {
+    String::from_utf8_lossy(&crate::patch_id::quote_path(b"", path.as_bstr())).into_owned()
+}
+
+/// Folders of the checkout that are repositories of their own and no submodule of `head`: none of their files is
+/// compared.
+pub(crate) fn nested(
+    repo: &gix::Repository,
+    head: &gix::Tree<'_>,
+    top: &Path,
+    deadline: Instant,
+) -> Result<Vec<BString>> {
+    let mut found = Vec::new();
+    for mut path in candidates(repo, deadline)? {
+        if path.last() == Some(&b'/') {
+            path.pop();
+        }
+        let folder = found_on_disk(top, &path)?.is_some_and(|meta| meta.is_dir());
+        if folder
+            && place(top, &path)?.join(".git").exists()
+            && !matches!(tree_entry(head, &path)?, Some((EntryKind::Commit, _)))
+        {
+            found.push(path);
+        }
+    }
+    Ok(found)
+}
+
 /// The committed difference with renames paired; beyond the limits each path stands alone.
 fn committed(repo: &gix::Repository, files: Vec<FileChange>) -> Result<Vec<Entry>> {
     let small = |side: &Stored| {
@@ -119,10 +205,7 @@ fn committed(repo: &gix::Repository, files: Vec<FileChange>) -> Result<Vec<Entry
         untracked: false,
     };
     if !pairable {
-        return Ok(files
-            .into_iter()
-            .map(|f| entry(f.path, f.old, f.new))
-            .collect());
+        return Ok(unpaired(files));
     }
     let pairs = crate::patch_rename::paired_entries(repo, files)
         .map_err(|why| Error::repository(why.to_string()))?;
@@ -161,26 +244,55 @@ pub(crate) enum Sides {
     Filtered,
 }
 
-/// Both sides of an entry for reading lines. With `disk` this is the view of a checkout, which shows nothing of a
-/// file with a secret name; a commit shows it, as the present viewer does.
+/// Read both sides. A checkout with a secret name returns no content; a commit can show its stored content.
+pub(crate) fn contents(
+    repo: &gix::Repository,
+    entry: &Entry,
+    disk: Option<&mut Disk<'_>>,
+) -> Result<Option<(Content, Content)>> {
+    contents_with_limit(repo, entry, disk, BYTES)
+}
+
+/// The same protected reader without the viewer's per-file display limit, for a complete patch.
+pub(crate) fn full_contents(
+    repo: &gix::Repository,
+    entry: &Entry,
+    disk: Option<&mut Disk<'_>>,
+) -> Result<Option<(Content, Content)>> {
+    contents_with_limit(repo, entry, disk, u64::MAX)
+}
+
+fn contents_with_limit(
+    repo: &gix::Repository,
+    entry: &Entry,
+    disk: Option<&mut Disk<'_>>,
+    limit: u64,
+) -> Result<Option<(Content, Content)>> {
+    if disk.is_some()
+        && (is_sensitive(&entry.path) || entry.old_path.as_ref().is_some_and(is_sensitive))
+    {
+        return Ok(None);
+    }
+    let old = match entry.old {
+        None => Content::Absent,
+        Some((kind, id)) => stored(repo, kind, id, limit)?,
+    };
+    let new = match (entry.new, disk) {
+        (New::Object(kind, id), _) => stored(repo, kind, id, limit)?,
+        (New::Disk(_), Some(disk)) => disk.read_with_limit(&entry.path, limit)?,
+        _ => Content::Absent,
+    };
+    Ok(Some((old, new)))
+}
+
+/// Classify both sides for the viewer without running external filters.
 pub(crate) fn sides(
     repo: &gix::Repository,
     entry: &Entry,
     disk: Option<&mut Disk<'_>>,
 ) -> Result<Sides> {
-    if disk.is_some()
-        && (is_sensitive(&entry.path) || entry.old_path.as_ref().is_some_and(is_sensitive))
-    {
+    let Some((old, new)) = contents(repo, entry, disk)? else {
         return Ok(Sides::Secret);
-    }
-    let old = match entry.old {
-        None => Content::Absent,
-        Some((kind, id)) => stored(repo, kind, id)?,
-    };
-    let new = match (entry.new, disk) {
-        (New::Object(kind, id), _) => stored(repo, kind, id)?,
-        (New::Disk(_), Some(disk)) => disk.read(&entry.path)?,
-        _ => Content::Absent,
     };
     let id = |content: &Content| match content {
         Content::Submodule(id) => *id,
@@ -280,11 +392,11 @@ fn tree_entry(tree: &gix::Tree<'_>, path: &BString) -> Result<Stored> {
         .filter(|(kind, _)| *kind != EntryKind::Tree))
 }
 
-fn stored(repo: &gix::Repository, kind: EntryKind, id: ObjectId) -> Result<Content> {
+fn stored(repo: &gix::Repository, kind: EntryKind, id: ObjectId, limit: u64) -> Result<Content> {
     if kind == EntryKind::Commit {
         return Ok(Content::Submodule(Some(id)));
     }
-    if repo.find_header(id)?.size() > BYTES {
+    if repo.find_header(id)?.size() > limit {
         return Ok(Content::TooLarge);
     }
     let data = repo.find_object(id)?.detach().data;
@@ -295,8 +407,19 @@ fn stored(repo: &gix::Repository, kind: EntryKind, id: ObjectId) -> Result<Conte
 }
 
 fn place(top: &Path, path: &BString) -> Result<std::path::PathBuf> {
-    let relative = gix::path::from_bstr(path.as_bstr());
-    Ok(top.join(relative.map_err(|why| Error::repository(why.to_string()))?))
+    let relative =
+        gix::path::from_bstr(path.as_bstr()).map_err(|why| Error::repository(why.to_string()))?;
+    if relative.components().any(|component| match component {
+        std::path::Component::Normal(name) => name.as_encoded_bytes().eq_ignore_ascii_case(b".git"),
+        _ => true,
+    }) {
+        return Err(Error::preflight("unsafe worktree path"));
+    }
+    Ok(top.join(relative))
+}
+
+fn unread(path: &BString, why: std::io::Error) -> Error {
+    Error::repository(format!("{}: {why}", quoted(path)))
 }
 
 /// What the checkout holds at `path`, a link itself. Nothing is there beyond a link in place of a folder, as for
@@ -396,12 +519,16 @@ impl<'repo> Disk<'repo> {
     }
 
     fn read(&mut self, path: &BString) -> Result<Content> {
+        self.read_with_limit(path, BYTES)
+    }
+
+    fn read_with_limit(&mut self, path: &BString, limit: u64) -> Result<Content> {
         let file = place(&self.top, path)?;
         let Some(meta) = found_on_disk(&self.top, path)? else {
             return Ok(Content::Absent);
         };
         if meta.is_symlink() {
-            let target = std::fs::read_link(&file)?;
+            let target = std::fs::read_link(&file).map_err(|why| unread(path, why))?;
             let target = gix::path::into_bstr(target);
             let target = target.map_err(|why| Error::repository(why.to_string()))?;
             return Ok(Content::Link(target.into_owned().into()));
@@ -409,13 +536,13 @@ impl<'repo> Disk<'repo> {
         if !meta.is_file() {
             return Ok(Content::Submodule(submodule_head(&file)));
         }
-        if meta.len() > BYTES {
+        if meta.len() > limit {
             return Ok(Content::TooLarge);
         }
         if self.filtered(path)? {
             return Ok(Content::Filtered);
         }
-        let raw = std::fs::read(&file)?;
+        let raw = std::fs::read(&file).map_err(|why| unread(path, why))?;
         let relative = gix::path::from_bstr(path.as_bstr())
             .map_err(|why| Error::repository(why.to_string()))?;
         let mut stored = Vec::new();
@@ -458,5 +585,22 @@ impl<'repo> Disk<'repo> {
         let hash = gix::objs::compute_hash(self.repo.object_hash(), gix::object::Kind::Blob, &data)
             .map_err(|why| Error::repository(why.to_string()))?;
         Ok(hash == entry.object_id())
+    }
+}
+
+#[cfg(test)]
+mod path_boundary_tests {
+    use super::*;
+
+    #[test]
+    fn checkout_paths_exclude_git_metadata_and_traversal() {
+        let root = tempfile::tempdir().unwrap();
+        for path in [".git/config", "dir/.GiT/config", "../outside", "/absolute"] {
+            assert!(place(root.path(), &BString::from(path)).is_err(), "{path}");
+        }
+        assert_eq!(
+            place(root.path(), &BString::from("dir/file")).unwrap(),
+            root.path().join("dir/file")
+        );
     }
 }

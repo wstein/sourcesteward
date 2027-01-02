@@ -2546,3 +2546,32 @@ fn what_a_task_stands_on_is_found_anew_once_the_records_change() {
     dated_record(&tree, "x");
     assert_eq!(below(), source.as_str());
 }
+
+#[test]
+fn an_edit_to_one_renamed_file_leaves_the_other_renames_on_the_task_page() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = repository(&temp, "one");
+    std::fs::create_dir(one.join("old")).unwrap();
+    for name in ["f1", "f2", "f3"] {
+        let lines: String = (0..40).map(|n| format!("{name} line {n}\n")).collect();
+        std::fs::write(one.join("old").join(name), lines).unwrap();
+    }
+    git(&one, &["add", "."]);
+    git(&one, &["commit", "-q", "-m", "files"]);
+    stw(&one, &["init"]);
+    let (id, worktree) = started(&one, "Move", "starter");
+    git(&worktree, &["mv", "old", "new"]);
+    git(&worktree, &["commit", "-q", "-m", "move"]);
+    let mut text = std::fs::read(worktree.join("new/f1")).unwrap();
+    text.extend_from_slice(b"one more\n");
+    std::fs::write(worktree.join("new/f1"), text).unwrap();
+
+    let server = Server::start(&[&one]);
+    let (status, page) = server.get(&server.task(&id));
+    assert_eq!(status, 200, "{page}");
+    let files = &page["files"];
+    assert_eq!(files["total"], 3, "{files}");
+    for name in ["new/f1", "new/f2", "new/f3"] {
+        assert_eq!(file_of(files, name).1["status"], "renamed", "{files}");
+    }
+}

@@ -578,7 +578,7 @@ fn abbreviated(
 /// `prefix` + `path` as git writes it in a diff header with `core.quotePath=true`: when the name contains
 /// a control character, `"`, `\`, DEL or a byte >= 0x80, it is wrapped in double quotes with C escapes
 /// (`\a \b \t \n \v \f \r \" \\`) and three-digit octal escapes for the other bytes.
-fn quote_path(prefix: &[u8], path: &BStr) -> Vec<u8> {
+pub(crate) fn quote_path(prefix: &[u8], path: &BStr) -> Vec<u8> {
     let needs_quote = path
         .iter()
         .any(|&b| b < 0x20 || b == b'"' || b == b'\\' || b >= 0x7f);

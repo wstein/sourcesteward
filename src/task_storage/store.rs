@@ -426,6 +426,7 @@ fn publish<const N: usize>(
 }
 
 pub(crate) mod commit;
+pub(crate) mod diff;
 pub(crate) mod events;
 mod proof;
 pub(crate) mod read;
