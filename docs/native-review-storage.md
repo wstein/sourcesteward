@@ -64,6 +64,14 @@ session start identifies itself with the same event and session ID. Later events
 retain the session's subject. Unknown schema data must not be rewritten as a
 known event. The independent CBOR vectors are in `tests/task_review_codec.rs`.
 
+Stored confirmations keep their original events even if later source evidence
+makes their current independence unknown or false. Status shows the current
+result and its reason; an unproven confirmation leaves its finding open and
+cannot satisfy the review gate. A reviewer can start another session on that
+Revision and confirm the addressed fix again with the complete evidence.
+The old confirmation remains visible. Invalid event bindings or session links
+still make that history unreadable; an unavailable current proof does not.
+
 A reviewer can start a full review with `stw review start TASK/N` or compare
 against an earlier occurrence of the same Task with `--base TASK/M`. Add
 `--no-worktree` for a review without a checkout. When the same actor has more
