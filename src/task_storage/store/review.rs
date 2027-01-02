@@ -3812,7 +3812,7 @@ pub(crate) fn start(
         } else {
             None
         };
-        let warnings = target_warnings(repo, &subject)?;
+        let mut warnings = target_warnings(repo, &subject)?;
         let (old, rows) = task_history(repo, &key(subject.task), None)?;
         let finished: std::collections::BTreeSet<_> = rows
             .iter()
@@ -3870,6 +3870,22 @@ pub(crate) fn start(
                 worktree,
                 warnings,
             }));
+        }
+        let recorded: BTreeSet<String> = rows
+            .iter()
+            .filter_map(|row| match row.payload {
+                ReviewPayload::Start { checkout, .. } => checkout.map(key),
+                _ => None,
+            })
+            .chain([session_name.clone()])
+            .collect();
+        for path in crate::task::checkout::unrecorded_reviews(repo, &subject.task_name, &recorded)?
+        {
+            warnings.push(format!(
+                "a review worktree without a session is at {}; inspect its files before running git worktree remove -- {}",
+                path.display(),
+                crate::oplog::undo_plan::shell_word(&path.to_string_lossy())
+            ));
         }
         if !no_worktree && provisional.is_none() {
             provisional = Some(crate::task::checkout::Checkout::add(

@@ -8093,6 +8093,35 @@ fn reopening_a_task_finding_says_what_to_do_instead() {
 }
 
 #[test]
+fn a_review_checkout_without_a_session_is_named_on_the_next_start() {
+    let f = Fixture::saved();
+    let first: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--json"],
+    ))
+    .unwrap();
+    let left = first["worktree"].as_str().unwrap();
+    assert!(
+        !first["warnings"].to_string().contains("without a session"),
+        "{first}"
+    );
+    // as if the command had stopped before it recorded the session
+    f.git(&f.root, &["update-ref", "-d", &f.review_ref()]);
+    let second: serde_json::Value = serde_json::from_str(&f.run(
+        &f.root,
+        "reviewer",
+        &["review", "start", &f.revision, "--json"],
+    ))
+    .unwrap();
+    let warnings = second["warnings"].to_string();
+    assert!(
+        warnings.contains("without a session") && warnings.contains(left),
+        "{second}"
+    );
+}
+
+#[test]
 fn a_recorded_copy_does_not_make_its_taker_a_contributor_of_the_source() {
     for no_commit in [false, true] {
         let f = Fixture::saved();
