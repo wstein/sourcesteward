@@ -184,25 +184,35 @@ pub(crate) fn patch(repo: &gix::Repository, id: ObjectId) -> Option<ObjectId> {
 /// the author and the author date, as cherry-pick, rebase and `stw record copy` do: only such a commit is compared,
 /// so the whole way to the base is read at little cost. A merge has no patch ID; an incomplete read is unknown.
 fn copies(repo: &gix::Repository, task: &Task, base: ObjectId, deadline: Instant) -> Option<bool> {
-    let Some(tip) = (task.branch.as_deref()).and_then(|branch| crate::repo::resolve(repo, branch))
-    else {
-        return None;
-    };
+    let tip = (task.branch.as_deref()).and_then(|branch| crate::repo::resolve(repo, branch))?;
+    let missing = missing_copies(repo, &task.history, tip, base, deadline)?;
+    Some(!task.history.is_empty() && missing.is_some_and(|missing| missing.is_empty()))
+}
+
+/// The patch IDs of `history` that no commit from `tip` down to `base` has. The outer `None` is an incomplete read,
+/// the inner one a history with a merge, which has no patch ID and no copy.
+pub(crate) fn missing_copies(
+    repo: &gix::Repository,
+    history: &[ObjectId],
+    tip: ObjectId,
+    base: ObjectId,
+    deadline: Instant,
+) -> Option<Option<HashSet<ObjectId>>> {
     let written = |id: ObjectId| written(repo, id);
     let mut authors = HashSet::new();
     let mut wanted = HashSet::new();
-    for record in &task.history {
+    for record in history {
         let author = written(*record)?;
         let found = match patch_id::commit_patch_id(repo, *record) {
             Ok(Some(found)) => found,
-            Ok(None) => return Some(false),
+            Ok(None) => return Some(None),
             Err(_) => return None,
         };
         authors.insert(author);
         wanted.insert(found);
     }
-    let Some(last) = task.history.last().copied() else {
-        return Some(false);
+    let Some(last) = history.last().copied() else {
+        return Some(Some(wanted));
     };
     // Per repository and youngest Record: the tip of the Stream up to which it was read and the Records still missing
     // there. The same tip is not read again, and of a Stream that only grew only the new commits: a copy that was
@@ -214,7 +224,7 @@ fn copies(repo: &gix::Repository, task: &Task, base: ObjectId, deadline: Instant
     let before = (READ.lock().ok()).and_then(|read| read.get(&key).cloned());
     if let Some((seen, missing)) = before {
         if seen == tip {
-            return Some(missing.is_empty());
+            return Some(Some(missing));
         }
         if crate::repo::is_ancestor(repo, seen, tip).unwrap_or(false) {
             hidden.push(seen);
@@ -258,9 +268,9 @@ fn copies(repo: &gix::Repository, task: &Task, base: ObjectId, deadline: Instant
         if read.len() >= 1000 {
             read.clear();
         }
-        read.insert(key, (tip, wanted));
+        read.insert(key, (tip, wanted.clone()));
     }
-    Some(found)
+    Some(Some(wanted))
 }
 
 fn read(
