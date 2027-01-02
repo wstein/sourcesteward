@@ -10,10 +10,12 @@ the current tree. A 512 MiB event-data bound prevents further appends before
 the existing history becomes unreadable; there is no fixed event-count limit.
 An old single private-review ref is left untouched and requires separate handling.
 
-Outgoing Git object graphs are checked against the objects reachable from this
-private refs before transfer to a public or unclassified destination. This
-identifies exact Git objects, including objects reached through another ref or
-history; it cannot detect review content copied into different object bytes.
+Before transfer to a public or unclassified destination, outgoing Git objects
+are checked against private State and Review commits and their metadata trees
+and blobs. The check follows their first-parent histories and State commits
+pinned as Review commit parents; it does not classify Record ancestry as private.
+It identifies exact Git objects, including objects reached through another ref
+or history, but cannot detect content copied into different object bytes.
 
 The common event fields use these keys:
 

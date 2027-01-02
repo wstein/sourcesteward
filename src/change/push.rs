@@ -264,9 +264,8 @@ pub(crate) fn run(
         for r in &repos {
             let mut ctx = Ctx::open(&r.path)?;
             ctx.repo = repo::open_original_objects(&ctx.top)?;
-            if crate::task_storage::store::review::private_tip(&ctx.repo)
+            if !crate::task_storage::store::review::has_private(&ctx.repo)
                 .map_err(|_| Refusal::failed("cannot verify private review isolation"))?
-                .is_none()
             {
                 continue;
             }

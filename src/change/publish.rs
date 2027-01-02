@@ -214,9 +214,8 @@ pub(super) fn check_destination_before_save(
         }
     }
     check_destination(ctx, &cid, branch, &remote)?;
-    if crate::task_storage::store::review::private_tip(&ctx.repo)
+    if !crate::task_storage::store::review::has_private(&ctx.repo)
         .map_err(|_| Refusal::failed("cannot verify private review isolation"))?
-        .is_none()
     {
         return Ok(());
     }

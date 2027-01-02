@@ -4453,6 +4453,172 @@ fn fake_delegating_git(f: &Fixture, push_exit: u8) -> (std::ffi::OsString, PathB
 
 #[cfg(unix)]
 #[test]
+fn p05_boundary_public_records_remain_pushable_after_address_but_private_objects_do_not() {
+    use stw::git_runner::{BranchRef, GitError, Hex40, Op, RemoteName, Runner};
+    let (f, finding, _) = f04_active_fix();
+    f.run(
+        &f.author,
+        "author",
+        &["review", "address", &finding, "--commit", "HEAD"],
+    );
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let review = f.git(&f.root, &["rev-parse", &f.review_ref()]);
+    let main = f.git(&f.root, &["rev-parse", "refs/heads/main"]);
+    let (path, marker) = fake_delegating_git(&f, 0);
+    let runner = Runner::from_env(vec![("PATH".into(), path)]);
+    let push = |oid: &str| {
+        runner.run(
+            &f.root,
+            Op::PushFastForward {
+                remote: RemoteName::parse("origin").unwrap(),
+                branch: BranchRef::parse("refs/heads/main").unwrap(),
+                new: Hex40::parse(oid).unwrap(),
+            },
+        )
+    };
+    let review_parent = f.git(&f.root, &["rev-parse", &format!("{review}^1")]);
+    let state_parent = f.git(&f.root, &["rev-parse", &format!("{state}^1")]);
+    let mut private_objects = vec![review.clone(), state.clone(), review_parent, state_parent];
+    for commit in [&review, &state] {
+        let tree = f.git(&f.root, &["rev-parse", &format!("{commit}^{{tree}}")]);
+        let leaves = f.git(&f.root, &["ls-tree", "-r", "--object-only", commit]);
+        private_objects.push(tree);
+        private_objects.push(
+            leaves
+                .lines()
+                .next()
+                .expect("metadata has a blob")
+                .to_owned(),
+        );
+    }
+    for private in private_objects {
+        let result = push(&private);
+        assert!(
+            matches!(result, Err(GitError::PrivateReview)),
+            "{private}: {result:?}"
+        );
+        assert!(
+            !marker.exists(),
+            "private object reached transport: {private}"
+        );
+    }
+    let result = push(&main);
+    assert!(result.is_ok(), "public main rejected: {result:?}");
+    assert!(marker.exists(), "fake transport was not reached");
+}
+
+#[cfg(unix)]
+#[test]
+fn p05_boundary_disjoint_historical_metadata_stays_private() {
+    use std::io::Write;
+    use std::process::Stdio;
+    use stw::git_runner::{BranchRef, GitError, Hex40, Op, RemoteName, Runner};
+    let f = Fixture::saved();
+    let make_commit = |name: &str, parent: Option<&str>| {
+        let file = f._dir.path().join(name);
+        std::fs::write(&file, format!("unique private fixture {name}\n")).unwrap();
+        let blob = f.git(&f.root, &["hash-object", "-w", file.to_str().unwrap()]);
+        let mut mktree = Command::new("git")
+            .current_dir(&f.root)
+            .arg("mktree")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        write!(mktree.stdin.take().unwrap(), "100644 blob {blob}\t{name}\n").unwrap();
+        let out = mktree.wait_with_output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let tree = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+        let mut args = vec!["commit-tree", tree.as_str(), "-m", name];
+        if let Some(parent) = parent {
+            args.extend(["-p", parent]);
+        }
+        let commit = f.git(&f.root, &args);
+        (commit, tree, blob)
+    };
+    let state_old = make_commit("old-state", None);
+    let state_new = make_commit("new-state", Some(&state_old.0));
+    let review_old = make_commit("old-review", None);
+    let review_new = make_commit("new-review", Some(&review_old.0));
+    f.git(&f.root, &["update-ref", "refs/stw/v2/state", &state_new.0]);
+    f.git(&f.root, &["update-ref", &f.review_ref(), &review_new.0]);
+    let (path, marker) = fake_delegating_git(&f, 0);
+    let runner = Runner::from_env(vec![("PATH".into(), path)]);
+    for private in [
+        state_old.0,
+        state_old.1,
+        state_old.2,
+        review_old.0,
+        review_old.1,
+        review_old.2,
+    ] {
+        let result = runner.run(
+            &f.root,
+            Op::PushFastForward {
+                remote: RemoteName::parse("origin").unwrap(),
+                branch: BranchRef::parse("refs/heads/main").unwrap(),
+                new: Hex40::parse(&private).unwrap(),
+            },
+        );
+        assert!(
+            matches!(result, Err(GitError::PrivateReview)),
+            "{private}: {result:?}"
+        );
+        assert!(
+            !marker.exists(),
+            "historical metadata reached transport: {private}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn p05_boundary_unreadable_private_history_prevents_transport() {
+    use stw::git_runner::{BranchRef, GitError, Hex40, Op, RemoteName, Runner};
+    let f = Fixture::saved();
+    let reference = f.root.join(".git").join(f.review_ref());
+    std::fs::create_dir_all(reference.parent().unwrap()).unwrap();
+    std::fs::write(&reference, "1111111111111111111111111111111111111111\n").unwrap();
+    let main = f.git(&f.root, &["rev-parse", "refs/heads/main"]);
+    let (path, marker) = fake_delegating_git(&f, 0);
+    let runner = Runner::from_env(vec![("PATH".into(), path)]);
+    let result = runner.run(
+        &f.root,
+        Op::PushFastForward {
+            remote: RemoteName::parse("origin").unwrap(),
+            branch: BranchRef::parse("refs/heads/main").unwrap(),
+            new: Hex40::parse(&main).unwrap(),
+        },
+    );
+    assert!(matches!(result, Err(GitError::Repo(_))), "{result:?}");
+    assert!(
+        !marker.exists(),
+        "unreadable private history reached transport"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn p05_boundary_state_is_private_even_without_an_address_event() {
+    use stw::git_runner::{BranchRef, GitError, Hex40, Op, RemoteName, Runner};
+    let f = Fixture::saved();
+    let state = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
+    let (path, marker) = fake_delegating_git(&f, 0);
+    let runner = Runner::from_env(vec![("PATH".into(), path)]);
+    let result = runner.run(
+        &f.root,
+        Op::PushFastForward {
+            remote: RemoteName::parse("origin").unwrap(),
+            branch: BranchRef::parse("refs/heads/main").unwrap(),
+            new: Hex40::parse(&state).unwrap(),
+        },
+    );
+    assert!(matches!(result, Err(GitError::PrivateReview)), "{result:?}");
+    assert!(!marker.exists(), "private State reached transport");
+}
+
+#[cfg(unix)]
+#[test]
 fn p05_all_checks_every_repository_before_any_transport() {
     if !isolated_visibility_child(
         "p05_all_checks_every_repository_before_any_transport",
@@ -4493,6 +4659,89 @@ fn p05_all_checks_every_repository_before_any_transport() {
     let old = f.git(&f.root, &["rev-parse", "refs/heads/main"]);
     let tree = f.git(&f.root, &["rev-parse", "HEAD^{tree}"]);
     let private = f.git(&f.root, &["rev-parse", &f.review_ref()]);
+    let outgoing = f.git(
+        &f.root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &old,
+            "-p",
+            &private,
+            "-m",
+            "synthetic merge",
+        ],
+    );
+    f.git(&f.root, &["update-ref", "refs/heads/main", &outgoing, &old]);
+    let (path, marker) = fake_delegating_git(&f, 0);
+    let result = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&f.root)
+        .env("STW_ACTOR", "author")
+        .env("PATH", path)
+        .args([
+            "push",
+            "--all",
+            "--root",
+            f.root.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["outcome"], "refused");
+    assert_eq!(report["writes"], serde_json::json!([]));
+    assert!(
+        !marker.exists(),
+        "a child transfer started before the root refusal"
+    );
+    for remote in [f._dir.path().join("remote.git"), child_remote] {
+        assert!(f.git(&remote, &["for-each-ref"]).is_empty());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn p05_all_checks_private_state_without_review_before_any_transport() {
+    if !isolated_visibility_child(
+        "p05_all_checks_private_state_without_review_before_any_transport",
+        "STW_P05_ALL_STATE_CHILD",
+    ) {
+        return;
+    }
+    let f = Fixture::saved();
+    local_origin(&f);
+    let child = f.root.join("child");
+    std::fs::create_dir(&child).unwrap();
+    f.git(&child, &["init", "-b", "main"]);
+    f.git(&child, &["config", "user.name", "Example"]);
+    f.git(&child, &["config", "user.email", "example@example.test"]);
+    std::fs::write(child.join("file"), "child\n").unwrap();
+    f.git(&child, &["add", "file"]);
+    f.git(&child, &["commit", "-m", "child"]);
+    let child_remote = f._dir.path().join("child-remote.git");
+    f.git(
+        &child,
+        &[
+            "init",
+            "--bare",
+            "-b",
+            "main",
+            child_remote.to_str().unwrap(),
+        ],
+    );
+    f.git(
+        &child,
+        &["remote", "add", "origin", child_remote.to_str().unwrap()],
+    );
+    f.git(&f.root, &["add", "child"]);
+    f.git(&f.root, &["commit", "-m", "add child"]);
+    let discovered = stw::repo::list_repos_checked(&f.root).unwrap();
+    assert_eq!(discovered.len(), 2, "child must participate in --all");
+    assert!(discovered.iter().any(|repo| repo.path == child));
+    let old = f.git(&f.root, &["rev-parse", "refs/heads/main"]);
+    let tree = f.git(&f.root, &["rev-parse", "HEAD^{tree}"]);
+    let private = f.git(&f.root, &["rev-parse", "refs/stw/v2/state"]);
     let outgoing = f.git(
         &f.root,
         &[

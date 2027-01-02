@@ -421,19 +421,69 @@ fn object_graph(
     Ok(seen)
 }
 
-/// True if an outgoing graph needs any object in the private review graph.
-pub(crate) fn private_outgoing(repo: &gix::Repository, outgoing: &[gix::ObjectId]) -> Result<bool> {
-    let tips = task_tips(repo)?;
-    if tips.is_empty() {
-        return Ok(false);
+/// State and Review metadata trees are private; Record parents are not.
+pub(crate) fn has_private(repo: &gix::Repository) -> Result<bool> {
+    Ok(snapshot(repo).map_err(failure)?.is_some() || private_tip(repo)?.is_some())
+}
+
+fn private_graph(repo: &gix::Repository) -> Result<std::collections::BTreeSet<gix::ObjectId>> {
+    let mut commits = std::collections::BTreeSet::new();
+    let mut reviews = std::collections::BTreeSet::new();
+    let mut states_seen = std::collections::BTreeSet::new();
+    let mut trees = Vec::new();
+    let mut states = Vec::new();
+    if let Some(state) = snapshot(repo).map_err(failure)? {
+        states.push(state);
     }
+    for (_, tip) in task_tips(repo)? {
+        let mut next = Some(tip);
+        while let Some(id) = next {
+            if !reviews.insert(id) {
+                break;
+            }
+            if reviews.len() > 1_000_000 {
+                return Err(Error::repository("cannot verify private review isolation"));
+            }
+            commits.insert(id);
+            let commit = repo.find_commit(id).map_err(failure)?;
+            trees.push(commit.tree_id().map_err(failure)?.detach());
+            let mut parents = commit.parent_ids();
+            next = parents.next().map(|id| id.detach());
+            if let Some(state) = parents.next() {
+                states.push(state.detach());
+            }
+            if parents.next().is_some() {
+                return Err(Error::repository("cannot verify private review isolation"));
+            }
+        }
+    }
+    while let Some(id) = states.pop() {
+        if !states_seen.insert(id) {
+            continue;
+        }
+        if states_seen.len() > 1_000_000 || reviews.contains(&id) {
+            return Err(Error::repository("cannot verify private review isolation"));
+        }
+        commits.insert(id);
+        let commit = repo.find_commit(id).map_err(failure)?;
+        trees.push(commit.tree_id().map_err(failure)?.detach());
+        if let Some(parent) = commit.parent_ids().next() {
+            states.push(parent.detach());
+        };
+    }
+    commits.extend(object_graph(repo, &trees)?);
+    Ok(commits)
+}
+
+/// True if an outgoing graph needs any private metadata object.
+pub(crate) fn private_outgoing(repo: &gix::Repository, outgoing: &[gix::ObjectId]) -> Result<bool> {
     if outgoing.is_empty() {
         return Ok(false);
     }
-    let private = object_graph(
-        repo,
-        &tips.into_iter().map(|(_, tip)| tip).collect::<Vec<_>>(),
-    )?;
+    let private = private_graph(repo)?;
+    if private.is_empty() {
+        return Ok(false);
+    }
     let sent = object_graph(repo, outgoing)?;
     Ok(private.intersection(&sent).next().is_some())
 }
