@@ -52,6 +52,7 @@ The terms of `stw`, with links to further details where available. A term marked
 - **Task**: the Records that belong together as one unit of work with a target Stream in a repository registered
   with `stw init`. A Record made with plain Git in the Task worktree is assigned to the Task only when `stw`
   takes it over, for example on the next successful `stw commit`.
+- **reopen**: gives a finished Task that has not landed its claim again, for rework: `stw task reopen`.
 - **Topic**: **planned** in repositories registered with `stw init` as an ordered group of Tasks that can be integrated
   together. For Changes, a topic is an optional [slug](worktrees-and-handoff.md#work-item-and-topic-of-a-change)
   such as `claim-port` that a Change can share with other Changes on the same subject, even across stacks.

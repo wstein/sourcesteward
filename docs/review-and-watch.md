@@ -997,7 +997,14 @@ a message or a step twice.
 With a full ID the wait also succeeds if the Task already exists
 (`task-created`), has a base (`task-started`), has verified Finish evidence
 (`task-finished`), has a saved revision (`task-saved`) or is landed
-(`task-landed`). This prints no duplicate event. A holder change and a kind
+(`task-landed`). This prints no duplicate event. A reopened Task keeps its saved
+revisions, so a wait for `task-saved:ID` succeeds at once. To wait for the next
+revision, run `stw watch --tasks --task ID --until-event task-saved`; after a
+reopening, `--until-event task-finished:ID` is met only by the next finish. A new
+state directory does not report a revision saved before it, and after a lost
+`state.json` a repeated message of an earlier save can end the wait. Therefore
+always compare the revision number of the event, or of `stw task show ID`, with
+the one you reviewed. A holder change, a reopening and a kind
 without an ID require an event. The first snapshot skips earlier history.
 Use `--baseline` to start again at the current tip. JSON Lines is the default and `--json` selects it explicitly.
 
@@ -1008,6 +1015,7 @@ Use `--baseline` to start again at the current tip. JSON Lines is the default an
 | `task-holder-changed` | The claim changes hands, appears or is released. |
 | `task-finished` | The Task has verified Finish evidence and no claim. |
 | `task-saved` | A saved revision receives a new number. |
+| `task-reopened` | A finished Task gets a claim again, by `stw task reopen`. It is not reported as started. |
 | `task-landed` | The Task enters the landed state. Reserved until a command can land Tasks. |
 
 `data.details.task` gives the full ID. `state` identifies the metadata commit.

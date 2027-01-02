@@ -58,6 +58,25 @@ If the Task is not updated after Git made the commit, for example because its st
 `post-commit` hook added a commit, keep the commit. The next `stw` command that writes the Task takes over
 what `HEAD` holds. The message of the failed command says how to go back instead.
 
+### Rework a finished Task
+
+`stw task reopen ID` opens a finished Task again, for example after a finding in a review. Run it in any
+checkout of the repository. The Task gets its claim back in the checkout it was finished in, and `add`,
+`commit`, `amend`, `reword`, `record copy`, `task finish` and `task save` work there as before.
+
+- Only the author of the finish can reopen it.
+- Records, saved Revisions, `HEAD` and the files of the checkout stay as they are. Reopening makes no Revision;
+  finishing with `--save` makes the next one when the Records changed, and it is not reviewed by itself.
+- A landed Task, or one whose Records are all on the Stream, is refused: plan the rework as a new Task. When only
+  some Records are on the Stream, they are named and stay as they are.
+- It is also refused when the Stream cannot be read to the end, or the checkout is gone or bound to something
+  else. The message says what to do next.
+- A branch checked out or a Git operation in progress is named; `stw commit` stays refused until it is gone.
+- `--dry-run` checks and writes nothing. `--json` returns schema version 1:
+  [task-reopen.json](../schema/cli/1/task-reopen.json). On a Task that is open already it says so.
+
+If a reopen is interrupted, `stw status` in the checkout asks to run it again.
+
 ### List and inspect Tasks
 
 `stw task list` reads all Tasks of the current registered repository. `stw task show ID` reads one;
