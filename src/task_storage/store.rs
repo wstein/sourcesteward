@@ -430,6 +430,7 @@ pub(crate) mod diff;
 pub(crate) mod events;
 mod proof;
 pub(crate) mod read;
+pub(crate) mod reopen;
 pub(crate) mod save;
 pub(crate) mod start;
 mod walk;

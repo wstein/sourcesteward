@@ -43,6 +43,20 @@ pub(crate) enum Action {
         #[arg(long)]
         json: bool,
     },
+    /// Open a finished Task again for rework, in the checkout it was finished in.
+    ///
+    /// Only the author of the finish can, and only until every Record is on the Stream. Records, saved Revisions and
+    /// the files of the checkout stay as they are. Finish the Task again when the rework is done; a saved Revision is
+    /// never changed and a new state is not reviewed by itself.
+    Reopen {
+        id: String,
+        /// Check and say what would happen; write nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Print a machine-readable result.
+        #[arg(long)]
+        json: bool,
+    },
     /// Claim a planned Task and check out its current Stream tip in a new detached worktree.
     ///
     /// New worktrees use .worktrees/REPOSITORY/ here or in the outermost superproject for submodules. An independent nested clone uses its own .worktrees/.
@@ -110,8 +124,15 @@ pub(crate) fn run(action: Action) -> Result<u8> {
             saved.map(|revision| json!({"revision":revision})),
         );
     }
+    if let Action::Reopen { id, dry_run, json } = &action {
+        return reopen(id, *dry_run, *json);
+    }
     let (command, json, result) = match action {
-        Action::List { .. } | Action::Show { .. } | Action::Save { .. } | Action::Finish { .. } => {
+        Action::List { .. }
+        | Action::Show { .. }
+        | Action::Save { .. }
+        | Action::Finish { .. }
+        | Action::Reopen { .. } => {
             unreachable!()
         }
         Action::Start { id, json } => ("task start", json, store::start::start(&id)),
@@ -150,6 +171,26 @@ pub(crate) fn run(action: Action) -> Result<u8> {
     report(
         command,
         result.map(|s| json!({"id":s.id,"worktree":s.worktree,"base":s.base})),
+    )
+}
+
+fn reopen(id: &str, dry_run: bool, json: bool) -> Result<u8> {
+    let reopened =
+        crate::change::native_task::reopen::reopen(&std::env::current_dir()?, id, dry_run);
+    if !json {
+        let done = reopened?;
+        for note in &done.notes {
+            eprintln!("note: {note}");
+        }
+        let said = done.outcome.replace('-', " ");
+        println!("{said} {id}  {}", done.worktree.display());
+        return Ok(0);
+    }
+    report(
+        "task reopen",
+        reopened.map(|done| {
+            json!({"outcome":done.outcome,"id":id,"worktree":done.worktree,"head":done.head.to_string(),"notes":done.notes})
+        }),
     )
 }
 

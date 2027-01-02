@@ -1,5 +1,6 @@
 //! Finish the Task bound to this worktree without moving its Git HEAD.
 mod locks;
+pub(crate) mod reopen;
 use super::{store::Ctx, trailer};
 use crate::error::{Error, Result};
 use crate::task_storage::store::commit as native;

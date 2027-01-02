@@ -224,7 +224,7 @@ pub(super) struct FinishedEvidence {
     pub(super) finish: Finish,
     manifest: Option<Manifest>,
     current: Option<Saved>,
-    original: (Vec<u8>, Vec<u8>, Vec<u8>),
+    pub(super) original: (Vec<u8>, Vec<u8>, Vec<u8>),
 }
 
 /// The immutable finished state is authoritative for both save and retry.

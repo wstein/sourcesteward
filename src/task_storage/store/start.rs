@@ -15,7 +15,7 @@ pub(super) struct Claim {
     pub(super) task: String,
     pub(super) actor: String,
     pub(super) generation: String,
-    base: String,
+    pub(super) base: String,
     pub(super) started_at: i64,
 }
 

@@ -1,0 +1,308 @@
+//! Give a finished Task its claim again. No Record, Revision or finish event changes.
+//!
+//! The claim keeps the generation of the finish, which is also the name of the checkout. A process from before the
+//! finish cannot write with it: every writer of an active Task holds the lock of the Task from its first read of the
+//! State to its publication, and so does the finish. What such a process could have written was written before the
+//! Task was finished, and a process that was killed writes nothing.
+use super::commit::{on_stream, tracking_tip, StreamTips};
+use super::start::Claim;
+use super::*;
+use crate::task_storage::Lifecycle;
+use std::time::{Duration, Instant};
+
+/// A finished Task that the caller may open again.
+pub(crate) struct Finished {
+    pub generation: String,
+    /// The last Record, or the base of a Task without one.
+    pub head: gix::ObjectId,
+    /// Records the Stream already holds, while others it does not.
+    pub on_stream: OnStream,
+    base: String,
+    actor: String,
+    evidence: (Vec<u8>, Vec<u8>, Vec<u8>),
+}
+
+/// The Records on the Stream: those it holds themselves, which no command rewrites any more, and those it holds
+/// only as a copy.
+#[derive(Default)]
+pub(crate) struct OnStream {
+    pub held: Vec<gix::ObjectId>,
+    pub copied: Vec<gix::ObjectId>,
+}
+
+pub(crate) enum Found {
+    Finished(Finished),
+    /// The caller already holds the Task. `reopened`: it was finished before.
+    Open {
+        generation: String,
+        head: gix::ObjectId,
+        reopened: bool,
+    },
+}
+
+struct View<'a> {
+    old: gix::ObjectId,
+    tree: gix::Tree<'a>,
+    task: crate::task_storage::Task,
+}
+
+fn view<'a>(repo: &'a gix::Repository, id: &str) -> Result<View<'a>> {
+    if id.len() != 21
+        || !id
+            .bytes()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+    {
+        return Err(Error::preflight("expected a full Task ID"));
+    }
+    let old = snapshot(repo)
+        .map_err(refusal)?
+        .ok_or_else(|| Error::preflight("run stw init first"))?;
+    let tree = repo.find_commit(old)?.tree()?;
+    let path = format!("tasks/{}/{id}.cbor", &id[..2]);
+    if tree
+        .lookup_entry_by_path(path.as_str())
+        .map_err(refusal)?
+        .is_none()
+    {
+        return Err(Error::preflight(format!("no Task {id}")));
+    }
+    let raw = blob(&tree, &path).map_err(refusal)?;
+    let Document::Known(Entry::Task(task)) = Document::read(&raw).map_err(refusal)? else {
+        return Err(Error::preflight("unsupported Task"));
+    };
+    if key(task.id) != id {
+        return Err(Error::preflight("Task identity mismatch"));
+    }
+    Ok(View { old, tree, task })
+}
+
+fn claim_of(tree: &gix::Tree<'_>, id: &str) -> Result<Option<Claim>> {
+    let path = format!("claims/{id}.json");
+    if tree
+        .lookup_entry_by_path(path.as_str())
+        .map_err(refusal)?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let claim: Claim =
+        serde_json::from_slice(&blob(tree, &path).map_err(refusal)?).map_err(refusal)?;
+    if claim.task != id {
+        return Err(Error::preflight("invalid Task claim"));
+    }
+    Ok(Some(claim))
+}
+
+/// Whether the Task was ever finished: the events stay when the Task is reopened.
+fn was_finished(tree: &gix::Tree<'_>, id: &str) -> Result<bool> {
+    Ok(tree
+        .lookup_entry_by_path(format!("finished/{id}/events").as_str())
+        .map_err(refusal)?
+        .is_some())
+}
+
+/// Read only: what `reopen` would do for `actor`, or why not.
+pub(crate) fn look(repo: &gix::Repository, id: &str, actor: &str) -> Result<Found> {
+    let View { old, tree, task } = view(repo, id)?;
+    match task.lifecycle {
+        Lifecycle::Open => {}
+        Lifecycle::Landed => {
+            return Err(Error::preflight(format!(
+                "Task {id} has landed; plan the rework as a new Task with stw task create"
+            )))
+        }
+        Lifecycle::Abandoned => {
+            return Err(Error::preflight(format!(
+                "Task {id} is abandoned; plan a new Task with stw task create"
+            )))
+        }
+    }
+    let (Some(base), Some(records)) = (task.base, task.records.as_ref()) else {
+        return Err(Error::preflight(format!(
+            "Task {id} has not been started; run stw task start {id}"
+        )));
+    };
+    let object = |oid: &crate::task_storage::Oid| {
+        gix::ObjectId::from_hex(oid.hex().as_bytes()).map_err(refusal)
+    };
+    let head = object(records.last().unwrap_or(&base))?;
+    if let Some(claim) = claim_of(&tree, id)? {
+        if claim.actor != actor {
+            return Err(Error::preflight(format!(
+                "Task {id} is claimed by {}; only the holder works on it",
+                claim.actor
+            )));
+        }
+        return Ok(Found::Open {
+            generation: claim.generation,
+            head,
+            reopened: was_finished(&tree, id)?,
+        });
+    }
+    let evidence = super::save::read_finished(repo, &tree, old, id, None)?;
+    if evidence.finish.actor != actor {
+        return Err(Error::preflight(format!(
+            "Task {id} was finished by {}; only the author can reopen it",
+            evidence.finish.actor
+        )));
+    }
+    let records = records.iter().map(object).collect::<Result<Vec<_>>>()?;
+    let on_stream = on_the_stream(repo, &tree, &task, object(&base)?, &records)?;
+    if !records.is_empty() && on_stream.held.len() + on_stream.copied.len() == records.len() {
+        return Err(Error::preflight(format!(
+            "every Record of Task {id} is already on the Stream; plan the rework as a new Task with stw task create"
+        )));
+    }
+    Ok(Found::Finished(Finished {
+        generation: evidence.finish.generation.clone(),
+        head,
+        on_stream,
+        base: base.hex(),
+        actor: actor.to_owned(),
+        evidence: evidence.original,
+    }))
+}
+
+/// The Records the Stream holds: by ancestry as `stw amend` sees it, and as copies by the reader that list, status
+/// and the Monitor use. A Stream that cannot be read to the end says nothing, so it is a refusal.
+fn on_the_stream(
+    repo: &gix::Repository,
+    tree: &gix::Tree<'_>,
+    task: &crate::task_storage::Task,
+    base: gix::ObjectId,
+    records: &[gix::ObjectId],
+) -> Result<OnStream> {
+    let mut found = OnStream::default();
+    if records.is_empty() {
+        return Ok(found);
+    }
+    let stream = registered(tree)
+        .map_err(refusal)?
+        .streams
+        .into_iter()
+        .find(|stream| stream.id == task.target)
+        .ok_or_else(|| Error::preflight("unknown target Stream"))?;
+    let unreadable = |why: String| {
+        Error::preflight(format!(
+            "cannot tell whether Records are on the Stream {}: {why}",
+            stream.name
+        ))
+    };
+    let local = repo
+        .find_reference(stream.branch.as_str())
+        .map_err(|e| unreadable(e.to_string()))?
+        .peel_to_commit()
+        .map_err(|e| unreadable(e.to_string()))?
+        .id;
+    let tracking = tracking_tip(repo, &stream.name);
+    if tracking.is_none() && crate::repo::upstream_of(repo, &stream.name).full.is_some() {
+        return Err(unreadable(
+            "its upstream branch is not here; fetch it".into(),
+        ));
+    }
+    let tips = StreamTips { local, tracking };
+    let mut others = Vec::new();
+    for record in records {
+        if on_stream(repo, *record, &tips).map_err(|e| unreadable(e.to_string()))? {
+            found.held.push(*record);
+        } else {
+            others.push(*record);
+        }
+    }
+    if others.is_empty() {
+        return Ok(found);
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let missing = crate::task::work::missing_copies(repo, records, local, base, deadline)
+        .ok_or_else(|| {
+            unreadable(
+                "its history cannot be read to the end; if the clone is shallow, run git fetch --unshallow"
+                    .into(),
+            )
+        })?;
+    if let Some(missing) = missing {
+        found.copied = others
+            .into_iter()
+            .filter(|id| {
+                crate::task::work::patch(repo, *id).is_some_and(|id| !missing.contains(&id))
+            })
+            .collect();
+    }
+    Ok(found)
+}
+
+/// One State transition: the claim comes back and the pointer to the current finish goes. The events stay.
+pub(crate) fn publish_reopen(repo: &gix::Repository, id: &str, finished: &Finished) -> Result<()> {
+    let claim = serde_json::to_vec(&Claim {
+        task: id.into(),
+        actor: finished.actor.clone(),
+        generation: finished.generation.clone(),
+        base: finished.base.clone(),
+        started_at: gix::date::Time::now_local_or_utc().seconds,
+    })
+    .map_err(failure)?;
+    let (name, email) = crate::replay::configured_user(repo)
+        .ok_or_else(|| Error::preflight("configure Git user.name and user.email"))?;
+    for attempt in 0..32 {
+        // Check again on the State that is replaced: anything may have happened to the Task.
+        let Found::Finished(now) = look(repo, id, &finished.actor)? else {
+            return Err(Error::preflight("Task changed while reopening"));
+        };
+        if now.evidence != finished.evidence {
+            return Err(Error::preflight("Task changed while reopening"));
+        }
+        let View { old, tree, .. } = view(repo, id)?;
+        let signature = gix::actor::Signature {
+            name: name.clone(),
+            email: email.clone(),
+            time: gix::date::Time::now_local_or_utc(),
+        };
+        let mut time = Default::default();
+        let author = signature.to_ref(&mut time);
+        let mut edit = tree.edit().map_err(failure)?;
+        edit.upsert(
+            format!("claims/{id}.json").as_str(),
+            EntryKind::Blob,
+            repo.write_blob(&claim).map_err(failure)?,
+        )
+        .map_err(failure)?;
+        edit.remove(format!("finished/{id}/current.json").as_str())
+            .map_err(failure)?;
+        let message = format!("Reopen Task {id}");
+        let updated = repo
+            .new_commit_as(
+                author,
+                author,
+                &message,
+                edit.write().map_err(failure)?,
+                [old],
+            )
+            .map_err(failure)?;
+        match repo.reference(
+            STATE,
+            updated.id,
+            PreviousValue::MustExistAndMatch(old.into()),
+            message.as_str(),
+        ) {
+            Ok(_) => return Ok(()),
+            Err(_)
+                if snapshot(repo).map_err(failure)? != Some(old)
+                    || repo.common_dir().join(format!("{STATE}.lock")).exists() => {}
+            Err(error) => return Err(failure(error)),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2 + attempt));
+    }
+    Err(contention(repo))
+}
+
+/// The Task that was reopened for this checkout, when the checkout is not bound to it: a reopen was interrupted.
+pub(crate) fn unbound(repo: &gix::Repository) -> Option<String> {
+    let name = repo.worktree()?.id().ok()??.to_string();
+    let (id, generation) = name.split_once('-')?;
+    if repo.git_dir().join("stw-task-binding").exists() {
+        return None;
+    }
+    let tree = repo.find_commit(snapshot(repo).ok()??).ok()?.tree().ok()?;
+    let claim = claim_of(&tree, id).ok()??;
+    (claim.generation == generation && was_finished(&tree, id).ok()?).then(|| id.to_owned())
+}

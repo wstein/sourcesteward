@@ -189,7 +189,7 @@ fn object(id: Oid) -> Result<ObjectId> {
     ObjectId::from_hex(id.hex().as_bytes()).map_err(refusal)
 }
 
-fn tracking_tip(repo: &gix::Repository, stream: &str) -> Option<ObjectId> {
+pub(super) fn tracking_tip(repo: &gix::Repository, stream: &str) -> Option<ObjectId> {
     let tracking = crate::repo::upstream_of(repo, stream);
     match tracking.full {
         Some(_) => tracking.tip,
@@ -200,12 +200,16 @@ fn tracking_tip(repo: &gix::Repository, stream: &str) -> Option<ObjectId> {
     }
 }
 
-struct StreamTips {
-    local: ObjectId,
-    tracking: Option<ObjectId>,
+pub(super) struct StreamTips {
+    pub(super) local: ObjectId,
+    pub(super) tracking: Option<ObjectId>,
 }
 
-fn on_stream(repo: &gix::Repository, commit: ObjectId, tips: &StreamTips) -> Result<bool> {
+pub(super) fn on_stream(
+    repo: &gix::Repository,
+    commit: ObjectId,
+    tips: &StreamTips,
+) -> Result<bool> {
     if crate::repo::is_ancestor(repo, commit, tips.local)? {
         return Ok(true);
     }
