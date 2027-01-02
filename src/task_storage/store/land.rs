@@ -279,6 +279,56 @@ fn plan(repo: &gix::Repository, id: &str, approve: Approve<'_>) -> Result<Plan> 
     })
 }
 
+/// Fast-forward the Stream from exactly the old tip, with its checkout when it has one.
+fn move_stream(repo: &gix::Repository, plan: &Plan) -> Result<()> {
+    let branch = plan.outcome.branch.as_str();
+    let old = commit_id(&plan.outcome.old)?;
+    let new = commit_id(&plan.outcome.new)?;
+    let moved = match &plan.checkout {
+        Some(dir) => {
+            let there = crate::repo::open(dir).map_err(refusal)?;
+            crate::sync::fast_forward::fast_forward_with(
+                &there,
+                new,
+                &new.to_string(),
+                &mut |head, _| {
+                    let on = there.head_name().map_err(|e| e.to_string())?;
+                    if head != old || on.is_none_or(|name| name.as_bstr() != branch) {
+                        return Err("the checkout changed while landing".into());
+                    }
+                    Ok(())
+                },
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+        }
+        None => repo
+            .reference(
+                branch,
+                new,
+                PreviousValue::MustExistAndMatch(old.into()),
+                format!("merge {new}: Fast-forward"),
+            )
+            .map(|_| {
+                crate::oplog::write::log_ref_update(
+                    repo,
+                    &crate::oplog::write::RefUpdate {
+                        refname: branch,
+                        old: Some(old),
+                        new: Some(new),
+                    },
+                );
+            })
+            .map_err(|e| e.to_string()),
+    };
+    match moved {
+        Ok(()) => Ok(()),
+        Err(why) => Err(Error::preflight(format!(
+            "{branch} did not move, nothing was landed: {why}"
+        ))),
+    }
+}
+
 /// The approval of the command line. This version records no review of a Task Revision, so it never approves.
 pub(crate) fn no_approval(request: &Request) -> std::result::Result<Approval, String> {
     Err(format!(
@@ -304,5 +354,6 @@ pub fn land_with(
     if options.dry_run {
         return Ok(plan.outcome);
     }
-    Err(Error::preflight("only a preview is available"))
+    move_stream(&repo, &plan)?;
+    Ok(plan.outcome)
 }

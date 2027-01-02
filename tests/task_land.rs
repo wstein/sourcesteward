@@ -10,7 +10,6 @@ struct Repo(PathBuf, tempfile::TempDir);
 /// A finished Task: its ID, its checkout and the head of its Records.
 struct Done {
     id: String,
-    worktree: PathBuf,
     head: String,
 }
 
@@ -74,7 +73,7 @@ impl Repo {
         let (id, worktree) = self.start(file);
         let head = self.commit(&worktree, file);
         self.run(&worktree, &["task", "finish", "--save"]);
-        Done { id, worktree, head }
+        Done { id, head }
     }
 
     fn land(&self, id: &str, options: &Options) -> Result<Outcome, Error> {
@@ -214,6 +213,77 @@ fn without_an_approval_nothing_lands() {
         };
         let message = refusal(land_with(&r.0, "lander", &done.id, &options, &deny));
         assert!(message.contains("not approved"), "{message}");
+    }
+}
+
+#[test]
+fn the_stream_takes_the_records_themselves_and_its_checkout_follows() {
+    let r = Repo::new();
+    let (id, worktree) = r.start("two Records");
+    let first = r.commit(&worktree, "first");
+    let second = r.commit(&worktree, "second");
+    r.run(&worktree, &["task", "finish", "--save"]);
+    let outcome = r.land(&id, &Options::default()).unwrap();
+    assert_eq!(outcome.records, [first, second.clone()]);
+    assert_eq!(r.main(), second);
+    assert_eq!(
+        std::fs::read_to_string(r.0.join("second")).unwrap(),
+        "second"
+    );
+    assert_eq!(
+        r.git(&["status", "--porcelain", "--untracked-files=no"]),
+        ""
+    );
+}
+
+#[test]
+fn a_stream_without_a_checkout_moves_too() {
+    let r = Repo::new();
+    let done = r.done("one");
+    r.git(&["checkout", "--detach"]);
+    r.land(&done.id, &Options::default()).unwrap();
+    assert_eq!(r.main(), done.head);
+    assert!(!r.0.join("one").exists());
+}
+
+#[test]
+fn of_two_landings_on_the_same_base_one_wins() {
+    for detached in [false, true] {
+        let r = Repo::new();
+        let both = [r.done("one"), r.done("two")];
+        if detached {
+            r.git(&["checkout", "--detach"]);
+        }
+        // Both have passed every condition before either moves the Stream.
+        let checked = std::sync::Barrier::new(2);
+        let results: Vec<_> = std::thread::scope(|scope| {
+            let threads: Vec<_> = both
+                .iter()
+                .map(|done| {
+                    let (dir, checked) = (&r.0, &checked);
+                    scope.spawn(move || {
+                        let first = std::sync::atomic::AtomicBool::new(true);
+                        let approve = |request: &Request| {
+                            if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                                checked.wait();
+                            }
+                            approved(request)
+                        };
+                        land_with(dir, "lander", &done.id, &Options::default(), &approve)
+                    })
+                })
+                .collect();
+            threads.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        let winner = results.iter().position(Result::is_ok).expect("one lands");
+        assert_eq!(r.main(), both[winner].head, "{results:?}");
+        let loser = &results[1 - winner];
+        assert!(
+            loser
+                .as_ref()
+                .is_err_and(|e| e.to_string().contains("nothing was landed")),
+            "{loser:?}"
+        );
     }
 }
 
