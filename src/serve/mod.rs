@@ -14,7 +14,7 @@ use crate::error::{Error, Result};
 use std::path::PathBuf;
 
 pub(crate) const HELP: &str = "\
-Shows the Tasks of the given repositories on a page at http://127.0.0.1:PORT/. Read-only: GET requests only, and only under the
+Shows the Tasks and Work Items of the given repositories on a page at http://127.0.0.1:PORT/. Read-only: GET requests only, and only under the
 names 127.0.0.1 and localhost. Stop it with Ctrl-C.";
 
 #[derive(clap::Args)]

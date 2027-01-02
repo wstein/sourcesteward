@@ -152,6 +152,13 @@ A click on a Task opens it beside the list with its Records, changed files and
 diffs. Records of its checkout that are not assigned to the Task yet are listed
 apart. Those of its Stream and of other Tasks are not counted as its work.
 
+Backlog shows the current Work Items of the chosen repository's fixed place, with
+text search and Open, Closed and All filters. Repositories that use the same place
+show one backlog; with independent places, choose a repository. Open an item for
+its description and links to the Tasks in the served repositories. Tasks outside
+those repositories may also link it. A missing or unreadable place is reported.
+The backlog is read-only, and its filter stays in the address when an item opens.
+
 A card shows the state of the Task, the files and lines from its base to its
 checkout, and the tools used by the author and holder. The page reads the holder's
 name or falls back to the `Co-Authored-By` line of the youngest Record. Its twelve

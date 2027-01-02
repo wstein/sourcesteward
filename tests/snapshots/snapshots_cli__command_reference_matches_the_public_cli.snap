@@ -2857,7 +2857,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw serve`
 
 ```text
-Shows the Tasks of the given repositories on a page at http://127.0.0.1:PORT/. Read-only: GET requests only, and only under the
+Shows the Tasks and Work Items of the given repositories on a page at http://127.0.0.1:PORT/. Read-only: GET requests only, and only under the
 names 127.0.0.1 and localhost. Stop it with Ctrl-C.
 
 Usage: stw serve [OPTIONS] [DIR]...
