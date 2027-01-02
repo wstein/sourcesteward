@@ -18,7 +18,7 @@ pub(crate) struct Reopened {
 }
 
 /// The linked worktree that the start of the Task made: Git names it after the folder.
-fn checkout(repo: &gix::Repository, name: &str) -> Option<PathBuf> {
+pub(super) fn checkout(repo: &gix::Repository, name: &str) -> Option<PathBuf> {
     repo.worktrees().ok()?.into_iter().find_map(|wt| {
         if !wt.id().is_ok_and(|id| id == name) {
             return None;

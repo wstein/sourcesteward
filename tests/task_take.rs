@@ -102,6 +102,10 @@ fn refused(mut command: Command, why: &str, main: &std::path::Path) {
 }
 
 impl Task {
+    fn binding(&self) -> PathBuf {
+        PathBuf::from(git(&self.worktree, &["rev-parse", "--absolute-git-dir"]))
+            .join("stw-task-binding")
+    }
     fn out(&self, args: &[&str]) -> Output {
         stw(&self.worktree, "author", args).output().unwrap()
     }
@@ -192,6 +196,7 @@ fn a_finishes_b_takes_over_and_reopens_and_both_are_contributors() {
     assert_eq!(taken["outcome"], "taken");
     assert_eq!(taken["from"], "author");
     assert_eq!(taken["task_state"], "finished");
+    assert_eq!(taken["worktree"], task.worktree.to_str().unwrap());
     assert_eq!(repo.overview(&task.id), "finished");
     assert_eq!(task.head(), head);
     // The author of the finish no longer may, the new holder may.
@@ -380,4 +385,22 @@ fn the_watcher_tells_a_take_of_a_finished_and_of_a_running_task() {
             "{details}"
         );
     }
+}
+
+#[test]
+fn a_half_reopened_task_is_taken_with_its_checkout_named_and_then_bound() {
+    let repo = Repo::new();
+    let task = repo.saved();
+    let out = stw(&repo.main, "author", &["task", "reopen", &task.id])
+        .env("STW_UNDO_KILL_AT", "after-task-reopen")
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert!(!task.binding().exists());
+    let taken = contract(&second(&repo.main, &["task", "take", &task.id, "--json"]));
+    assert_eq!(taken["task_state"], "in-work");
+    assert_eq!(taken["worktree"], task.worktree.to_str().unwrap());
+    assert!(taken["notes"].to_string().contains("not bound"), "{taken}");
+    second(&repo.main, &["task", "reopen", &task.id]);
+    assert!(task.binding().exists());
 }

@@ -26,7 +26,10 @@ pub(crate) fn take(cwd: &Path, id: &str) -> Result<Taken> {
     // A finish, commit or reopen of the Task ends first.
     let _lock = super::lock_task(cwd, id)?;
     let found = store::publish_take(&ctx.repo, id, &actor)?;
-    let worktree = crate::task::checkout::local(&ctx.repo, id, &found.generation);
+    // Git knows the checkout also where no binding says so: after a finish, and after an interrupted reopen.
+    let name = format!("{id}-{}", found.generation);
+    let worktree = super::reopen::checkout(&ctx.repo, &name);
+    let bound = crate::task::checkout::local(&ctx.repo, id, &found.generation).is_some();
     let running = found.running();
     let from = (found.holder != actor).then_some(found.holder);
     let mut notes = Vec::new();
@@ -35,6 +38,11 @@ pub(crate) fn take(cwd: &Path, id: &str) -> Result<Taken> {
             _ if !running => notes.push(format!("open it again with stw task reopen {id}")),
             None => notes.push("its checkout is not in this clone".to_owned()),
             Some(top) => {
+                if !bound {
+                    notes.push(format!(
+                        "its checkout is not bound; run stw task reopen {id} to complete that"
+                    ));
+                }
                 let linked = crate::repo::open_isolated(top).map_err(refusal)?;
                 if crate::status::changes(&linked, true)
                     .is_ok_and(|c| c.staged + c.unstaged + c.untracked + c.conflicts != 0)
