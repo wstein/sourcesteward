@@ -76,7 +76,8 @@ A vote is independent when the reviewer is not among the contributors of the
 Task: its holders, who finished it, and for each of its Records the
 contributors of what was applied in that Task before the Record first appears
 and of what the Record was taken from, followed through every Task behind
-those. What is applied later never counts. Copies made with `stw record copy` are traced, also with
+those. What is applied later never counts, and an own earlier Record put back
+adds nobody. Copies made with `stw record copy` are traced, also with
 `--no-commit` and across copies of copies. For work taken over with plain Git,
 only what can be shown counts: a Record with the same patch as a Record of
 another Task, or a `cherry picked from commit` line. A change that was altered

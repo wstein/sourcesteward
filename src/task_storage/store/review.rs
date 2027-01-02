@@ -2343,6 +2343,17 @@ impl Sources<'_> {
             .filter(|(name, _)| *name != into)
             .map(|(name, first)| (name.clone(), *first))
             .collect();
+        // an own earlier Record put back: its contributors are already those of this Task
+        let own = self
+            .first_held(into, source)
+            .is_some_and(|first| first <= position);
+        if own {
+            self.holders(into, position)?;
+            self.taken_from(into, source, at)?;
+            if held.is_empty() {
+                return Ok(());
+            }
+        }
         if held.is_empty() {
             // Its own cause, apart from every other unknown origin.
             return Err(Error::repository(

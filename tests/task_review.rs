@@ -8314,3 +8314,25 @@ fn applying_a_repeat_later_does_not_take_a_writer_out() {
     assert_contributor(&f, "author", &revision);
 }
 
+#[test]
+fn putting_an_own_earlier_record_back_keeps_independence_known() {
+    for no_commit in [false, true] {
+        let f = Fixture::saved();
+        let (_, second) = started_by(&f, "second");
+        std::fs::write(second.join("own.txt"), "own\n").unwrap();
+        f.run(&second, "second", &["add", "--", "own.txt"]);
+        f.run(&second, "second", &["commit", "-m", "own"]);
+        let own = f.git(&second, &["rev-parse", "HEAD"]);
+        f.git(&second, &["rm", "-q", "own.txt"]);
+        f.run(&second, "second", &["commit", "-m", "removed"]);
+        if no_commit {
+            f.run(&second, "second", &["record", "copy", &own, "--no-commit"]);
+            f.run(&second, "second", &["commit", "-m", "back"]);
+        } else {
+            f.run(&second, "second", &["record", "copy", &own]);
+        }
+        let revision = saved_by(&f, "second", &second);
+        assert_contributor(&f, "second", &revision);
+        assert_outsider(&f, &revision);
+    }
+}
