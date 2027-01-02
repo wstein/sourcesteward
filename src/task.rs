@@ -10,6 +10,20 @@ use crate::status::escape_for_text;
 use crate::task_storage::{store, Entry, Lifecycle, Task};
 use serde_json::json;
 
+#[derive(clap::Args)]
+pub(crate) struct LandArgs {
+    pub id: String,
+    /// A command that must pass on the exact commit before it lands; repeat it for more. Without one, no check runs.
+    #[arg(long = "check", value_name = "CMD")]
+    pub checks: Vec<String>,
+    /// Only look whether the Task could land; write nothing and run no check.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Print a machine-readable result.
+    #[arg(long)]
+    pub json: bool,
+}
+
 #[derive(clap::Subcommand)]
 pub(crate) enum Action {
     /// List Tasks in this repository without changing it.
@@ -69,6 +83,11 @@ pub(crate) enum Action {
         #[arg(long)]
         json: bool,
     },
+    /// Fast-forward the Stream of a finished and saved Task to its Records.
+    ///
+    /// This version records no review of a Task Revision yet, so it refuses every Task for lack of an approval.
+    /// Only a repository without a remote lands. A check runs with /bin/sh in a temporary checkout of the commit.
+    Land(LandArgs),
     /// Claim a planned Task and check out its current Stream tip in a new detached worktree.
     ///
     /// New worktrees use .worktrees/REPOSITORY/ here or in the outermost superproject for submodules. An independent nested clone uses its own .worktrees/.
@@ -99,6 +118,7 @@ pub(crate) fn run(action: Action) -> Result<u8> {
     match &action {
         Action::List { json } => return inspect::run(None, *json),
         Action::Show { id, json } => return inspect::run(Some(id), *json),
+        Action::Land(args) => return land(args),
         _ => {}
     }
     if let Action::Finish {
@@ -145,6 +165,7 @@ pub(crate) fn run(action: Action) -> Result<u8> {
     let (command, json, result) = match action {
         Action::List { .. }
         | Action::Show { .. }
+        | Action::Land(_)
         | Action::Save { .. }
         | Action::Finish { .. }
         | Action::Reopen { .. }
@@ -239,6 +260,63 @@ fn reopen(id: &str, dry_run: bool, json: bool) -> Result<u8> {
             json!({"outcome":done.outcome,"id":id,"worktree":done.worktree,"head":done.head.to_string(),"notes":done.notes})
         }),
     )
+}
+
+pub(crate) fn land(args: &LandArgs) -> Result<u8> {
+    let landed = store::land::land(
+        &args.id,
+        &store::land::Options {
+            dry_run: args.dry_run,
+            checks: args.checks.clone(),
+        },
+    );
+    if args.json {
+        return report(
+            "task land",
+            landed.map(|outcome| {
+                json!({
+                    "outcome": if args.dry_run { "would-land" } else { "landed" },
+                    "task": outcome.task,
+                    "revision": outcome.revision,
+                    "stream": outcome.branch,
+                    "old": outcome.old,
+                    "new": outcome.new,
+                    "records": outcome.records,
+                    "checks": outcome.checks,
+                    "resumed": outcome.resumed,
+                    "warnings": outcome.warnings,
+                })
+            }),
+        );
+    }
+    let outcome = landed?;
+    for warning in &outcome.warnings {
+        eprintln!("warning: {warning}");
+    }
+    let stream = outcome
+        .branch
+        .strip_prefix("refs/heads/")
+        .unwrap_or(&outcome.branch);
+    let what = match (args.dry_run, outcome.resumed) {
+        (true, false) => "would land",
+        (true, true) => "would conclude the interrupted landing of",
+        (false, false) => "landed",
+        (false, true) => "concluded the interrupted landing of",
+    };
+    println!(
+        "{what} {}/{} on {stream}: {}..{}, Records: {}",
+        outcome.task,
+        outcome.revision,
+        outcome.old,
+        outcome.new,
+        outcome.records.len()
+    );
+    match (args.dry_run, outcome.checks.len()) {
+        (true, _) => println!("checks: a preview runs none"),
+        (false, 0) => println!("checks: no check was run"),
+        (false, passed) => println!("checks: {passed} passed"),
+    }
+    Ok(0)
 }
 
 pub(crate) fn init(stream: Option<&str>, json: bool) -> Result<u8> {

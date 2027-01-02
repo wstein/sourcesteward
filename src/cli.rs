@@ -276,6 +276,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Land a finished Task on its Stream (short for `stw task land`)
+    ///
+    /// This version records no review of a Task Revision yet, so it refuses every Task for lack of an approval.
+    /// Only a repository without a remote lands.
+    Land(crate::task::LandArgs),
     /// Plan work in a repository with registered Streams
     Task {
         #[command(subcommand)]
@@ -406,6 +411,7 @@ fn git_command_label(command: &Command) -> &'static str {
         Command::Task { .. } => "task",
         Command::Save { .. } => "task save",
         Command::Wi { .. } => "wi",
+        Command::Land(_) => "task land",
         Command::Serve(_) => "serve",
         Command::Change(_) => "change",
         Command::Edits(_) => "edits",
@@ -586,6 +592,7 @@ fn run(command: Command) -> Result<u8> {
         Command::Init { json, stream } => crate::task::init(stream.as_deref(), json),
         Command::Task { command } => crate::task::run(command),
         Command::Wi { command } => crate::work_item::run(command),
+        Command::Land(args) => crate::task::land(&args),
         Command::Save { id, json } => crate::task::run(crate::task::Action::Save { id, json }),
         Command::Serve(args) => crate::serve::run(args),
         Command::Change(args) => run_change(args),

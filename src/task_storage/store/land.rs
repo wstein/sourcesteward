@@ -893,6 +893,12 @@ pub(crate) fn no_approval(request: &Request) -> std::result::Result<Approval, St
     ))
 }
 
+/// Land as the command line does, in the current directory.
+pub(crate) fn land(id: &str, options: &Options) -> Result<Outcome> {
+    let actor = crate::change::claim::claim_agent(None)?;
+    land_with(&std::env::current_dir()?, &actor, id, options, &no_approval)
+}
+
 pub fn land_with(
     dir: &Path,
     actor: &str,

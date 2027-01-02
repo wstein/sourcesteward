@@ -618,6 +618,54 @@ fn the_checkout_of_a_killed_check_is_removed_by_the_next_landing() {
 }
 
 #[test]
+fn the_command_refuses_every_task_for_lack_of_an_approval() {
+    let r = Repo::new();
+    let base = r.main();
+    let done = r.done("one");
+    for command in [&["land"][..], &["task", "land"]] {
+        let mut args = command.to_vec();
+        args.extend([done.id.as_str(), "--check", "true"]);
+        let out = r.cmd(&r.0, &args);
+        let message = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(2), "{message}");
+        assert!(
+            message.contains("has no effective review approval"),
+            "{message}"
+        );
+        assert!(!message.contains("stw "), "no command to run: {message}");
+        args.extend(["--dry-run", "--json"]);
+        let out = r.cmd(&r.0, &args);
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            (&doc["command"], &doc["outcome"]),
+            (&"task land".into(), &"refused".into()),
+            "{doc}"
+        );
+    }
+    assert_eq!(r.main(), base);
+}
+
+#[test]
+fn the_command_concludes_an_interrupted_landing() {
+    let r = Repo::new();
+    let done = r.done("one");
+    killed_at(&r, &done.id, "land-after-move");
+    let out = r.cmd(&r.0, &["task", "land", &done.id, "--dry-run", "--json"]);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        (&doc["outcome"], &doc["resumed"]),
+        (&"would-land".into(), &true.into()),
+        "{doc}"
+    );
+    let text = r.run(&r.0, &["task", "land", &done.id]);
+    assert!(
+        text.starts_with("concluded the interrupted landing of")
+            && text.contains("checks: 1 passed"),
+        "{text}"
+    );
+}
+
+#[test]
 fn a_missing_identity_is_named_before_anything_runs() {
     let r = Repo::new();
     let done = r.done("one");
@@ -765,4 +813,21 @@ fn a_new_revision_saved_while_a_check_runs_stops_the_landing() {
         "{message}"
     );
     assert_eq!(r.main(), base);
+}
+
+#[test]
+fn a_concluded_landing_says_that_no_check_was_run() {
+    let r = Repo::new();
+    let done = r.done("one");
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "crash_child"])
+        .env("LAND_CHILD", format!("{}\n{}", r.0.display(), done.id))
+        .env("LAND_CHECK", "")
+        .env("STW_UNDO_KILL_AT", "land-after-move")
+        .output()
+        .unwrap()
+        .status;
+    assert!(!status.success());
+    let said = r.run(&r.0, &["task", "land", &done.id]);
+    assert!(said.contains("checks: no check was run"), "{said}");
 }

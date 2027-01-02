@@ -40,6 +40,7 @@ Commands:
   serve        A read-only page with the Tasks of repositories, at 127.0.0.1
   init         Create a new repository identity in the first clone only. Repeat to show the ID and default Stream. In another clone, fetch the existing state with git fetch origin refs/stw/v2/state:refs/stw/v2/state
   save         Save a finished Task (short for `stw task save`)
+  land         Land a finished Task on its Stream (short for `stw task land`)
   task         Plan work in a repository with registered Streams
   wi           Plan and read work items in a repository with registered Streams
   change       Reads the open changes: a change is the unit of work instead of a branch
@@ -2754,6 +2755,35 @@ Options:
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
 
+## `stw land`
+
+```text
+Land a finished Task on its Stream (short for `stw task land`)
+
+This version records no review of a Task Revision yet, so it refuses every Task for lack of an approval. Only a repository without a remote lands.
+
+Usage: stw land [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+
+Options:
+      --check <CMD>
+          A command that must pass on the exact commit before it lands; repeat it for more. Without one, no check runs
+
+      --dry-run
+          Only look whether the Task could land; write nothing and run no check
+
+      --json
+          Print a machine-readable result
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
 ## `stw task`
 
 ```text
@@ -2768,6 +2798,7 @@ Commands:
   save    Save a finished Task as a reviewable Revision
   take    Take over a running or finished Task of another author
   reopen  Open a finished Task again for rework, in the checkout it was finished in
+  land    Fast-forward the Stream of a finished and saved Task to its Records
   start   Claim a planned Task and check out its current Stream tip in a new detached worktree
   create  Plan a Task and print its ID
   help    Print this message or the help of the given subcommand(s)
@@ -2900,6 +2931,35 @@ Arguments:
 Options:
       --dry-run
           Check and say what would happen; write nothing
+
+      --json
+          Print a machine-readable result
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw task land`
+
+```text
+Fast-forward the Stream of a finished and saved Task to its Records.
+
+This version records no review of a Task Revision yet, so it refuses every Task for lack of an approval. Only a repository without a remote lands. A check runs with /bin/sh in a temporary checkout of the commit.
+
+Usage: stw task land [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+
+Options:
+      --check <CMD>
+          A command that must pass on the exact commit before it lands; repeat it for more. Without one, no check runs
+
+      --dry-run
+          Only look whether the Task could land; write nothing and run no check
 
       --json
           Print a machine-readable result
