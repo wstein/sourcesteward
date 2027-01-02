@@ -681,6 +681,7 @@ fn find_session_task(
     revision: Option<&str>,
     session: Option<&str>,
     pending_vote: Option<(i64, &str)>,
+    allow_unreadable: bool,
 ) -> Result<String> {
     use crate::task_storage::ReviewPayload;
     if let Some(session) = session {
@@ -706,7 +707,7 @@ fn find_session_task(
     for _ in 0..32 {
         let before = task_snapshot(repo)?;
         let mut tasks = Vec::new();
-        let mut unreadable = None;
+        let mut unreadable = Vec::new();
         for (task, tip) in &before {
             let result = if tip.is_some() {
                 task_history_at(repo, task, *tip, None)
@@ -715,10 +716,8 @@ fn find_session_task(
             };
             let rows = match result {
                 Ok(rows) => rows,
-                Err(error) => {
-                    unreadable = Some(format!(
-                        "cannot inspect Task {task}: {error}; select a Revision"
-                    ));
+                Err(_) => {
+                    unreadable.push(task.clone());
                     continue;
                 }
             };
@@ -758,8 +757,15 @@ fn find_session_task(
         if task_snapshot(repo)? != before {
             continue;
         }
-        if let Some(error) = unreadable {
-            return Err(Error::repository(error));
+        if !unreadable.is_empty() {
+            let tasks_unreadable = unreadable.join(", ");
+            if allow_unreadable && tasks.len() == 1 {
+                eprintln!("warning: unreadable Task review histories: {tasks_unreadable}");
+            } else {
+                return Err(Error::repository(format!(
+                    "cannot inspect Task review histories: {tasks_unreadable}; select a Revision"
+                )));
+            }
         }
         return match tasks.as_slice() {
             [task] => Ok(task.clone()),
@@ -1369,7 +1375,9 @@ pub(crate) fn finish(
     append(|| {
         let task = match &pinned_task {
             Some(task) => task.clone(),
-            None => find_session_task(repo, actor, revision, session, Some((value, reason)))?,
+            None => {
+                find_session_task(repo, actor, revision, session, Some((value, reason)), false)?
+            }
         };
         let (old, rows) = task_history(repo, &task, None)?;
         if pinned_session.is_some_and(|session| {
@@ -2199,7 +2207,7 @@ pub(crate) fn comment(
     append(|| {
         let task = match &pinned_task {
             Some(task) => task.clone(),
-            None => find_session_task(repo, actor, revision, session, None)?,
+            None => find_session_task(repo, actor, revision, session, None, true)?,
         };
         let (old, rows) = task_history(repo, &task, None)?;
         let selected = revision

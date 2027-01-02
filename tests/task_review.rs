@@ -6578,3 +6578,36 @@ fn private_review_empty_other_ref_allows_full_id_but_refuses_prefix() {
         assert!(!marker.exists(), "unreadable private ref reached transport");
     }
 }
+
+#[test]
+fn private_review_comment_selects_the_only_readable_session_with_warning() {
+    let (f, second) = two_saved_review_tasks();
+    let first_task = f.revision.split('/').next().unwrap();
+    f.run(
+        &f.root,
+        "reviewer-a",
+        &["review", "start", &f.revision, "--no-worktree"],
+    );
+    f.run(
+        &f.root,
+        "reviewer-b",
+        &["review", "start", &second, "--no-worktree"],
+    );
+    let bad_path = f._dir.path().join("corrupt-comment-review");
+    std::fs::write(&bad_path, b"not a review commit").unwrap();
+    let bad = f.git(&f.root, &["hash-object", "-w", bad_path.to_str().unwrap()]);
+    let first_ref = format!("refs/stw/v2/private-review/{first_task}");
+    f.git(&f.root, &["update-ref", &first_ref, &bad]);
+    let output = f.stw(
+        &f.root,
+        "reviewer-b",
+        &["review", "comment", "one session", "--json"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(first_task),
+        "{output:?}"
+    );
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["revision"], second);
+}
