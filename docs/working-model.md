@@ -256,6 +256,10 @@ does not have the Records counts as not landed; otherwise the landing stays open
 call settles it. While the Stream cannot be read, landing refuses and keeps the landing open. While a landing is open, `stw task start`, `save`, `finish` and `reopen`
 refuse the Task.
 
+A finding confirmation applies only to the Revision in which it was recorded.
+For a later Revision, confirm the finding again in a review session of that Revision,
+even when its fix Record is unchanged.
+
 An independent reviewer checks the exact saved Revision. Topics that land several Tasks
 together are planned. The [target workflow](https://github.com/wstein/sourcesteward#quick-start) marks each planned command.
 

@@ -81,6 +81,10 @@ After a Task is finished, its finishing actor can address a finding from another
 checkout with `review address FINDING --commit RECORD`. The Record must belong
 to exactly one Task and match its verified Finish evidence. This association
 does not close the finding; the reviewer confirms it separately.
+A finding confirmation applies only to the Revision in which it was recorded.
+For a later Revision, confirm the finding again in a review session of that Revision,
+even when its fix Record is unchanged.
+
 A vote is independent when the reviewer is not among the contributors of the
 Task: its holders, including whoever took it over before or after the save, who
 finished it, and for each of its Records the contributors of what was applied in

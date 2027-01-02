@@ -254,3 +254,21 @@ fn review_and_watch_examples_supply_the_required_mode_flags() {
     assert!(help_contains_option(&watch, "--stream"));
 }
 
+
+#[test]
+fn documentation_binds_a_finding_confirmation_to_one_revision() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for file in ["docs/working-model.md", "docs/native-review-storage.md"] {
+        let text = fs::read_to_string(root.join(file)).unwrap();
+        assert!(
+            text.contains(
+                "A finding confirmation applies only to the Revision in which it was recorded"
+            ),
+            "{file}"
+        );
+        assert!(
+            text.contains("confirm the finding again in a review session of that Revision"),
+            "{file}"
+        );
+    }
+}
