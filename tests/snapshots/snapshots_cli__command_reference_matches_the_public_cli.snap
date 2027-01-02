@@ -3210,7 +3210,7 @@ Arguments:
 
 Options:
       --wi <WI>
-          The work item, such as WI-0007
+          The work item, such as WI-0007, or the ID shown for an unknown one
 
       --json
           Print a machine-readable result
@@ -3304,6 +3304,7 @@ Plan and read work items in a repository with registered Streams
 Usage: stw wi <COMMAND>
 
 Commands:
+  source    Show or enter where the work items of this repository are kept
   create    Plan a work item and print its number
   template  Print the description template of a kind, to fill in and pass with `-F`
   set       Change the named fields as a new version
@@ -3315,6 +3316,50 @@ Commands:
   help      Print this message or the help of the given subcommand(s)
 
 Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw wi source`
+
+```text
+Show or enter where the work items of this repository are kept
+
+Usage: stw wi source [OPTIONS] [COMMAND]
+
+Commands:
+  set   Keep the work items of this repository in another one, such as the workspace around it
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+      --json
+          Print a machine-readable result
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw wi source set`
+
+```text
+Keep the work items of this repository in another one, such as the workspace around it.
+
+PATH is the main checkout of a registered repository. It is stored relative to this main checkout in the private metadata.
+
+Usage: stw wi source set [OPTIONS] <PATH>
+
+Arguments:
+  <PATH>
+
+
+Options:
+      --json
+          Print a machine-readable result
+
   -h, --help
           Print help (see a summary with '-h')
 

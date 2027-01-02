@@ -3,6 +3,7 @@
 //! description is one Git object. `work-item-numbers/<number>` maps the number people use to the ID and is the only
 //! place that holds the number, so that a number given twice in two clones can be changed without rewriting versions.
 //! The tree is private metadata: no `stw` command sends it anywhere.
+use super::source::{self, Place};
 use super::*;
 use crate::work_item::domain::{self, Kind, Priority, State};
 use serde::{Deserialize, Serialize};
@@ -210,7 +211,7 @@ pub(super) fn tree_at(repo: &gix::Repository, tip: gix::ObjectId) -> Result<gix:
     Ok(tree)
 }
 
-fn writer() -> Result<String> {
+pub(super) fn writer() -> Result<String> {
     let actor = crate::change::claim::claim_agent(None)?;
     if actor == "unknown" {
         return Err(Error::preflight("set STW_ACTOR to write a work item"));
@@ -224,7 +225,7 @@ fn now() -> i64 {
 
 /// The number is the highest one plus one, chosen again when another writer was first.
 pub(crate) fn create(new: &New) -> Result<Item> {
-    let repo = open()?;
+    let repo = changing()?;
     let actor = writer()?;
     let id = key(random_id().map_err(refusal)?);
     for attempt in 0..32 {
@@ -280,7 +281,7 @@ pub(crate) fn create(new: &New) -> Result<Item> {
 
 /// Add a version with the named fields changed. `false`: nothing differs and nothing is written.
 pub(crate) fn change(number: u32, change: &Change) -> Result<(Item, bool)> {
-    let repo = open()?;
+    let repo = changing()?;
     let actor = writer()?;
     for attempt in 0..32 {
         let old = registered_tip(&repo)?;
@@ -325,6 +326,22 @@ pub(crate) fn change(number: u32, change: &Change) -> Result<(Item, bool)> {
     Err(contention(&repo))
 }
 
+/// The place of the items of `own`; an error says why it cannot be read now.
+pub(super) fn kept(own: gix::Repository) -> Result<Place> {
+    let tip = registered_tip(&own)?;
+    source::place(&own, tip)?.map_err(Error::preflight)
+}
+
+/// The repository to write items into.
+fn changing() -> Result<gix::Repository> {
+    let own = open()?;
+    let place = kept(own.clone())?;
+    if place.repo.common_dir() == own.common_dir() {
+        return Ok(own);
+    }
+    crate::repo::open_for_commit(place.repo.git_dir()).map_err(refusal)
+}
+
 pub(super) fn reading() -> Result<gix::Repository> {
     let cwd = std::env::current_dir()?;
     let repo = crate::repo::discover::discover(&cwd)
@@ -334,8 +351,8 @@ pub(super) fn reading() -> Result<gix::Repository> {
 
 /// The current version of every item, by number. One that cannot be read keeps its number and says why.
 pub(crate) fn list() -> Result<Vec<(u32, Result<Item>)>> {
-    let repo = reading()?;
-    let tree = tree_at(&repo, registered_tip(&repo)?)?;
+    let place = kept(reading()?)?;
+    let tree = tree_at(&place.repo, place.tip)?;
     Ok(numbers(&tree)?
         .into_iter()
         .map(|number| (number, current(&tree, number)))
@@ -343,16 +360,19 @@ pub(crate) fn list() -> Result<Vec<(u32, Result<Item>)>> {
 }
 
 /// One version, the current one without a number, and the number of the current one.
-pub(crate) fn show(number: u32, wanted: Option<u64>) -> Result<(Item, u64)> {
-    let repo = reading()?;
-    let tree = tree_at(&repo, registered_tip(&repo)?)?;
+/// Also gives the ID of the place that keeps the item.
+pub(crate) fn show(number: u32, wanted: Option<u64>) -> Result<(Item, u64, Id)> {
+    let place = kept(reading()?)?;
+    let tree = tree_at(&place.repo, place.tip)?;
     let item = current(&tree, number)?;
     let last = item.fields.version;
     match wanted {
-        None => Ok((item, last)),
-        Some(wanted) if (1..=last).contains(&wanted) => {
-            Ok((version(&tree, number, &item.fields.id, wanted)?, last))
-        }
+        None => Ok((item, last, place.repository)),
+        Some(wanted) if (1..=last).contains(&wanted) => Ok((
+            version(&tree, number, &item.fields.id, wanted)?,
+            last,
+            place.repository,
+        )),
         Some(wanted) => Err(Error::preflight(format!(
             "{} has no version {wanted}; the current one is {last}",
             domain::reference(number)
@@ -362,8 +382,8 @@ pub(crate) fn show(number: u32, wanted: Option<u64>) -> Result<(Item, u64)> {
 
 /// Every version, oldest first.
 pub(crate) fn history(number: u32) -> Result<Vec<Item>> {
-    let repo = reading()?;
-    let tree = tree_at(&repo, registered_tip(&repo)?)?;
+    let place = kept(reading()?)?;
+    let tree = tree_at(&place.repo, place.tip)?;
     let last = current(&tree, number)?;
     (1..=last.fields.version)
         .map(|n| version(&tree, number, &last.fields.id, n))

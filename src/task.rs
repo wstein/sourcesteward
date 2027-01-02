@@ -8,7 +8,7 @@ pub(crate) mod revision;
 pub(crate) mod work;
 use crate::error::{Error, Result};
 use crate::status::escape_for_text;
-use crate::task_storage::{store, Entry, Id, Lifecycle, Scope, Task, WorkItemRef};
+use crate::task_storage::{store, Entry, Lifecycle, Task, WorkItemRef};
 use serde_json::json;
 
 #[derive(clap::Args)]
@@ -398,7 +398,7 @@ fn report(command: &str, result: Result<serde_json::Value>) -> Result<u8> {
     Ok(code)
 }
 
-fn create(input: &str, into: Option<&str>, items: Vec<Id>) -> Result<String> {
+fn create(input: &str, into: Option<&str>, items: Vec<WorkItemRef>) -> Result<String> {
     let title = domain::title(input).map_err(Error::preflight)?;
     store::add_task(|id, state| {
         let streams = state
@@ -413,13 +413,7 @@ fn create(input: &str, into: Option<&str>, items: Vec<Id>) -> Result<String> {
             title: title.into(),
             lifecycle: Lifecycle::Open,
             target,
-            items: items
-                .iter()
-                .map(|&item| WorkItemRef {
-                    scope: Scope::Repository(state.repository),
-                    item,
-                })
-                .collect(),
+            items: items.clone(),
             base: None,
             records: None,
             predecessor: None,

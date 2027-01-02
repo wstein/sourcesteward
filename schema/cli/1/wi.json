@@ -247,7 +247,9 @@
         "wi list",
         "wi history",
         "wi close",
-        "wi reopen"
+        "wi reopen",
+        "wi source",
+        "wi source set"
       ]
     },
     "outcome": {
@@ -323,6 +325,32 @@
     },
     "blocker": {
       "type": "string"
+    },
+    "source": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "unknown": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "repository",
+        "unknown"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [
@@ -365,6 +393,14 @@
               "unchanged",
               "shown"
             ]
+          },
+          "command": {
+            "not": {
+              "enum": [
+                "wi source",
+                "wi source set"
+              ]
+            }
           }
         },
         "required": [
@@ -433,6 +469,34 @@
       "then": {
         "required": [
           "versions"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "enum": [
+              "wi source",
+              "wi source set"
+            ]
+          },
+          "outcome": {
+            "enum": [
+              "shown",
+              "changed",
+              "unchanged"
+            ]
+          }
+        },
+        "required": [
+          "command",
+          "outcome"
+        ]
+      },
+      "then": {
+        "required": [
+          "source"
         ]
       }
     }

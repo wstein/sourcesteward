@@ -2,7 +2,9 @@
 pub(crate) mod domain;
 use crate::error::{Error, Result};
 use crate::task_storage::store::read;
+use crate::task_storage::store::source;
 use crate::task_storage::store::work_items::{self as store, Change, Item, New};
+use crate::task_storage::Id;
 use domain::{Kind, Priority, State};
 use serde_json::{json, Value};
 use std::fmt::Write as _;
@@ -22,6 +24,14 @@ pub(crate) struct Text {
 
 #[derive(clap::Subcommand)]
 pub(crate) enum Action {
+    /// Show or enter where the work items of this repository are kept.
+    Source {
+        #[command(subcommand)]
+        action: Option<SourceAction>,
+        /// Print a machine-readable result.
+        #[arg(long, global = true)]
+        json: bool,
+    },
     /// Plan a work item and print its number.
     ///
     /// A title is enough for a draft. The description is Markdown with the sections `## Why`, `## Scope` (features),
@@ -111,6 +121,46 @@ pub(crate) enum Action {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(clap::Subcommand)]
+pub(crate) enum SourceAction {
+    /// Keep the work items of this repository in another one, such as the workspace around it.
+    ///
+    /// PATH is the main checkout of a registered repository. It is stored relative to this main checkout in the
+    /// private metadata.
+    Set { path: PathBuf },
+}
+
+fn place(action: Option<SourceAction>) -> Result<Done> {
+    if let Some(SourceAction::Set { path }) = action {
+        let (entry, changed) = source::set(&path)?;
+        let outcome = if changed { "changed" } else { "unchanged" };
+        let writes: &[&str] = if changed { &["metadata"] } else { &[] };
+        return Ok(Done {
+            warnings: Vec::new(),
+            json: json!({"outcome":outcome, "writes":writes, "source":{"path":entry.path, "repository":entry.repository, "unknown":null}}),
+            text: format!("{outcome} {}\n", shown(&entry.path)),
+        });
+    }
+    let (value, text) = match source::show()? {
+        None => (Value::Null, "this repository\n".to_owned()),
+        Some((entry, lost)) => {
+            let mut text = format!("{}  {}\n", shown(&entry.path), shown(&entry.repository));
+            if let Some(why) = &lost {
+                let _ = writeln!(text, "unknown: {}", shown(why));
+            }
+            (
+                json!({"path":entry.path, "repository":entry.repository, "unknown":lost}),
+                text,
+            )
+        }
+    };
+    Ok(Done {
+        warnings: Vec::new(),
+        json: json!({"outcome":"shown", "writes":[], "source":value}),
+        text,
+    })
 }
 
 impl Text {
@@ -207,7 +257,7 @@ fn state(input: &str, state: State, outcome: &str) -> Result<Done> {
 }
 
 fn show(number: u32, wanted: Option<u64>) -> Result<Done> {
-    let (item, current) = store::show(number, wanted)?;
+    let (item, current, kept_in) = store::show(number, wanted)?;
     let v = &item.fields;
     let mut text = format!(
         "{}  {}\nState: {}\nKind: {}\nPriority: {}\nVersion: {} of {current}\n",
@@ -224,7 +274,7 @@ fn show(number: u32, wanted: Option<u64>) -> Result<Done> {
             let _ = writeln!(text, "{}", shown(line));
         }
     }
-    let tasks = tasks(&item.fields.id)?;
+    let tasks = tasks(kept_in, &item.fields.id)?;
     if !tasks.is_empty() {
         text.push_str("\nTasks:\n");
         for task in &tasks {
@@ -249,12 +299,12 @@ fn show(number: u32, wanted: Option<u64>) -> Result<Done> {
 }
 
 /// The Tasks of this repository that link the item with this ID.
-fn tasks(id: &str) -> Result<Vec<Value>> {
+fn tasks(place: Id, id: &str) -> Result<Vec<Value>> {
     let cwd = std::env::current_dir()?;
     let Some(view) = read::tasks(&cwd)? else {
         return Ok(Vec::new());
     };
-    let linking = read::linking(&view, id)?;
+    let linking = read::linking(&view, place, id)?;
     Ok(view
         .tasks
         .iter()
@@ -451,6 +501,14 @@ pub(crate) fn run(action: Action) -> Result<u8> {
             wi(&input).and_then(|number| show(number, version)),
         ),
         Action::List { all, json } => ("wi list", json, list(all)),
+        Action::Source { action, json } => {
+            let command = if action.is_some() {
+                "wi source set"
+            } else {
+                "wi source"
+            };
+            (command, json, place(action))
+        }
         Action::History { wi: input, json } => ("wi history", json, wi(&input).and_then(history)),
         Action::Close { wi, json } => ("wi close", json, state(&wi, State::Closed, "closed")),
         Action::Reopen { wi, json } => ("wi reopen", json, state(&wi, State::Open, "reopened")),

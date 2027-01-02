@@ -1,15 +1,16 @@
 //! The links between Tasks and work items, and the title of a Task.
 //!
-//! A Task names its items by ID. `task-items/<Task ID>.json` holds the version of each item as it was when the Task
-//! started on it, so that a later change of its text is shown. Items are found in the repository of the Task; one of
-//! another place keeps its ID and is unknown here.
+//! A Task names its items by ID and by the repository that keeps them. `task-items/<Task ID>.json` holds the version
+//! of each item as it was when the Task started on it, so that a later change of its text is shown. An item whose
+//! place cannot be read keeps its ID and is unknown.
+use super::source::{self, Place};
 use super::start::{task_path, task_snapshot, Claim, TaskSnapshot};
 use super::work_items::{self, Item};
 use super::*;
 use crate::task_storage::{Lifecycle, Scope, Task, WorkItemRef};
 use crate::work_item::domain;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Default, Serialize, Deserialize)]
 struct Read {
@@ -52,8 +53,18 @@ fn gaps(item: &Item) -> impl Iterator<Item = String> + '_ {
         })
 }
 
+/// Whether any Task names a work item.
+pub(super) fn any(tree: &gix::Tree<'_>) -> Result<bool> {
+    Ok(tree
+        .lookup_entry_by_path("task-items")
+        .map_err(refusal)?
+        .is_some())
+}
+
 /// For a start: what to remember of the linked items, and what they lack. Never a reason to refuse the start.
 pub(super) fn at_start(
+    repo: &gix::Repository,
+    tip: gix::ObjectId,
     tree: &gix::Tree<'_>,
     id: &str,
     task: &Task,
@@ -61,13 +72,14 @@ pub(super) fn at_start(
     if task.items.is_empty() {
         return Ok((None, Vec::new()));
     }
-    let repository = registered(tree).map_err(refusal)?.repository;
+    let place = source::place(repo, tip)?;
+    let items = place.as_ref().ok().and_then(|place| place.tree().ok());
     let mut read = read_versions(tree, id).map_err(refusal)?;
     let mut warnings = Vec::new();
-    let index = work_items::index(tree);
+    warnings.extend(place.as_ref().err().cloned());
+    let index = items.as_ref().map(work_items::index).unwrap_or_default();
     for linked in &task.items {
-        let found =
-            local(repository, linked).and_then(|item| work_items::by_id(tree, &index, &item));
+        let found = found(place.as_ref().ok(), items.as_ref(), &index, linked);
         match found {
             Some(item) => {
                 warnings.extend(gaps(&item));
@@ -79,9 +91,15 @@ pub(super) fn at_start(
     Ok((Some(write(id, &read)?), warnings))
 }
 
-/// The ID of an item that this repository holds.
-fn local(repository: Id, linked: &WorkItemRef) -> Option<String> {
-    (linked.scope == Scope::Repository(repository)).then(|| key(linked.item))
+/// The current version of a linked item, where its place is read and holds it.
+fn found(
+    place: Option<&Place>,
+    items: Option<&gix::Tree<'_>>,
+    index: &HashMap<String, u32>,
+    linked: &WorkItemRef,
+) -> Option<Item> {
+    let here = linked.scope == Scope::Repository(place?.repository);
+    here.then(|| work_items::by_id(items?, index, &key(linked.item)))?
 }
 
 /// One linked item of a Task, as far as it can be read.
@@ -100,11 +118,16 @@ pub(crate) struct Linked {
     pub changed: Option<bool>,
 }
 
-pub(super) fn linked(tree: &gix::Tree<'_>, id: &str, task: &Task) -> Vec<Linked> {
-    let repository = registered(tree).ok().map(|state| state.repository);
+pub(super) fn linked(
+    place: Option<&Place>,
+    tree: &gix::Tree<'_>,
+    id: &str,
+    task: &Task,
+) -> Vec<Linked> {
+    let items = place.and_then(|place| place.tree().ok());
     let read = read_versions(tree, id).ok();
     let open = task.lifecycle == Lifecycle::Open;
-    let index = work_items::index(tree);
+    let index = items.as_ref().map(work_items::index).unwrap_or_default();
     task.items
         .iter()
         .map(|linked| {
@@ -113,12 +136,10 @@ pub(super) fn linked(tree: &gix::Tree<'_>, id: &str, task: &Task) -> Vec<Linked>
                 Scope::Workspace(id) => ("workspace", id),
             };
             let item_id = key(linked.item);
-            let current = repository
-                .and_then(|repository| local(repository, linked))
-                .and_then(|item| work_items::by_id(tree, &index, &item));
+            let current = found(place, items.as_ref(), &index, linked);
             let read_version = read.as_ref().and_then(|r| r.items.get(&item_id).copied());
             let changed = current.as_ref().filter(|_| open).and_then(|current| {
-                let old = work_items::at(tree, current, read_version?)?;
+                let old = work_items::at(items.as_ref()?, current, read_version?)?;
                 Some(
                     old.fields.title != current.fields.title
                         || old.fields.kind != current.fields.kind
@@ -148,24 +169,28 @@ pub(crate) fn of_task(tip: Option<gix::ObjectId>, id: &str) -> Result<Vec<Linked
     };
     let tree = work_items::tree_at(&repo, tip)?;
     let task = task_snapshot(&repo, id, &task_path(id)?)?.task;
-    Ok(linked(&tree, id, &task))
+    let place = source::place(&repo, tip)?.ok();
+    Ok(linked(place.as_ref(), &tree, id, &task))
 }
 
-/// The IDs of work items given by number, for a new Task.
-pub(crate) fn resolve(numbers: &[u32]) -> Result<Vec<Id>> {
+/// The links to work items given by number, for a new Task.
+pub(crate) fn resolve(numbers: &[u32]) -> Result<Vec<WorkItemRef>> {
     if numbers.is_empty() {
         return Ok(Vec::new());
     }
-    let repo = work_items::reading()?;
-    let tree = work_items::tree_at(&repo, work_items::registered_tip(&repo)?)?;
-    let mut ids = Vec::new();
+    let place = work_items::kept(work_items::reading()?)?;
+    let tree = work_items::tree_at(&place.repo, place.tip)?;
+    let mut found: Vec<WorkItemRef> = Vec::new();
     for &number in numbers {
-        let id = existing_item(&tree, number)?;
-        if !ids.contains(&id) {
-            ids.push(id);
+        let linked = WorkItemRef {
+            scope: Scope::Repository(place.repository),
+            item: existing_item(&tree, number)?,
+        };
+        if !found.contains(&linked) {
+            found.push(linked);
         }
     }
-    Ok(ids)
+    Ok(found)
 }
 
 /// The item of a number that is to be linked: a missing one is to be created first.
@@ -188,7 +213,13 @@ fn item_id(tree: &gix::Tree<'_>, number: u32) -> Result<Id> {
 pub(crate) enum Edit {
     Title(String),
     Link(u32),
-    Unlink(u32),
+    Unlink(Target),
+}
+
+/// An item by its number, or by its ID where the place that knows the number cannot be read.
+pub(crate) enum Target {
+    Number(u32),
+    Id(String),
 }
 
 pub(crate) struct Edited {
@@ -260,8 +291,8 @@ pub(crate) fn edit(id: &str, change: &Edit) -> Result<Edited> {
         let TaskSnapshot {
             old,
             tree,
-            state,
             mut task,
+            ..
         } = snapshot;
         let started = task.base.is_some();
         let mut writes = Vec::new();
@@ -275,9 +306,11 @@ pub(crate) fn edit(id: &str, change: &Edit) -> Result<Edited> {
                 format!("Set the title of Task {id}")
             }
             Edit::Link(number) => {
-                let item = existing_item(&tree, *number)?;
+                let place = work_items::kept(repo.clone())?;
+                let items = work_items::tree_at(&place.repo, place.tip)?;
+                let item = existing_item(&items, *number)?;
                 let linked = WorkItemRef {
-                    scope: Scope::Repository(state.repository),
+                    scope: Scope::Repository(place.repository),
                     item,
                 };
                 let known = task.items.contains(&linked);
@@ -286,9 +319,9 @@ pub(crate) fn edit(id: &str, change: &Edit) -> Result<Edited> {
                 }
                 if started {
                     // Linking again says: the current version is the one the Task now works on.
-                    let index = work_items::index(&tree);
+                    let index = work_items::index(&items);
                     let current =
-                        work_items::by_id(&tree, &index, &key(item)).ok_or_else(|| {
+                        work_items::by_id(&items, &index, &key(item)).ok_or_else(|| {
                             Error::preflight(format!(
                                 "unreadable work item {}",
                                 domain::reference(*number)
@@ -306,8 +339,19 @@ pub(crate) fn edit(id: &str, change: &Edit) -> Result<Edited> {
                 }
                 format!("Link Task {id} to {}", domain::reference(*number))
             }
-            Edit::Unlink(number) => {
-                let item = item_id(&tree, *number)?;
+            Edit::Unlink(target) => {
+                let (item, name) = match target {
+                    Target::Number(number) => {
+                        let place = work_items::kept(repo.clone())?;
+                        let items = work_items::tree_at(&place.repo, place.tip)?;
+                        (item_id(&items, *number)?, domain::reference(*number))
+                    }
+                    Target::Id(text) => (
+                        work_items::parse_id(text)
+                            .ok_or_else(|| Error::preflight("expected a work item or its ID"))?,
+                        text.clone(),
+                    ),
+                };
                 let before = task.items.len();
                 task.items.retain(|linked| linked.item != item);
                 if task.items.len() == before {
@@ -317,7 +361,7 @@ pub(crate) fn edit(id: &str, change: &Edit) -> Result<Edited> {
                 if read.items.remove(&key(item)).is_some() {
                     writes.push(write(id, &read)?);
                 }
-                format!("Unlink Task {id} from {}", domain::reference(*number))
+                format!("Unlink Task {id} from {name}")
             }
         };
         writes.push((path.clone(), Entry::Task(task).bytes().map_err(refusal)?));

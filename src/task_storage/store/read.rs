@@ -425,6 +425,10 @@ pub(crate) fn details(view: &Overview, selected: Option<&str>) -> HashMap<String
     let Ok(tree) = repo.find_tree(tree_id) else {
         return HashMap::new();
     };
+    // The place of the items is read once, and only to show a Task.
+    let place = selected
+        .and_then(|_| super::source::place(&repo, view.state_tip).ok())
+        .and_then(|place| place.ok());
     let mut found = HashMap::new();
     for row in view
         .tasks
@@ -443,7 +447,7 @@ pub(crate) fn details(view: &Overview, selected: Option<&str>) -> HashMap<String
             continue;
         };
         // Items are read for the one Task that is shown; a list does not name them.
-        let items = selected.map(|_| super::links::linked(&tree, &row.id, &task));
+        let items = selected.map(|_| super::links::linked(place.as_ref(), &tree, &row.id, &task));
         found.insert(
             row.id.clone(),
             Details {
@@ -472,22 +476,21 @@ fn task_of(tree: &gix::Tree<'_>, id: &str) -> Option<crate::task_storage::Task> 
 }
 
 /// The IDs of the Tasks that link the item with this ID. The items are not read.
-pub(crate) fn linking(view: &Overview, item: &str) -> Result<BTreeSet<String>> {
+pub(crate) fn linking(view: &Overview, place: Id, item: &str) -> Result<BTreeSet<String>> {
     let repo = crate::repo::open(&view.root)?;
     let tree = repo
         .find_commit(view.state_tip)
         .map_err(refusal)?
         .tree()
         .map_err(refusal)?;
-    let own =
-        crate::task_storage::Scope::Repository(registered(&tree).map_err(refusal)?.repository);
+    let scope = crate::task_storage::Scope::Repository(place);
     Ok(view
         .tasks
         .iter()
         .filter(|row| {
             task_of(&tree, &row.id).is_some_and(|task| {
                 let mut items = task.items.iter();
-                items.any(|linked| linked.scope == own && key(linked.item) == item)
+                items.any(|linked| linked.scope == scope && key(linked.item) == item)
             })
         })
         .map(|row| row.id.clone())

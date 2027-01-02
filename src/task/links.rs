@@ -1,7 +1,7 @@
 //! `stw task link`, `task links` and `task set`.
 use crate::error::{Error, Result};
 use crate::status::escape_for_text;
-use crate::task_storage::store::links::{self, Edit, Linked};
+use crate::task_storage::store::links::{self, Edit, Linked, Target};
 use crate::work_item::domain;
 use serde_json::{json, Value};
 
@@ -22,7 +22,7 @@ pub(crate) enum LinkAction {
     Remove {
         /// The full Task ID.
         id: String,
-        /// The work item, such as WI-0007.
+        /// The work item, such as WI-0007, or the ID shown for an unknown one.
         #[arg(long)]
         wi: String,
         /// Print a machine-readable result.
@@ -36,7 +36,7 @@ fn number(input: &str) -> Result<u32> {
 }
 
 /// The IDs of the items given with `--wi`.
-pub(super) fn items(inputs: &[String]) -> Result<Vec<crate::task_storage::Id>> {
+pub(super) fn items(inputs: &[String]) -> Result<Vec<crate::task_storage::WorkItemRef>> {
     let numbers = inputs
         .iter()
         .map(|input| number(input))
@@ -130,7 +130,13 @@ pub(super) fn link(action: LinkAction) -> Result<u8> {
         LinkAction::Remove { id, wi, json } => output(
             "task link remove",
             json,
-            number(&wi).and_then(|wi| edited(&id, &Edit::Unlink(wi), "unlinked")),
+            // An ID as shown for an unknown item removes it while its number cannot be read.
+            if wi.len() == 21 {
+                Ok(Target::Id(wi))
+            } else {
+                number(&wi).map(Target::Number)
+            }
+            .and_then(|target| edited(&id, &Edit::Unlink(target), "unlinked")),
         ),
     }
 }

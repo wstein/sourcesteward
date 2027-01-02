@@ -127,7 +127,7 @@ fn read<'a>(
     let oid = Oid::Sha1(base.as_slice().try_into().map_err(refusal)?);
     task.base = Some(oid);
     task.records = Some(vec![]);
-    let (items, warnings) = super::links::at_start(&tree, id, &task)?;
+    let (items, warnings) = super::links::at_start(repo, old, &tree, id, &task)?;
     let task = Entry::Task(task).bytes().map_err(refusal)?;
     Ok(Plan {
         old,

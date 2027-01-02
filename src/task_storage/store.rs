@@ -436,6 +436,7 @@ pub(crate) mod read;
 pub(crate) mod reopen;
 pub(crate) mod review;
 pub(crate) mod save;
+pub(crate) mod source;
 pub(crate) mod start;
 pub(crate) mod take;
 mod walk;
