@@ -99,7 +99,12 @@ pub(super) fn id_of(tree: &gix::Tree<'_>, number: u32) -> Result<String> {
 
 fn read_version(tree: &gix::Tree<'_>, number: u32, id: &str, version: u64) -> StoreResult<Item> {
     let path = format!("work-items/{id}/{version}");
-    let fields: Version = serde_json::from_slice(&blob(tree, &format!("{path}.json"))?)?;
+    let raw: serde_json::Value = serde_json::from_slice(&blob(tree, &format!("{path}.json"))?)?;
+    // A later format may lack fields of this one: say so before reading them.
+    if let Some(format) = raw["schema_version"].as_u64().filter(|format| *format > 1) {
+        return Err(format!("newer format {format}; read it with a newer stw").into());
+    }
+    let fields: Version = serde_json::from_value(raw)?;
     if fields.schema_version != 1 || fields.id != id || fields.version != version {
         return Err("fields do not match their place".into());
     }
@@ -125,7 +130,8 @@ fn current(tree: &gix::Tree<'_>, number: u32) -> Result<Item> {
     let last = names(tree, &format!("work-items/{id}"))
         .map_err(refusal)?
         .iter()
-        .filter_map(|name| name.strip_suffix(".json")?.parse().ok())
+        // Either file of a version counts: one that lost a file is unreadable, not absent.
+        .filter_map(|name| name.split_once('.')?.0.parse().ok())
         .max()
         .ok_or_else(|| {
             Error::preflight(format!(

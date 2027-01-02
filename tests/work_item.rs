@@ -90,17 +90,22 @@ impl Repo {
     fn file(&self, path: &str) -> String {
         self.git(&["cat-file", "blob", &format!("{STATE}:{path}")])
     }
-    /// Replace one metadata file, as another version of stw or damage would.
-    fn put(&self, path: &str, text: &str) {
+    fn remove(&self, path: &str) {
+        self.edit(&["--force-remove", path]);
+    }
+    /// Change one metadata file, as another version of stw or damage would.
+    fn edit(&self, change: &[&str]) {
         let index = self.0.path().join("index");
         let index = [("GIT_INDEX_FILE", index.to_str().unwrap())];
         self.git_with(&["read-tree", STATE], &index, "");
-        let blob = self.git_with(&["hash-object", "-w", "--stdin"], &[], text);
-        let info = format!("100644,{blob},{path}");
-        self.git_with(&["update-index", "--add", "--cacheinfo", &info], &index, "");
+        self.git_with(&[&["update-index", "--add"], change].concat(), &index, "");
         let tree = self.git_with(&["write-tree"], &index, "");
         let commit = self.git(&["commit-tree", &tree, "-p", STATE, "-m", "edit"]);
         self.git(&["update-ref", STATE, &commit]);
+    }
+    fn put(&self, path: &str, text: &str) {
+        let blob = self.git_with(&["hash-object", "-w", "--stdin"], &[], text);
+        self.edit(&["--cacheinfo", &format!("100644,{blob},{path}")]);
     }
 }
 
@@ -362,6 +367,28 @@ fn a_change_keeps_unknown_fields_and_damage_is_named() {
     );
     let refused = repo.json(&["wi", "set", "WI-0002", "--priority", "P0"]);
     assert_eq!(refused["outcome"], "refused");
+}
+
+#[test]
+fn the_last_version_is_never_read_as_the_one_before_it() {
+    let repo = Repo::new();
+    repo.run(&["wi", "create", "Item"]);
+    repo.run(&["wi", "set", "WI-0001", "--priority", "P1"]);
+    let id = repo.file("work-item-numbers/0001");
+    let path = format!("work-items/{id}/2.json");
+    let second = repo.file(&path);
+    repo.remove(&path);
+    for args in [
+        &["wi", "show", "WI-0001"][..],
+        &["wi", "set", "WI-0001", "--priority", "P0"],
+    ] {
+        repo.refused(args, "unreadable work item WI-0001 version 2");
+    }
+    let mut later: Value = serde_json::from_str(&second).unwrap();
+    later["schema_version"] = 2.into();
+    later.as_object_mut().unwrap().remove("title");
+    repo.put(&path, &later.to_string());
+    repo.refused(&["wi", "show", "WI-0001"], "version 2: newer format 2");
 }
 
 #[test]
