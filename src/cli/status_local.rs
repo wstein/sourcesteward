@@ -24,16 +24,8 @@ fn finished_here() -> Option<String> {
     store::save::finished_checkout(&repo)
 }
 
-fn state(task: &read::Task) -> &'static str {
-    match task.state {
-        read::State::Created => "created",
-        read::State::Active => "active",
-        read::State::Elsewhere => "elsewhere",
-        read::State::Finished => "finished",
-        read::State::Landed => "landed",
-        read::State::Abandoned => "abandoned",
-        read::State::Unknown => "unknown",
-    }
+fn state(task: &read::Task, work: Option<crate::task::work::Work>) -> &'static str {
+    crate::task::work::phase_for(task, work).as_str()
 }
 
 // A planned Task omits the Record list until it has a base.
@@ -42,11 +34,11 @@ fn record_count(task: &read::Task) -> Option<usize> {
         .or((task.state == read::State::Created).then_some(0))
 }
 
-fn row(task: &read::Task) -> Value {
+fn row(task: &read::Task, work: Option<crate::task::work::Work>) -> Value {
     json!({
         "id": task.id,
         "title": task.title,
-        "state": state(task),
+        "state": state(task, work),
         "stream": task.stream,
         "holder": task.holder,
         "records": record_count(task).map(|_| task.history.iter().map(ToString::to_string).collect::<Vec<_>>()),
@@ -104,13 +96,19 @@ pub(in crate::cli) fn describe(
     let Some(view) = read::tasks(top)? else {
         return Ok(None);
     };
+    let observed = crate::task::work::observations(&view, None);
     let current = view
         .tasks
         .iter()
         .find(|t| t.worktree.as_deref() == Some(top));
     if json {
         data["repository"] = json!(view.repository);
-        data["tasks"] = Value::Array(view.tasks.iter().map(row).collect());
+        data["tasks"] = Value::Array(
+            view.tasks
+                .iter()
+                .map(|task| row(task, observed.get(&task.id).copied()))
+                .collect(),
+        );
         data["task"] = json!(null);
     } else if long || current.is_none() {
         println!("Repository {}", view.repository);
@@ -121,11 +119,13 @@ pub(in crate::cli) fn describe(
             if current.is_some_and(|task| task.id == t.id) {
                 continue;
             }
-            let done = match t.state {
-                read::State::Finished => t.records == Some(0) || t.on_stream,
-                read::State::Landed | read::State::Abandoned => true,
-                _ => false,
-            };
+            let phase = crate::task::work::phase_for(t, observed.get(&t.id).copied());
+            let done = matches!(
+                phase,
+                crate::task::domain::Phase::FinishedOnStream
+                    | crate::task::domain::Phase::Landed
+                    | crate::task::domain::Phase::Abandoned
+            ) || t.state == read::State::Finished && t.records == Some(0);
             if !long && done && own.as_ref() != Some(&t.id) {
                 finished += 1;
                 continue;
@@ -133,7 +133,7 @@ pub(in crate::cli) fn describe(
             println!(
                 "Task {}  {}  {}  Records: {}",
                 t.id,
-                state(t),
+                state(t, observed.get(&t.id).copied()),
                 escape_for_text(t.title.as_deref().unwrap_or("?")),
                 record_count(t).map_or_else(|| "?".into(), |n| n.to_string())
             );
@@ -234,7 +234,7 @@ pub(in crate::cli) fn describe(
         info.push("unrecorded commits".into());
     }
     if json {
-        let mut detail = row(task);
+        let mut detail = row(task, observed.get(&task.id).copied());
         detail["head"] = json!(head.map(|id| id.to_string()));
         detail["checkout_base"] = json!(base.map(|id| id.to_string()));
         detail["stream_tip"] = json!(tip.map(|id| id.to_string()));
@@ -310,4 +310,16 @@ pub(in crate::cli) fn describe(
         }
     }
     Ok(next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unfinished_stream_observation_is_explicit_in_status_json() {
+        let task = crate::task_storage::store::read::copy_observation_tests::finished_for_test();
+        let value = row(&task, Some(crate::task::work::Work::default()));
+        assert_eq!(value["state"], "finished-stream-unknown");
+    }
 }

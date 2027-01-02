@@ -101,10 +101,33 @@ pub enum Phase {
     Elsewhere,
     /// Finished with every Record on the Stream: done, though no landing is recorded.
     FinishedOnStream,
+    /// The Task is finished, but whether its Records are on the Stream could not be established.
+    FinishedStreamUnknown,
     Finished,
     Landed,
     Abandoned,
     Unreadable,
+}
+
+impl Phase {
+    /// Stable spelling shared by the command line and the Monitor.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::OnStream => "on-stream",
+            Self::NotStarted => "not-started",
+            Self::Unread => "unread",
+            Self::Unsaved => "unsaved",
+            Self::InWork => "in-work",
+            Self::Planned => "planned",
+            Self::Elsewhere => "elsewhere",
+            Self::FinishedOnStream => "finished-on-stream",
+            Self::FinishedStreamUnknown => "finished-stream-unknown",
+            Self::Finished => "finished",
+            Self::Landed => "landed",
+            Self::Abandoned => "abandoned",
+            Self::Unreadable => "unreadable",
+        }
+    }
 }
 
 /// What the checkout of a Task tells; absent values are not read.

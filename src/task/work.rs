@@ -3,15 +3,15 @@
 use crate::error::{Error, Result};
 use crate::patch_id;
 use crate::task::changes::{self, Disk, Sides};
-use crate::task::domain::State;
+use crate::task::domain::{self, Checkout, Phase, State};
 use crate::task_storage::store::commit;
 pub(crate) use crate::task_storage::store::commit::Own;
-use crate::task_storage::store::read::Task;
+use crate::task_storage::store::read::{Overview, Task};
 use gix::ObjectId;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// `None` is unknown. `files` are those the commits change, `unsaved` those in which the checkout differs from its
 /// last commit: a file can be both, as the present viewer counts. Lines are the net change from where the Task's own
@@ -30,6 +30,77 @@ pub struct Work {
     pub on_stream: bool,
     /// Of a finished Task: every Record is on the Stream only as a copy with the same patch ID.
     pub copied: bool,
+    /// Whether a finished Task's copies were fully checked; absent means the answer is unknown.
+    pub copy_checked: Option<bool>,
+}
+
+/// Derive the same displayed phase for the CLI, status and Monitor.
+pub fn phase_for(task: &Task, work: Option<Work>) -> Phase {
+    let records = task.records.unwrap_or(0);
+    // Not read yet, as right after the start.
+    if work.is_none() && domain::awaits_checkout(task.state, records, task.on_stream) {
+        return Phase::Unread;
+    }
+    // Read, but the copies on the Stream could not be proved.
+    if task.state == State::Finished
+        && !task.on_stream
+        && !task.history.is_empty()
+        && !work.is_some_and(|work| work.on_stream)
+        && work.and_then(|work| work.copy_checked).is_none()
+    {
+        return Phase::FinishedStreamUnknown;
+    }
+    let checkout = work.map_or_else(Checkout::default, |work| Checkout {
+        changed: match (work.files, work.unsaved) {
+            (Some(files), _) if files > 0 => Some(true),
+            (_, Some(unsaved)) if unsaved > 0 => Some(true),
+            _ if work.dirty => Some(true),
+            (Some(_), Some(_)) => Some(false),
+            _ => None,
+        },
+        unrecorded: work.unassigned,
+    });
+    domain::phase(
+        task.state,
+        records,
+        task.on_stream || work.is_some_and(|work| work.on_stream),
+        checkout,
+    )
+}
+
+/// The same bounded observation the Monitor uses, read synchronously for CLI output.
+pub(crate) fn observations(view: &Overview, selected: Option<&str>) -> HashMap<String, Work> {
+    let others: HashSet<_> = view
+        .tasks
+        .iter()
+        .flat_map(|task| task.history.iter().copied())
+        .collect();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let copies = crate::task_storage::store::read::copy_observations(view, selected, deadline);
+    view.tasks
+        .iter()
+        .filter(|task| selected.is_none_or(|id| id == task.id))
+        .map(|task| {
+            if task.state == State::Finished && !task.on_stream && !task.history.is_empty() {
+                let checked = copies.get(&task.id).copied().flatten();
+                return (
+                    task.id.clone(),
+                    Work {
+                        on_stream: checked == Some(true),
+                        copied: checked == Some(true),
+                        copy_checked: checked,
+                        ..Work::default()
+                    },
+                );
+            }
+            let checkout = task.worktree.is_some();
+            let dir = task.worktree.as_deref().unwrap_or(&view.root);
+            (
+                task.id.clone(),
+                work(dir, checkout, task, &others, deadline),
+            )
+        })
+        .collect()
 }
 
 /// `dir` is the checkout, or without one the served repository. A planned Task has no base and has changed nothing.
@@ -111,26 +182,27 @@ pub(crate) fn patch(repo: &gix::Repository, id: ObjectId) -> Option<ObjectId> {
 
 /// Whether the Stream holds, above the base of the Task, a commit with the patch ID of each Record. A copy keeps
 /// the author and the author date, as cherry-pick, rebase and `stw record copy` do: only such a commit is compared,
-/// so the whole way to the base is read at little cost. A merge has no patch ID, and what cannot be read counts as
-/// not there.
-fn copies(repo: &gix::Repository, task: &Task, base: ObjectId, deadline: Instant) -> bool {
+/// so the whole way to the base is read at little cost. A merge has no patch ID; an incomplete read is unknown.
+fn copies(repo: &gix::Repository, task: &Task, base: ObjectId, deadline: Instant) -> Option<bool> {
     let Some(tip) = (task.branch.as_deref()).and_then(|branch| crate::repo::resolve(repo, branch))
     else {
-        return false;
+        return None;
     };
-    let patch = |id: ObjectId| patch(repo, id);
     let written = |id: ObjectId| written(repo, id);
     let mut authors = HashSet::new();
     let mut wanted = HashSet::new();
     for record in &task.history {
-        let (Some(author), Some(found)) = (written(*record), patch(*record)) else {
-            return false;
+        let author = written(*record)?;
+        let found = match patch_id::commit_patch_id(repo, *record) {
+            Ok(Some(found)) => found,
+            Ok(None) => return Some(false),
+            Err(_) => return None,
         };
         authors.insert(author);
         wanted.insert(found);
     }
     let Some(last) = task.history.last().copied() else {
-        return false;
+        return Some(false);
     };
     // Per repository and youngest Record: the tip of the Stream up to which it was read and the Records still missing
     // there. The same tip is not read again, and of a Stream that only grew only the new commits: a copy that was
@@ -142,7 +214,7 @@ fn copies(repo: &gix::Repository, task: &Task, base: ObjectId, deadline: Instant
     let before = (READ.lock().ok()).and_then(|read| read.get(&key).cloned());
     if let Some((seen, missing)) = before {
         if seen == tip {
-            return missing.is_empty();
+            return Some(missing.is_empty());
         }
         if crate::repo::is_ancestor(repo, seen, tip).unwrap_or(false) {
             hidden.push(seen);
@@ -150,30 +222,45 @@ fn copies(repo: &gix::Repository, task: &Task, base: ObjectId, deadline: Instant
         }
     }
     let Ok(walk) = repo.rev_walk([tip]).with_hidden(hidden).all() else {
-        return false;
+        return None;
     };
+    let shallow: HashSet<_> = std::fs::read(repo.common_dir().join("shallow"))
+        .unwrap_or_default()
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| ObjectId::from_hex(line).ok())
+        .collect();
+    let mut incomplete = false;
     for info in walk {
         if wanted.is_empty() {
             break;
         }
-        let Ok(info) = info else { return false };
+        let Ok(info) = info else { return None };
         if Instant::now() >= deadline {
-            return false;
+            return None;
         }
-        if written(info.id).is_some_and(|author| authors.contains(&author)) {
-            if let Some(found) = patch(info.id) {
-                wanted.remove(&found);
+        incomplete |= shallow.contains(&info.id);
+        let author = written(info.id)?;
+        if authors.contains(&author) {
+            match patch_id::commit_patch_id(repo, info.id) {
+                Ok(Some(found)) => {
+                    wanted.remove(&found);
+                }
+                Ok(None) => {}
+                Err(_) => return None,
             }
         }
     }
     let found = wanted.is_empty();
+    if !found && incomplete {
+        return None;
+    }
     if let Ok(mut read) = READ.lock() {
         if read.len() >= 1000 {
             read.clear();
         }
         read.insert(key, (tip, wanted));
     }
-    found
+    Some(found)
 }
 
 fn read(
@@ -193,7 +280,8 @@ fn read(
     };
     let mut found = Work::default();
     if !checkout && task.state == State::Finished && !task.on_stream {
-        found.copied = copies(&repo, task, base, deadline);
+        found.copy_checked = copies(&repo, task, base, deadline);
+        found.copied = found.copy_checked == Some(true);
         found.on_stream = found.copied;
     }
     let mut from = Some(base);
@@ -260,6 +348,33 @@ fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unfinished_stream_observation_is_not_a_certain_finished_state() {
+        let task = crate::task_storage::store::read::copy_observation_tests::finished_for_test();
+        // before anything is read, no state is claimed
+        assert_eq!(phase_for(&task, None), Phase::Unread);
+        let unknown = Work {
+            copy_checked: None,
+            ..Work::default()
+        };
+        assert_eq!(
+            phase_for(&task, Some(unknown)),
+            Phase::FinishedStreamUnknown
+        );
+        let no = Work {
+            copy_checked: Some(false),
+            ..Work::default()
+        };
+        assert_eq!(phase_for(&task, Some(no)), Phase::Finished);
+        let yes = Work {
+            copy_checked: Some(true),
+            on_stream: true,
+            copied: true,
+            ..Work::default()
+        };
+        assert_eq!(phase_for(&task, Some(yes)), Phase::FinishedOnStream);
+    }
 
     #[test]
     fn a_count_out_of_time_keeps_what_was_seen_on_the_stream() {

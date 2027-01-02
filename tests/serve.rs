@@ -2026,6 +2026,29 @@ fn a_finished_task_whose_records_are_copied_or_none_is_done() {
     assert_eq!(task(&none)["state"], "finished", "{found}");
     assert_eq!(task(&none)["records"], 0, "{found}");
 
+    // Every surface must classify copies in the same way, without calling them a landing.
+    let list: serde_json::Value =
+        serde_json::from_str(&stw(&one, &["task", "list", "--json"])).unwrap();
+    let status: serde_json::Value =
+        serde_json::from_str(&stw(&one, &["status", "--json"])).unwrap();
+    for id in [&copied, &half, &none] {
+        let expected = task(id)["state"].clone();
+        let listed = list["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == *id)
+            .unwrap();
+        let shown = status["data"]["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == *id)
+            .unwrap();
+        assert_eq!(listed["state"], expected, "{list}");
+        assert_eq!(shown["state"], expected, "{status}");
+    }
+
     // Counting again with the Stream unchanged says the same; the page counts anew after a few seconds.
     let end = Instant::now() + Duration::from_secs(10);
     while Instant::now() < end {

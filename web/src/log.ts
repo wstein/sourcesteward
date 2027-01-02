@@ -29,6 +29,7 @@ export const LOGGED: Record<TaskState, Logged> = {
     planned: active("planned"),
     elsewhere: active("elsewhere"),
     unreadable: active("unreadable"),
+    "finished-stream-unknown": active("finished-stream-unknown"),
     finished: { group: "history", state: "finished", badge: "Finished", label: "Finished", tone: "neutral" },
     "finished-on-stream": { group: "history", state: "on-stream", also: "finished", badge: "On Stream", label: "Finished, on Stream", tone: "neutral", silent: true },
     landed: { group: "history", state: "landed", badge: "Landed", label: "Landed", tone: "ready", silent: true },

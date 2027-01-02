@@ -28,6 +28,7 @@ export const portion = (shown: number, total: number) => Math.min(total, shown +
 
 /** What a Task without the usual content says of itself; empty otherwise. */
 export function note(page: WebTaskPage): string {
+    if (page.task.state === "finished-stream-unknown") return "Finished. Whether its Records are on the Stream is unknown.";
     if (page.task.finished_by) return "Finished. The Records are shown.";
     switch (page.task.state) {
         case "finished": case "finished-on-stream": return "Finished. The Records are shown.";

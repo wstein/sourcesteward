@@ -101,6 +101,13 @@
             "finished-on-stream"
           ],
           "type": "string"
+        },
+        {
+          "description": "Finished, but the Stream could not be read far enough to classify its Records.",
+          "examples": [
+            "finished-stream-unknown"
+          ],
+          "type": "string"
         }
       ]
     },

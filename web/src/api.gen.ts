@@ -7,7 +7,7 @@ export type FileStatus = "added" | "modified" | "deleted" | "renamed";
 export type LabelKind = "head" | "stream" | "branch" | "tag";
 export type LineKind = "context" | "added" | "removed" | "hunk" | "note";
 export type PushIdentity = "same" | "author" | "committer" | "both" | "unknown";
-export type TaskState = "not-started" | "in-work" | "planned" | "elsewhere" | "finished" | "landed" | "abandoned" | "unreadable" | "on-stream" | "unread" | "unsaved" | "finished-on-stream";
+export type TaskState = "not-started" | "in-work" | "planned" | "elsewhere" | "finished" | "landed" | "abandoned" | "unreadable" | "on-stream" | "unread" | "unsaved" | "finished-on-stream" | "finished-stream-unknown";
 export type Unavailable = "votes" | "findings" | "review-states" | "needs-owner" | "postponed" | "work-item" | "stale-claim" | "author";
 export interface WebBase {
   commit: string;

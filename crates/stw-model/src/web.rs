@@ -18,6 +18,8 @@ pub enum TaskState {
     Finished,
     /// Finished with every Record on the Stream: done, though no landing is recorded.
     FinishedOnStream,
+    /// Finished, but the Stream could not be read far enough to classify its Records.
+    FinishedStreamUnknown,
     Landed,
     Abandoned,
     Unreadable,
