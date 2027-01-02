@@ -449,8 +449,12 @@ pub(super) fn restore_conflicts(
 }
 
 fn paths_overlap(a: &[u8], b: &[u8], ignore_case: bool) -> bool {
-    let mut a = a.split(|byte| *byte == b'/');
-    let mut b = b.split(|byte| *byte == b'/');
+    let mut a = a
+        .split(|byte| *byte == b'/')
+        .filter(|part| !part.is_empty());
+    let mut b = b
+        .split(|byte| *byte == b'/')
+        .filter(|part| !part.is_empty());
     loop {
         match (a.next(), b.next()) {
             (Some(left), Some(right))
