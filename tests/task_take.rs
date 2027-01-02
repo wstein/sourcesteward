@@ -404,3 +404,16 @@ fn a_half_reopened_task_is_taken_with_its_checkout_named_and_then_bound() {
     second(&repo.main, &["task", "reopen", &task.id]);
     assert!(task.binding().exists());
 }
+
+#[test]
+fn a_start_of_a_running_task_of_another_author_names_take() {
+    let repo = Repo::new();
+    let task = repo.start();
+    refused(
+        stw(&repo.main, "second", &["task", "start", &task.id]),
+        &format!("stw task take {}", task.id),
+        &repo.main,
+    );
+    let out = repo.out(&["task", "start", &task.id]);
+    assert!(!text(&out.stderr).contains("task take"), "{out:?}");
+}

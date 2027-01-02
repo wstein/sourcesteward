@@ -28,8 +28,13 @@ impl Claim {
             Some(path) => format!("worktree {}", path.display()),
             None => "started elsewhere or interrupted".to_owned(),
         };
+        let take = if caller == self.actor || caller == "unknown" {
+            String::new()
+        } else {
+            format!("; to take it over run stw task take {}", self.task)
+        };
         Error::preflight(format!(
-            "Task {} claimed by {} since {} (Unix seconds); {location}",
+            "Task {} claimed by {} since {} (Unix seconds); {location}{take}",
             self.task, self.actor, self.started_at
         ))
     }
