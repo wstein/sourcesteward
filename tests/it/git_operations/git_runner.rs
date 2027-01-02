@@ -668,6 +668,9 @@ fn a_fetch_message_names_the_remote_without_its_parameters() {
         2,
         "{text}"
     );
+    // Also when the address of the remote is not known.
+    let text = format!("{:?}", stw::sync::fetch::failure(message, None));
+    assert!(!text.contains("zzz"), "{text}");
 }
 
 // ---- real git, confined to tempdirs --------------------------------------------------------------
