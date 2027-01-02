@@ -2222,8 +2222,8 @@ impl Sources<'_> {
         Ok(())
     }
 
-    /// Everything that went into the Task `name` up to State `at`: its holders,
-    /// and the contributors of what its Records were taken from.
+    /// Everything that went into the Task `name` up to State `at`: its holders
+    /// and the contributors of each of its Records.
     fn task(&mut self, name: &str, at: usize) -> Result<()> {
         self.holders(name, at)?;
         let records: Vec<Oid> = self
@@ -2236,24 +2236,39 @@ impl Sources<'_> {
         for record in records {
             self.taken_from(name, record, at)?;
         }
-        let applied: Vec<(gix::ObjectId, usize)> = self
-            .index
-            .applied
-            .iter()
-            .filter(|((task, _), position)| task == name && **position <= at)
-            .map(|((_, source), position)| (*source, *position))
-            .collect();
-        for (source, position) in applied {
-            self.source(name, record_id(source)?, position, at)
-                .map_err(|error| Error::repository(format!("applied {source}: {error}")))?;
-        }
         Ok(())
     }
 
-    /// What the Record `record` of the Task `name` was taken from.
+    /// The State in which the Task `name` first held `record`.
+    fn first_held(&self, name: &str, record: Oid) -> Option<usize> {
+        self.index.records.get(&record)?.get(name).copied()
+    }
+
+    /// What was applied in the Task `name` up to State `position`. What was
+    /// applied later cannot be part of a Record that existed then.
+    fn applied_before(&self, name: &str, position: usize) -> Vec<(gix::ObjectId, usize)> {
+        self.index
+            .applied
+            .iter()
+            .filter(|((task, _), at)| task == name && **at <= position)
+            .map(|((_, source), at)| (*source, *at))
+            .collect()
+    }
+
+    /// The one rule for who contributed to `record` of the Task `name`, besides
+    /// its holders: the contributors of everything applied in that Task before
+    /// the Record first appears, and of what the Record was taken from, followed
+    /// through every Task behind those.
     fn taken_from(&mut self, name: &str, record: Oid, at: usize) -> Result<()> {
         if !self.seen.insert((name.to_owned(), record)) {
             return Ok(());
+        }
+        let first = self
+            .first_held(name, record)
+            .ok_or_else(|| Error::repository("source Task did not hold the Record"))?;
+        for (source, position) in self.applied_before(name, first) {
+            self.source(name, record_id(source)?, position, at)
+                .map_err(|error| Error::repository(format!("applied {source}: {error}")))?;
         }
         if let Some(&position) = self.index.origins.get(&(name.to_owned(), record)) {
             let source = self

@@ -8256,3 +8256,39 @@ fn the_holder_of_a_landed_fix_task_cannot_confirm_it() {
     );
     f.run(&f.root, "outsider", &["review", "resolve", &finding]);
 }
+
+/// `helper` writes, `second` applies that without a commit and changes it, `third` takes
+/// the Record of `second`: whoever wrote at the start still counts.
+fn taken_after_an_altered_apply(with_git: bool) {
+    let f = Fixture::saved();
+    let (_, second) = started_by(&f, "second");
+    f.run(
+        &second,
+        "second",
+        &["record", "copy", &f.head, "--no-commit"],
+    );
+    std::fs::write(second.join("README.md"), "after, edited\n").unwrap();
+    f.run(&second, "second", &["add", "--", "README.md"]);
+    f.run(&second, "second", &["commit", "-m", "applied"]);
+    let applied = f.git(&second, &["rev-parse", "HEAD"]);
+    let (_, third) = started_by(&f, "third");
+    if with_git {
+        f.git(&third, &["cherry-pick", &applied]);
+    } else {
+        f.run(&third, "third", &["record", "copy", &applied]);
+    }
+    let revision = saved_by(&f, "third", &third);
+    assert_contributor(&f, "author", &revision);
+    assert_outsider(&f, &revision);
+}
+
+#[test]
+fn an_altered_apply_still_counts_behind_a_copy() {
+    taken_after_an_altered_apply(false);
+}
+
+#[test]
+fn an_altered_apply_still_counts_behind_a_cherry_pick() {
+    taken_after_an_altered_apply(true);
+}
+
