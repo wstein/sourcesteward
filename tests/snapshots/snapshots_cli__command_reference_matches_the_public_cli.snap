@@ -902,7 +902,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw record amend`
 
 ```text
-Without -m or -F the message stays. Use stw reword to change only the message.
+Without -m or -F the message stays. To change only the message, use stw reword in a Task or stw change rewrite reword in a Change.
 
 Changes the Task: replace your own head commit; without -m or -F its message stays
 
@@ -1052,7 +1052,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw amend`
 
 ```text
-Without -m or -F the message stays. Use stw reword to change only the message.
+Without -m or -F the message stays. To change only the message, use stw reword in a Task or stw change rewrite reword in a Change.
 
 Changes the Task: exact alias of `record amend`
 

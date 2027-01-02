@@ -54,7 +54,7 @@ fn caller(args: &[&str]) -> Option<(&'static str, &'static str)> {
 /// `commit` and `amend` are commands of their own; everything else here is `stw change`.
 fn group(args: &[&str]) -> &'static [&'static str] {
     match args.first() {
-        Some(&("commit" | "amend")) => &[],
+        Some(&("commit" | "amend" | "reword")) => &[],
         _ => &["change"],
     }
 }
@@ -2326,6 +2326,16 @@ fn worktree_commit_amend_takes_tracked_edits_and_reword_is_named_in_help() {
         text.contains("message stays") && text.contains("change rewrite reword"),
         "{text}"
     );
+    // the help says which command a Change takes: `stw reword` is for Tasks only
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    let task_only = stw(&ws, &["reword", "-m", "fix: other"]);
+    assert_eq!(task_only.status.code(), Some(2), "{task_only:?}");
+    let said = String::from_utf8_lossy(&task_only.stderr);
+    assert!(
+        said.contains("task-required") && said.contains("stw change rewrite reword --help"),
+        "{said}"
+    );
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
 }
 
 /// A removal from tracking is deliberate, whether or not the file is still or again there.

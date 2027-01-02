@@ -8,7 +8,7 @@ use crate::record::git;
 use crate::record::publish::Refusal;
 
 pub(super) const AMEND_HELP: &str =
-    "Without -m or -F the message stays. Use stw reword to change only the message.";
+    "Without -m or -F the message stays. To change only the message, use stw reword in a Task or stw change rewrite reword in a Change.";
 
 pub(super) const REWORD_HELP: &str = "The content stays. The pre-commit hook runs twice: first alone, then as part of git commit. A hook that would change the content is refused, and what it staged is kept in a copy of the index. If it changes the content only the second time, HEAD is moved back after hooks such as post-commit saw the new commit.";
 
