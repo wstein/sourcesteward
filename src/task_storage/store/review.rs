@@ -2471,11 +2471,28 @@ impl Sources<'_> {
                 .filter(|task| task != name)
                 .collect();
             for task in holding {
-                // a Task that provably took the change over did not write it
-                if !named && self.took_over(&task, other, patch)? {
+                let now = index.states.len() - 1;
+                // a Task that provably took the change over did not write it, but what
+                // it took the change from still counts. Only that: what else it applied
+                // is no part of a change that it repeats.
+                let links = if named {
+                    Vec::new()
+                } else {
+                    self.took_from(&task, other, patch)?
+                };
+                if !links.is_empty() {
+                    // one that took it from this very Record only passed it on
+                    if self.derives_from(&task, other, record, &mut BTreeSet::new())? {
+                        continue;
+                    }
+                    for (source, position) in links {
+                        self.source(&task, record_id(source)?, position, now)
+                            .map_err(|error| {
+                                Error::repository(format!("taken from {source}: {error}"))
+                            })?;
+                    }
                     continue;
                 }
-                let now = index.states.len() - 1;
                 let holders = self.task_holders_at(&task, now)?;
                 self.found.matched.push(Match {
                     record: record.hex(),
@@ -2491,17 +2508,54 @@ impl Sources<'_> {
         Ok(())
     }
 
-    fn took_over(&self, task: &str, record: Oid, patch: Option<gix::ObjectId>) -> Result<bool> {
+    /// What the Task `task` provably took `record` from: the recorded origin of the
+    /// copy, or what it applied with the same change. Empty when the Task wrote it.
+    fn took_from(
+        &self,
+        task: &str,
+        record: Oid,
+        patch: Option<gix::ObjectId>,
+    ) -> Result<Vec<(gix::ObjectId, usize)>> {
         let Some(first) = self.first_held(task, record) else {
-            return Ok(false);
+            return Ok(Vec::new());
         };
-        let key = (task.to_owned(), record);
-        if self.index.origins.get(&key).is_some_and(|at| *at <= first) {
-            return Ok(true);
+        if let Some(&position) = self.index.origins.get(&(task.to_owned(), record)) {
+            if position <= first {
+                return Ok(vec![(self.origin(task, record, position)?, position)]);
+            }
         }
-        for (source, _) in self.applied_before(task, first) {
+        let mut links = Vec::new();
+        for (source, position) in self.applied_before(task, first) {
             if patch_of(self.repo, record_id(source)?)? == patch {
+                links.push((source, position));
+            }
+        }
+        Ok(links)
+    }
+
+    /// Whether what `task` holds as `held` was taken from `record`, directly or
+    /// through the Tasks in between.
+    fn derives_from(
+        &self,
+        task: &str,
+        held: Oid,
+        record: Oid,
+        seen: &mut BTreeSet<(String, Oid)>,
+    ) -> Result<bool> {
+        if !seen.insert((task.to_owned(), held)) {
+            return Ok(false);
+        }
+        let patch = patch_of(self.repo, held)?;
+        for (source, _) in self.took_from(task, held, patch)? {
+            let source = record_id(source)?;
+            if source == record {
                 return Ok(true);
+            }
+            let holding = self.index.records.get(&source);
+            for other in holding.into_iter().flat_map(BTreeMap::keys) {
+                if other != task && self.derives_from(other, source, record, seen)? {
+                    return Ok(true);
+                }
             }
         }
         Ok(false)

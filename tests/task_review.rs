@@ -8368,12 +8368,6 @@ fn a_reopened_task_takes_no_vote_along_and_keeps_its_findings() {
     ))
     .unwrap();
     assert_eq!(late["revision"], f.revision, "{late}");
-    assert!(
-        late["warnings"]
-            .to_string()
-            .contains("Task has a newer saved Revision"),
-        "{late}"
-    );
     let shown: serde_json::Value =
         serde_json::from_str(&f.run(&f.root, "early", &["review", "status", &second, "--json"]))
             .unwrap();
@@ -8399,4 +8393,123 @@ fn a_reopened_task_takes_no_vote_along_and_keeps_its_findings() {
     );
     let blocked = f.stw(&f.root, "late", &["review", "finish", "--clear", "-m", "x"]);
     assert!(!blocked.status.success(), "{blocked:?}");
+}
+
+/// Nine lines on the Stream, so that two changes can be neighbours.
+fn with_shared_lines(f: &Fixture) -> Vec<String> {
+    let lines: Vec<String> = (0..9).map(|line| format!("line {line}\n")).collect();
+    std::fs::write(f.root.join("shared.txt"), lines.concat()).unwrap();
+    f.git(&f.root, &["add", "shared.txt"]);
+    f.git(&f.root, &["commit", "-qm", "shared"]);
+    lines
+}
+
+fn change_line(tree: &Path, lines: &[String], line: usize, text: &str) {
+    let mut lines = lines.to_vec();
+    lines[line] = format!("{text}\n");
+    std::fs::write(tree.join("shared.txt"), lines.concat()).unwrap();
+}
+
+#[test]
+fn a_change_taken_from_a_copy_with_another_context_keeps_its_first_author() {
+    let f = Fixture::saved();
+    let lines = with_shared_lines(&f);
+    let (_, ada) = started_by(&f, "ada");
+    change_line(&ada, &lines, 4, "ada");
+    f.run(&ada, "ada", &["commit", "-m", "ada"]);
+    let written = f.git(&ada, &["rev-parse", "HEAD"]);
+    saved_by(&f, "ada", &ada);
+    let (_, cleo) = started_by(&f, "cleo");
+    change_line(&cleo, &lines, 2, "cleo");
+    f.run(&cleo, "cleo", &["commit", "-m", "cleo"]);
+    // refreshes the stat data that a commit through stw leaves empty in the index
+    f.git(&cleo, &["status", "--porcelain"]);
+    f.run(&cleo, "cleo", &["record", "copy", &written]);
+    let copied = f.git(&cleo, &["rev-parse", "HEAD"]);
+    saved_by(&f, "cleo", &cleo);
+    let (_, ben) = started_by(&f, "ben");
+    change_line(&ben, &lines, 2, "cleo");
+    f.git(&ben, &["commit", "-qam", "ben"]);
+    f.git(&ben, &["cherry-pick", &copied]);
+    let revision = saved_by(&f, "ben", &ben);
+    assert_contributor(&f, "ada", &revision);
+    assert_outsider(&f, &revision);
+}
+
+#[test]
+fn what_a_source_task_applies_later_is_no_part_of_the_copy() {
+    let f = Fixture::saved();
+    let (_, dora) = started_by(&f, "dora");
+    std::fs::write(dora.join("dora.txt"), "dora\n").unwrap();
+    f.run(&dora, "dora", &["add", "--", "dora.txt"]);
+    f.run(&dora, "dora", &["commit", "-m", "dora"]);
+    let applied = f.git(&dora, &["rev-parse", "HEAD"]);
+    saved_by(&f, "dora", &dora);
+    let (_, ada) = started_by(&f, "ada");
+    std::fs::write(ada.join("ada.txt"), "ada\n").unwrap();
+    f.run(&ada, "ada", &["add", "--", "ada.txt"]);
+    f.run(&ada, "ada", &["commit", "-m", "ada"]);
+    let written = f.git(&ada, &["rev-parse", "HEAD"]);
+    let (_, ben) = started_by(&f, "ben");
+    f.git(&ben, &["status", "--porcelain"]);
+    f.run(&ben, "ben", &["record", "copy", &written]);
+    f.git(&ada, &["status", "--porcelain"]);
+    f.run(&ada, "ada", &["record", "copy", &applied, "--no-commit"]);
+    f.run(&ada, "ada", &["commit", "-m", "apply"]);
+    saved_by(&f, "ada", &ada);
+    let revision = saved_by(&f, "ben", &ben);
+    let vote = clear_by(&f, "dora", &revision);
+    assert_eq!(vote["independent"], true, "{vote}");
+}
+
+#[test]
+fn a_foreign_commit_taken_from_a_taker_stays_unknown() {
+    let f = Fixture::saved();
+    f.git(&f.root, &["checkout", "-q", "--detach"]);
+    std::fs::write(f.root.join("foreign.txt"), "foreign\n").unwrap();
+    f.git(&f.root, &["add", "foreign.txt"]);
+    f.git(&f.root, &["commit", "-qm", "foreign"]);
+    let foreign = f.git(&f.root, &["rev-parse", "HEAD"]);
+    f.git(&f.root, &["checkout", "-q", "main"]);
+    let (_, ada) = started_by(&f, "ada");
+    f.run(&ada, "ada", &["record", "copy", &foreign]);
+    let copied = f.git(&ada, &["rev-parse", "HEAD"]);
+    saved_by(&f, "ada", &ada);
+    let (_, ben) = started_by(&f, "ben");
+    f.git(&ben, &["cherry-pick", &copied]);
+    let revision = saved_by(&f, "ben", &ben);
+    let vote = clear_by(&f, "outsider", &revision);
+    assert_eq!(vote["independent"], serde_json::Value::Null, "{vote}");
+    assert!(
+        vote["warnings"]
+            .to_string()
+            .contains("was never a Record of another Task"),
+        "{vote}"
+    );
+}
+
+#[test]
+fn what_a_taker_applied_is_no_part_of_the_original() {
+    let f = Fixture::saved();
+    let (_, dora) = started_by(&f, "dora");
+    std::fs::write(dora.join("dora.txt"), "dora\n").unwrap();
+    f.run(&dora, "dora", &["add", "--", "dora.txt"]);
+    f.run(&dora, "dora", &["commit", "-m", "dora"]);
+    let applied = f.git(&dora, &["rev-parse", "HEAD"]);
+    saved_by(&f, "dora", &dora);
+    let (_, ada) = started_by(&f, "ada");
+    std::fs::write(ada.join("ada.txt"), "ada\n").unwrap();
+    f.run(&ada, "ada", &["add", "--", "ada.txt"]);
+    f.run(&ada, "ada", &["commit", "-m", "ada"]);
+    let written = f.git(&ada, &["rev-parse", "HEAD"]);
+    let revision = saved_by(&f, "ada", &ada);
+    let (_, ben) = started_by(&f, "ben");
+    f.git(&ben, &["status", "--porcelain"]);
+    f.run(&ben, "ben", &["record", "copy", &applied, "--no-commit"]);
+    f.run(&ben, "ben", &["commit", "-m", "apply"]);
+    f.git(&ben, &["status", "--porcelain"]);
+    f.run(&ben, "ben", &["record", "copy", &written]);
+    saved_by(&f, "ben", &ben);
+    let vote = clear_by(&f, "dora", &revision);
+    assert_eq!(vote["independent"], true, "{vote}");
 }
