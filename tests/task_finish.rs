@@ -2920,6 +2920,12 @@ fn interactive_rebase_reconciles_assigned_and_plain_git_records() {
             ("skip", "true"),
             ("abort", "true"),
             ("autosquash", "true"),
+            ("cherry-continue", "true"),
+            ("cherry-commit", "true"),
+            ("edit-staged", "sed -i.bak 2s/^pick/edit/"),
+            ("conflict-squash", "sed -i.bak 2s/^pick/squash/"),
+            ("conflict-fixup", "sed -i.bak 2s/^pick/fixup/"),
+            ("conflict-fixup-C", "sed -i.bak '2s/^pick/fixup -C/'"),
         ] {
             let name = format!("{case}, assigned={assigned}");
             let finish = if assigned {
@@ -2941,7 +2947,12 @@ fn interactive_rebase_reconciles_assigned_and_plain_git_records() {
                         s.git(&["commit", "-m", subject]);
                     }
                 }
-                let conflict = matches!(case, "continue" | "skip" | "abort");
+                let cherry = case.starts_with("cherry-");
+                let fold = case.starts_with("conflict-");
+                let conflict = fold || cherry || matches!(case, "continue" | "skip" | "abort");
+                if cherry {
+                    s.in_main(&["switch", "-c", "side"]);
+                }
                 if conflict {
                     std::fs::write(s.main.join("beta"), "upstream").unwrap();
                     s.in_main(&["add", "beta"]);
@@ -2958,9 +2969,34 @@ fn interactive_rebase_reconciles_assigned_and_plain_git_records() {
                 if case == "autosquash" {
                     rebase.arg("--autosquash");
                 }
-                let out = rebase.arg("main").output().unwrap();
+                let out = if cherry {
+                    s.in_main(&["switch", "main"]);
+                    Command::new("git")
+                        .current_dir(&s.tree)
+                        .args(["cherry-pick", "side"])
+                        .output()
+                        .unwrap()
+                } else {
+                    rebase.arg("main").output().unwrap()
+                };
                 assert_eq!(!out.status.success(), conflict, "{out:?}");
                 match case {
+                    "cherry-continue" | "cherry-commit" => {
+                        s.write("beta", "resolved");
+                        if case == "cherry-commit" {
+                            s.git(&["commit", "--no-edit"]);
+                        } else {
+                            s.git(&["cherry-pick", "--continue"]);
+                        }
+                    }
+                    "edit-staged" => {
+                        s.write("beta", "edited");
+                        s.git(&["rebase", "--continue"]);
+                    }
+                    _ if fold => {
+                        s.write("beta", "beta");
+                        s.git(&["rebase", "--continue"]);
+                    }
                     "continue" => {
                         s.write("beta", "resolved");
                         s.git(&["rebase", "--continue"]);
@@ -2987,10 +3023,17 @@ fn interactive_rebase_reconciles_assigned_and_plain_git_records() {
                 if assigned && matches!(case, "drop" | "skip") {
                     return words(&["Record", "missing"]);
                 }
+                if cherry || fold || case == "edit-staged" {
+                    s.write("later", "later");
+                    s.repo.run(&["add", "later"]);
+                    s.repo.run(&["commit", "-m", "later"]);
+                    assert_eq!(s.git(&["show", "HEAD:later"]), "later");
+                }
                 let ids = s.git(&["rev-list", "--reverse", "main..HEAD"]);
                 let count = match case {
                     "drop" | "skip" | "squash" | "fixup" | "fixup -C" | "autosquash" => 2,
-                    "extra" => 4,
+                    "extra" | "edit-staged" => 4,
+                    "cherry-continue" | "cherry-commit" => 5,
                     _ => 3,
                 };
                 assert_eq!(ids.lines().count(), count);

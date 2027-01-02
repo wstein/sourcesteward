@@ -315,30 +315,25 @@ fn parents_of(repo: &gix::Repository, commit: ObjectId) -> Result<Vec<ObjectId>>
         .collect())
 }
 
-/// A reflog label is not proof of a Git parent relationship by itself.
-fn direct_record_step(
+enum RecordStep {
+    Child,
+    Replacement,
+}
+
+/// Git uses the same reflog action for a replay and an amendment. The
+/// graph establishes which relationship the step actually represents.
+fn record_step(
     repo: &gix::Repository,
     before: ObjectId,
     after: ObjectId,
-    message: &[u8],
-) -> Result<bool> {
+) -> Result<Option<RecordStep>> {
     let parents = parents_of(repo, after)?;
-    let step = replay_step(message);
-    // Git can log both the replay onto a new parent and the subsequent
-    // message-only amendment as reword steps.
-    if step.is_some_and(|step| step.starts_with(b"reword):")) && parents == [before] {
-        return Ok(true);
-    }
-    if message.starts_with(b"commit (amend):")
-        || step.is_some_and(|step| {
-            step.starts_with(b"fixup):")
-                || step.starts_with(b"squash):")
-                || step.starts_with(b"reword):")
-        })
-    {
-        Ok(parents_of(repo, before)? == parents)
+    if parents == [before] {
+        Ok(Some(RecordStep::Child))
+    } else if parents_of(repo, before)? == parents {
+        Ok(Some(RecordStep::Replacement))
     } else {
-        Ok(parents == [before])
+        Ok(None)
     }
 }
 
@@ -435,24 +430,21 @@ impl Trail {
                 reset = None;
                 continue;
             }
-            if !direct_record_step(repo, before, after, &message)? {
-                return Err(Error::preflight(format!(
-                    "HEAD reflog does not prove a direct Record at {after}; preserve current work and inspect git reflog show HEAD"
-                )));
-            }
+            let Some(relation) = record_step(repo, before, after)? else {
+                reset = None;
+                continue;
+            };
             if message.starts_with(b"cherry-pick:") {
                 trail.cherry_picked.insert(after);
             }
             let mut original = None;
-            let folds =
-                step.is_some_and(|step| step.starts_with(b"fixup") || step.starts_with(b"squash"));
-            let amends = folds
-                || step.is_some_and(|step| step.starts_with(b"reword"))
-                || message.starts_with(b"commit (amend):");
-            if amends && parents_of(repo, before)? == parents_of(repo, after)? {
+            let replaces = matches!(relation, RecordStep::Replacement);
+            if replaces {
                 trail.replace(before, after);
             }
-            if folds {
+            // Conflict resolution can finish a fold under the generic
+            // continue label. Require the old work to survive in the result.
+            if replaces && step.is_some() {
                 for (old, taken) in &mut replayed {
                     let parent = parents_of(repo, *old)?;
                     if !*taken && parent.len() == 1 && stands_for(repo, parent[0], *old, after)? {
@@ -941,7 +933,7 @@ fn replayed(repo: &gix::Repository, head: ObjectId, from: ObjectId) -> Result<bo
             if line.new_oid != cursor || !produces(&line.message) {
                 break;
             }
-            if !direct_record_step(repo, line.previous_oid, line.new_oid, &line.message)? {
+            if record_step(repo, line.previous_oid, line.new_oid)?.is_none() {
                 return Ok(false);
             }
             if line.previous_oid == from {
@@ -957,18 +949,11 @@ fn replayed(repo: &gix::Repository, head: ObjectId, from: ObjectId) -> Result<bo
 fn produces(message: &[u8]) -> bool {
     !message.starts_with(b"cherry-pick: fast-forward")
         && (message.starts_with(b"commit:")
-            || message.starts_with(b"commit (amend):")
+            || message.starts_with(b"commit (")
             || replay_step(message).is_some_and(|step| {
-                [
-                    b"pick):".as_slice(),
-                    b"continue):",
-                    b"edit):",
-                    b"fixup):",
-                    b"squash):",
-                    b"reword):",
-                ]
-                .iter()
-                .any(|action| step.starts_with(action))
+                !step.starts_with(b"start):")
+                    && !step.starts_with(b"finish):")
+                    && !step.starts_with(b"abort):")
             })
             || message.starts_with(b"cherry-pick:")
             || message.starts_with(b"revert:")
